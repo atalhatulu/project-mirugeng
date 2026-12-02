@@ -7,7 +7,8 @@ Bu dizin, `project-mirugeng` micro-voxel oyun motorunun her geliştirme aşamas�
 | Aşama | Başlık | Durum | Belge |
 | :--- | :--- | :--- | :--- |
 | Aşama 1–3 | Çekirdek Compute DDA, 10 cm Işıklandırma, 2x1 m Karakter, 1 m Küre Kırma ve Sonsuz Streaming | Tamamlandı | [stage-01-to-03.md](stages/stage-01-to-03.md) |
-| Aşama 4 | Görsel Kalite ve Oynanış (TAA, Blok Koyma, Uzak Ufuk LOD) | Planlandı | — |
+| Aşama 4 | Frustum-Kaydırmalı 128 m Streaming Penceresi ve 550 m Uzak Ufuk | Tamamlandı | [stage-04-frustum-and-horizon.md](stages/stage-04-frustum-and-horizon.md) |
+| Aşama 5 | Performans (Brick Bitmask), TAA ve Blok Yerleştirme | Planlandı | — |
 
 ## Geniş Açılı Ekran Görüntüsü Alma
 

@@ -435,6 +435,91 @@ vec3 aces_tonemap(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+// CPU tarafindaki `streaming.rs::terrain_height_vox` ile birebir eslesen uzak ufuk arazi fonksiyonu (metre)
+float far_hash2(ivec2 p) {
+    uint n = uint(p.x) * 374761393u + uint(p.y) * 668265263u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return float(n & 0xFFFFu) / 65535.0;
+}
+
+float far_value_noise2(vec2 p) {
+    ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = far_hash2(i);
+    float b = far_hash2(i + ivec2(1, 0));
+    float c = far_hash2(i + ivec2(0, 1));
+    float d = far_hash2(i + ivec2(1, 1));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float far_fbm2(vec2 p, int octaves) {
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < octaves; ++i) {
+        sum += far_value_noise2(p) * amp;
+        norm += amp;
+        p = vec2(p.x * 2.03 + 11.7, p.y * 2.01 - 7.3);
+        amp *= 0.5;
+    }
+    return sum / norm;
+}
+
+float far_terrain_height_m(vec2 xz_m) {
+    float continent = far_fbm2(xz_m * 0.028, 4) * 8.2 + 1.4;
+    float detail = far_fbm2(xz_m * 0.11 + vec2(5.2, -2.8), 3) * 1.8;
+    float r = 1.0 - abs(far_value_noise2(xz_m * 0.062 + vec2(7.1, -3.4)) * 2.0 - 1.0);
+    float ridge = r * r * 3.4;
+    return clamp(continent + detail + ridge, 0.4, 14.6);
+}
+
+// 10 cm brickmap penceresinin disina cikan isinlar icin 550m uzak ufuk arazi raymarching
+bool trace_far_terrain(vec3 ro_m, vec3 rd, float t_start_m, float t_max_m, out float hit_t_m, out vec3 hit_pos_m, out bool is_water) {
+    if (rd.y > 0.28) {
+        return false;
+    }
+    const float WATER_Y = 2.4;
+    float t = max(t_start_m, 1.0);
+    float prev_t = t;
+
+    for (int i = 0; i < 64; ++i) {
+        if (t > t_max_m) {
+            return false;
+        }
+        vec3 p = ro_m + rd * t;
+        if (p.y > 16.5 && rd.y >= 0.0) {
+            return false;
+        }
+        float h = far_terrain_height_m(p.xz);
+        float surf = max(h, WATER_Y);
+        if (p.y <= surf) {
+            // Ikili arama (4 adim) ile keskin yuzey kesisimi
+            float lo = prev_t;
+            float hi = t;
+            for (int k = 0; k < 4; ++k) {
+                float mid = 0.5 * (lo + hi);
+                vec3 pm = ro_m + rd * mid;
+                float sm = max(far_terrain_height_m(pm.xz), WATER_Y);
+                if (pm.y <= sm) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            hit_t_m = hi;
+            hit_pos_m = ro_m + rd * hi;
+            is_water = far_terrain_height_m(hit_pos_m.xz) < WATER_Y;
+            return true;
+        }
+        prev_t = t;
+        float clearance = max(p.y - surf, 0.0);
+        t += clamp(clearance * 0.45 + t * 0.022, 1.4, 12.0);
+    }
+    return false;
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 img_size = imageSize(out_image);
@@ -537,10 +622,74 @@ void main() {
 
         // Atmosferik sis (metre cinsinden mesafe: hit.dist * 0.10 m)
         float dist_meters = hit.dist * 0.10;
-        float fog_amount = 1.0 - exp(-dist_meters * 0.0095);
+        float fog_amount = 1.0 - exp(-dist_meters * 0.0042);
         float sun_scatter = pow(max(dot(rd, sun_dir), 0.0), 6.0);
         vec3 fog_col = mix(bg, sun_col * 1.1, sun_scatter * 0.35);
-        color = mix(lit, fog_col, clamp(fog_amount, 0.0, 0.88));
+        color = mix(lit, fog_col, clamp(fog_amount, 0.0, 0.92));
+    } else {
+        // 10 cm brickmap penceresinin otesi: 550m uzak ufuk arazi raymarching
+        ivec3 grid_dims = ivec3(pc.grid_dims_max_steps.xyz);
+        vec3 world_origin_m = vec3(pc.world_origin_bricks.xyz * BRICK_DIM) * 0.10;
+        vec3 ro_world_m = ro * 0.10 + world_origin_m;
+        vec3 box_min_m = world_origin_m;
+        vec3 box_max_m = world_origin_m + vec3(grid_dims * BRICK_DIM) * 0.10;
+
+        vec3 safe_rd = vec3(
+            abs(rd.x) < 1e-7 ? (rd.x < 0.0 ? -1e-7 : 1e-7) : rd.x,
+            abs(rd.y) < 1e-7 ? (rd.y < 0.0 ? -1e-7 : 1e-7) : rd.y,
+            abs(rd.z) < 1e-7 ? (rd.z < 0.0 ? -1e-7 : 1e-7) : rd.z
+        );
+        float tn_m, tf_m;
+        vec3 dummy_n;
+        float far_start_m = 40.0;
+        if (intersect_aabb(ro_world_m, 1.0 / safe_rd, box_min_m, box_max_m, tn_m, tf_m, dummy_n)) {
+            far_start_m = max(tf_m - 0.5, 1.0);
+        }
+
+        float far_t;
+        vec3 far_pos;
+        bool far_water;
+        if (trace_far_terrain(ro_world_m, rd, far_start_m, 550.0, far_t, far_pos, far_water)) {
+            vec3 far_n;
+            vec3 far_albedo;
+            if (far_water) {
+                far_n = vec3(0.0, 1.0, 0.0);
+                far_albedo = vec3(0.10, 0.36, 0.52);
+            } else {
+                float eps = 0.6;
+                float hx0 = far_terrain_height_m(far_pos.xz - vec2(eps, 0.0));
+                float hx1 = far_terrain_height_m(far_pos.xz + vec2(eps, 0.0));
+                float hz0 = far_terrain_height_m(far_pos.xz - vec2(0.0, eps));
+                float hz1 = far_terrain_height_m(far_pos.xz + vec2(0.0, eps));
+                far_n = normalize(vec3(hx0 - hx1, 2.0 * eps, hz0 - hz1));
+                float slope = 1.0 - far_n.y;
+                if (far_pos.y <= 2.65) {
+                    far_albedo = vec3(0.76, 0.68, 0.48); // Kum
+                } else if (slope > 0.16 || far_pos.y >= 7.6) {
+                    far_albedo = vec3(0.48, 0.50, 0.53); // Tas
+                } else {
+                    far_albedo = vec3(0.24, 0.48, 0.19); // Cimen
+                }
+            }
+
+            float ndotl = max(dot(far_n, sun_dir), 0.0);
+            float hemi = far_n.y * 0.5 + 0.5;
+            vec3 sky_amb = mix(vec3(0.28, 0.24, 0.26), vec3(0.32, 0.48, 0.72), smoothstep(0.05, 0.45, sun_dir.y));
+            vec3 ground_amb = vec3(0.16, 0.14, 0.11);
+            vec3 amb = mix(ground_amb, sky_amb, hemi) * (0.55 + 0.45 * smoothstep(0.0, 0.35, sun_dir.y));
+            vec3 lit = far_albedo * (amb + sun_col * sun_intensity * ndotl * 0.85);
+
+            if (far_water) {
+                vec3 refl_sky = sky_color(reflect(rd, far_n), sun_dir);
+                float fresnel = pow(1.0 - max(dot(far_n, -rd), 0.0), 4.0);
+                lit = mix(lit, refl_sky, clamp(0.22 + fresnel * 0.70, 0.0, 0.88));
+            }
+
+            float fog_amount = 1.0 - exp(-far_t * 0.0042);
+            float sun_scatter = pow(max(dot(rd, sun_dir), 0.0), 6.0);
+            vec3 fog_col = mix(bg, sun_col * 1.1, sun_scatter * 0.35);
+            color = mix(lit, fog_col, clamp(fog_amount, 0.0, 0.96));
+        }
     }
 
     // ACES Filmik ton esleme ve sRGB gama

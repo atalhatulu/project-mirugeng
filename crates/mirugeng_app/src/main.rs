@@ -291,7 +291,7 @@ impl MirugengApp {
         let screenshot_path = std::env::var("MIRUGENG_SCREENSHOT").ok();
         let wide_cam = std::env::var("MIRUGENG_WIDE_CAM").is_ok();
 
-        let (init_x, init_z) = if wide_cam { (24.0, 24.0) } else { (30.0, 30.0) };
+        let (init_x, init_z) = if wide_cam { (42.0, 42.0) } else { (30.0, 30.0) };
         let gen_start = Instant::now();
         let world = StreamingWorld::new(init_x, init_z);
         let gen_ms = gen_start.elapsed().as_secs_f32() * 1000.0;
@@ -309,8 +309,8 @@ impl MirugengApp {
 
         let (spawn_feet, look_target, fov_deg, fly_start) = if wide_cam {
             (
-                Vec3::new(24.0, 10.5, 24.0),
-                Vec3::new(38.4, 5.4, 38.4),
+                Vec3::new(22.0, 14.5, 22.0),
+                Vec3::new(48.0, 5.2, 48.0),
                 82.0f32,
                 true,
             )
@@ -436,9 +436,13 @@ impl MirugengApp {
     }
 
     fn pump_streaming(&mut self) {
-        let delta = self
-            .world
-            .update_streaming(self.player.feet_pos.x, self.player.feet_pos.z, 2);
+        let (forward, _, _) = self.player.basis();
+        let delta = self.world.update_streaming(
+            self.player.feet_pos.x,
+            self.player.feet_pos.z,
+            (forward.x, forward.z),
+            4,
+        );
         if delta.is_empty() {
             return;
         }
@@ -493,7 +497,7 @@ impl MirugengApp {
         );
         let l3 = format!("MODE: {}  MOUSE: {}", mode, lock_str);
         let l4 = format!(
-            "CHUNKS: {}  QUEUE: {}  WIN: 76.8M (10CM)",
+            "CHUNKS: {}  Q:{}  WIN: 128M + 550M FAR",
             self.world.loaded_chunk_count(),
             self.world.pending_chunk_count()
         );

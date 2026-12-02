@@ -16,15 +16,19 @@ use crate::{
     VoxelHit, BRICK_DIM, EMPTY_BRICK, VOXEL_SIZE_METERS,
 };
 
-pub const WINDOW_GX: u32 = 96;
+pub const WINDOW_GX: u32 = 160;
 pub const WINDOW_GY: u32 = 20;
-pub const WINDOW_GZ: u32 = 96;
+pub const WINDOW_GZ: u32 = 160;
 pub const CHUNK_BRICKS: i32 = 8; // 8x8 brick = 64x64 voksel = 6.4m x 6.4m
-pub const WINDOW_CHUNKS_X: i32 = (WINDOW_GX as i32) / CHUNK_BRICKS; // 12
-pub const WINDOW_CHUNKS_Z: i32 = (WINDOW_GZ as i32) / CHUNK_BRICKS; // 12
+pub const WINDOW_CHUNKS_X: i32 = (WINDOW_GX as i32) / CHUNK_BRICKS; // 20
+pub const WINDOW_CHUNKS_Z: i32 = (WINDOW_GZ as i32) / CHUNK_BRICKS; // 20
 
-/// Önceden ayrılan GPU brick havuzu kapasitesi (163.840 brick * 512 B = 80 MB VRAM).
-pub const MAX_POOL_BRICKS: usize = 163_840;
+/// Önceden ayrılan GPU brick havuzu kapasitesi (360.000 brick * 512 B = ~175.8 MB VRAM).
+pub const MAX_POOL_BRICKS: usize = 360_000;
+
+/// Aktif pencereyi kameranın baktığı yatay yöne doğru ne kadar öne kaydıracağımız (metre).
+/// Arkada ~36 m güvenlik tamponu kalır, önde ~92 m saf 10 cm micro-voxel alanı açılır.
+const FRUSTUM_SHIFT_METERS: f32 = 28.0;
 
 const WATER_LEVEL: i32 = 24; // 2.40 m
 const TEMPLE_CX: i32 = 384; // 38.4 m
@@ -114,7 +118,7 @@ impl StreamingWorld {
         });
 
         let mut grid = vec![EMPTY_BRICK; (WINDOW_GX * WINDOW_GY * WINDOW_GZ) as usize];
-        let mut bricks = Vec::with_capacity(110_000);
+        let mut bricks = Vec::with_capacity(280_000);
         let mut loaded_chunks = HashMap::with_capacity(initial_coords.len());
 
         for chunk in generated {
@@ -254,11 +258,27 @@ impl StreamingWorld {
         }
     }
 
-    /// Oyuncunun mevcut metre konumuna göre aktif pencereyi kaydırır, eski chunk'ları boşaltır,
-    /// yeni chunk'ları arka plana ister ve tamamlanan chunk'ları (bütçeli olarak) havuza alır.
-    pub fn update_streaming(&mut self, player_x_m: f32, player_z_m: f32, max_chunks_per_frame: usize) -> StreamGpuDelta {
+    /// Oyuncunun konumu ve yatay bakış yönüne göre aktif pencereyi frustum yönüne kaydırır,
+    /// arkada kalan eski chunk'ları boşaltır, yeni chunk'ları kamera önü öncelikli arka plana ister
+    /// ve tamamlanan chunk'ları bütçeli olarak havuza alır.
+    pub fn update_streaming(
+        &mut self,
+        player_x_m: f32,
+        player_z_m: f32,
+        look_dir_xz: (f32, f32),
+        max_chunks_per_frame: usize,
+    ) -> StreamGpuDelta {
         let mut delta = StreamGpuDelta::default();
-        let (new_ox, new_oz) = Self::origin_for_pos(player_x_m, player_z_m);
+        let dir_len = (look_dir_xz.0 * look_dir_xz.0 + look_dir_xz.1 * look_dir_xz.1).sqrt();
+        let (fx, fz) = if dir_len > 1e-4 {
+            (look_dir_xz.0 / dir_len, look_dir_xz.1 / dir_len)
+        } else {
+            (0.0, 0.0)
+        };
+        // Pencere merkezini kameranın baktığı yöne öne kaydır (arkadaki gereksiz alanı kısalt)
+        let shifted_x = player_x_m + fx * FRUSTUM_SHIFT_METERS;
+        let shifted_z = player_z_m + fz * FRUSTUM_SHIFT_METERS;
+        let (new_ox, new_oz) = Self::origin_for_pos(shifted_x, shifted_z);
         let new_cx0 = new_ox.div_euclid(CHUNK_BRICKS);
         let new_cz0 = new_oz.div_euclid(CHUNK_BRICKS);
 
@@ -292,16 +312,28 @@ impl StreamingWorld {
             }
         }
 
-        // 2. Pencere içinde olup henüz yüklü/beklemede olmayan chunk'ları arka plana iste
+        // 2. Eksik chunk'ları topla ve kamera önündekileri (frustum + yakınlık) önce iste
         if let Some(ref tx) = self.req_tx {
+            let chunk_size_m = (CHUNK_BRICKS as f32) * (BRICK_DIM as f32) * VOXEL_SIZE_METERS;
+            let mut missing: Vec<((i32, i32), f32)> = Vec::new();
             for cz in new_cz0..(new_cz0 + WINDOW_CHUNKS_Z) {
                 for cx in new_cx0..(new_cx0 + WINDOW_CHUNKS_X) {
                     let key = (cx, cz);
                     if !self.loaded_chunks.contains_key(&key) && !self.pending_chunks.contains(&key) {
-                        if tx.send(key).is_ok() {
-                            self.pending_chunks.insert(key);
-                        }
+                        let ccx = (cx as f32 + 0.5) * chunk_size_m - player_x_m;
+                        let ccz = (cz as f32 + 0.5) * chunk_size_m - player_z_m;
+                        let dist = (ccx * ccx + ccz * ccz).sqrt().max(0.1);
+                        let facing = (ccx * fx + ccz * fz) / dist; // +1 önde, -1 arkada
+                        // Kamera önündeki ve yakın chunk'lar en düşük skorla ilk sıraya geçer
+                        let score = dist - facing * 45.0;
+                        missing.push((key, score));
                     }
+                }
+            }
+            missing.sort_by(|a, b| a.1.total_cmp(&b.1));
+            for (key, _) in missing {
+                if tx.send(key).is_ok() {
+                    self.pending_chunks.insert(key);
                 }
             }
         }
@@ -851,13 +883,13 @@ mod tests {
 
         // 20 metre uzağa yürü -> yeni chunk'lar istenip arka plandan akmalı
         let origin_before = world.world_origin_bricks();
-        let _ = world.update_streaming(50.0, 50.0, 8);
+        let _ = world.update_streaming(50.0, 50.0, (1.0, 0.0), 8);
         assert_ne!(world.world_origin_bricks(), origin_before);
 
         // Arka plan worker'ların birkaç chunk üretmesini bekle
         let mut got_updates = false;
         for _ in 0..40 {
-            let delta = world.update_streaming(50.0, 50.0, 16);
+            let delta = world.update_streaming(50.0, 50.0, (1.0, 0.0), 16);
             if !delta.is_empty() {
                 got_updates = true;
                 break;
