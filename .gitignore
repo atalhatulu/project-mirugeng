@@ -1,0 +1,24 @@
+# Rust derleme ciktilari
+/target/
+**/*.rs.bk
+
+# Gecici gunluk, profil ve test ciktilari
+*.log
+*.profraw
+*.profdata
+*.criterion
+*.tmp
+*.ppm
+
+# Derlenen shader ara dosyalari (build.rs OUT_DIR icinde uretir)
+*.spv
+
+# Paketleme ve dagitim ciktilari
+dist/
+*.pak
+
+# IDE ve isletim sistemi dosyalari
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

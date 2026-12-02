@@ -1,0 +1,169 @@
+//! Sıfır bağımlılıklı 5x7 bitmap Debug HUD (Minecraft F3 tarzı).
+//!
+//! Sol üst köşeye doğrudan compute shader tarafından bindirilen 1 bayt/piksel
+//! (0 = şeffaf, 1 = koyu kutu, 2 = gölge, 3 = beyaz, 4 = altın, 5 = yeşil) katman üretir.
+
+pub const HUD_WIDTH: usize = 512;
+pub const HUD_HEIGHT: usize = 176;
+pub const HUD_BYTES: usize = HUD_WIDTH * HUD_HEIGHT;
+
+pub const HUD_TRANSPARENT: u8 = 0;
+pub const HUD_BG: u8 = 1;
+pub const HUD_SHADOW: u8 = 2;
+pub const HUD_WHITE: u8 = 3;
+pub const HUD_GOLD: u8 = 4;
+pub const HUD_GREEN: u8 = 5;
+
+pub struct DebugHudCanvas {
+    pixels: Vec<u8>,
+}
+
+impl Default for DebugHudCanvas {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DebugHudCanvas {
+    pub fn new() -> Self {
+        Self {
+            pixels: vec![HUD_TRANSPARENT; HUD_BYTES],
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.pixels.fill(HUD_TRANSPARENT);
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.pixels
+    }
+
+    #[inline]
+    fn set_px(&mut self, x: usize, y: usize, val: u8) {
+        if x < HUD_WIDTH && y < HUD_HEIGHT {
+            self.pixels[y * HUD_WIDTH + x] = val;
+        }
+    }
+
+    /// Belirtilen satıra (`0..9`) yarı saydam koyu şerit + gölgeli metin çizer (2x piksel ölçeği).
+    pub fn draw_line(&mut self, row: usize, text: &str, color: u8) {
+        if text.is_empty() {
+            return;
+        }
+        let scale = 2usize;
+        let char_adv = 6 * scale; // 12 px
+        let line_h = 9 * scale; // 18 px
+        let margin_x = 10usize;
+        let margin_y = 8usize;
+
+        let y0 = margin_y + row * line_h;
+        if y0 + line_h > HUD_HEIGHT {
+            return;
+        }
+
+        let max_chars = (HUD_WIDTH.saturating_sub(margin_x + 8)) / char_adv;
+        let visible_len = text.chars().count().min(max_chars);
+        let box_w = visible_len * char_adv + 10;
+
+        // Yarı saydam koyu arka plan şeridi
+        let bg_x0 = margin_x.saturating_sub(4);
+        let bg_x1 = (bg_x0 + box_w).min(HUD_WIDTH);
+        let bg_y0 = y0.saturating_sub(2);
+        let bg_y1 = (y0 + 7 * scale + 2).min(HUD_HEIGHT);
+        for py in bg_y0..bg_y1 {
+            for px in bg_x0..bg_x1 {
+                self.set_px(px, py, HUD_BG);
+            }
+        }
+
+        // Karakterleri gölgeli çiz
+        for (i, ch) in text.chars().take(visible_len).enumerate() {
+            let glyph = glyph_5x7(ch.to_ascii_uppercase());
+            let cx = margin_x + i * char_adv;
+            for (gy, &row_bits) in glyph.iter().enumerate() {
+                for gx in 0..5usize {
+                    if (row_bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx * scale;
+                        let py = y0 + gy * scale;
+                        // 1 px sağ-alt gölge
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.set_px(px + sx + 1, py + sy + 1, HUD_SHADOW);
+                            }
+                        }
+                    }
+                }
+            }
+            for (gy, &row_bits) in glyph.iter().enumerate() {
+                for gx in 0..5usize {
+                    if (row_bits & (1 << (4 - gx))) != 0 {
+                        let px = cx + gx * scale;
+                        let py = y0 + gy * scale;
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                self.set_px(px + sx, py + sy, color);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 5x7 piksel temel ASCII fontu (her satırda 5 bit: bit 4 = sol, bit 0 = sağ).
+fn glyph_5x7(c: char) -> [u8; 7] {
+    match c {
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+        '3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        ',' => [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+        ':' => [0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00],
+        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        '-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+        '+' => [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        '|' => [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        '%' => [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+        _ => [0x00; 7],
+    }
+}

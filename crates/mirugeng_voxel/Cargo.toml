@@ -1,0 +1,10 @@
+[package]
+name = "mirugeng_voxel"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mirugeng_core = { path = "../mirugeng_core" }
+mirugeng_scheduler = { path = "../mirugeng_scheduler" }
+bytemuck = { workspace = true }
+glam = { workspace = true }

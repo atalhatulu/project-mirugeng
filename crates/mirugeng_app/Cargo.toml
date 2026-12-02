@@ -1,0 +1,12 @@
+[package]
+name = "mirugeng_app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mirugeng_core = { path = "../mirugeng_core" }
+mirugeng_scheduler = { path = "../mirugeng_scheduler" }
+mirugeng_render = { path = "../mirugeng_render" }
+mirugeng_voxel = { path = "../mirugeng_voxel" }
+winit = { workspace = true }
+glam = { workspace = true }
