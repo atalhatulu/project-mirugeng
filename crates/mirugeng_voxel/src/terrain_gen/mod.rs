@@ -1,0 +1,548 @@
+//! 12.5 cm / 50 cm / 2.0 m micro-voxel arazi, mağara, ağaç ve biyom objesi chunk üretimi.
+
+mod column_cache;
+#[cfg(test)]
+mod tests;
+
+use column_cache::{compute_column_map, COL_HEIGHT_CACHE};
+
+use crate::biome_gen::BiomeId;
+use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
+use crate::material;
+use crate::terrain_noise::{hash2_seed, sample_planet_climate};
+
+#[inline]
+fn smooth_noise_2d(x: f32, z: f32, seed: u64) -> f32 {
+    let ix = x.floor() as i32;
+    let iz = z.floor() as i32;
+    let fx = x - ix as f32;
+    let fz = z - iz as f32;
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uz = fz * fz * (3.0 - 2.0 * fz);
+    let n00 = hash2_seed(ix, iz, seed);
+    let n10 = hash2_seed(ix + 1, iz, seed);
+    let n01 = hash2_seed(ix, iz + 1, seed);
+    let n11 = hash2_seed(ix + 1, iz + 1, seed);
+    let nx0 = n00 + (n10 - n00) * ux;
+    let nx1 = n01 + (n11 - n01) * ux;
+    nx0 + (nx1 - nx0) * uz
+}
+
+/// Çimen / kaya / kar sınırlarında kare ızgara olmadan organik, kıvrımlı doğal geçiş gürültüsü (`-1.0 .. +1.0`).
+#[inline]
+fn organic_edge_noise(wx: f32, wz: f32, seed: u64) -> f32 {
+    let n0 = smooth_noise_2d(wx * 0.045, wz * 0.045, seed);
+    let n1 = smooth_noise_2d(wx * 0.18 + 13.7, wz * 0.18 - 9.3, seed ^ 0x9E37_79B9);
+    let n2 = smooth_noise_2d(wx * 0.72 - 5.1, wz * 0.72 + 17.9, seed ^ 0x517C_C1B7);
+    (n0 * 0.58 + n1 * 0.28 + n2 * 0.14) * 2.0 - 1.0
+}
+
+/// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
+pub fn generate_landscape_chunk(
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+    detail_flora: bool,
+) -> PaddedChunk {
+    generate_landscape_chunk_ex(cx, cy, cz, voxel_m, seed, detail_flora, false, true)
+}
+
+pub fn generate_landscape_chunk_ex(
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+    detail_flora: bool,
+    fill_underground_stone: bool,
+    caves_allowed: bool,
+) -> PaddedChunk {
+    let mut chunk = PaddedChunk::new_empty();
+    let chunk_m = GREEDY_CHUNK_SIZE as f32 * voxel_m;
+    let base_x = cx as f32 * chunk_m;
+    let base_y = cy as f32 * chunk_m;
+    let base_z = cz as f32 * chunk_m;
+
+    // 1. Önce 34x34 yükseklik, nehir ve yerel su haritasını önbellekten al (veya kaba ızgaradan yukarı-örnekle);
+    // tamamen hava veya yeraltı chunk'larını erken atla!
+    let wgen_pack = crate::terrain_noise::active_world_gen_config().pack();
+    let col_key = (seed, wgen_pack, cx, cz, voxel_m.to_bits());
+    let mut heights = [0.0f32; PADDED_SIZE * PADDED_SIZE];
+    let mut slopes = [0.0f32; PADDED_SIZE * PADDED_SIZE];
+    let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
+    let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
+    let (max_h, min_h, nbr_min_h, max_water_y, min_water_y) = COL_HEIGHT_CACHE.with(|cell| {
+        let mut ring = cell.borrow_mut();
+        let slot_idx = if let Some(pos) = ring.slots.iter().position(|s| s.key == col_key) {
+            pos
+        } else {
+            let idx = ring.next_evict;
+            ring.next_evict = (ring.next_evict + 1) % ring.slots.len();
+            compute_column_map(&mut ring.slots[idx], cx, cz, voxel_m, seed);
+            idx
+        };
+        let slot = &ring.slots[slot_idx];
+        heights.copy_from_slice(&slot.heights);
+        slopes.copy_from_slice(&slot.slopes);
+        river_factors.copy_from_slice(&slot.river_factors);
+        water_ys.copy_from_slice(&slot.water_ys);
+        (
+            slot.max_h,
+            slot.min_h,
+            slot.nbr_min_h,
+            slot.max_water_y,
+            slot.min_water_y,
+        )
+    });
+
+    let sky_margin = voxel_m * 2.0;
+    // Tamamen gökyüzünde (hava) VEYA tüm komşularıyla birlikte yerin altında gömülü chunk'ları erken atla
+    if base_y > max_h.max(max_water_y) + sky_margin {
+        return chunk;
+    }
+    let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
+    let underground_skip = is_below_skipped(base_y + chunk_m);
+    if underground_skip {
+        return if fill_underground_stone {
+            PaddedChunk::new_filled(material::STONE)
+        } else {
+            chunk
+        };
+    }
+    // Alttaki chunk atlandıysa (veya taban dışıysa), bu chunk'ın en alt yüzeyini (-Y) kapat ki
+    // yeraltından yukarı bakınca dağların içi tek taraflı saydam görünüp gökyüzü sızdırmasın!
+    let seal_bottom = !fill_underground_stone && is_below_skipped(base_y);
+    let _ = (min_h, min_water_y, detail_flora, caves_allowed);
+
+    // 2. Saf arazi, kaya katmanları, sahil ve su
+    if base_y - voxel_m <= max_h.max(max_water_y) {
+        // LOD 0..4 (<= 64 m chunk): iklim alanını dünya hizalı 4 köşeden örnekleyip bilineer ara değerle (289x daha az atlas araması!)
+        let use_corner_climate = voxel_m <= 2.05;
+        let corner_clim = if use_corner_climate {
+            let wx_a = base_x + 0.5 * voxel_m;
+            let wx_b = base_x + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m;
+            let wz_a = base_z + 0.5 * voxel_m;
+            let wz_b = base_z + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m;
+            let c00 = sample_planet_climate(wx_a, wz_a, LANDSCAPE_WATER_Y_M, seed);
+            let c10 = sample_planet_climate(wx_b, wz_a, LANDSCAPE_WATER_Y_M, seed);
+            let c01 = sample_planet_climate(wx_a, wz_b, LANDSCAPE_WATER_Y_M, seed);
+            let c11 = sample_planet_climate(wx_b, wz_b, LANDSCAPE_WATER_Y_M, seed);
+            [(c00.0, c00.1, c00.2), (c10.0, c10.1, c10.2), (c01.0, c01.1, c01.2), (c11.0, c11.1, c11.2)]
+        } else {
+            [(0.0, 0.0, 0.0); 4]
+        };
+        let inv_chunk_cells = 1.0 / GREEDY_CHUNK_SIZE as f32;
+
+        for lz in 0..PADDED_SIZE {
+            let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+            let tz_c = (lz as f32 - 1.0) * inv_chunk_cells;
+            for lx in 0..PADDED_SIZE {
+                let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+                let col_idx = lx + lz * PADDED_SIZE;
+                let surf_h = heights[col_idx];
+                let local_water_y = water_ys[col_idx];
+                let col_top = surf_h.max(local_water_y);
+                if base_y - voxel_m > col_top {
+                    continue;
+                }
+
+                // Yerel eğim (sınır dahil tam dünya-hizalı eğim: dik uçurumlarda çimen yerine katmanlı kaya çıkar!)
+                let slope = slopes[col_idx];
+
+                let (abs_lat_c, temp_c, moist_c) = if use_corner_climate {
+                    let tx_c = (lx as f32 - 1.0) * inv_chunk_cells;
+                    let lat0 = corner_clim[0].0 + (corner_clim[1].0 - corner_clim[0].0) * tx_c;
+                    let lat1 = corner_clim[2].0 + (corner_clim[3].0 - corner_clim[2].0) * tx_c;
+                    let lat = (lat0 + (lat1 - lat0) * tz_c).clamp(0.0, 1.0);
+
+                    let tb0 = corner_clim[0].1 + (corner_clim[1].1 - corner_clim[0].1) * tx_c;
+                    let tb1 = corner_clim[2].1 + (corner_clim[3].1 - corner_clim[2].1) * tx_c;
+                    let tb = tb0 + (tb1 - tb0) * tz_c;
+                    let alt_above = (surf_h - LANDSCAPE_WATER_Y_M).max(0.0);
+                    // Alçak/orta tepelerde (<= 180 m) yükseklik yüzünden biyom şeritlenmesini önle;
+                    // yalnızca gerçek yüksek dağ zirveleri serinlesin.
+                    let high_alt = (alt_above - 180.0).max(0.0);
+                    let temp = (tb - high_alt / 1400.0).clamp(0.0, 1.0);
+
+                    let m0 = corner_clim[0].2 + (corner_clim[1].2 - corner_clim[0].2) * tx_c;
+                    let m1 = corner_clim[2].2 + (corner_clim[3].2 - corner_clim[2].2) * tx_c;
+                    let moist = (m0 + (m1 - m0) * tz_c).clamp(0.0, 1.0);
+                    (lat, temp, moist)
+                } else {
+                    let (a, t, m, _) = sample_planet_climate(wx, wz, surf_h, seed);
+                    (a, t, m)
+                };
+                let biome_c =
+                    crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
+                let river_f = river_factors[lx + lz * PADDED_SIZE];
+                let is_polar_ice_c = abs_lat_c > 0.955 || (abs_lat_c > 0.88 && temp_c < 0.14);
+                let is_island_mode =
+                    crate::terrain_noise::active_world_gen_config().is_island_mode();
+                let shore_edge_n = if is_island_mode && surf_h <= local_water_y + 4.0 && surf_h >= local_water_y - 4.5 {
+                    organic_edge_noise(wx, wz, seed ^ 0x540E)
+                } else {
+                    0.0
+                };
+                let is_high_lake_shore =
+                    local_water_y > LANDSCAPE_WATER_Y_M + 0.5 && surf_h <= local_water_y + 1.5;
+                // Gerçekçi kıyı şeridi (cetvel gibi sabit kum/çakıl bantları yok!):
+                // - Kum yalnızca alçak ve yumuşak eğimli koylarda (slope < 0.44) organik yükseklikte birikir.
+                // - Orta eğimli kıyı ve dere yataklarında ıslak çakıl / yosunlu taş / toprak karışır.
+                // - Dik kayalık kıyılarda (slope >= 0.65) kaya doğrudan suya iner.
+                let beach_top_off = if is_island_mode {
+                    1.55 + shore_edge_n * 1.05
+                } else {
+                    2.5
+                };
+                let river_top_off = if is_island_mode {
+                    0.75 + shore_edge_n * 0.65
+                } else {
+                    1.5
+                };
+                let is_river_bed =
+                    (river_f > 0.34 && surf_h <= local_water_y + river_top_off && slope < 0.68)
+                        || is_high_lake_shore;
+                let is_coastal_beach_raw = !is_river_bed
+                    && local_water_y <= LANDSCAPE_WATER_Y_M + 0.5
+                    && biome_c != BiomeId::Tundra
+                    && !is_polar_ice_c
+                    && surf_h >= local_water_y - 3.5
+                    && surf_h <= local_water_y + beach_top_off
+                    && (!is_island_mode || slope < 0.44 + shore_edge_n * 0.12);
+                let is_coastal_beach = is_coastal_beach_raw
+                    && biome_c != BiomeId::Volcanic
+                    && biome_c != BiomeId::Swamp;
+                let is_rocky_shore = is_island_mode
+                    && !is_coastal_beach
+                    && !is_river_bed
+                    && surf_h >= local_water_y - 3.5
+                    && surf_h <= local_water_y + 1.35 + shore_edge_n * 0.75
+                    && slope < 0.85;
+                let surf_thick = if voxel_m >= 16.0 {
+                    voxel_m * 0.7
+                } else {
+                    voxel_m * 1.35
+                };
+                let rock_moss_patch =
+                    ((wx * 0.17).sin() * (wz * 0.19).cos() + (wx * 0.07 - wz * 0.11).sin()) * 0.5;
+                let lake_rim_soft = local_water_y > LANDSCAPE_WATER_Y_M + 0.5
+                    && !is_river_bed
+                    && surf_h > local_water_y
+                    && surf_h <= local_water_y + 6.0 + rock_moss_patch * 2.0
+                    && slope < 1.0;
+                let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
+                    + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
+                    * 0.5;
+                let (
+                    island_slope_thresh,
+                    island_grass_max_h,
+                    island_snow_h,
+                    island_snow_macro_n,
+                    island_snow_ledge_n,
+                    island_rock_var_n,
+                ) = if is_island_mode {
+                    let snow_macro_n = organic_edge_noise(wx, wz, seed ^ 0x5A0A);
+                    let (snow_ledge_n, rock_var_n) = if surf_h > 112.0 {
+                        (
+                            organic_edge_noise(wx * 2.1 + 31.4, wz * 2.1 - 19.7, seed ^ 0x5A0B),
+                            organic_edge_noise(wx * 1.4 - 11.2, wz * 1.4 + 23.8, seed ^ 0x5A0C),
+                        )
+                    } else {
+                        (0.0, 0.0)
+                    };
+                    (
+                        0.72 + organic_edge_noise(wx, wz, seed ^ 0x510E) * 0.15,
+                        134.0 + organic_edge_noise(wx, wz, seed ^ 0x510F) * 11.0,
+                        136.0 + snow_macro_n * 14.0 + slope * 12.0,
+                        snow_macro_n,
+                        snow_ledge_n,
+                        rock_var_n,
+                    )
+                } else {
+                    (1.48, 440.0, 440.0, 0.0, 0.0, 0.0)
+                };
+                let max_ly = (((col_top - base_y) / voxel_m + 0.5).floor() as isize + 1)
+                    .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                let min_ly = if seal_bottom { 1usize } else { 0usize };
+                for ly in min_ly..=max_ly {
+                    let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                    if wy <= surf_h {
+                        let depth = surf_h - wy;
+                        let mat = if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
+                            || abs_lat_c > 0.955)
+                            && slope < 1.85
+                            && depth < 3.5
+                        {
+                            material::SNOW
+                        } else if (biome_c == BiomeId::Tundra
+                            || (temp_c < 0.16 && biome_c != BiomeId::Volcanic))
+                            && slope < 1.35
+                            && depth < surf_thick.max(1.5)
+                        {
+                            if temp_c < 0.14 && rock_moss_patch > 0.15 {
+                                material::SNOW
+                            } else {
+                                material::TUNDRA_GROUND
+                            }
+                        } else if is_river_bed && depth < 2.2 {
+                            if biome_c == BiomeId::Volcanic {
+                                material::VOLCANIC_SAND
+                            } else if biome_c == BiomeId::Badlands {
+                                material::RED_SANDSTONE
+                            } else if (moist_c > 0.42 && rock_moss_patch > 0.20)
+                                || biome_c == BiomeId::Swamp
+                            {
+                                material::MOSS_STONE
+                            } else {
+                                material::WET_GRAVEL
+                            }
+                        } else if surf_h < local_water_y - 3.5 {
+                            let w_depth = local_water_y - surf_h;
+                            let bed_patch = ((wx * 0.075).sin() * (wz * 0.075).cos()
+                                + rock_moss_patch * 0.85)
+                                * 0.5;
+                            if biome_c == BiomeId::Volcanic {
+                                if depth < 1.2 && bed_patch > 0.10 {
+                                    material::VOLCANIC_SAND
+                                } else {
+                                    material::BASALT
+                                }
+                            } else if depth < 1.5 && w_depth < 11.0 {
+                                // Sığ-orta su altı: açık kumluk + yosunlu resif kayası + ıslak çakıl yamaları
+                                if bed_patch > 0.22 {
+                                    material::SAND
+                                } else if bed_patch < -0.18 {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::WET_GRAVEL
+                                }
+                            } else if depth < 1.3 && w_depth < 20.0 {
+                                if bed_patch > 0.25 {
+                                    material::WET_GRAVEL
+                                } else if bed_patch < -0.25 {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::STONE
+                                }
+                            } else if wy < 42.0 || surf_h < 40.0 {
+                                material::BASALT
+                            } else {
+                                material::STONE
+                            }
+                        } else if biome_c == BiomeId::Volcanic {
+                            // Geniş yapay kor şeritleri yerine yalnızca çok dik yarık diplerinde nadir ince çatlak koru
+                            let vein_band = ((wy * 0.35 + wx * 0.09 - wz * 0.08).sin()).abs();
+                            if slope > 1.35
+                                && depth < 1.2
+                                && volcanic_fissure.abs() < 0.028
+                                && vein_band > 0.88
+                            {
+                                material::CAMPFIRE_EMBER
+                            } else if depth < surf_thick
+                                && slope < 1.05
+                                && (is_coastal_beach_raw
+                                    || (slope < 0.45 && rock_moss_patch > -0.10))
+                            {
+                                material::VOLCANIC_SAND
+                            } else {
+                                material::BASALT
+                            }
+                        } else if (biome_c == BiomeId::Desert || is_coastal_beach)
+                            && slope < 1.30
+                            && depth < 2.4
+                        {
+                            if is_island_mode && (shore_edge_n < -0.32 || slope > 0.34) {
+                                material::WET_GRAVEL
+                            } else {
+                                material::SAND
+                            }
+                        } else if is_rocky_shore && depth < 1.8 {
+                            // Orta eğimli Alp kıyısı: düz kum bandı yerine doğal çakıl, yosunlu kaya ve taş geçişi
+                            if surf_h < local_water_y + 0.35 + shore_edge_n * 0.30 {
+                                if shore_edge_n > 0.18 {
+                                    material::SAND
+                                } else {
+                                    material::WET_GRAVEL
+                                }
+                            } else if shore_edge_n > 0.25 && slope < 0.62 {
+                                material::MOSS_STONE
+                            } else if slope < 0.56 && shore_edge_n < -0.15 {
+                                material::DIRT
+                            } else {
+                                material::STONE
+                            }
+                        } else if biome_c == BiomeId::Swamp
+                            && is_coastal_beach_raw
+                            && slope < 1.15
+                            && depth < 2.0
+                        {
+                            if rock_moss_patch > 0.05 {
+                                material::MOSS_TURF
+                            } else {
+                                material::WET_GRAVEL
+                            }
+                        } else if lake_rim_soft && depth < 1.8 && surf_h < local_water_y + 2.2 {
+                            if rock_moss_patch > 0.25 {
+                                material::MOSS_STONE
+                            } else if rock_moss_patch < -0.2 {
+                                material::DIRT
+                            } else {
+                                material::WET_GRAVEL
+                            }
+                        } else if (slope > island_slope_thresh && !(lake_rim_soft && slope < 0.9))
+                            || surf_h > island_grass_max_h
+                            || depth > surf_thick.max(2.0)
+                        {
+                            if is_island_mode {
+                                // Doğal Alp dağı katmanlaşması (0 kare sınır, 0 zebra şeridi):
+                                // - Yüksek, az eğimli sırt/çanaklarda kar örtüsü
+                                // - Dik ve sarp kaya yüzeylerinde raflara/çatlaklara tutunan organik serpme kar tozu
+                                // - Çok dik/kırık uçurumlarda koyu Alp bazaltı ve açık granit kontrastı
+                                let alt_t = ((surf_h - 128.0) / 85.0).clamp(0.0, 1.0);
+                                let blanket_slope_max = 0.88
+                                    + alt_t * 0.28
+                                    + island_snow_macro_n * 0.14
+                                    + island_snow_ledge_n * 0.12;
+                                let dust_slope_max =
+                                    1.15 + alt_t * 0.58 + island_snow_ledge_n * 0.22;
+                                let is_snow_blanket =
+                                    surf_h > island_snow_h && slope < blanket_slope_max && depth < 1.8;
+                                let is_snow_dusted = !is_snow_blanket
+                                    && surf_h > island_snow_h + 6.0
+                                    && slope < dust_slope_max
+                                    && depth < 1.15
+                                    && {
+                                        let ledge_band = (wy * 0.22
+                                            + island_snow_macro_n * 3.2
+                                            + island_snow_ledge_n * 2.4)
+                                            .sin();
+                                        let dust_score = island_snow_ledge_n * 0.65
+                                            + ledge_band * 0.35
+                                            + alt_t * 0.30
+                                            - (slope - 0.85).max(0.0) * 0.45;
+                                        dust_score > 0.28
+                                    };
+                                if is_snow_blanket || is_snow_dusted {
+                                    material::SNOW
+                                } else if wy < 46.0
+                                    || slope > 1.48 - island_rock_var_n * 0.24
+                                    || (surf_h > 155.0
+                                        && slope > 1.05
+                                        && island_rock_var_n > 0.42)
+                                {
+                                    material::BASALT
+                                } else {
+                                    material::STONE
+                                }
+                            } else {
+                                let strata = (wy * 0.11 + (wx * 0.021 - wz * 0.017) + rock_moss_patch * 2.1).sin()
+                                    * 0.65
+                                    + rock_moss_patch * 0.55;
+                                if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
+                                    let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
+                                        * 2.4
+                                        + (wy * 0.12).cos() * 1.4;
+                                    if band < -1.8 {
+                                        material::DIRT
+                                    } else {
+                                        material::RED_SANDSTONE
+                                    }
+                                } else if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
+                                    material::RED_SANDSTONE
+                                } else if wy < 46.0 || (surf_h > 400.0 && strata > 0.25) {
+                                    material::BASALT
+                                } else if matches!(
+                                    biome_c,
+                                    BiomeId::TemperateForest
+                                        | BiomeId::Taiga
+                                        | BiomeId::Jungle
+                                        | BiomeId::Swamp
+                                ) && depth < 0.90
+                                    && slope < 2.30
+                                    && surf_h < 280.0
+                                    && (rock_moss_patch > 0.08
+                                        || (matches!(biome_c, BiomeId::Jungle | BiomeId::Swamp)
+                                            && rock_moss_patch > -0.12))
+                                {
+                                    material::MOSS_STONE
+                                } else {
+                                    material::STONE
+                                }
+                            }
+                        } else if depth < surf_thick {
+                            match biome_c {
+                                BiomeId::Plains => {
+                                    if slope > 0.62 && rock_moss_patch < -0.05 {
+                                        material::DIRT
+                                    } else if rock_moss_patch > 0.08 {
+                                        material::LIGHT_GRASS
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
+                                BiomeId::TemperateForest => {
+                                    if slope > 0.62 && rock_moss_patch < -0.08 {
+                                        material::DIRT
+                                    } else if rock_moss_patch > 0.24 {
+                                        material::MOSS_TURF
+                                    } else if rock_moss_patch < -0.18 && surf_h > 70.0 {
+                                        material::LIGHT_GRASS
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
+                                BiomeId::Taiga => {
+                                    if slope > 0.85 && rock_moss_patch > 0.0 {
+                                        material::MOSS_STONE
+                                    } else {
+                                        material::TAIGA_GRASS
+                                    }
+                                }
+                                BiomeId::Swamp => {
+                                    if surf_h < local_water_y + 1.8 || rock_moss_patch < -0.10 {
+                                        material::WET_GRAVEL
+                                    } else {
+                                        material::MOSS_TURF
+                                    }
+                                }
+                                BiomeId::Jungle => {
+                                    if slope > 0.88 && rock_moss_patch > 0.0 {
+                                        material::MOSS_STONE
+                                    } else {
+                                        material::JUNGLE_GRASS
+                                    }
+                                }
+                                BiomeId::Savanna => material::SAVANNA_GRASS,
+                                BiomeId::Desert => material::SAND,
+                                BiomeId::Badlands => material::RED_SANDSTONE,
+                                BiomeId::Tundra => material::TUNDRA_GROUND,
+                                BiomeId::Volcanic => material::BASALT,
+                            }
+                        } else if biome_c == BiomeId::Desert || biome_c == BiomeId::Badlands {
+                            material::RED_SANDSTONE
+                        } else {
+                            material::DIRT
+                        };
+                        chunk.set(lx, ly, lz, mat);
+                    } else if wy <= local_water_y {
+                        if is_polar_ice_c && wy > local_water_y - 1.2 {
+                            let ice_mat = if wy > local_water_y - 0.35 {
+                                material::SNOW
+                            } else {
+                                material::PACKED_ICE
+                            };
+                            chunk.set(lx, ly, lz, ice_mat);
+                        } else {
+                            chunk.set(lx, ly, lz, material::WATER);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    chunk
+}
+
