@@ -566,14 +566,20 @@ impl MirugengApp {
             &self.weather,
         ) + warmth_bonus)
             .clamp(-40, 55);
+        let has_placed_fire = !self.placed_torches.is_empty();
+        let near_campfire = self
+            .placed_torches
+            .iter()
+            .any(|t| t.is_campfire && t.flame_pos.distance(player_pos) <= 3.5);
         let starter_checklist = (self.game_mode == crate::chat::GameMode::Survival)
-            .then(|| crate::gameplay_hud::survival_starter_checklist(&self.inventory))
+            .then(|| crate::gameplay_hud::survival_starter_checklist(&self.inventory, has_placed_fire))
             .flatten();
         crate::gameplay_hud::draw_clock_weather_hud(
             &mut self.hud_canvas,
             self.sun_angle,
             &self.vitals,
             temp_c,
+            warmth_bonus,
             starter_checklist,
         );
         crate::gameplay_hud::draw_compass_hud(&mut self.hud_canvas, self.player.yaw);
@@ -584,6 +590,21 @@ impl MirugengApp {
         );
         self.toasts.draw(&mut self.hud_canvas);
         let active_item = self.inventory.active_stack().map(|s| s.item);
+        if self.game_mode == crate::chat::GameMode::Survival
+            && self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
+            && !self.debris.has_held_body()
+            && self.inspected_body_info.is_none()
+        {
+            if let Some((hint, col)) = crate::gameplay_hud::compute_contextual_hint(
+                &self.inventory,
+                active_item,
+                near_campfire,
+                warmth_bonus,
+                starter_checklist,
+            ) {
+                self.hud_canvas.draw_crosshair_bar(hint, col);
+            }
+        }
         let swinging = self.mining.held || self.mouse_left_held;
         crate::gameplay_hud::write_held_viewmodel_params(
             &mut self.hud_canvas,

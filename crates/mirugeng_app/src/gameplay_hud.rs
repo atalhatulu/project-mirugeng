@@ -267,21 +267,70 @@ pub fn compute_fire_warmth_bonus_ex(player_pos: Vec3, sources: &[(Vec3, bool)]) 
 }
 
 /// 4 adımlı Survival başlangıç kontrol listesi:
-/// 1) Odun topla, 2) Taş topla, 3) Balta veya Kazma üret, 4) Meşale üret.
+/// 1) Odun topla, 2) Taş topla, 3) Balta veya Kazma üret, 4) Meşale veya Kamp Ateşi üret/kur.
 /// Tümü tamamlandığında `None` döner ve panel otomatik gizlenir.
-pub fn survival_starter_checklist(inv: &InventoryState) -> Option<[bool; 4]> {
+pub fn survival_starter_checklist(inv: &InventoryState, has_placed_fire: bool) -> Option<[bool; 4]> {
     let has_wood = inv.count_item(2) > 0;
     let has_stone = inv.count_item(1) > 0;
     let has_tool = inv.count_item(crate::catalog::ITEM_WOOD_AXE) > 0
         || inv.count_item(crate::catalog::ITEM_WOOD_PICKAXE) > 0
         || inv.count_item(crate::catalog::ITEM_STONE_AXE) > 0
-        || inv.count_item(crate::catalog::ITEM_STONE_PICKAXE) > 0;
-    let has_torch = inv.count_item(10) > 0;
-    if has_wood && has_stone && has_tool && has_torch {
+        || inv.count_item(crate::catalog::ITEM_STONE_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_IRON_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_IRON_PICKAXE) > 0;
+    let has_light = has_placed_fire
+        || inv.count_item(10) > 0
+        || inv.count_item(crate::catalog::ITEM_CAMPFIRE) > 0;
+    if has_wood && has_stone && has_tool && has_light {
         None
     } else {
-        Some([has_wood, has_stone, has_tool, has_torch])
+        Some([has_wood, has_stone, has_tool, has_light])
     }
+}
+
+/// Bağlamsal nişan altı ipucu: oyuncuya "şimdi ne yapabilirim?" sorusunun tek satırlık net cevabı.
+pub fn compute_contextual_hint(
+    inv: &InventoryState,
+    active_item: Option<usize>,
+    near_campfire: bool,
+    warmth_bonus_c: i32,
+    checklist: Option<[bool; 4]>,
+) -> Option<(&'static str, u8)> {
+    if near_campfire {
+        if inv.count_item(crate::catalog::ITEM_BERRY) > 0 {
+            return Some(("E: YEMEK PISIR (KAMP ATESI)", HUD_GOLD));
+        }
+        return Some(("KAMP ATESI: ISINIYORSUN", HUD_GOLD));
+    }
+    if let Some(item) = active_item {
+        if item == crate::catalog::ITEM_CAMPFIRE {
+            return Some(("SAG TIK: KAMP ATESI YERLESTIR", HUD_CYAN));
+        }
+        if item == 10 {
+            return Some(("SAG TIK: MESALE YERLESTIR", HUD_CYAN));
+        }
+        if item == crate::catalog::ITEM_BERRY || item == crate::catalog::ITEM_COOKED_FOOD {
+            return Some(("SAG TIK: YE (+ACLIK / CAN)", HUD_GREEN));
+        }
+    }
+    if warmth_bonus_c >= 6 {
+        return Some(("ATES YANINDA ISINIYORSUN", HUD_GOLD));
+    }
+    if let Some([has_wood, has_stone, has_tool, has_light]) = checklist {
+        if !has_wood {
+            return Some(("1/4: AGAC VEYA KUTUK KIR (SOL TUT)", HUD_WHITE));
+        }
+        if !has_stone {
+            return Some(("2/4: YAKINDAKI KAYADAN TAS TOPLA", HUD_WHITE));
+        }
+        if !has_tool {
+            return Some(("3/4: TAB -> BALTA VEYA KAZMA URET", HUD_CYAN));
+        }
+        if !has_light {
+            return Some(("4/4: TAB -> MESALE / KAMP ATESI URET", HUD_CYAN));
+        }
+    }
+    None
 }
 
 /// Survival 5 dakikalık başlangıç döngüsü rehberi (geriye uyumlu metin sürümü).
@@ -320,6 +369,7 @@ pub fn draw_clock_weather_hud(
     sun_angle: f32,
     vitals: &SurvivalVitals,
     temp_c: i32,
+    warmth_bonus_c: i32,
     checklist: Option<[bool; 4]>,
 ) {
     let y0 = HUD_GAME_TOP_Y;
@@ -399,7 +449,9 @@ pub fn draw_clock_weather_hud(
     let sign = if temp_c >= 0 { "+" } else { "" };
     let temp_num = format!("{sign}{temp_c}");
     let tx = 132usize;
-    let temp_col = if temp_c <= 0 {
+    let temp_col = if warmth_bonus_c > 0 {
+        HUD_ICON_FLAME
+    } else if temp_c <= 0 {
         HUD_CYAN
     } else if temp_c >= 28 {
         HUD_GOLD
@@ -411,6 +463,11 @@ pub fn draw_clock_weather_hud(
     // Küçük 3x3 derece halkası (`°`)
     draw_degree_symbol(canvas, deg_x, y0 + 15, temp_col);
     canvas.draw_text_at(deg_x + 4, y0 + 15, "C", temp_col, 1);
+    if warmth_bonus_c > 0 {
+        // Ateşten ısınma aktif göstergesi (küçük sıcak alev noktası)
+        canvas.fill_rect(deg_x + 12, y0 + 16, 4, 5, HUD_ICON_FLAME);
+        canvas.fill_rect(deg_x + 13, y0 + 17, 2, 3, HUD_GOLD);
+    }
 
     // Alt satır: Mevsim ikonu + Mevsim adı ve Gün sayısı
     let sx = 60usize;
@@ -1296,7 +1353,7 @@ mod tests {
         let mut minimap = MinimapCache::new();
         let empty_flora: Vec<Vec<FloraInstance>> = Vec::new();
 
-        draw_clock_weather_hud(&mut canvas, 0.26, &vitals, 19, Some([true, false, false, false]));
+        draw_clock_weather_hud(&mut canvas, 0.26, &vitals, 19, 0, Some([true, false, false, false]));
         draw_compass_hud(&mut canvas, 1.2);
         draw_survival_vitals_hud(&mut canvas, &vitals, &inv);
         minimap.draw(&mut canvas, Vec3::new(0.0, 80.0, 0.0), 1.2, 42, &empty_flora);
@@ -1386,5 +1443,44 @@ mod tests {
         v.apply_thermal_effect(10.0, -20, false, true);
         assert_eq!(v.health, hp_c);
         assert_eq!(v.energy, en_c);
+    }
+
+    #[test]
+    fn test_contextual_hint_priority_and_campfire_prompt() {
+        let mut inv = InventoryState::empty();
+        let cl = survival_starter_checklist(&inv, false);
+        assert_eq!(
+            compute_contextual_hint(&inv, None, false, 0, cl).map(|(s, _)| s),
+            Some("1/4: AGAC VEYA KUTUK KIR (SOL TUT)")
+        );
+        // Elde Kamp Ateşi varsa sağ tık yerleştirme ipucu gelir
+        assert_eq!(
+            compute_contextual_hint(&inv, Some(crate::catalog::ITEM_CAMPFIRE), false, 0, cl)
+                .map(|(s, _)| s),
+            Some("SAG TIK: KAMP ATESI YERLESTIR")
+        );
+        // Kamp ateşi yakınında çiğ yiyecek yoksa ısınma, varsa pişirme ipucu önceliklidir
+        assert_eq!(
+            compute_contextual_hint(&inv, None, true, 20, cl).map(|(s, _)| s),
+            Some("KAMP ATESI: ISINIYORSUN")
+        );
+        inv.add_item(crate::catalog::ITEM_BERRY, 1);
+        assert_eq!(
+            compute_contextual_hint(&inv, None, true, 20, cl).map(|(s, _)| s),
+            Some("E: YEMEK PISIR (KAMP ATESI)")
+        );
+    }
+
+    #[test]
+    fn test_starter_checklist_accepts_campfire_and_iron_tools() {
+        let mut inv = InventoryState::empty();
+        inv.add_item(2, 4); // Odun
+        inv.add_item(1, 4); // Taş
+        inv.add_item(crate::catalog::ITEM_IRON_AXE, 1);
+        assert_eq!(survival_starter_checklist(&inv, false), Some([true, true, true, false]));
+        // Yere konulmuş kamp ateşi veya envanterde kamp ateşi 4. adımı tamamlar
+        assert_eq!(survival_starter_checklist(&inv, true), None);
+        inv.add_item(crate::catalog::ITEM_CAMPFIRE, 1);
+        assert_eq!(survival_starter_checklist(&inv, false), None);
     }
 }
