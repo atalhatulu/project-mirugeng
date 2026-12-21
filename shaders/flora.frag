@@ -333,26 +333,26 @@ void main() {
     float vis = csm * mix(0.32, 1.0, cld);
 
     vec3 sun_col = mix(vec3(1.06, 0.96, 0.80), vec3(1.12, 0.58, 0.26), sunset_t);
-    vec3 moon_col = vec3(0.34, 0.52, 0.90);
+    vec3 moon_col = vec3(0.36, 0.56, 0.94);
     float active_int = is_day
         ? scene.sun_dir_intensity.w * 1.18 * smoothstep(0.0, 0.14, sun_dir.y)
-        : 0.165 * smoothstep(0.0, 0.18, -sun_dir.y);
+        : 0.28 * smoothstep(0.0, 0.18, -sun_dir.y);
     vec3 direct_col = (is_day ? sun_col : moon_col) * active_int;
 
     float overcast_f = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    // Soğuk, dengeli Kuzey/Alp ortam ışığı (voxel_mesh.frag ile %100 senkron, yüksek yönlü güneş kontrastı)
-    vec3 sky_day_f = mix(vec3(0.30, 0.48, 0.78), vec3(0.46, 0.42, 0.54), sunset_t * 0.50);
-    vec3 ground_day_f = mix(vec3(0.15, 0.20, 0.24), vec3(0.21, 0.19, 0.22), sunset_t * 0.40) * 0.96;
-    vec3 sky_amb = mix(vec3(0.018, 0.032, 0.072), sky_day_f, day_t);
-    vec3 ground_amb = mix(vec3(0.008, 0.012, 0.024), ground_day_f, day_t);
-    vec3 overcast_sky_f = mix(vec3(0.020, 0.030, 0.054), vec3(0.36, 0.42, 0.50), day_t);
-    vec3 overcast_ground_f = mix(vec3(0.010, 0.014, 0.024), vec3(0.20, 0.23, 0.26), day_t);
+    // Soğuk, dengeli Kuzey/Alp ortam ışığı (voxel_mesh.frag ile %100 senkron; alacakaranlık/gece okunaklı)
+    vec3 sky_day_f = mix(vec3(0.30, 0.48, 0.78), vec3(0.52, 0.42, 0.56), sunset_t * 0.58);
+    vec3 ground_day_f = mix(vec3(0.16, 0.21, 0.25), vec3(0.24, 0.20, 0.22), sunset_t * 0.48) * 0.96;
+    vec3 sky_amb = mix(vec3(0.052, 0.082, 0.155), sky_day_f, day_t) + vec3(0.24, 0.17, 0.26) * (sunset_t * (1.0 - day_t * 0.7));
+    vec3 ground_amb = mix(vec3(0.022, 0.032, 0.056), ground_day_f, day_t) + vec3(0.09, 0.07, 0.10) * (sunset_t * (1.0 - day_t * 0.7));
+    vec3 overcast_sky_f = mix(vec3(0.048, 0.068, 0.115), vec3(0.36, 0.42, 0.50), day_t);
+    vec3 overcast_ground_f = mix(vec3(0.022, 0.030, 0.048), vec3(0.20, 0.23, 0.26), day_t);
     sky_amb = mix(sky_amb, overcast_sky_f, overcast_f * 0.48);
     ground_amb = mix(ground_amb, overcast_ground_f, overcast_f * 0.48);
-    vec3 hemi_amb = mix(ground_amb, sky_amb, n_lit.y * 0.5 + 0.5) * mix(0.48, mix(0.52, 0.74, overcast_f), day_t);
+    vec3 hemi_amb = mix(ground_amb, sky_amb, n_lit.y * 0.5 + 0.5) * mix(0.62, mix(0.54, 0.74, overcast_f), day_t);
     float bounce_f = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
     vec3 cool_bounce_f = is_day ? mix(sun_col, vec3(0.76, 0.88, 1.04), 0.45) : moon_col;
-    hemi_amb += cool_bounce_f * bounce_f * (is_day ? mix(0.11, 0.06, overcast_f) : 0.028);
+    hemi_amb += cool_bounce_f * bounce_f * (is_day ? mix(0.11, 0.06, overcast_f) : 0.055);
     vec3 cld_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cld);
     hemi_amb *= mix(0.84, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
     if (fol_soft_mask > 0.001) {
