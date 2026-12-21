@@ -489,6 +489,24 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 })
                 .collect()
         }
+        SoundId::FireCrackle => {
+            let n = (0.48 * sr_f) as usize;
+            let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 / sr_f;
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * 0.08;
+                    hp += (w - hp) * 0.45;
+                    let env = (t / 0.035).min(1.0) * ((0.48 - t).max(0.0) / 0.09).min(1.0);
+                    // Yumuşak alev uğultusu + 2 küçük doğal odun çıtırtısı
+                    let pop1 = (-(t - 0.11).abs() * 140.0).exp() * (w - hp) * 0.95;
+                    let pop2 = (-(t - 0.31).abs() * 170.0).exp() * (w - hp) * 0.75;
+                    ((lp * 0.42 + pop1 + pop2) * env * 0.65).clamp(-0.85, 0.85)
+                })
+                .collect()
+        }
     };
 
     // Son 3 ms'de klik önleyici yumuşak kapanış

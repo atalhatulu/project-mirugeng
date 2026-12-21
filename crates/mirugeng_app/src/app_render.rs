@@ -180,15 +180,22 @@ impl MirugengApp {
             if self.torch_fx_accum >= 0.14 {
                 self.torch_fx_accum = 0.0;
                 let wind_v = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
+                let mut nearest_campfire_d = f32::MAX;
                 for t in self.placed_torches.iter().take(24) {
-                    if (t.flame_pos - eye_now).length_squared() <= 32.0 * 32.0 {
+                    let d2 = (t.flame_pos - eye_now).length_squared();
+                    if d2 <= 32.0 * 32.0 {
                         if t.is_campfire {
                             self.debris.spawn_campfire_flame(t.flame_pos, wind_v);
+                            nearest_campfire_d = nearest_campfire_d.min(d2.sqrt());
                         } else {
                             self.debris.spawn_torch_flame(t.flame_pos, wind_v);
                         }
                         debris_dirty = true;
                     }
+                }
+                if nearest_campfire_d < 10.0 && (self.total_frames % 54 == 0) {
+                    let gain = (1.0 - nearest_campfire_d / 10.0).clamp(0.08, 1.0) * 0.40;
+                    self.audio.play_scaled(crate::audio::SoundId::FireCrackle, gain, 0.0);
                 }
             }
             if self.debris.update_item_drops(dt, |p| {
@@ -1074,12 +1081,16 @@ impl MirugengApp {
                 + 0.05 * (elapsed * 19.3 + ti as f32 * 2.9).cos();
             let slot = active_pl as usize;
             let (rad, intensity) = if t.is_campfire {
-                (14.0, 3.20 * flk)
+                (16.5, 3.65 * flk)
             } else {
                 (12.5, 2.25 * flk)
             };
             point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, rad];
-            point_lights_col_int[slot] = [1.0, 0.56, 0.16, intensity];
+            point_lights_col_int[slot] = if t.is_campfire {
+                [1.0, 0.54, 0.14, intensity]
+            } else {
+                [1.0, 0.56, 0.16, intensity]
+            };
             point_lights_occ_a[slot] = [0.0; 4];
             point_lights_occ_b[slot] = [0.0; 4];
             active_pl += 1;

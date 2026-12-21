@@ -734,7 +734,7 @@ fn append_campfire_mesh(
     for i in 0..6 {
         let ang = (i as f32) * std::f32::consts::TAU / 6.0 + 0.18;
         let tilt = if i % 2 == 0 { 0.36 } else { 0.20 };
-        let cy = if i % 2 == 0 { 0.11 } else { 0.065 };
+        let cy = if i % 2 == 0 { 0.12 } else { 0.075 };
         let rad = 0.06;
         let dir = [ang.cos(), tilt, ang.sin()];
         let center = [ang.cos() * rad, cy, ang.sin() * rad];
@@ -743,9 +743,27 @@ fn append_campfire_mesh(
         );
     }
 
-    // Merkezde 3B katmanlı voksel alev heykeli (tint_mask = 3.0 -> emissive + flora.vert alev dansı)
+    // Merkezde sıcak kor yatağı + 3B katmanlı voksel alev heykeli (tint_mask = 3.0 -> emissive)
     let fv = 0.042f32;
     let mut g = VoxelPropGrid::new();
+    let charcoal = [0.10, 0.08, 0.07];
+    let ember_hot = [1.00, 0.36, 0.04];
+    for z in -5..=5i32 {
+        for x in -5..=5i32 {
+            let d2 = x * x + z * z;
+            if d2 <= 22 {
+                let is_ember = d2 <= 12 && ((x * 5 + z * 7).abs() % 3 != 0);
+                if is_ember {
+                    g.set(x, 0, z, ember_hot, 3.0, 0.0);
+                    if d2 <= 6 {
+                        g.set(x, 1, z, ember_hot, 3.0, 0.05);
+                    }
+                } else {
+                    g.set(x, 0, z, charcoal, 0.0, 0.0);
+                }
+            }
+        }
+    }
     let outer = [1.00, 0.34, 0.04];
     let mid = [1.00, 0.72, 0.08];
     let core = [1.00, 0.96, 0.62];
