@@ -335,7 +335,13 @@
 fn test_large_hollow_box_build_and_undo_complete_across_chunks() {
     let seed = 12345u64;
     let mut world = EditableMicroWorld::new(seed);
-    let base_y = crate::sample_landscape_height_m(8.0, 8.0, seed) as f64 + 2.0;
+    let mut max_surf = f32::NEG_INFINITY;
+    for sx in [0.0f32, 4.0, 8.0] {
+        for sz in [0.0f32, 4.0, 8.0] {
+            max_surf = max_surf.max(crate::sample_landscape_height_m(sx, sz, seed));
+        }
+    }
+    let base_y = max_surf as f64 + 3.0;
     let min = DVec3::new(0.0, base_y, 0.0);
     let max = DVec3::new(8.0, base_y + 4.0, 8.0);
     let (res, undo) = world.place_hollow_box_extents_f64(min, max, material::STONE);

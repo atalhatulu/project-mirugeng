@@ -357,11 +357,12 @@ impl VoxelMeshPipeline {
                             };
                             let tree_lod_tag = if is_tree { (lod_i + 1) as u32 } else { 0u32 };
                             let is_particle = sp == crate::flora::SPECIES_PARTICLE_CUBE;
+                            let is_drop = sp >= crate::flora::SPECIES_DROP_BASE;
                             let kind_flag = if is_obj || is_particle {
                                 2u32
                             } else if is_tree {
                                 1u32
-                            } else if is_prop {
+                            } else if is_prop || is_drop {
                                 3u32
                             } else {
                                 0u32

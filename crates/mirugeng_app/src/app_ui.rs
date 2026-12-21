@@ -590,6 +590,11 @@ impl MirugengApp {
         );
         self.toasts.draw(&mut self.hud_canvas);
         let active_item = self.inventory.active_stack().map(|s| s.item);
+        if active_item != self.last_held_item {
+            self.last_held_item = active_item;
+            self.equip_anim_t = 0.0;
+            self.swing_anim_t = 0.0;
+        }
         if self.game_mode == crate::chat::GameMode::Survival
             && self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
             && !self.debris.has_held_body()
@@ -600,17 +605,16 @@ impl MirugengApp {
                 active_item,
                 near_campfire,
                 warmth_bonus,
-                starter_checklist,
             ) {
                 self.hud_canvas.draw_crosshair_bar(hint, col);
             }
         }
-        let swinging = self.mining.held || self.mouse_left_held;
         crate::gameplay_hud::write_held_viewmodel_params(
             &mut self.hud_canvas,
             active_item,
             self.player.bob_amp(),
-            swinging,
+            self.swing_anim_t,
+            self.equip_anim_t,
         );
         let break_prog = if let Some(c) = self.tree_chop {
             (c.progress / crate::mining::TREE_CHOP_TIME_S).clamp(0.0, 1.0)

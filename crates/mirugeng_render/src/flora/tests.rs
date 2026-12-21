@@ -10,7 +10,10 @@
         assert_eq!(SPECIES_CAMPFIRE, 59);
         assert_eq!(SPECIES_CREATURE_BASE, 60);
         assert_eq!(SPECIES_VM_BASE, 62);
-        assert_eq!(FLORA_SPECIES_COUNT, 63);
+        assert_eq!(SPECIES_DROP_BASE, 63);
+        assert_eq!(DROP_SPECIES_COUNT, 6);
+        assert_eq!(VM_SPECIES_COUNT, 7);
+        assert_eq!(FLORA_SPECIES_COUNT, 69);
     }
 
     #[test]
@@ -31,6 +34,12 @@
             SPECIES_PROP_LOG_BASE,
             SPECIES_CAMPFIRE,
             SPECIES_PARTICLE_CUBE,
+            SPECIES_DROP_LOG,
+            SPECIES_DROP_STONE,
+            SPECIES_DROP_TOOL,
+            SPECIES_DROP_FOOD,
+            SPECIES_DROP_TORCH,
+            SPECIES_DROP_BLOCK,
         ] {
             assert!(
                 ranges[sp].index_count > 0,

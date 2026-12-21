@@ -1,8 +1,19 @@
 //! Küçük 6.25 cm uçuşan enkaz parçacıkları (kırma, aşınma ve ağaç kıymıkları).
 
 use glam::{DVec3, Vec3};
-use mirugeng_render::flora::FloraInstance;
+use mirugeng_render::flora::{
+    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_DROP_BASE, SPECIES_DROP_BLOCK, SPECIES_DROP_FOOD,
+    SPECIES_DROP_LOG, SPECIES_DROP_STONE, SPECIES_DROP_TOOL, SPECIES_DROP_TORCH,
+    SPECIES_PARTICLE_CUBE,
+};
 use mirugeng_voxel::material;
+
+use crate::catalog::{
+    ITEM_BERRY, ITEM_CAMPFIRE, ITEM_COAL, ITEM_COOKED_FOOD, ITEM_IRON_AXE, ITEM_IRON_ORE,
+    ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_STONE_AXE, ITEM_STONE_PICKAXE,
+    ITEM_STONE_SHOVEL, ITEM_STONE_SWORD, ITEM_WOOD_AXE, ITEM_WOOD_PICKAXE, ITEM_WOOD_SHOVEL,
+    ITEM_WOOD_SWORD,
+};
 
 use super::{DebrisSystem, GRAVITY_MPS2};
 
@@ -10,8 +21,6 @@ use super::{DebrisSystem, GRAVITY_MPS2};
 const VOXEL_PARTICLE_SCALE: f32 = 0.0625 / 0.14;
 const MAX_DEBRIS_CUBES: usize = 1024;
 const MAX_ITEM_DROPS: usize = 192;
-/// `SPECIES_PARTICLE_CUBE` 0.14 m küp; 0.22 m eşya tozu görseli.
-const ITEM_DROP_SCALE: f32 = 0.22 / 0.14;
 
 #[derive(Clone, Copy)]
 pub(super) struct DebrisCube {
@@ -35,10 +44,65 @@ pub(super) struct ItemDrop {
     pub yaw_vel: f32,
     pub item: usize,
     pub item_idx: Option<usize>,
+    pub mat: u8,
     pub count: u32,
     color: [f32; 3],
     pub age: f32,
     pub pickup_delay: f32,
+}
+
+/// Yerdeki eşyayı (`item` + `mat`) uygun 3B drop flora slotuna yönlendirir.
+/// Önce spesifik eşya rolleri (alet, yiyecek, meşale/kamp ateşi), ardından blok/malzeme türü kontrol edilir.
+pub fn drop_species_for_item(item: usize, mat: u8) -> usize {
+    if matches!(
+        item,
+        0 | ITEM_WOOD_AXE
+            | ITEM_STONE_AXE
+            | ITEM_IRON_AXE
+            | ITEM_WOOD_PICKAXE
+            | ITEM_STONE_PICKAXE
+            | ITEM_IRON_PICKAXE
+            | ITEM_WOOD_SHOVEL
+            | ITEM_STONE_SHOVEL
+            | ITEM_IRON_SHOVEL
+            | ITEM_WOOD_SWORD
+            | ITEM_STONE_SWORD
+            | ITEM_IRON_SWORD
+    ) {
+        return SPECIES_DROP_TOOL;
+    }
+    if matches!(item, ITEM_BERRY | ITEM_COOKED_FOOD) {
+        return SPECIES_DROP_FOOD;
+    }
+    if matches!(item, 10 | ITEM_CAMPFIRE) {
+        return SPECIES_DROP_TORCH;
+    }
+    if item == 2
+        || matches!(
+            mat,
+            material::WOOD
+                | material::PINE_WOOD
+                | material::BIRCH_WOOD
+                | material::TREE_WILLOW_WOOD
+        )
+    {
+        return SPECIES_DROP_LOG;
+    }
+    if matches!(item, 1 | 3 | 4 | ITEM_COAL | ITEM_IRON_ORE)
+        || matches!(
+            mat,
+            material::STONE
+                | material::BASALT
+                | material::RED_SANDSTONE
+                | material::COAL_ORE
+                | material::IRON_ORE
+                | material::MOSS_STONE
+                | material::WET_GRAVEL
+        )
+    {
+        return SPECIES_DROP_STONE;
+    }
+    SPECIES_DROP_BLOCK
 }
 
 impl DebrisSystem {
@@ -96,6 +160,7 @@ impl DebrisSystem {
             yaw_vel,
             item,
             item_idx: Some(item),
+            mat,
             count,
             color: [
                 (base[0] * tone).clamp(0.0, 1.0),
@@ -708,9 +773,12 @@ impl DebrisSystem {
         true
     }
 
-    pub fn write_instances(&self, out: &mut Vec<FloraInstance>) {
-        out.clear();
-        out.reserve(self.cubes.len());
+    pub fn write_flora_instances(&self, flora_lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT]) {
+        flora_lists[SPECIES_PARTICLE_CUBE].clear();
+        flora_lists[SPECIES_PARTICLE_CUBE].reserve(self.cubes.len());
+        for sp in SPECIES_DROP_BASE..FLORA_SPECIES_COUNT {
+            flora_lists[sp].clear();
+        }
         for c in &self.cubes {
             let rem = (c.max_age - c.age).max(0.0);
             let t_life = (c.age / c.max_age.max(0.001)).clamp(0.0, 1.0);
@@ -726,19 +794,18 @@ impl DebrisSystem {
             let r = c.color[0] + (c.end_color[0] - c.color[0]) * t_life;
             let g = c.color[1] + (c.end_color[1] - c.color[1]) * t_life;
             let b = c.color[2] + (c.end_color[2] - c.color[2]) * t_life;
-            out.push(FloraInstance {
+            flora_lists[SPECIES_PARTICLE_CUBE].push(FloraInstance {
                 pos_scale: [c.pos.x, c.pos.y, c.pos.z, scale],
                 rot_color: [c.yaw, r, g, b],
             });
         }
         for d in &self.drops {
-            // Vitrin süzülmesi: zeminden güvenli yükseklikte hafif sinüs salınımı + yığın büyüklüğü ölçeği
+            let sp = drop_species_for_item(d.item, d.mat);
             let bob = (d.age * 2.7 + d.yaw * 0.15).sin() * 0.036;
             let stack_boost = (1.0 + (d.count.saturating_sub(1) as f32).ln_1p() * 0.08).min(1.32);
-            let scale = ITEM_DROP_SCALE * stack_boost;
-            // Negatif ölçek flora.vert içinde vitrin eşyası (kind=8.0, 4x4 voksel doku) olarak işaretlenir
-            out.push(FloraInstance {
-                pos_scale: [d.pos.x, d.pos.y + 0.05 + bob, d.pos.z, -scale],
+            let scale = 1.0 * stack_boost;
+            flora_lists[sp].push(FloraInstance {
+                pos_scale: [d.pos.x, d.pos.y + 0.04 + bob, d.pos.z, scale],
                 rot_color: [d.yaw, d.color[0], d.color[1], d.color[2]],
             });
         }
@@ -756,6 +823,8 @@ fn material_debris_color(mat: u8) -> [f32; 3] {
         material::MOSS_TURF => [0.20, 0.31, 0.20],
         material::DIRT | material::TUNDRA_GROUND => [0.34, 0.25, 0.18],
         material::STONE | material::WET_GRAVEL => [0.46, 0.48, 0.50],
+        material::COAL_ORE => [0.16, 0.17, 0.19],
+        material::IRON_ORE => [0.58, 0.48, 0.42],
         material::MOSS_STONE => [0.36, 0.43, 0.35],
         material::BASALT => [0.24, 0.26, 0.29],
         material::SAND => [0.68, 0.64, 0.54],
@@ -942,5 +1011,22 @@ mod tests {
             .sum();
         assert_eq!(wood_total, 8);
         assert_eq!(stone_total, 4);
+    }
+
+    #[test]
+    fn test_drop_species_for_item_routing() {
+        assert_eq!(drop_species_for_item(2, material::AIR), SPECIES_DROP_LOG);
+        assert_eq!(drop_species_for_item(99, material::PINE_WOOD), SPECIES_DROP_LOG);
+        assert_eq!(drop_species_for_item(ITEM_WOOD_AXE, material::AIR), SPECIES_DROP_TOOL);
+        assert_eq!(drop_species_for_item(ITEM_IRON_SWORD, material::AIR), SPECIES_DROP_TOOL);
+        assert_eq!(drop_species_for_item(0, material::AIR), SPECIES_DROP_TOOL);
+        assert_eq!(drop_species_for_item(ITEM_BERRY, material::AIR), SPECIES_DROP_FOOD);
+        assert_eq!(drop_species_for_item(ITEM_COOKED_FOOD, material::AIR), SPECIES_DROP_FOOD);
+        assert_eq!(drop_species_for_item(10, material::AIR), SPECIES_DROP_TORCH);
+        assert_eq!(drop_species_for_item(ITEM_CAMPFIRE, material::AIR), SPECIES_DROP_TORCH);
+        assert_eq!(drop_species_for_item(ITEM_COAL, material::AIR), SPECIES_DROP_STONE);
+        assert_eq!(drop_species_for_item(ITEM_IRON_ORE, material::AIR), SPECIES_DROP_STONE);
+        assert_eq!(drop_species_for_item(99, material::BASALT), SPECIES_DROP_STONE);
+        assert_eq!(drop_species_for_item(5, material::SAND), SPECIES_DROP_BLOCK);
     }
 }

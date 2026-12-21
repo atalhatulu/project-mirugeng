@@ -388,22 +388,26 @@ impl DebugHudCanvas {
         }
     }
 
-    /// Ortak menü paneli çerçevesi (Minimalist Translucent Glass: 1px keyline + 4 köşede 1px '+' tick).
+    /// Ortak menü paneli çerçevesi (Nordic Dark Glass: 1px keyline + 4 köşede sıcak kehribar L-aksanlar).
     pub fn draw_panel_frame(&mut self, title: &str, subtitle: Option<&str>) {
         self.clear();
         self.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_BG);
         self.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 1, HUD_BORDER);
 
-        // 4 köşeye 1px '+' crosshair tick
-        for &(cx, cy) in &[
-            (10usize, 10usize),
-            (HUD_WIDTH - 11, 10),
-            (10, HUD_HEIGHT - 11),
-            (HUD_WIDTH - 11, HUD_HEIGHT - 11),
-        ] {
-            self.fill_rect(cx - 3, cy, 7, 1, HUD_BORDER);
-            self.fill_rect(cx, cy - 3, 1, 7, HUD_BORDER);
-        }
+        // 4 köşede sıcak kehribar/bronz L-köşe aksanları
+        let arm = 7usize;
+        // Sol-üst
+        self.fill_rect(0, 0, arm, 2, HUD_GOLD);
+        self.fill_rect(0, 0, 2, arm, HUD_GOLD);
+        // Sağ-üst
+        self.fill_rect(HUD_WIDTH - arm, 0, arm, 2, HUD_GOLD);
+        self.fill_rect(HUD_WIDTH - 2, 0, 2, arm, HUD_GOLD);
+        // Sol-alt
+        self.fill_rect(0, HUD_HEIGHT - 2, arm, 2, HUD_GOLD);
+        self.fill_rect(0, HUD_HEIGHT - arm, 2, arm, HUD_GOLD);
+        // Sağ-alt
+        self.fill_rect(HUD_WIDTH - arm, HUD_HEIGHT - 2, arm, 2, HUD_GOLD);
+        self.fill_rect(HUD_WIDTH - 2, HUD_HEIGHT - arm, 2, arm, HUD_GOLD);
 
         let title_x = HUD_WIDTH.saturating_sub(title.chars().count() * 12) / 2;
         self.draw_text_at(title_x, 14, title, HUD_WHITE, 2);

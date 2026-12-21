@@ -224,7 +224,7 @@ impl VoxelMeshPipeline {
             // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
             if cam_pos.y <= 1650.0 && !wireframe {
                 const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
-                    40.0, 40.0, 58.0, 40.0, 58.0, 140.0, 140.0, 40.0, 280.0, 120.0, 120.0,
+                    40.0, 95.0, 175.0, 40.0, 58.0, 140.0, 140.0, 40.0, 280.0, 120.0, 120.0,
                     120.0, 120.0, 820.0, 820.0,
                 ];
                 ctx.device.cmd_bind_pipeline(
@@ -272,7 +272,7 @@ impl VoxelMeshPipeline {
                     } else if is_creature_extra {
                         180.0
                     } else if is_prop {
-                        145.0
+                        220.0
                     } else if is_tree {
                         900.0
                     } else {
@@ -284,11 +284,12 @@ impl VoxelMeshPipeline {
                         0u32
                     };
                     let is_particle = sp == crate::flora::SPECIES_PARTICLE_CUBE;
+                    let is_drop = sp >= crate::flora::SPECIES_DROP_BASE;
                     let kind_flag = if is_obj || is_particle {
                         2u32
                     } else if is_tree {
                         1u32
-                    } else if is_prop {
+                    } else if is_prop || is_drop {
                         3u32
                     } else {
                         0u32

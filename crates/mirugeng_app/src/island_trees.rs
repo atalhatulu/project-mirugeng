@@ -6,7 +6,7 @@ use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS,
     PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_OAK,
     SPECIES_PINE, SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE,
-    SPECIES_TREE_BASE, TREE_LOD_COUNT,
+    SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER, TREE_LOD_COUNT,
 };
 use mirugeng_voxel::{sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M};
 
@@ -459,6 +459,320 @@ pub fn generate_island_trees(
                 lists[SPECIES_PROP_MUSHROOM_BASE + vi].push(FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, 1.0],
                     rot_color: [yaw, tr, tg, tb],
+                });
+            }
+        }
+    }
+
+    // 3. Boş Çayır Açıklıklarını Doğal Öbeklerle ve Koruluk Adacıklarıyla Doldurma
+    // a) Küçük koruluk adacıkları (Meadow Groves: ~120 m hücrelerde 2–4 ağaçlık öbek)
+    const GROVE_CELL_M: f32 = 120.0;
+    const GROVE_HALF: i32 = 9;
+    for gz in -GROVE_HALF..=GROVE_HALF {
+        for gx in -GROVE_HALF..=GROVE_HALF {
+            let h0 = hash2_u64(gx, gz, seed ^ 0x6A07_E15D);
+            let r_prob = ((h0 & 0xFFFF) as f32) / 65535.0;
+            if r_prob > 0.72 {
+                continue;
+            }
+            let jx = ((((h0 >> 16) & 0xFFFF) as f32 / 65535.0) - 0.5) * (GROVE_CELL_M * 0.72);
+            let jz = ((((h0 >> 32) & 0xFFFF) as f32 / 65535.0) - 0.5) * (GROVE_CELL_M * 0.72);
+            let cx = (gx as f32 + 0.5) * GROVE_CELL_M + jx;
+            let cz = (gz as f32 + 0.5) * GROVE_CELL_M + jz;
+            if cx * cx + cz * cz > 1060.0 * 1060.0 {
+                continue;
+            }
+            let dx_sp = cx - spawn_clear.x;
+            let dz_sp = cz - spawn_clear.z;
+            let d2_sp = dx_sp * dx_sp + dz_sp * dz_sp;
+            if d2_sp < 16.0 * 16.0 {
+                continue;
+            }
+            if vista_dir.length_squared() > 0.5 && d2_sp < 58.0 * 58.0 {
+                let d_sp = d2_sp.sqrt().max(0.01);
+                let align = (dx_sp * vista_dir.x + dz_sp * vista_dir.z) / d_sp;
+                if align > 0.85 {
+                    continue;
+                }
+            }
+            let ch = sample_landscape_height_m(cx, cz, seed);
+            if !(LANDSCAPE_WATER_Y_M + 2.2..=124.0).contains(&ch) {
+                continue;
+            }
+            let forest_d = fbm2(cx * 0.0068 - 4.1, cz * 0.0068 + 6.3, seed ^ 0xF0AE);
+            if forest_d >= 0.48 {
+                continue;
+            }
+            let hx = sample_landscape_height_m(cx + 2.5, cz, seed);
+            let hz = sample_landscape_height_m(cx, cz + 2.5, seed);
+            let slope = ((hx - ch).abs() + (hz - ch).abs()) / 2.5;
+            if slope > 0.42 {
+                continue;
+            }
+
+            let count = 2 + (((h0 >> 48) as usize) % 3); // 2..=4 ağaç
+            for ti in 0..count {
+                let ht = hash2_u64(
+                    gx.wrapping_mul(31).wrapping_add(ti as i32),
+                    gz.wrapping_mul(17).wrapping_sub(ti as i32),
+                    seed ^ 0x6A07_7AEE,
+                );
+                let (wx, wz, scale) = if ti == 0 {
+                    let s = 1.05 + (((ht & 0xFF) as f32) / 255.0) * 0.27;
+                    (cx, cz, s)
+                } else {
+                    let ang = (((ht >> 8) & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                    let dist = 4.2 + (((ht >> 24) & 0xFFFF) as f32 / 65535.0) * 4.8;
+                    let s = 0.62 + (((ht >> 40) & 0xFF) as f32 / 255.0) * 0.33;
+                    (cx + ang.cos() * dist, cz + ang.sin() * dist, s)
+                };
+                if wx * wx + wz * wz > 1070.0 * 1070.0 {
+                    continue;
+                }
+                let tdx = wx - spawn_clear.x;
+                let tdz = wz - spawn_clear.z;
+                if tdx * tdx + tdz * tdz < 16.0 * 16.0 {
+                    continue;
+                }
+                let th = sample_landscape_height_m(wx, wz, seed);
+                if !(LANDSCAPE_WATER_Y_M + 2.0..=126.0).contains(&th) {
+                    continue;
+                }
+                let thx = sample_landscape_height_m(wx + 2.0, wz, seed);
+                let thz = sample_landscape_height_m(wx, wz + 2.0, seed);
+                if ((thx - th).abs() + (thz - th).abs()) / 2.0 > 0.46 {
+                    continue;
+                }
+                let variant_idx = 3 + (((ht >> 48) as usize) % 3); // Alp çamı / ladin koruluğu
+                let my_r = 2.45 * scale;
+                let sx = (wx / SPATIAL_CELL_M).floor() as i32;
+                let sz = (wz / SPATIAL_CELL_M).floor() as i32;
+                let mut overlaps = false;
+                'check_grove_nb: for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        if let Some(bucket) = placed_grid.get(&(sx + dx, sz + dz)) {
+                            for &(ox, oz, orad) in bucket {
+                                let min_d = ((my_r + orad) * 0.80).max(3.6);
+                                let ddx = wx - ox;
+                                let ddz = wz - oz;
+                                if ddx * ddx + ddz * ddz < min_d * min_d {
+                                    overlaps = true;
+                                    break 'check_grove_nb;
+                                }
+                            }
+                        }
+                    }
+                }
+                if overlaps {
+                    continue;
+                }
+                placed_grid.entry((sx, sz)).or_default().push((wx, wz, my_r));
+                let yaw = (((ht >> 16) & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let r_t = (((ht >> 52) & 0xF) as f32) / 15.0;
+                let g_t = (((ht >> 56) & 0xF) as f32) / 15.0;
+                let b_t = (((ht >> 60) & 0xF) as f32) / 15.0;
+                let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
+                let inst = FloraInstance {
+                    pos_scale: [wx, th - 0.06, wz, scale],
+                    rot_color: [yaw, 0.90 + r_t * 0.16, 0.92 + g_t * 0.14, 0.88 + b_t * 0.16],
+                };
+                for lod in 0..TREE_LOD_COUNT {
+                    lists[kind_base + lod].push(inst);
+                }
+                total_trees += 1;
+            }
+        }
+    }
+
+    // b) Kaya + Çalı + Kütük odak öbekleri (Outcrop Clusters: ~46 m hücrelerde)
+    const OUTCROP_CELL_M: f32 = 46.0;
+    const OUTCROP_HALF: i32 = 23;
+    for gz in -OUTCROP_HALF..=OUTCROP_HALF {
+        for gx in -OUTCROP_HALF..=OUTCROP_HALF {
+            let h0 = hash2_u64(gx, gz, seed ^ 0x007C_1057);
+            let r_prob = ((h0 & 0xFFFF) as f32) / 65535.0;
+            if r_prob > 0.62 {
+                continue;
+            }
+            let jx = ((((h0 >> 16) & 0xFFFF) as f32 / 65535.0) - 0.5) * (OUTCROP_CELL_M * 0.78);
+            let jz = ((((h0 >> 32) & 0xFFFF) as f32 / 65535.0) - 0.5) * (OUTCROP_CELL_M * 0.78);
+            let cx = (gx as f32 + 0.5) * OUTCROP_CELL_M + jx;
+            let cz = (gz as f32 + 0.5) * OUTCROP_CELL_M + jz;
+            if cx * cx + cz * cz > 1050.0 * 1050.0 {
+                continue;
+            }
+            let dx_sp = cx - spawn_clear.x;
+            let dz_sp = cz - spawn_clear.z;
+            if dx_sp * dx_sp + dz_sp * dz_sp < 16.0 * 16.0 {
+                continue;
+            }
+            let ch = sample_landscape_height_m(cx, cz, seed);
+            if !(LANDSCAPE_WATER_Y_M + 1.8..=120.0).contains(&ch) {
+                continue;
+            }
+            let forest_d = fbm2(cx * 0.0068 - 4.1, cz * 0.0068 + 6.3, seed ^ 0xF0AE);
+            if forest_d >= 0.46 {
+                continue;
+            }
+            let hx = sample_landscape_height_m(cx + 1.5, cz, seed);
+            let hz = sample_landscape_height_m(cx, cz + 1.5, seed);
+            if ((hx - ch).abs() + (hz - ch).abs()) / 1.5 > 0.44 {
+                continue;
+            }
+
+            // Merkezde 1–2 büyük granit kaya (scale 1.25..1.65 — birim test üst sınırıyla uyumlu)
+            let rock_count = 1 + (((h0 >> 48) as usize) % 2);
+            for ri in 0..rock_count {
+                let hr = hash2_u64(
+                    gx.wrapping_mul(13).wrapping_add(ri as i32),
+                    gz.wrapping_mul(19).wrapping_sub(ri as i32),
+                    seed ^ 0x80C7_C105,
+                );
+                let ang = ((hr & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let dist = if ri == 0 {
+                    0.0
+                } else {
+                    1.2 + (((hr >> 16) & 0xFFFF) as f32 / 65535.0) * 1.4
+                };
+                let rx = cx + ang.cos() * dist;
+                let rz = cz + ang.sin() * dist;
+                let rh = sample_landscape_height_m(rx, rz, seed);
+                if rh < LANDSCAPE_WATER_Y_M + 1.2 {
+                    continue;
+                }
+                let vi = ((hr >> 32) as usize) % PROP_ROCK_VARIANTS;
+                let sc = 1.25 + (((hr >> 40) & 0xFF) as f32 / 255.0) * 0.40;
+                let yaw = (((hr >> 48) & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                lists[SPECIES_PROP_ROCK_BASE + vi].push(FloraInstance {
+                    pos_scale: [rx, rh - 0.125, rz, sc],
+                    rot_color: [yaw, 0.80, 0.82, 0.86],
+                });
+            }
+
+            // 1.8–5.5 m çevresinde 3–5 dolgun çalı (scale 0.90..1.55)
+            let bush_count = 3 + (((h0 >> 50) as usize) % 3);
+            for bi in 0..bush_count {
+                let hb = hash2_u64(
+                    gx.wrapping_mul(29).wrapping_add(bi as i32),
+                    gz.wrapping_mul(7).wrapping_add(bi as i32),
+                    seed ^ 0xB054_C105,
+                );
+                let ang = ((hb & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let dist = 1.8 + (((hb >> 16) & 0xFFFF) as f32 / 65535.0) * 3.7;
+                let bx = cx + ang.cos() * dist;
+                let bz = cz + ang.sin() * dist;
+                let bh = sample_landscape_height_m(bx, bz, seed);
+                if bh < LANDSCAPE_WATER_Y_M + 1.2 {
+                    continue;
+                }
+                let sc = 0.90 + (((hb >> 32) & 0xFF) as f32 / 255.0) * 0.65;
+                let yaw = (((hb >> 40) & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let tint = (((hb >> 56) & 0xFF) as f32) / 255.0;
+                lists[SPECIES_BUSH].push(FloraInstance {
+                    pos_scale: [bx, bh - 0.0625, bz, sc],
+                    rot_color: [yaw, 0.84 + tint * 0.18, 0.90 + tint * 0.14, 0.80 + tint * 0.16],
+                });
+            }
+
+            // %55 ihtimalle 1 devrilmiş yosunlu kütük + 1–2 mantar
+            if (((h0 >> 52) & 0xFF) as f32 / 255.0) < 0.55 {
+                let hl = hash2_u64(gx.wrapping_add(41), gz.wrapping_sub(23), seed ^ 0x1066_C105);
+                let ang = ((hl & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let dist = 2.0 + (((hl >> 16) & 0xFFFF) as f32 / 65535.0) * 2.4;
+                let lx = cx + ang.cos() * dist;
+                let lz = cz + ang.sin() * dist;
+                let lh = sample_landscape_height_m(lx, lz, seed);
+                if lh >= LANDSCAPE_WATER_Y_M + 1.2 {
+                    let l_vi = ((hl >> 32) as usize) % PROP_LOG_VARIANTS;
+                    let yaw = (((hl >> 40) & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                    lists[SPECIES_PROP_LOG_BASE + l_vi].push(FloraInstance {
+                        pos_scale: [lx, lh - 0.0625, lz, 1.0],
+                        rot_color: [yaw, 0.86, 0.90, 0.86],
+                    });
+                    let mush_count = 1 + (((hl >> 56) as usize) % 2);
+                    for mi in 0..mush_count {
+                        let m_ang = yaw + 0.9 + mi as f32 * 1.4;
+                        let mx = lx + m_ang.cos() * 0.9;
+                        let mz = lz + m_ang.sin() * 0.9;
+                        let mh = sample_landscape_height_m(mx, mz, seed);
+                        if mh >= LANDSCAPE_WATER_Y_M + 1.0 {
+                            let m_vi = (((hl >> 48) as usize).wrapping_add(mi)) % PROP_MUSHROOM_VARIANTS;
+                            lists[SPECIES_PROP_MUSHROOM_BASE + m_vi].push(FloraInstance {
+                                pos_scale: [mx, mh - 0.0625, mz, 1.0],
+                                rot_color: [m_ang, 0.84, 0.48, 0.30],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // c) Kır çiçeği tarlaları (Wildflower Patches: ~42 m hücrelerde 6–10'lu renkli öbek)
+    const PATCH_CELL_M: f32 = 42.0;
+    const PATCH_HALF: i32 = 25;
+    for gz in -PATCH_HALF..=PATCH_HALF {
+        for gx in -PATCH_HALF..=PATCH_HALF {
+            let h0 = hash2_u64(gx, gz, seed ^ 0xF100_E250);
+            let r_prob = ((h0 & 0xFFFF) as f32) / 65535.0;
+            if r_prob > 0.58 {
+                continue;
+            }
+            let jx = ((((h0 >> 16) & 0xFFFF) as f32 / 65535.0) - 0.5) * (PATCH_CELL_M * 0.78);
+            let jz = ((((h0 >> 32) & 0xFFFF) as f32 / 65535.0) - 0.5) * (PATCH_CELL_M * 0.78);
+            let cx = (gx as f32 + 0.5) * PATCH_CELL_M + jx;
+            let cz = (gz as f32 + 0.5) * PATCH_CELL_M + jz;
+            if cx * cx + cz * cz > 1040.0 * 1040.0 {
+                continue;
+            }
+            let dx_sp = cx - spawn_clear.x;
+            let dz_sp = cz - spawn_clear.z;
+            if dx_sp * dx_sp + dz_sp * dz_sp < 16.0 * 16.0 {
+                continue;
+            }
+            let ch = sample_landscape_height_m(cx, cz, seed);
+            if !(LANDSCAPE_WATER_Y_M + 1.6..=114.0).contains(&ch) {
+                continue;
+            }
+            let forest_d = fbm2(cx * 0.0068 - 4.1, cz * 0.0068 + 6.3, seed ^ 0xF0AE);
+            if forest_d >= 0.48 {
+                continue;
+            }
+            let hx = sample_landscape_height_m(cx + 1.5, cz, seed);
+            let hz = sample_landscape_height_m(cx, cz + 1.5, seed);
+            if ((hx - ch).abs() + (hz - ch).abs()) / 1.5 > 0.36 {
+                continue;
+            }
+            let fl_count = 6 + (((h0 >> 48) as usize) % 5); // 6..=10
+            let palette = ((h0 >> 52) as usize) % 3;
+            let (cr, cg, cb) = match palette {
+                0 => (0.95, 0.84, 0.36), // sıcak sarı
+                1 => (0.96, 0.95, 0.88), // kır beyazı
+                _ => (0.68, 0.70, 0.95), // yumuşak lavanta
+            };
+            for fi in 0..fl_count {
+                let hf = hash2_u64(
+                    gx.wrapping_mul(37).wrapping_add(fi as i32),
+                    gz.wrapping_mul(11).wrapping_sub(fi as i32),
+                    seed ^ 0xF100_9A7C,
+                );
+                let ang = ((hf & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let dist = 0.6 + (((hf >> 16) & 0xFFFF) as f32 / 65535.0) * 5.9;
+                let fx = cx + ang.cos() * dist;
+                let fz = cz + ang.sin() * dist;
+                let fh = sample_landscape_height_m(fx, fz, seed);
+                if fh < LANDSCAPE_WATER_Y_M + 1.0 {
+                    continue;
+                }
+                let yaw = (((hf >> 32) & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
+                let sp = if (hf & (1 << 48)) == 0 {
+                    SPECIES_FLOWER
+                } else {
+                    SPECIES_TULIP_CLUSTER
+                };
+                lists[sp].push(FloraInstance {
+                    pos_scale: [fx, fh - 0.0625, fz, 1.0],
+                    rot_color: [yaw, cr, cg, cb],
                 });
             }
         }

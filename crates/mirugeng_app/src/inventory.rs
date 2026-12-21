@@ -8,6 +8,7 @@ use mirugeng_render::hud::{
 use mirugeng_voxel::material;
 
 use crate::catalog::{draw_item_icon, CatalogCategory, CatalogKind, ItemRole, CATALOG_ITEMS};
+use crate::ui_menu::{HUD_BADGE_GREEN, HUD_BADGE_MUTED, HUD_TAB_AMBER};
 
 pub const INV_HOTBAR_SLOTS: usize = 9;
 pub const INV_BACKPACK_SLOTS: usize = 27;
@@ -15,11 +16,14 @@ pub const INV_TOTAL_SLOTS: usize = INV_HOTBAR_SLOTS + INV_BACKPACK_SLOTS;
 /// 1 eşya birimi = 0.50 m küp = 512 mikro-voksel (8×8×8 × 6.25 cm).
 /// Böylece 0.50 m'lik bir inşa küpü tam 1 eşya eder; 1000 eşya = 125 m³ inşa hacmi.
 pub const INV_VOXELS_PER_ITEM: u64 = 512;
-/// 0.50 m kenarlı eşya biriminin hacmi (m³).
-pub const INV_UNIT_VOLUME_M3: f32 = 0.125;
+/// 0.50 m kenarlı eşya biriminin oyun-ölçekli efektif hacmi (m³).
+/// Fiziksel 0.125 m³ yerine 0.004 m³ (0.032×) kullanılır: 1 ahşap ~2.7 kg, 1 taş ~10 kg.
+pub const INV_UNIT_VOLUME_M3: f32 = 0.004;
+/// Envanter ve inspect UI'da fiziksel `mass_kg` değerini oyun-ölçekli KG'ye çeviren oran (`0.004 / 0.125`).
+pub const GAME_DISPLAY_MASS_SCALE: f32 = INV_UNIT_VOLUME_M3 / 0.125;
 /// Her envanter slotunun taşıyabileceği maksimum ağırlık (kg).
 /// Lay of the Land tarzı yüksek blok stoğu: tek slotta 100.000 birim (~51.2M mikro-voksel) tutulabilir.
-pub const INV_SLOT_CAPACITY_KG: f32 = 40_000_000.0;
+pub const INV_SLOT_CAPACITY_KG: f32 = 1_280_000.0;
 /// Blok/eşya yığın alt ve üst sınırı.
 pub const MIN_ITEM_STACK: u32 = 100;
 pub const MAX_ITEM_STACK: u32 = 100_000;
@@ -150,7 +154,7 @@ impl ItemStack {
     }
 }
 
-/// Tek eşya biriminin kg ağırlığı: bloklarda gerçek malzeme yoğunluğu × 0.125 m³ hacim.
+/// Tek eşya biriminin kg ağırlığı: bloklarda malzeme yoğunluğu × oyun-ölçekli hacim (`INV_UNIT_VOLUME_M3`).
 pub fn unit_mass_kg(item_idx: usize) -> f32 {
     let Some(entry) = CATALOG_ITEMS.get(item_idx) else {
         return 25.0;
@@ -781,22 +785,16 @@ fn draw_slot(
     hovered: bool,
     number: Option<usize>,
 ) {
-    let bg = if hovered {
-        HUD_BTN_HOVER
-    } else if active {
-        HUD_BTN
-    } else {
-        HUD_BG
-    };
-    canvas.fill_rect(x, y, SLOT_SIZE, SLOT_SIZE, bg);
-    let border_col = if hovered {
-        HUD_CYAN
-    } else if active {
+    canvas.fill_rect(x, y, SLOT_SIZE, SLOT_SIZE, if hovered { HUD_BTN_HOVER } else { HUD_INPUT_BG });
+    let border_col = if hovered || active {
         HUD_GOLD
     } else {
         HUD_BORDER
     };
-    canvas.draw_rect_border(x, y, SLOT_SIZE, SLOT_SIZE, if hovered || active { 2 } else { 1 }, border_col);
+    canvas.draw_rect_border(x, y, SLOT_SIZE, SLOT_SIZE, 1, border_col);
+    if active {
+        canvas.fill_rect(x + 1, y + SLOT_SIZE - 2, SLOT_SIZE - 2, 2, HUD_GOLD);
+    }
 
     if let Some(n) = number {
         let ns = format!("{}", n);
@@ -986,20 +984,23 @@ fn draw_inventory_tabs(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             TAB_Y,
             TAB_W,
             TAB_H,
-            if active { HUD_BTN_HOVER } else { HUD_BTN },
+            if active { HUD_TAB_AMBER } else { HUD_INPUT_BG },
         );
         canvas.draw_rect_border(
             x,
             TAB_Y,
             TAB_W,
             TAB_H,
-            if active { 2 } else { 1 },
+            1,
             if active { HUD_GOLD } else { HUD_BORDER },
         );
+        if active {
+            canvas.fill_rect(x + 1, TAB_Y + TAB_H - 2, TAB_W - 2, 2, HUD_GOLD);
+        }
         let tw = label.chars().count() * 6;
         canvas.draw_text_at(
             x + (TAB_W.saturating_sub(tw)) / 2,
-            TAB_Y + 9,
+            TAB_Y + 8,
             label,
             if active { HUD_WHITE } else { HUD_MUTED },
             1,
@@ -1088,20 +1089,14 @@ fn draw_inventory_tab(
     if !info.is_empty() {
         canvas.draw_text_at(GRID_X, info_y, &info, HUD_WHITE, 1);
     }
-    canvas.draw_text_at(
-        GRID_X,
-        HUD_HEIGHT - 44,
-        "SLOT SINIRI: 1000 ADET (400 TON) - SHIFT+TIK: HIZLI TASI",
-        HUD_MUTED,
-        1,
+    let total_mass_kg: f32 = inv.slots.iter().flatten().map(|&st| slot_mass_kg(st)).sum();
+    let grid_w = 9 * SLOT_SIZE + 8 * SLOT_GAP;
+    canvas.fill_rect(GRID_X, HUD_HEIGHT - 36, grid_w, 1, HUD_BORDER);
+    let status = format!(
+        "{:.0} KG  |  SHIFT+TIK: TASI  |  Q: BIRAK  |  TAB: KAPAT",
+        total_mass_kg
     );
-    canvas.draw_text_at(
-        GRID_X,
-        HUD_HEIGHT - 26,
-        "KIRILAN BLOKLAR MALZEME VERIR - INSA SLOTTAKI MALZEMEYI HARCAR",
-        HUD_MUTED,
-        1,
-    );
+    canvas.draw_text_at(GRID_X, HUD_HEIGHT - 28, &status, HUD_MUTED, 1);
 
     // İmleçte taşınan yığını fare konumunda küçük ikonla göster.
     if let Some(st) = inv.cursor_stack {
@@ -1129,12 +1124,15 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         }
     }
 
+    let total_filter_w = CRAFT_COLS * CRAFT_W + (CRAFT_COLS - 1) * CRAFT_COL_GAP;
+    canvas.fill_rect(CRAFT_X, CRAFT_FILTER_Y + CRAFT_FILTER_H - 1, total_filter_w, 1, HUD_BORDER);
     let filter_labels = ["ALETLER (12)", "HAYATTA KALMA (5)", "YAPI (4)"];
     for (fi, label) in filter_labels.iter().enumerate() {
         let (fx, fy, fw, fh) = craft_filter_rect(fi);
         let active = inv.craft_filter as usize == fi;
-        canvas.fill_rect(fx, fy, fw, fh, if active { HUD_BTN_HOVER } else { HUD_INPUT_BG });
-        canvas.draw_rect_border(fx, fy, fw, fh, 1, if active { HUD_CYAN } else { HUD_BORDER });
+        if active {
+            canvas.fill_rect(fx, fy + fh - 2, fw, 2, HUD_GOLD);
+        }
         let tx = fx + fw.saturating_sub(label.len() * 6) / 2;
         canvas.draw_text_at(tx, fy + 4, label, if active { HUD_WHITE } else { HUD_MUTED }, 1);
     }
@@ -1156,49 +1154,35 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             HUD_INPUT_BG
         };
         canvas.fill_rect(x, y, w, h, bg);
-        let border = if hover {
-            HUD_CYAN
-        } else if craftable {
-            HUD_GREEN
+        canvas.draw_rect_border(x, y, w, h, 1, if hover { HUD_GOLD } else { HUD_BORDER });
+        // Sol kenar 3px durum şeridi (yalnızca üretilebilir veya dolu kartlarda)
+        if craftable {
+            canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), HUD_GREEN);
         } else if inv_full {
-            HUD_GOLD
-        } else {
-            HUD_BORDER
-        };
-        canvas.draw_rect_border(x, y, w, h, if hover { 2 } else { 1 }, border);
-        // Sol kenar 3px durum şeridi
-        let strip_col = if hover {
-            HUD_CYAN
-        } else if craftable {
-            HUD_GREEN
-        } else if inv_full {
-            HUD_GOLD
-        } else {
-            HUD_BORDER
-        };
-        canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), strip_col);
+            canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), HUD_GOLD);
+        }
+        // Gömülü ikon kuyusu
+        canvas.fill_rect(x + 7, y + 5, 28, 28, HUD_INPUT_BG);
+        canvas.draw_rect_border(x + 7, y + 5, 28, 28, 1, HUD_BORDER);
         let out_entry = &CATALOG_ITEMS[recipe.output];
-        draw_item_icon(canvas, x + 7, y + 7, 24, out_entry);
+        draw_item_icon(canvas, x + 9, y + 7, 24, out_entry);
 
-        let badge = if craftable {
-            "URET"
+        let (badge, badge_bg, badge_fg, badge_w) = if craftable {
+            ("URET", HUD_BADGE_GREEN, HUD_WHITE, 36usize)
         } else if inv_full {
-            "DOLU"
+            ("DOLU", HUD_TAB_AMBER, HUD_GOLD, 36usize)
         } else {
-            "EKSIK"
+            ("EKSIK", HUD_BADGE_MUTED, HUD_MUTED, 38usize)
         };
-        let badge_col = if craftable {
-            HUD_GREEN
-        } else if inv_full {
-            HUD_GOLD
-        } else {
-            HUD_RED
-        };
-        let bx = x + w.saturating_sub(badge.len() * 6 + 6);
-        canvas.draw_text_at(bx, y + 6, badge, badge_col, 1);
+        let badge_h = 15usize;
+        let bx = x + w.saturating_sub(badge_w + 6);
+        let by = y + (h.saturating_sub(badge_h)) / 2;
+        canvas.fill_rect(bx, by, badge_w, badge_h, badge_bg);
+        let btx = bx + badge_w.saturating_sub(badge.len() * 6) / 2;
+        canvas.draw_text_at(btx, by + 4, badge, badge_fg, 1);
 
-        let title_x = x + 37;
-        let max_title_px = bx.saturating_sub(title_x + 6);
+        let title_x = x + 41;
+        let max_title_px = bx.saturating_sub(title_x + 5);
         let max_chars = (max_title_px / 6).max(1);
         let raw_title = format!("{} x{}", recipe.name, recipe.output_count);
         let title: String = if raw_title.chars().count() > max_chars {
@@ -1221,7 +1205,7 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             let short = CATALOG_ITEMS[item].short;
             let seg = format!("{} {}/{}", short, have, need);
             let seg_w = seg.chars().count() * 6;
-            if ix + seg_w <= x + w - 6 {
+            if ix + seg_w <= bx.saturating_sub(4) {
                 canvas.draw_text_at(
                     ix,
                     iy,

@@ -185,6 +185,7 @@ void main() {
     float fol_soft = soft_mode * (is_foliage_surface ? 1.0 : 0.0);
     float fol_wrap_w = scene.foliage_params.y;
     float steep_cliff = 1.0 - smoothstep(0.18, 0.55, abs(n.y));
+    float grass_step_side = is_grass_mat ? (1.0 - smoothstep(0.25, 0.65, abs(n.y))) : 0.0;
 
     vec3 tex_col = v_color;
     // Saf mikro-voksel sanat dili (Lay of the Land / Teardown tarzı):
@@ -280,21 +281,31 @@ void main() {
             tex_col = mix(meadow_deep, tex_col, smoothstep(0.24, 0.70, macro_g));
             tex_col = mix(tex_col, meadow_warm, smoothstep(0.60, 0.90, macro_g) * 0.48);
             // Orman tabanında doğal kahverengi çam iğnesi / nemli toprak yamaları (düz yeşil halı hissini kırar!)
-            float dirt_jitter = mix(v_rnd, soft_g, fol_soft);
-            float dirt_mask = smoothstep(0.65, 0.84, soil_n + (dirt_jitter - 0.5) * 0.12) * smoothstep(0.50, 0.85, n.y);
-            vec3 forest_soil = mix(vec3(0.20, 0.15, 0.10), vec3(0.29, 0.21, 0.13), mix(v_rnd, soft_g, fol_soft));
-            tex_col = mix(tex_col, forest_soil, dirt_mask * mix(0.52, 0.32, fol_soft));
+            // Uzakta voksel-başı rastgele benek yerine düşük frekanslı yumuşak gürültü: leke kenarları damalı görünmez.
+            float jitter_soft = mix(v_rnd, soft_g, clamp(max(fol_soft, smoothstep(6.0, 26.0, dist)), 0.0, 1.0));
+            float dirt_mask = smoothstep(0.60, 0.90, soil_n + (jitter_soft - 0.5) * 0.10) * smoothstep(0.50, 0.85, n.y);
+            vec3 forest_soil = mix(vec3(0.20, 0.15, 0.10), vec3(0.29, 0.21, 0.13), jitter_soft);
+            tex_col = mix(tex_col, forest_soil, dirt_mask * mix(0.26, 0.18, fol_soft));
 
-            // Arazi basamak yumuşatma (Terrace Soil/Moss Blend): dik basamak yan yüzlerinde sert siyah
-            // kontur çizgileri yerine üstten sarkan yosun + yumuşak toprak geçişi
-            float side_step = 1.0 - smoothstep(0.18, 0.68, abs(n.y));
-            if (side_step > 0.01) {
-                float step_y_f = fract(v_tex_pos.y);
-                float moss_hang = smoothstep(0.26, 0.78, step_y_f + (soil_n - 0.5) * 0.45);
-                vec3 damp_soil = mix(vec3(0.24, 0.22, 0.16), vec3(0.31, 0.28, 0.20), soil_n);
-                vec3 side_moss = tex_col * vec3(0.84, 0.90, 0.80);
-                vec3 terrace_col = mix(damp_soil, side_moss, moss_hang * 0.72);
-                tex_col = mix(tex_col, terrace_col, side_step * mix(0.52, 0.34, fol_soft));
+            // Çok-tonlu makro çayır kırılımı (v_world_pos.xz): uzak mesafede (dist > 30 m) tek renk düz yeşil hissini kırar
+            vec2 wp = v_world_pos.xz;
+            float n_macro1 = noise2(wp * 0.022 + vec2(3.7, -5.1)) * 0.65 + noise2(wp * 0.061 - vec2(1.9, 6.4)) * 0.35;
+            float n_macro2 = noise2(wp * 0.031 - vec2(8.3, 4.9)) * 0.62 + noise2(wp * 0.087 + vec2(5.2, -3.8)) * 0.38;
+            float n_macro3 = noise2(wp * 0.047 + vec2(12.4, 7.6)) * 0.60 + noise2(wp * 0.130 - vec2(4.1, 2.3)) * 0.40;
+            // Doğal çayır ton geçişleri: geniş yumuşak eşikler + düşük kontrast (leopar lekeleri yok)
+            float breakup = (noise2(wp * 0.43 + vec2(7.7, -3.1)) - 0.5) * 0.22
+                          + (noise2(wp * 1.15 + vec2(-2.3, 5.9)) - 0.5) * 0.10;
+            float dry_patch = smoothstep(0.48, 0.94, n_macro1 + breakup);
+            float moss_patch = smoothstep(0.50, 0.94, n_macro2 - breakup * 0.7);
+            float dirt_patch = smoothstep(0.72, 0.98, n_macro3 + breakup * 0.8) * smoothstep(0.4, 0.85, n.y);
+            tex_col = mix(tex_col, vec3(0.42, 0.41, 0.24), dry_patch * 0.20);
+            tex_col = mix(tex_col, vec3(0.18, 0.27, 0.19), moss_patch * 0.20);
+            tex_col = mix(tex_col, vec3(0.36, 0.29, 0.21), dirt_patch * 0.24);
+
+            // Arazi basamak yumuşatma: 1-voksellik çimen yan yüzleri üst çimen tonuyla kaynaşsın (koyu isohips çizgisi kırılır)
+            if (grass_step_side > 0.01) {
+                // Yan yüzey rengi üst çimen tonuyla birebir aynı kalsın (kontur çizgisi oluşmasın).
+                tex_col = mix(tex_col, tex_col * vec3(1.02, 1.01, 0.99), grass_step_side * 0.5);
             }
 
             // Güçlü, okunaklı 6.25 cm voksel küp ton & renk kırılımı (yan basamaklarda daha yumuşak).
@@ -304,7 +315,7 @@ void main() {
             float hue_smooth = mix(v_hue, soft_g_hue, fol_soft);
             vec3 vox_tint = mix(vec3(0.96, 0.99, 0.98), vec3(1.04, 1.01, 0.95), hue_smooth);
             vox_tint = mix(vec3(1.0), vox_tint, mix(1.0, 0.42, fol_soft));
-            float var_amp = mix(mix(0.14, 0.07, side_step), 0.075, fol_soft);
+            float var_amp = mix(mix(0.10, 0.05, grass_step_side), 0.06, fol_soft);
             tex_col *= (1.0 - var_amp * 0.5 + var_amp * v_smooth) * vox_tint;
         } else if (is_dirt_mat) {
             float soil_g = noise2(tex_w.xz * 0.22 + vec2(5.2, -3.8)) * 0.65
@@ -487,6 +498,11 @@ void main() {
         vec3 fol_soft_n = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.35, abs(n_lit.y) + 0.75, n_lit.z * 0.35)), 0.50 * fol_soft));
         n_lit = fol_soft_n;
     }
+    if (grass_step_side > 0.001) {
+        // 1-voksellik çimen basamak yan yüzlerinde normali tamamen yukarı çevir:
+        // güneş gören yüzler parlak yeşil, gölgede kalanlar koyu çizgi olarak ayrışmasın.
+        n_lit = normalize(mix(n_lit, vec3(0.0, 1.0, 0.0), grass_step_side));
+    }
 
     vec3 albedo_srgb = clamp(tex_col, 0.0, 1.0);
     if (dbg_view == 2 && !is_water) {
@@ -565,6 +581,10 @@ void main() {
         : 1.0;
     float cloud_vis = mix(0.32, 1.0, cloud_shadow);
     float shadow = is_underside ? 0.0 : (csm_shadow * cloud_vis);
+    if (grass_step_side > 0.001) {
+        // 1-voksellik çimen basamak yan yüzü kendi kendine gölge/güneş farkı yaratmasın.
+        shadow = mix(shadow, 1.0, grass_step_side);
+    }
 
     // Gunduz sicak altin gunes, gece gercekci karanlik gumus-mavi ay isigi (Purkinje etkisi!)
     vec3 sun_col = mix(vec3(1.00, 0.91, 0.74), vec3(1.00, 0.62, 0.30), sunset_t);
@@ -590,6 +610,13 @@ void main() {
         ao_pow = mix(ao_pow, 0.86, fol_soft);
     }
     float ao_lin = pow(clamp(v_ao, ao_floor, 1.0), ao_pow);
+    // Çayır basamaklarında üst yüz kenarı AO'su (komşu yüksek kolon) koyu isohips çizgisi çizmesin:
+    // yatay çimen yüzeylerinde AO tabanını yükselt (gerçek ağaç/dağ gölgesi CSM'den gelmeye devam eder).
+    float grass_top_flat = is_grass_mat ? smoothstep(0.55, 0.90, n.y) : 0.0;
+    ao_lin = mix(ao_lin, max(ao_lin, 0.975), grass_top_flat * 0.96);
+    if (grass_step_side > 0.01) {
+        ao_lin = mix(ao_lin, 1.0, grass_step_side);
+    }
     float bevel_fade = (1.0 - smoothstep(10.0, 26.0, dist)) * (1.0 - smoothstep(0.18, 0.40, v_voxel_m))
         * mix(1.0, 0.15, fol_soft);
     float bevel_edge = 0.0;
@@ -599,7 +626,7 @@ void main() {
         float min_e = abs(raw_n.y) > 0.5 ? min(ed.x, ed.z) : (abs(raw_n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
         // İnce kenar pahı: üst/güneş gören kenarda hafif sıcak parıltı, gölgede çok zarif mikro-derz
         bevel_edge = (1.0 - smoothstep(0.0, 0.13, min_e)) * bevel_fade;
-        ao_lin *= mix(1.0, 0.94, bevel_edge * (1.0 - shadow * 0.55));
+        ao_lin *= mix(1.0, 0.94, bevel_edge * (1.0 - shadow * 0.55) * (1.0 - grass_step_side));
     }
 
     // 3B Voksel Işık Hacmi (Mini Lumen GI): yalnızca 46 m içi yakın piksellerde çalışır (uzak dağ/ağaçta 0 texel read!)
@@ -647,7 +674,7 @@ void main() {
                 mix(vec3(0.28, 0.31, 0.36), vec3(0.35, 0.37, 0.40), overcast),
                 day_t
             );
-            float rock_boost = is_rock_mat ? 1.15 : 1.0;
+            float rock_boost = is_rock_mat ? 1.15 : (is_wood_mat ? 0.68 : 1.0);
             float vert_bounce_str = mix(0.26, 0.66, overcast) * mix(0.52, 1.0, sky_vis_amb) * rock_boost * gi_sky_vis * (1.0 - cave_dark * 0.85);
             ambient += vert_sky_col * steep_cliff * vert_bounce_str;
         }

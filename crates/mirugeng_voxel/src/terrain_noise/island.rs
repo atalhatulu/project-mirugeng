@@ -222,8 +222,16 @@ pub(super) fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32
         / bp.pen2.2;
     let lobe_d = d_core.min(d_pen1).min(d_pen2);
 
-    let d_bay1 = (((bx - bp.bay1.0) * 1.12).powi(2) + ((bz - bp.bay1.1) * 0.95).powi(2)).sqrt();
-    let d_bay2 = (((bx - bp.bay2.0) * 1.05).powi(2) + ((bz - bp.bay2.1) * 1.05).powi(2)).sqrt();
+    // 2-oktavlı koy alan bükümü (120 m büyük sapma + 40 m orta ölçekli fiyort girintisi)
+    let bay_w1x = (fbm2(wx * 0.0026 + 5.7, wz * 0.0026 - 3.9, seed ^ 0xBA71, 2) - 0.5) * 240.0;
+    let bay_w1z = (fbm2(wx * 0.0026 - 6.3, wz * 0.0026 + 4.2, seed ^ 0xBA72, 2) - 0.5) * 240.0;
+    let bay_w2x = (fbm2(wx * 0.0085 - 2.1, wz * 0.0085 + 7.4, seed ^ 0xBA73, 2) - 0.5) * 80.0;
+    let bay_w2z = (fbm2(wx * 0.0085 + 8.3, wz * 0.0085 - 1.6, seed ^ 0xBA74, 2) - 0.5) * 80.0;
+    let bay_x = bx + bay_w1x * 0.5 + bay_w2x * 0.5;
+    let bay_z = bz + bay_w1z * 0.5 + bay_w2z * 0.5;
+
+    let d_bay1 = (((bay_x - bp.bay1.0) * 1.18).powi(2) + ((bay_z - bp.bay1.1) * 0.88).powi(2)).sqrt();
+    let d_bay2 = (((bay_x - bp.bay2.0) * 0.92).powi(2) + ((bay_z - bp.bay2.1) * 1.16).powi(2)).sqrt();
     let bay_cut = smoothstep_f32(bp.bay1.2, 84.0, d_bay1) * bp.bay1.3
         + smoothstep_f32(bp.bay2.2, 68.0, d_bay2) * bp.bay2.3;
 
@@ -234,25 +242,44 @@ pub(super) fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32
         (smoothstep_f32(0.46, 0.72, cliff_n) * (1.0 - bay_soft * 0.92)).clamp(0.0, 1.0);
 
     // Dış sınır yumuşak çöküşü: çarpma değil çıkarma (negatif denizi 0'a çekip 1.1 km'de halka ada yapmaz!)
-    let outer_falloff = smoothstep_f32(860.0, 1120.0, r) * 1.25;
+    let r_warp = (fbm2(wx * 0.0022 - 4.1, wz * 0.0022 + 9.2, seed ^ 0x0F41, 2) - 0.5) * 90.0;
+    let outer_falloff = smoothstep_f32(860.0, 1120.0, r + r_warp) * 1.25;
     let signed_land = (1.0 - lobe_d - bay_cut - outer_falloff).clamp(-0.6, 1.0);
     let edge_lo = -0.06 - (1.0 - cliff_strength) * 0.11;
     let edge_hi = 0.09 + (1.0 - cliff_strength) * 0.14;
     let island_mask = smoothstep_f32(edge_lo, edge_hi, signed_land);
     let inner_mask = smoothstep_f32(0.08, 0.42, signed_land);
 
-    // 2. Zengin deniz tabanı (sığ kum bankaları + resif kayalıkları) + dalgalı çayır platosu + falezler
-    let rolling = fbm2(wx * 0.0048 + 1.7, wz * 0.0048 - 3.3, seed ^ 0x1510, 3);
-    let detail = fbm2(wx * 0.0155 - 5.4, wz * 0.0155 + 2.8, seed ^ 0x1511, 2);
+    // 2. Doğal deniz tabanı + alan-bükümlü ova, akan sırt ve asimetrik vadi profili + falezler
+    let tw1_x = (fbm2(wx * 0.0022 + 3.4, wz * 0.0022 - 2.1, seed ^ 0x15A1, 2) - 0.5) * 95.0;
+    let tw1_z = (fbm2(wx * 0.0022 - 4.7, wz * 0.0022 + 6.3, seed ^ 0x15A2, 2) - 0.5) * 95.0;
+    let tw2_x = (fbm2(wx * 0.0064 - 1.9, wz * 0.0064 + 5.1, seed ^ 0x15A3, 2) - 0.5) * 32.0;
+    let tw2_z = (fbm2(wx * 0.0064 + 6.2, wz * 0.0064 - 3.8, seed ^ 0x15A4, 2) - 0.5) * 32.0;
+    let tw_x = wx + tw1_x + tw2_x;
+    let tw_z = wz + tw1_z + tw2_z;
+    // Sırtların yuvarlak kubbe değil uzunlamasına akması için hafif döndürülmüş eksen
+    let kr_x = tw_x * 0.86 - tw_z * 0.51;
+    let kr_z = tw_x * 0.51 + tw_z * 0.86;
+
+    let macro_plain = fbm2(tw_x * 0.0020 + 1.7, tw_z * 0.0020 - 3.3, seed ^ 0x1510, 3);
+    let hill_n = fbm2(tw_x * 0.0046 - 5.4, tw_z * 0.0046 + 2.8, seed ^ 0x1511, 3);
+    let knoll_r = ridged_fbm2(kr_x * 0.0048 + 7.1, kr_z * 0.0062 - 4.3, seed ^ 0x1519, 3);
     let micro = vnoise2(wx * 0.042, wz * 0.042, seed ^ 0x1512);
 
     // Temiz, pürüzsüz, derinleşen deniz tabanı (gereksiz kabartma yok; Greedy Mesher büyük quad'a sıkıştırır)
     let shoal_ring = smoothstep_f32(-0.26, 0.0, signed_land);
-    let sea_floor = (LANDSCAPE_WATER_Y_M - 46.0) + shoal_ring * (34.0 + rolling * 3.0);
+    let sea_floor = (LANDSCAPE_WATER_Y_M - 46.0) + shoal_ring * (34.0 + macro_plain * 3.0);
 
-    let raw_meadow = rolling * 0.75 + detail * 0.25;
-    let meadow_terraced = raw_meadow * 0.68 + smooth_terrace(raw_meadow, 4.0, 0.24) * 0.32;
-    let mut land_h = (LANDSCAPE_WATER_Y_M + 1.4) + meadow_terraced * 21.0 + micro * 1.8 + inner_mask * 7.5;
+    // Sakin ova + belirgin tepe S-eğrisi: ova tabanlarında parmak izi/teras halkası oluşmaz.
+    let hill_rise = smoothstep_f32(0.42, 0.78, hill_n);
+    let hill_peak = hill_rise * hill_rise * (3.0 - 2.0 * hill_rise);
+    let knoll = smoothstep_f32(0.64, 0.90, knoll_r) * (0.35 + 0.65 * hill_rise);
+    let mut land_h = (LANDSCAPE_WATER_Y_M + 2.2)
+        + macro_plain * 6.5
+        + hill_peak * 22.0
+        + knoll * 9.5
+        + (micro - 0.5) * 0.45 * hill_rise
+        + inner_mask * 6.0;
 
     let coast_rim = smoothstep_f32(0.02, 0.14, signed_land) * smoothstep_f32(0.45, 0.12, signed_land);
     if cliff_strength > 0.05 && coast_rim > 0.02 {
@@ -264,8 +291,10 @@ pub(super) fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32
     // 3. Keskin, kayalık ve erozyonlu Alp zirve sırtları (çok ölçekli alan-bükümlü Ridged Multifractal + buzul olukları + kaya basamakları)
     let m_warp_x = (fbm2(wx * 0.0024, wz * 0.0024, seed ^ 0xD461, 2) - 0.5) * 145.0;
     let m_warp_z = (fbm2(wx * 0.0024 + 9.3, wz * 0.0024 - 4.7, seed ^ 0xD462, 2) - 0.5) * 145.0;
-    let mx = lx + m_warp_x;
-    let mz = lz + m_warp_z;
+    let m_warp2_x = (fbm2(wx * 0.0058 - 3.2, wz * 0.0058 + 7.5, seed ^ 0xD463, 2) - 0.5) * 76.0;
+    let m_warp2_z = (fbm2(wx * 0.0058 + 6.4, wz * 0.0058 - 2.9, seed ^ 0xD464, 2) - 0.5) * 76.0;
+    let mx = lx + m_warp_x + m_warp2_x;
+    let mz = lz + m_warp_z + m_warp2_z;
 
     let d_main = (((mx - bp.mtn_main.0) * 0.80).powi(2) + ((mz - bp.mtn_main.1) * 1.12).powi(2)).sqrt();
     let d_sub1 = (((mx - bp.mtn_sub1.0) * 0.92).powi(2) + ((mz - bp.mtn_sub1.1) * 1.15).powi(2)).sqrt();
@@ -337,11 +366,19 @@ pub(super) fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32
     let mut river_factor = 0.0f32;
     if island_mask > 0.08 && mtn_env < 0.34 {
         let lowland = smoothstep_f32(0.34, 0.06, mtn_env) * smoothstep_f32(0.08, 0.30, island_mask);
+        let detail = fbm2(wx * 0.0155 - 5.4, wz * 0.0155 + 2.8, seed ^ 0x1511, 2);
 
-        // A) Doğal çöküntü göletleri / iç lagünler (organik alan-bükümlü havza gürültüsü)
-        let bx_w = wx + (fbm2(wx * 0.0045 + 2.1, wz * 0.0045 - 6.3, seed ^ 0xB451, 2) - 0.5) * 75.0;
-        let bz_w = wz + (fbm2(wx * 0.0045 - 5.9, wz * 0.0045 + 3.7, seed ^ 0xB452, 2) - 0.5) * 75.0;
-        let basin_n = fbm2(bx_w * 0.0023 + 11.4, bz_w * 0.0023 - 8.2, seed ^ 0xB453, 3);
+        // A) Doğal çöküntü göletleri / uzunlamasına asimetrik buzul gölü havzaları (2 katmanlı alan bükümü)
+        let bx_w1 = (fbm2(wx * 0.0028 + 2.1, wz * 0.0028 - 6.3, seed ^ 0xB451, 2) - 0.5) * 220.0;
+        let bz_w1 = (fbm2(wx * 0.0028 - 5.9, wz * 0.0028 + 3.7, seed ^ 0xB452, 2) - 0.5) * 220.0;
+        let bx_w2 = (fbm2(wx * 0.0082 - 7.4, wz * 0.0082 + 1.9, seed ^ 0xB454, 2) - 0.5) * 76.0;
+        let bz_w2 = (fbm2(wx * 0.0082 + 4.8, wz * 0.0082 - 8.5, seed ^ 0xB455, 2) - 0.5) * 76.0;
+        let bx_w = wx + bx_w1 + bx_w2;
+        let bz_w = wz + bz_w1 + bz_w2;
+        // Asimetrik eksen germe: yuvarlak huni yerine doğal uzamış buzul havzası
+        let bl_x = bx_w * 0.82 - bz_w * 0.57;
+        let bl_z = bx_w * 0.57 + bz_w * 0.82;
+        let basin_n = fbm2(bl_x * 0.0019 + 11.4, bl_z * 0.0028 - 8.2, seed ^ 0xB453, 3);
         if basin_n < 0.36 && inner_mask > 0.14 {
             let basin_t = smoothstep_f32(0.36, 0.19, basin_n) * lowland * smoothstep_f32(0.14, 0.38, inner_mask);
             let pond_bed = (LANDSCAPE_WATER_Y_M - 22.0) + smoothstep_f32(0.19, 0.36, basin_n) * 14.0 + detail * 2.0;

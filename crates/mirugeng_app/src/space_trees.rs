@@ -749,7 +749,7 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                                 let local_crown_r = (skel.max_r * (1.0 - vh * 0.72)).max(0.45);
                                                 let v_rad_t = (c[0].hypot(c[2]) / local_crown_r).clamp(0.0, 1.0);
                                                 let crown_occ = if is_wood {
-                                                    (0.52 + 0.48 * vh) * (1.0 - sky_occ * 0.65)
+                                                    (0.78 + 0.22 * vh) * (1.0 - sky_occ * 0.28)
                                                 } else {
                                                     (0.24 + 0.54 * v_rad_t.powf(0.85) + 0.22 * vh) * (1.0 - sky_occ)
                                                 };

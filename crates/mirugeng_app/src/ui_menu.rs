@@ -7,6 +7,10 @@ use mirugeng_render::{
     HUD_WHITE, HUD_WIDTH,
 };
 
+pub const HUD_BADGE_GREEN: u8 = 53;
+pub const HUD_BADGE_MUTED: u8 = 54;
+pub const HUD_TAB_AMBER: u8 = 55;
+
 pub const MENU_TAB_GENEL: usize = 100;
 #[cfg(test)]
 pub const MENU_TAB_DEBUG: usize = 105;
@@ -866,7 +870,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         }
     } else if let Some(vox_cnt) = h.held_voxels {
         let mat_tag = h.held_mat_label.unwrap_or("BLOK");
-        let label = match h.held_mass_kg {
+        let display_kg = h
+            .held_mass_kg
+            .map(|kg| kg * crate::inventory::GAME_DISPLAY_MASS_SCALE);
+        let label = match display_kg {
             Some(kg) if kg >= 10.0 => format!("{vox_cnt} VOX | {:.0} KG | {mat_tag}", kg),
             Some(kg) if kg >= 0.05 => format!("{vox_cnt} VOX | {:.1} KG | {mat_tag}", kg),
             _ => format!("{vox_cnt} VOX | {mat_tag}"),

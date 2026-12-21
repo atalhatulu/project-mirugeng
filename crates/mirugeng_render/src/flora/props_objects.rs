@@ -400,7 +400,7 @@ pub(super) fn append_props_and_objects(
         finish_species(ranges, SPECIES_PROP_CACTUS_BASE + vi, vs, is, idxs);
     }
 
-    // 49..53: TAM 6.25 cm VOKSEL KÜP YOSUNLU ALP KAYALARI (VoxelPropGrid — 0 iç yüz, 3B komşuluk AO, üst yosun!)
+    // 49..53: TAM 6.25 cm VOKSEL KÜP YOSUNLU ALP KAYALARI (VoxelPropGrid — açılı granit/arduvaz, katmanlı teras, üst yosun!)
     for vi in 0..PROP_ROCK_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
@@ -408,10 +408,10 @@ pub(super) fn append_props_and_objects(
         let mut rnd = prop_rng(0x80C4 + vi as u64 * 131);
         const V: f32 = 0.0625;
         let (rx_v, ry_v, rz_v, flat_top): (f32, f32, f32, bool) = match vi {
-            0 => (10.4, 7.2, 8.8, false),
-            1 => (9.0, 9.4, 8.0, false),
-            2 => (12.0, 5.2, 9.8, true),
-            _ => (7.6, 11.2, 7.4, false),
+            0 => (9.6, 12.2, 8.6, false),
+            1 => (8.8, 14.0, 8.0, false),
+            2 => (10.8, 9.8, 9.2, true),
+            _ => (8.2, 15.6, 7.6, false),
         };
         let gx_min = -(rx_v.ceil() as i32) - 2;
         let gx_max = (rx_v.ceil() as i32) + 2;
@@ -429,40 +429,56 @@ pub(super) fn append_props_and_objects(
                     let xf = x as f32 / rx_v;
                     let yf = (y.max(0) as f32) / ry_v;
                     let zf = z as f32 / rz_v;
-                    let mut d = (xf * xf + yf * yf * 1.15 + zf * zf).sqrt();
-                    let n1 = (x as f32 * 0.42 + p0).sin() * (z as f32 * 0.38 + p1).cos() * 0.17;
-                    let n2 = (y as f32 * 0.55 + x as f32 * 0.34 + p2).sin() * 0.13;
-                    let n3 = ((x * 13 + z * 29 + y * 7) as f32 * 0.65).sin() * 0.05;
-                    d += n1 + n2 + n3;
-                    if flat_top && y as f32 > ry_v * 0.62 {
-                        d += 0.36;
+                    // Asimetrik açılı granit silueti (yukarı doğru daralan çok yüzlü kaya)
+                    let taper = 1.0 + yf * 0.28;
+                    let mut d = (xf * xf * taper + yf * yf * 1.08 + zf * zf * taper).sqrt();
+                    let facet1 = ((x as f32 * 0.34 - z as f32 * 0.28 + p0).sin()).abs() * 0.16;
+                    let strata = ((y as f32 * 0.62 + p2).sin()) * 0.085;
+                    let shelf = if y % 4 == 0 { -0.055 } else { 0.0 };
+                    let n1 = (x as f32 * 0.26 + p0).sin() * (z as f32 * 0.29 + p1).cos() * 0.14;
+                    d += facet1 + strata + shelf + n1 - 0.08;
+                    if flat_top && y as f32 > ry_v * 0.72 {
+                        d += 0.38;
                     }
-                    let side_d = if vi <= 1 {
-                        let sx = (x as f32 - rx_v * 0.62) / (rx_v * 0.56);
-                        let sy = (y.max(0) as f32) / (ry_v * 0.54);
-                        let sz = (z as f32 + rz_v * 0.36) / (rz_v * 0.54);
-                        (sx * sx + sy * sy + sz * sz).sqrt() + n2 * 0.8
+                    // İkinci omuz/çıkıntı kütlesi (asimetrik basamaklı görünüm)
+                    let side_d = if vi <= 2 {
+                        let sx = (x as f32 - rx_v * 0.56) / (rx_v * 0.58);
+                        let sy = (y.max(0) as f32) / (ry_v * 0.58);
+                        let sz = (z as f32 + rz_v * 0.30) / (rz_v * 0.56);
+                        (sx * sx + sy * sy + sz * sz).sqrt() + strata * 0.9
                     } else {
                         9.0
                     };
-                    if d <= 0.96 || side_d <= 0.90 {
+                    if d <= 0.95 || side_d <= 0.90 {
                         let h_t = ((y + 2) as f32 / (gy_max + 3) as f32).clamp(0.0, 1.0);
-                        let jitter = ((((x * 37) ^ (y * 17) ^ (z * 53)) & 15) as f32 / 15.0 - 0.5) * 0.12;
-                        let shade = (0.48 + h_t * 0.26 + jitter).clamp(0.38, 0.80);
-                        g.set(x, y, z, [shade * 0.92, shade * 0.97, shade * 1.06], 1.0, 0.0);
+                        let band = ((y as f32 * 0.52 + x as f32 * 0.11 + p2).sin()) * 0.06;
+                        let jitter = ((((x * 37) ^ (y * 17) ^ (z * 53)) & 15) as f32 / 15.0 - 0.5) * 0.09;
+                        let crevice = if y > 0 && (y % 4 == 0) { -0.09 } else { 0.0 };
+                        let shade = (0.40 + h_t * 0.25 + band + jitter + crevice).clamp(0.28, 0.76);
+                        // Sıcak granit / serin arduvaz katmanları + nadir kuvars benekleri
+                        let is_quartz = (((x * 73) ^ (y * 29) ^ (z * 41)) & 31) == 0 && y > 1;
+                        let col = if is_quartz {
+                            [0.74, 0.75, 0.73]
+                        } else if (y + (x >> 2)) & 2 == 0 {
+                            [shade * 0.98, shade * 0.99, shade * 1.03]
+                        } else {
+                            [shade * 0.92, shade * 0.95, shade * 1.02]
+                        };
+                        g.set(x, y, z, col, 0.0, 0.0);
                     }
                 }
             }
         }
-        // Üst açık yüzlerde doğal koyu Alp yosunu şapkası (varyant 0, 1, 2)
+        // Yalnızca yukarı bakan üst teras/kenarlarda kümelenmiş doğal zümrüt yosun
         if vi < 3 {
             let mut moss_coords = Vec::new();
-            for y in 1..=gy_max {
+            for y in 2..=gy_max {
                 for z in gz_min..=gz_max {
                     for x in gx_min..=gx_max {
                         if g.contains(x, y, z) && !g.contains(x, y + 1, z) {
-                            let moss_n = (x as f32 * 0.48 + p1).sin() * (z as f32 * 0.44 + p0).cos();
-                            if moss_n > -0.10 {
+                            let h_frac = y as f32 / ry_v;
+                            let patch = (x as f32 * 0.31 + p1).sin() + (z as f32 * 0.33 + p0).cos();
+                            if (h_frac >= 0.42 && patch > 0.05) || (h_frac >= 0.76 && patch > -0.55) {
                                 moss_coords.push((x, y, z));
                             }
                         }
@@ -470,42 +486,72 @@ pub(super) fn append_props_and_objects(
                 }
             }
             for (x, y, z) in moss_coords {
-                let jitter = ((((x * 37) ^ (y * 17) ^ (z * 53)) & 15) as f32 / 15.0 - 0.5) * 0.12;
-                let m_sh = (0.86 + jitter).clamp(0.72, 1.06);
-                g.set(x, y, z, [0.13 * m_sh, 0.30 * m_sh, 0.21 * m_sh], 0.0, 0.0);
+                let jitter = ((((x * 37) ^ (y * 17) ^ (z * 53)) & 15) as f32 / 15.0 - 0.5) * 0.14;
+                let m_sh = (0.92 + jitter).clamp(0.76, 1.12);
+                g.set(x, y, z, [0.24 * m_sh, 0.42 * m_sh, 0.18 * m_sh], 0.0, 0.0);
             }
         }
         g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_PROP_ROCK_BASE + vi, vs, is, idxs);
     }
 
-    // 53..57: TAM 6.25 cm VOKSEL KÜP ORMAN MANTARI KÜMELERİ (VoxelPropGrid)
+    // 53..57: TAM 6.25 cm VOKSEL KÜP İSKANDİNAV ORMAN MANTARI KÜMELERİ (VoxelPropGrid)
     for vi in 0..PROP_MUSHROOM_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let stem = [0.86, 0.81, 0.72];
-        let cap = [0.88, 0.84, 0.78];
-        let specs: &[(i32, i32, i32, i32)] = match vi {
-            0 => &[(0, 0, 3, 2), (-3, 2, 2, 1), (2, 2, 2, 1)],
-            1 => &[(0, 0, 4, 1), (2, -2, 3, 1), (-2, -2, 2, 1)],
-            2 => &[(0, 0, 2, 2), (-3, -1, 2, 1)],
-            _ => &[(0, 0, 3, 1), (2, 1, 2, 1), (-2, 2, 2, 1), (-1, -2, 2, 1)],
+        let stem = [0.86, 0.80, 0.68];
+        let stem_shade = [0.76, 0.69, 0.56];
+        let gill = [0.88, 0.83, 0.72];
+        let cap_red = [0.66, 0.24, 0.15];
+        let cap_amber = [0.76, 0.42, 0.18];
+        let spot = [0.92, 0.87, 0.76];
+        let moss_tuft = [0.24, 0.41, 0.19];
+
+        // (mx, mz, stem_h, cap_r, is_amber)
+        let specs: &[(i32, i32, i32, i32, bool)] = match vi {
+            0 => &[(0, 0, 5, 3, false), (-3, 2, 3, 2, false), (3, 1, 2, 1, true)],
+            1 => &[(0, 0, 6, 2, true), (2, -2, 4, 2, false), (-2, -2, 2, 1, true)],
+            2 => &[(0, 0, 4, 3, false), (-3, -1, 3, 2, true)],
+            _ => &[(0, 0, 5, 2, false), (2, 1, 3, 2, true), (-2, 2, 2, 1, false)],
         };
-        for &(mx, mz, mh, cap_r) in specs {
-            for iy in 0..mh {
-                g.set(mx, iy, mz, stem, 0.0, 0.0);
+        // Tabanda minik yosun tutamı
+        for dz in -3..=3i32 {
+            for dx in -3..=3i32 {
+                if dx * dx + dz * dz <= 10 && (((dx * 11) ^ (dz * 17)) & 3) != 0 {
+                    g.set(dx, 0, dz, moss_tuft, 0.0, 0.0);
+                }
             }
+        }
+        for &(mx, mz, mh, cap_r, is_amber) in specs {
+            for iy in 0..mh {
+                let sc = if iy == 0 { stem_shade } else { stem };
+                g.set(mx, iy, mz, sc, 0.0, 0.0);
+            }
+            let cap_col = if is_amber { cap_amber } else { cap_red };
             for dz in -cap_r..=cap_r {
                 for dx in -cap_r..=cap_r {
                     let r2 = dx * dx + dz * dz;
                     if r2 <= cap_r * cap_r + 1 {
-                        g.set(mx + dx, mh, mz + dz, cap, 3.0, 0.0);
-                    }
-                    if cap_r >= 2 && r2 <= 1 {
-                        g.set(mx + dx, mh + 1, mz + dz, cap, 3.0, 0.0);
+                        // Alt lameller (gills) + ana şapka kenarı
+                        let is_rim = r2 >= (cap_r - 1).max(1) * (cap_r - 1).max(1);
+                        let is_spot = (dx.abs() == 1 && dz == 0) || (dx == 0 && dz.abs() == 2) || (dx == 2 && dz == -1);
+                        g.set(mx + dx, mh, mz + dz, if is_rim { gill } else { cap_col }, 0.0, 0.0);
+                        if r2 <= cap_r * cap_r {
+                            g.set(
+                                mx + dx,
+                                mh + 1,
+                                mz + dz,
+                                if is_spot && cap_r >= 2 { spot } else { cap_col },
+                                0.0,
+                                0.0,
+                            );
+                        }
+                        if cap_r >= 2 && r2 <= 2 {
+                            g.set(mx + dx, mh + 2, mz + dz, cap_col, 0.0, 0.0);
+                        }
                     }
                 }
             }
@@ -514,77 +560,101 @@ pub(super) fn append_props_and_objects(
         finish_species(ranges, SPECIES_PROP_MUSHROOM_BASE + vi, vs, is, idxs);
     }
 
-    // 57..59: TAM 6.25 cm VOKSEL KÜP YOSUNLU DEVRİK LADİN KÜTÜĞÜ & ESKİ KÖK (VoxelPropGrid)
+    // 57..59: TAM 6.25 cm VOKSEL KÜP YOSUNLU DEVRİK ÇAM KÜTÜĞÜ & ESKİ KÖK (VoxelPropGrid)
     for vi in 0..PROP_LOG_VARIANTS {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let bark_lo = [0.17, 0.17, 0.19];
-        let bark_hi = [0.26, 0.26, 0.28];
-        let heart = [0.52, 0.50, 0.48];
-        let moss_lo = [0.11, 0.26, 0.19];
-        let moss_hi = [0.17, 0.34, 0.25];
+        let bark_hi = [0.36, 0.23, 0.14];
+        let bark_lo = [0.25, 0.16, 0.09];
+        let bark_rim = [0.26, 0.16, 0.09];
+        let ring_mid = [0.64, 0.46, 0.25];
+        let ring_core = [0.80, 0.62, 0.36];
+        let split_wood = [0.74, 0.56, 0.32];
+        let moss_lo = [0.20, 0.36, 0.17];
+        let moss_hi = [0.28, 0.46, 0.22];
 
         if vi == 0 {
-            let half_len = 28i32;
-            let rad = 3.9f32;
+            let half_len = 26i32;
+            let rad = 4.2f32;
             for ix in -half_len..=half_len {
-                let end_cut = ix.abs() == half_len;
-                for iy in -1..=8i32 {
+                let is_cut_end = ix == -half_len;
+                for iy in -1..=9i32 {
                     for iz in -5..=5i32 {
-                        let dy = iy as f32 - 2.8;
+                        let dy = iy as f32 - 3.2;
                         let dz = iz as f32;
                         let r = (dy * dy + dz * dz).sqrt();
-                        let bark_n = (((ix * 19) ^ (iy * 31) ^ (iz * 13)) & 7) as f32 * 0.06;
-                        if r > rad + bark_n - 0.15 {
+                        // Kırık/parçalı uzak uç (ix == +half_len tarafı)
+                        if ix > half_len - 6 {
+                            let jag = ((iy * 7 + iz * 11).abs() % 5) as i32;
+                            if ix > half_len - jag {
+                                continue;
+                            }
+                        }
+                        let bark_groove = ((iz as f32 * 1.15 + iy as f32 * 0.9 + (ix as f32 * 0.22).sin()).sin()) * 0.22;
+                        if r > rad + bark_groove {
                             continue;
                         }
-                        let is_top_moss = !end_cut
-                            && iy >= 5
-                            && dz.abs() <= 3.0
-                            && ((ix as f32 * 0.38).sin() + (iz as f32 * 0.7).cos()) > -0.45;
-                        let (col, tint_mask) = if is_top_moss {
+                        let is_split_tip = ix >= half_len - 5 && r < rad - 0.8;
+                        let is_top_moss = !is_cut_end
+                            && ix < half_len - 4
+                            && iy >= 6
+                            && dz.abs() <= 2.6
+                            && ((ix as f32 * 0.34).sin() + (iz as f32 * 0.62).cos()) > -0.15;
+                        let (col, tint_mask) = if is_cut_end {
+                            // Eş merkezli sıcak odun halkaları (hemen tanınan kesik kütük ucu)
+                            let c = if r < rad * 0.42 {
+                                ring_core
+                            } else if r < rad * 0.78 {
+                                ring_mid
+                            } else {
+                                bark_rim
+                            };
+                            (c, 0.0)
+                        } else if is_split_tip {
+                            (split_wood, 0.0)
+                        } else if is_top_moss {
                             (if (ix + iz) & 1 == 0 { moss_lo } else { moss_hi }, 0.0)
-                        } else if end_cut && r < rad - 0.75 {
-                            (heart, 0.0)
-                        } else if ((ix * 7 + iy * 11 + iz * 5) & 3) == 0 {
-                            (bark_hi, 1.0)
+                        } else if ((ix * 3 + iy * 11 + iz * 7) & 3) == 0 {
+                            (bark_hi, 0.0)
                         } else {
-                            (bark_lo, 1.0)
+                            (bark_lo, 0.0)
                         };
                         g.set(ix, iy, iz, col, tint_mask, 0.0);
                     }
                 }
             }
-            // İki kırık yan dal çıkıntısı + nemli gövde yanında minik raf mantarı
-            for s in 0..6i32 {
+            // Kırık küçük yan dal çıkıntısı
+            for s in 0..5i32 {
                 g.set(
-                    6 + s / 2,
-                    2 + s,
-                    3 + s,
-                    if s == 5 { heart } else { bark_lo },
-                    if s == 5 { 0.0 } else { 1.0 },
+                    4 + s / 2,
+                    5 + s,
+                    2 + s / 2,
+                    if s == 4 { ring_mid } else { bark_lo },
+                    0.0,
                     0.0,
                 );
-                if s < 5 {
-                    g.set(
-                        -12 - s / 2,
-                        3 + s,
-                        -3 - s / 2,
-                        if s == 4 { heart } else { bark_hi },
-                        if s == 4 { 0.0 } else { 1.0 },
-                        0.0,
-                    );
-                }
             }
-            let shelf_col = [0.76, 0.64, 0.46];
-            for &(sx, sy, sz) in &[(-4, 2, 4), (-3, 2, 4), (-4, 2, 5), (14, 3, -4), (15, 3, -4)] {
-                g.set(sx, sy, sz, shelf_col, 0.0, 0.0);
+            // Alt yan kabukta 2-3 sıcak krem/turuncu raf mantarı
+            let shelf_col = [0.86, 0.66, 0.38];
+            let shelf_rim = [0.74, 0.48, 0.24];
+            for &(sx, sy, sz, c) in &[
+                (-10, 2, 4, shelf_col),
+                (-9, 2, 4, shelf_col),
+                (-10, 2, 5, shelf_rim),
+                (-9, 2, 5, shelf_rim),
+                (-12, 3, 4, shelf_col),
+                (-11, 3, 4, shelf_col),
+                (-11, 3, 5, shelf_rim),
+                (8, 2, -4, shelf_col),
+                (9, 2, -4, shelf_rim),
+            ] {
+                g.set(sx, sy, sz, c, 0.0, 0.0);
             }
         } else {
-            // Meso 1: Detaylı Budaklı, Geniş Köklü Eski Ladin Kütüğü + Dibinde Minik Kök Mantarları!
+            // Meso 1: Detaylı Budaklı, Geniş Köklü Eski Çam Kütüğü + Eş Merkezli Kesik Yüzey + Kök Mantarları!
             let stump_h = 11i32;
             for iy in -2..=stump_h {
                 let rad = 5.8 - (iy.max(0) as f32) * 0.16;
@@ -608,24 +678,30 @@ pub(super) fn append_props_and_objects(
                             continue;
                         }
                         let is_top = iy == rim_h && r < rad - 0.5;
-                        let is_moss = (iy >= rim_h - 1 && ix > -1 && ((ix + iz) & 1 == 0))
+                        let is_moss = (iy >= rim_h - 1 && ix > 0 && ((ix + iz) & 1 == 0))
                             || (iy <= 3 && r > rad - 0.3 && (((ix * 7) ^ (iz * 13)) & 3) == 0);
-                        let (col, tint_mask) = if is_moss {
-                            (if (ix ^ iz) & 1 == 0 { moss_lo } else { moss_hi }, 0.0)
+                        let col = if is_moss {
+                            if (ix ^ iz) & 1 == 0 { moss_lo } else { moss_hi }
                         } else if is_top {
-                            (heart, 0.0)
+                            if r < rad * 0.42 {
+                                ring_core
+                            } else if r < rad * 0.78 {
+                                ring_mid
+                            } else {
+                                bark_rim
+                            }
                         } else if ((ix * 13 + iy * 7 + iz * 19) & 3) == 0 {
-                            (bark_hi, 1.0)
+                            bark_hi
                         } else {
-                            (bark_lo, 1.0)
+                            bark_lo
                         };
-                        g.set(ix, iy, iz, col, tint_mask, 0.0);
+                        g.set(ix, iy, iz, col, 0.0, 0.0);
                     }
                 }
             }
-            // Kütük kökünün hemen dibinde 3 minik kızıl-kahve orman mantarı (3. görsel ön plan detayı!)
-            let m_stem = [0.86, 0.80, 0.70];
-            let m_cap = [0.72, 0.28, 0.16];
+            // Kütük kökünün hemen dibinde 3 minik kızıl-kahve orman mantarı
+            let m_stem = [0.86, 0.80, 0.68];
+            let m_cap = [0.68, 0.25, 0.15];
             for &(mx, mz, mh) in &[(-8i32, 4i32, 3i32), (-6, 7, 2), (7, -6, 2)] {
                 for iy in 0..mh {
                     g.set(mx, iy, mz, m_stem, 0.0, 0.0);
@@ -727,10 +803,10 @@ fn append_campfire_mesh(
         };
 
     // 6 adet çapraz/açılı odun kütüğü (yıldız/çadır düzeni, ~0.52 m uzunluk, ~0.095 m kesit)
-    let bark_a = [0.30, 0.17, 0.09];
-    let bark_b = [0.22, 0.12, 0.06];
-    let end_in = [0.76, 0.56, 0.30];
-    let end_rg = [0.46, 0.28, 0.14];
+    let bark_a = [0.36, 0.23, 0.14];
+    let bark_b = [0.22, 0.13, 0.08];
+    let end_in = [0.80, 0.62, 0.36];
+    let end_rg = [0.56, 0.38, 0.20];
     for i in 0..6 {
         let ang = (i as f32) * std::f32::consts::TAU / 6.0 + 0.18;
         let tilt = if i % 2 == 0 { 0.36 } else { 0.20 };
@@ -740,6 +816,32 @@ fn append_campfire_mesh(
         let center = [ang.cos() * rad, cy, ang.sin() * rad];
         push_oriented_box(
             verts, idxs, center, dir, 0.26, 0.047, 0.047, bark_a, bark_b, end_in, end_rg,
+        );
+    }
+
+    // Dış çevrede 8 adet koyu yontma ocak taşı halkası (r ≈ 0.33 m, y = 0..0.11 m)
+    let stone_hi = [0.34, 0.36, 0.39];
+    let stone_lo = [0.24, 0.26, 0.29];
+    for i in 0..8 {
+        let ang = (i as f32) * std::f32::consts::TAU / 8.0 + 0.12;
+        let r_s = 0.33 + if i % 2 == 0 { 0.015 } else { -0.015 };
+        let h_s = if i % 3 == 0 { 0.055 } else { 0.046 };
+        let w_s = if i % 2 == 0 { 0.072 } else { 0.064 };
+        let center = [ang.cos() * r_s, h_s, ang.sin() * r_s];
+        // Teğetsel yönelim
+        let dir = [-ang.sin(), 0.0, ang.cos()];
+        push_oriented_box(
+            verts,
+            idxs,
+            center,
+            dir,
+            w_s,
+            0.058,
+            h_s,
+            if i % 2 == 0 { stone_hi } else { stone_lo },
+            stone_lo,
+            stone_hi,
+            stone_lo,
         );
     }
 

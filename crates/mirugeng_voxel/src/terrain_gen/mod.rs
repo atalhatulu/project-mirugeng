@@ -9,7 +9,7 @@ use column_cache::{compute_column_map, COL_HEIGHT_CACHE};
 use crate::biome_gen::BiomeId;
 use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
 use crate::material;
-use crate::terrain_noise::{hash2_seed, sample_planet_climate};
+use crate::terrain_noise::{hash2_seed, sample_planet_climate, vnoise2};
 
 #[inline]
 fn smooth_noise_2d(x: f32, z: f32, seed: u64) -> f32 {
@@ -249,16 +249,21 @@ pub fn generate_landscape_chunk_ex(
                 } else {
                     voxel_m * 1.35
                 };
-                let rock_moss_patch =
-                    ((wx * 0.17).sin() * (wz * 0.19).cos() + (wx * 0.07 - wz * 0.11).sin()) * 0.5;
+                let rock_moss_patch = vnoise2(wx * 0.045, wz * 0.045, seed ^ 0x4B1D) * 2.0 - 1.0;
                 let lake_rim_soft = local_water_y > LANDSCAPE_WATER_Y_M + 0.5
                     && !is_river_bed
                     && surf_h > local_water_y
                     && surf_h <= local_water_y + 6.0 + rock_moss_patch * 2.0
                     && slope < 1.0;
-                let volcanic_fissure = ((wx * 0.11 + (wz * 0.07).sin() * 2.4).sin()
-                    + (wz * 0.13 - (wx * 0.05).cos() * 2.2).cos())
-                    * 0.5;
+                let vf_warp_x = vnoise2(wx * 0.035, wz * 0.035, seed ^ 0x5F17) * 2.0 - 1.0;
+                let vf_warp_z =
+                    vnoise2(wx * 0.035 + 17.3, wz * 0.035 - 11.9, seed ^ 0x5F18) * 2.0 - 1.0;
+                let volcanic_fissure = vnoise2(
+                    wx * 0.095 + vf_warp_x * 2.4,
+                    wz * 0.095 + vf_warp_z * 2.4,
+                    seed ^ 0x5F19,
+                ) * 2.0
+                    - 1.0;
                 let (
                     island_slope_thresh,
                     island_grass_max_h,
@@ -324,9 +329,10 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if surf_h < local_water_y - 3.5 {
                             let w_depth = local_water_y - surf_h;
-                            let bed_patch = ((wx * 0.075).sin() * (wz * 0.075).cos()
-                                + rock_moss_patch * 0.85)
-                                * 0.5;
+                            let bed_n = vnoise2(wx * 0.055 + 9.2, wz * 0.055 - 14.7, seed ^ 0x4B2E)
+                                * 2.0
+                                - 1.0;
+                            let bed_patch = (bed_n + rock_moss_patch * 0.85) * 0.5;
                             if biome_c == BiomeId::Volcanic {
                                 if depth < 1.2 && bed_patch > 0.10 {
                                     material::VOLCANIC_SAND
@@ -500,8 +506,6 @@ pub fn generate_landscape_chunk_ex(
                                 BiomeId::Plains => {
                                     if slope > 0.62 && rock_moss_patch < -0.05 {
                                         material::DIRT
-                                    } else if rock_moss_patch > 0.08 {
-                                        material::LIGHT_GRASS
                                     } else {
                                         material::GRASS
                                     }
@@ -509,10 +513,6 @@ pub fn generate_landscape_chunk_ex(
                                 BiomeId::TemperateForest => {
                                     if slope > 0.62 && rock_moss_patch < -0.08 {
                                         material::DIRT
-                                    } else if rock_moss_patch > 0.24 {
-                                        material::MOSS_TURF
-                                    } else if rock_moss_patch < -0.18 && surf_h > 70.0 {
-                                        material::LIGHT_GRASS
                                     } else {
                                         material::GRASS
                                     }

@@ -288,13 +288,12 @@ pub fn survival_starter_checklist(inv: &InventoryState, has_placed_fire: bool) -
     }
 }
 
-/// Bağlamsal nişan altı ipucu: oyuncuya "şimdi ne yapabilirim?" sorusunun tek satırlık net cevabı.
+/// Bağlamsal nişan altı etkileşim ipucu (kamp ateşi pişirme/ısınma, elde yerleştirilebilir/yenebilir eşya).
 pub fn compute_contextual_hint(
     inv: &InventoryState,
     active_item: Option<usize>,
     near_campfire: bool,
     warmth_bonus_c: i32,
-    checklist: Option<[bool; 4]>,
 ) -> Option<(&'static str, u8)> {
     if near_campfire {
         if inv.count_item(crate::catalog::ITEM_BERRY) > 0 {
@@ -315,20 +314,6 @@ pub fn compute_contextual_hint(
     }
     if warmth_bonus_c >= 6 {
         return Some(("ATES YANINDA ISINIYORSUN", HUD_GOLD));
-    }
-    if let Some([has_wood, has_stone, has_tool, has_light]) = checklist {
-        if !has_wood {
-            return Some(("1/4: AGAC VEYA KUTUK KIR (SOL TUT)", HUD_WHITE));
-        }
-        if !has_stone {
-            return Some(("2/4: YAKINDAKI KAYADAN TAS TOPLA", HUD_WHITE));
-        }
-        if !has_tool {
-            return Some(("3/4: TAB -> BALTA VEYA KAZMA URET", HUD_CYAN));
-        }
-        if !has_light {
-            return Some(("4/4: TAB -> MESALE / KAMP ATESI URET", HUD_CYAN));
-        }
     }
     None
 }
@@ -1309,15 +1294,19 @@ pub fn write_held_viewmodel_params(
     canvas: &mut DebugHudCanvas,
     active_item: Option<usize>,
     bob_amp: f32,
-    swinging: bool,
+    swing_phase: f32,
+    equip_t: f32,
 ) {
     let y = HUD_TOTAL_HEIGHT - 1;
+    // None (boş slot) -> 0u8 (hiçbir şey çizilmez); eşyalar -> (item_id + 1)
     let item_code = active_item.map(|i| ((i + 1).min(254)) as u8).unwrap_or(0);
     let bob_u8 = ((bob_amp / 0.056).clamp(0.0, 1.0) * 255.0).round() as u8;
-    let swing_u8 = if swinging { 255u8 } else { 0u8 };
+    let swing_u8 = (swing_phase.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let equip_u8 = (equip_t.clamp(0.0, 1.0) * 255.0).round() as u8;
     canvas.set_pixel(500, y, item_code);
     canvas.set_pixel(501, y, bob_u8);
     canvas.set_pixel(502, y, swing_u8);
+    canvas.set_pixel(504, y, equip_u8);
 }
 
 /// Aktif ağaç kesimi / kütük doğrama / blok kazımı ilerlemesini (`0.0..=1.0`)
@@ -1448,25 +1437,22 @@ mod tests {
     #[test]
     fn test_contextual_hint_priority_and_campfire_prompt() {
         let mut inv = InventoryState::empty();
-        let cl = survival_starter_checklist(&inv, false);
-        assert_eq!(
-            compute_contextual_hint(&inv, None, false, 0, cl).map(|(s, _)| s),
-            Some("1/4: AGAC VEYA KUTUK KIR (SOL TUT)")
-        );
+        // Normal gezmede nişan yanında görev metni çıkmaz
+        assert_eq!(compute_contextual_hint(&inv, None, false, 0), None);
         // Elde Kamp Ateşi varsa sağ tık yerleştirme ipucu gelir
         assert_eq!(
-            compute_contextual_hint(&inv, Some(crate::catalog::ITEM_CAMPFIRE), false, 0, cl)
+            compute_contextual_hint(&inv, Some(crate::catalog::ITEM_CAMPFIRE), false, 0)
                 .map(|(s, _)| s),
             Some("SAG TIK: KAMP ATESI YERLESTIR")
         );
         // Kamp ateşi yakınında çiğ yiyecek yoksa ısınma, varsa pişirme ipucu önceliklidir
         assert_eq!(
-            compute_contextual_hint(&inv, None, true, 20, cl).map(|(s, _)| s),
+            compute_contextual_hint(&inv, None, true, 20).map(|(s, _)| s),
             Some("KAMP ATESI: ISINIYORSUN")
         );
         inv.add_item(crate::catalog::ITEM_BERRY, 1);
         assert_eq!(
-            compute_contextual_hint(&inv, None, true, 20, cl).map(|(s, _)| s),
+            compute_contextual_hint(&inv, None, true, 20).map(|(s, _)| s),
             Some("E: YEMEK PISIR (KAMP ATESI)")
         );
     }
@@ -1482,5 +1468,20 @@ mod tests {
         assert_eq!(survival_starter_checklist(&inv, true), None);
         inv.add_item(crate::catalog::ITEM_CAMPFIRE, 1);
         assert_eq!(survival_starter_checklist(&inv, false), None);
+    }
+
+    #[test]
+    fn test_write_held_viewmodel_params_swing_phase() {
+        let mut canvas = DebugHudCanvas::new();
+        let y = HUD_TOTAL_HEIGHT - 1;
+        let idx = y * mirugeng_render::hud::HUD_WIDTH + 502;
+        write_held_viewmodel_params(&mut canvas, Some(0), 0.0, 0.0, 1.0);
+        assert_eq!(canvas.as_bytes()[idx], 0);
+        write_held_viewmodel_params(&mut canvas, Some(0), 0.0, 0.5, 1.0);
+        assert_eq!(canvas.as_bytes()[idx], 128);
+        write_held_viewmodel_params(&mut canvas, Some(0), 0.0, 1.2, 1.0);
+        assert_eq!(canvas.as_bytes()[idx], 255);
+        write_held_viewmodel_params(&mut canvas, Some(0), 0.0, -0.3, 1.0);
+        assert_eq!(canvas.as_bytes()[idx], 0);
     }
 }

@@ -54,8 +54,42 @@ thread_local! {
         std::cell::RefCell::new(ColumnCacheRing::new());
 }
 
-/// Dünya hizalı kaba ızgaradan bilineer yukarı-örnekleme (`LOD 0`: step=4 -> 10x10, `LOD 1`: step=2 -> 18x18).
-/// Komşu chunk sınırları (`lx=32/33` ile `lx'=0/1`) aynı dünya düğümlerini paylaştığı için sıfır dikiş garantilidir.
+/// Dünya hizalı kaba ızgaradan ayrılabilir kübik (Catmull-Rom) yukarı-örnekleme (`LOD 0`: step=4 -> 11x11, `LOD 1`: step=2 -> 19x19).
+/// Komşu chunk sınırları (`lx=32/33` ile `lx'=0/1`) aynı dünya düğümlerini paylaştığı için sıfır dikiş ve C1 pürüzsüz eğim sağlanır.
+#[inline]
+fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    0.5 * ((2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+}
+
+#[inline]
+fn sample_kh_cubic(kh: &[f32], knots: usize, cx_i: usize, cz_i: usize, tx: f32, tz: f32) -> f32 {
+    let max_k = knots - 1;
+    let ix0 = cx_i.saturating_sub(1);
+    let ix1 = cx_i;
+    let ix2 = (cx_i + 1).min(max_k);
+    let ix3 = (cx_i + 2).min(max_k);
+    let iz0 = cz_i.saturating_sub(1);
+    let iz1 = cz_i;
+    let iz2 = (cz_i + 1).min(max_k);
+    let iz3 = (cz_i + 2).min(max_k);
+
+    let r0 = iz0 * knots;
+    let r1 = iz1 * knots;
+    let r2 = iz2 * knots;
+    let r3 = iz3 * knots;
+
+    let v0 = catmull_rom(kh[ix0 + r0], kh[ix1 + r0], kh[ix2 + r0], kh[ix3 + r0], tx);
+    let v1 = catmull_rom(kh[ix0 + r1], kh[ix1 + r1], kh[ix2 + r1], kh[ix3 + r1], tx);
+    let v2 = catmull_rom(kh[ix0 + r2], kh[ix1 + r2], kh[ix2 + r2], kh[ix3 + r2], tx);
+    let v3 = catmull_rom(kh[ix0 + r3], kh[ix1 + r3], kh[ix2 + r3], kh[ix3 + r3], tx);
+    catmull_rom(v0, v1, v2, v3, tz)
+}
+
 pub(super) fn compute_column_map(
     dst: &mut CachedColumnMap,
     cx: i32,
@@ -118,13 +152,13 @@ pub(super) fn compute_column_map(
             extra_hz[lx] = sample_landscape_height_m(wx, wz_edge, seed);
         }
     } else {
-        // Düğüm indeksleri: k0 = 1 - step (-3 veya -1), her adımda +step -> sondan bir önceki düğüm 33, son düğüm 33+step
-        // (+1 fazladan düğüm sayesinde lx/lz=33 kenar eğimi komşu chunk lx'/lz'=1 ile birebir aynıdır!)
-        let knots = GREEDY_CHUNK_SIZE / step + 3; // step=4 -> 11, step=2 -> 19
-        let mut kh = [0.0f32; 19 * 19];
-        let mut krf = [0.0f32; 19 * 19];
-        let mut kwy = [LANDSCAPE_WATER_Y_M; 19 * 19];
-        let k0 = 1isize - step as isize;
+        // Düğüm indeksleri: k0 = 1 - 2*step, her adımda +step -> Catmull-Rom 4x4 komşuluğu için her iki kenarda 1'er ekstra dünya düğümü.
+        // Böylece komşu chunk'lardaki lx=32/33 ile lx'=0/1 (ve ekstra eğim kenarı lx=34 vs lx'=2) birebir aynı 4x4 düğüm setini kullanır.
+        let knots = GREEDY_CHUNK_SIZE / step + 5; // step=8 -> 9, step=4 -> 13, step=2 -> 21
+        let mut kh = [0.0f32; 21 * 21];
+        let mut krf = [0.0f32; 21 * 21];
+        let mut kwy = [LANDSCAPE_WATER_Y_M; 21 * 21];
+        let k0 = 1isize - 2 * step as isize;
         for kz in 0..knots {
             let lz_f = (k0 + (kz * step) as isize) as f32;
             let wz = base_z + (lz_f - 0.5) * voxel_m;
@@ -132,7 +166,7 @@ pub(super) fn compute_column_map(
                 let lx_f = (k0 + (kx * step) as isize) as f32;
                 let wx = base_x + (lx_f - 0.5) * voxel_m;
                 let ki = kx + kz * knots;
-                if kx + 1 == knots || kz + 1 == knots {
+                if kx == 0 || kz == 0 || kx + 1 == knots || kz + 1 == knots {
                     kh[ki] = sample_landscape_height_m(wx, wz, seed);
                 } else {
                     let (h, rf, wy_local) = sample_landscape_full_m(wx, wz, seed);
@@ -151,25 +185,7 @@ pub(super) fn compute_column_map(
             let rel_x = (lx as isize - k0) as usize;
             let cx_i = (rel_x / step).min(knots - 2);
             let tx = (rel_x - cx_i * step) as f32 * inv_step;
-            let i00 = cx_i + cz_i * knots;
-            let i10 = i00 + 1;
-            let i01 = i00 + knots;
-            let i11 = i01 + 1;
-            let h0 = kh[i00] + (kh[i10] - kh[i00]) * tx;
-            let h1 = kh[i01] + (kh[i11] - kh[i01]) * tx;
-            h0 + (h1 - h0) * tz
-        };
-
-        let apply_micro_detail = |h_base: f32, lx: usize, lz: usize| -> f32 {
-            if h_base > LANDSCAPE_WATER_Y_M + 0.6 {
-                let wx = base_x + (lx as f32 - 0.5) * voxel_m;
-                let wz = base_z + (lz as f32 - 0.5) * voxel_m;
-                let ripple = (wx * 0.62 + wz * 0.48 + (seed & 0xFF) as f32 * 0.13).sin()
-                    * (wx * 0.37 - wz * 0.71).cos();
-                h_base + ripple * 0.12
-            } else {
-                h_base
-            }
+            sample_kh_cubic(&kh, knots, cx_i, cz_i, tx, tz)
         };
 
         for lz in 0..PADDED_SIZE {
@@ -188,10 +204,7 @@ pub(super) fn compute_column_map(
                 let i01 = i00 + knots;
                 let i11 = i01 + 1;
 
-                let h0 = kh[i00] + (kh[i10] - kh[i00]) * tx;
-                let h1 = kh[i01] + (kh[i11] - kh[i01]) * tx;
-                let h_base = h0 + (h1 - h0) * tz;
-                let h = apply_micro_detail(h_base, lx, lz);
+                let h = sample_kh_cubic(&kh, knots, cx_i, cz_i, tx, tz);
 
                 let r0 = krf[i00] + (krf[i10] - krf[i00]) * tx;
                 let r1 = krf[i01] + (krf[i11] - krf[i01]) * tx;
@@ -221,10 +234,10 @@ pub(super) fn compute_column_map(
                     min_h = h;
                 }
             }
-            extra_hx[lz] = apply_micro_detail(sample_h_at(PADDED_SIZE, lz), PADDED_SIZE, lz);
+            extra_hx[lz] = sample_h_at(PADDED_SIZE, lz);
         }
         for lx in 0..PADDED_SIZE {
-            extra_hz[lx] = apply_micro_detail(sample_h_at(lx, PADDED_SIZE), lx, PADDED_SIZE);
+            extra_hz[lx] = sample_h_at(lx, PADDED_SIZE);
         }
     }
 

@@ -117,6 +117,7 @@ impl MirugengApp {
         }
         self.debris.spawn_falling_leaves(&leaves);
         let gain = (0.76 + 0.05 * beat as f32).min(1.18);
+        self.player.trigger_hit_recoil(0.25);
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
     }
@@ -220,6 +221,7 @@ impl MirugengApp {
             Vec3::ZERO,
         );
         let gain = 0.80 + 0.10 * beat as f32;
+        self.player.trigger_hit_recoil(0.18);
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
     }
@@ -433,8 +435,7 @@ impl MirugengApp {
                     if !evict_keys.is_empty() {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
-                    let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
-                    self.debris.write_instances(&mut self.flora_lists[p_slot]);
+                    self.debris.write_flora_instances(&mut self.flora_lists);
                     state
                         .pipeline
                         .update_dynamic_flora_instances(&self.flora_lists);

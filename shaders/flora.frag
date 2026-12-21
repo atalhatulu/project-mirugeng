@@ -355,6 +355,14 @@ void main() {
     hemi_amb += cool_bounce_f * bounce_f * (is_day ? mix(0.11, 0.06, overcast_f) : 0.055);
     vec3 cld_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cld);
     hemi_amb *= mix(0.84, 1.0, cld) * mix(vec3(1.0), cld_tint, day_t);
+    if (is_atomic_tree_f && v_translucency < 0.20) {
+        float steep_trunk = 1.0 - smoothstep(0.18, 0.55, abs(n_lit.y));
+        float sky_vis_t = smoothstep(0.25, 0.72, max(v_ao, 0.72));
+        vec3 vert_sky_t = mix(vec3(0.012, 0.018, 0.036), mix(vec3(0.28, 0.31, 0.36), vec3(0.35, 0.37, 0.40), overcast_f), day_t);
+        float vert_bounce_t = mix(0.26, 0.66, overcast_f) * mix(0.52, 1.0, sky_vis_t) * 0.68;
+        hemi_amb += vert_sky_t * steep_trunk * vert_bounce_t;
+        hemi_amb += vec3(0.065, 0.072, 0.048) * day_t * (1.0 - overcast_f * 0.35);
+    }
     if (fol_soft_mask > 0.001) {
         // Ground bounce / yükseltilmiş ortam tabanı: gölgedeki çimen dipleri sert kahveye düşmesin.
         vec3 fol_bounce = mix(vec3(0.10, 0.12, 0.07), vec3(0.18, 0.20, 0.11), day_t);
@@ -442,6 +450,10 @@ void main() {
         float contact_ao = mix(0.64, 1.0, smoothstep(0.0, 1.0, prop_h));
         grounded_col = mix(grounded_col * vec3(0.82, 0.82, 0.76), grounded_col, smoothstep(0.0, 0.85, prop_h));
         root_ao = max(v_ao, 0.42) * contact_ao;
+    } else if (is_atomic_tree_f && v_translucency < 0.20) {
+        // Ayaktaki ağaç gövdesi: taç gölgesi altındayken kapkara sütuna düşmemesi için
+        // kesilmiş WOOD kütüğü (voxel_mesh.frag) ile uyumlu yüksek AO tabanı kullan.
+        root_ao = max(v_ao, 0.72);
     }
 
     // Dinamik hava karı + yüksek Alp dağ yamacı kar örtüsü (126 m üstünde ladin dallarının üstü karla kaplanır!)
@@ -492,7 +504,7 @@ void main() {
     vec3 eff_col = mix(night_col, albedo_lin, day_t);
 
     if (trunk_bevel > 0.005) {
-        root_ao *= mix(1.0, 0.82, trunk_bevel * (1.0 - vis * 0.55));
+        root_ao *= mix(1.0, 0.94, trunk_bevel * (1.0 - vis * 0.55));
     }
 
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);

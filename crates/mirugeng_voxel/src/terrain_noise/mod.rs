@@ -14,28 +14,80 @@ use island::sample_island_1km_m;
 use crate::hash3_f32;
 
 #[inline]
-pub(super) fn smooth2(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
-}
-
-#[inline]
 pub(crate) fn hash2_seed(ix: i32, iz: i32, seed: u64) -> f32 {
     let s = (seed as i32).wrapping_mul(1_664_525);
     hash3_f32(ix.wrapping_add(s), 137, iz.wrapping_sub(s))
 }
 
+/// 2D Simplex gradyan gürültüsü (`[0.0, 1.0]`):
+/// Eski kare-ızgara Value Noise (`vnoise2`) yerine eşkenar üçgen kafesi kullanır;
+/// böylece arazide satır-sütun hizalı kare yastık / yumurta kolisi artefaktı oluşmaz.
+#[inline]
+fn simplex_grad2(ix: i32, iz: i32, seed: u64, dx: f32, dz: f32) -> f32 {
+    let mut h = (ix as u32)
+        .wrapping_mul(374_761_393)
+        .wrapping_add((iz as u32).wrapping_mul(668_265_263))
+        .wrapping_add((seed as u32).wrapping_mul(1_442_695_041))
+        .wrapping_add(((seed >> 32) as u32).wrapping_mul(2_246_822_519));
+    h ^= h >> 13;
+    h = h.wrapping_mul(1_274_126_177);
+    h ^= h >> 16;
+    const GRADS: [(f32, f32); 16] = [
+        (1.0, 0.0),
+        (0.923_879_5, 0.382_683_43),
+        (0.707_106_77, 0.707_106_77),
+        (0.382_683_43, 0.923_879_5),
+        (0.0, 1.0),
+        (-0.382_683_43, 0.923_879_5),
+        (-0.707_106_77, 0.707_106_77),
+        (-0.923_879_5, 0.382_683_43),
+        (-1.0, 0.0),
+        (-0.923_879_5, -0.382_683_43),
+        (-0.707_106_77, -0.707_106_77),
+        (-0.382_683_43, -0.923_879_5),
+        (0.0, -1.0),
+        (0.382_683_43, -0.923_879_5),
+        (0.707_106_77, -0.707_106_77),
+        (0.923_879_5, -0.382_683_43),
+    ];
+    let (gx, gz) = GRADS[(h & 15) as usize];
+    gx * dx + gz * dz
+}
+
 pub(crate) fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
-    let ix = x.floor() as i32;
-    let iz = z.floor() as i32;
-    let fx = smooth2(x - ix as f32);
-    let fz = smooth2(z - iz as f32);
-    let c00 = hash2_seed(ix, iz, seed);
-    let c10 = hash2_seed(ix + 1, iz, seed);
-    let c01 = hash2_seed(ix, iz + 1, seed);
-    let c11 = hash2_seed(ix + 1, iz + 1, seed);
-    let x0 = c00 + (c10 - c00) * fx;
-    let x1 = c01 + (c11 - c01) * fx;
-    x0 + (x1 - x0) * fz
+    const F2: f32 = 0.366_025_4;
+    const G2: f32 = 0.211_324_87;
+
+    let s = (x + z) * F2;
+    let i = (x + s).floor() as i32;
+    let j = (z + s).floor() as i32;
+    let t = (i + j) as f32 * G2;
+    let x0 = x - (i as f32 - t);
+    let z0 = z - (j as f32 - t);
+
+    let (i1, j1) = if x0 > z0 { (1, 0) } else { (0, 1) };
+    let x1 = x0 - i1 as f32 + G2;
+    let z1 = z0 - j1 as f32 + G2;
+    let x2 = x0 - 1.0 + 2.0 * G2;
+    let z2 = z0 - 1.0 + 2.0 * G2;
+
+    let mut n = 0.0f32;
+    let t0 = 0.5 - x0 * x0 - z0 * z0;
+    if t0 > 0.0 {
+        let t02 = t0 * t0;
+        n += t02 * t02 * simplex_grad2(i, j, seed, x0, z0);
+    }
+    let t1 = 0.5 - x1 * x1 - z1 * z1;
+    if t1 > 0.0 {
+        let t12 = t1 * t1;
+        n += t12 * t12 * simplex_grad2(i + i1, j + j1, seed, x1, z1);
+    }
+    let t2 = 0.5 - x2 * x2 - z2 * z2;
+    if t2 > 0.0 {
+        let t22 = t2 * t2;
+        n += t22 * t22 * simplex_grad2(i + 1, j + 1, seed, x2, z2);
+    }
+    (n * 45.230_65 * 0.5 + 0.5).clamp(0.0, 1.0)
 }
 
 pub(super) fn fbm2(mut x: f32, mut z: f32, seed: u64, octaves: usize) -> f32 {
@@ -45,8 +97,11 @@ pub(super) fn fbm2(mut x: f32, mut z: f32, seed: u64, octaves: usize) -> f32 {
     for i in 0..octaves {
         sum += vnoise2(x, z, seed.wrapping_add(i as u64 * 1013)) * amp;
         norm += amp;
-        x *= 2.03;
-        z *= 2.03;
+        // Oktavlar arası 36.87° ortogonal rotasyon: eksen hizalanmasını tamamen kırar
+        let nx = (0.8 * x - 0.6 * z) * 2.03;
+        let nz = (0.6 * x + 0.8 * z) * 2.03;
+        x = nx;
+        z = nz;
         amp *= 0.5;
     }
     sum / norm

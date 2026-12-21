@@ -50,6 +50,7 @@ pub struct PlayerController {
     was_in_water: bool,
     prev_vel_y: f32,
     last_fall_impact_mps: f32,
+    hit_recoil: f32,
 }
 
 impl PlayerController {
@@ -88,6 +89,7 @@ impl PlayerController {
             was_in_water: false,
             prev_vel_y: 0.0,
             last_fall_impact_mps: 0.0,
+            hit_recoil: 0.0,
         }
     }
 
@@ -168,9 +170,16 @@ impl PlayerController {
         self.feet_pos.as_vec3()
     }
 
+    /// Darbe anında (ağaç kesme, taş/cevher kırma) hafif kamera tepkisi uygular.
+    #[inline]
+    pub fn trigger_hit_recoil(&mut self, strength: f32) {
+        self.hit_recoil = (self.hit_recoil + strength).clamp(0.0, 0.45);
+    }
+
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
         let (sy, cy) = self.yaw.sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
+        let eff_pitch = (self.pitch + self.hit_recoil * 0.0035).clamp(-1.54, 1.54);
+        let (sp, cp) = eff_pitch.sin_cos();
         let fwd_flat = Vec3::new(cy, 0.0, sy);
         let base_right = fwd_flat.cross(Vec3::Y).normalize();
         let forward = Vec3::new(cy * cp, sp, sy * cp).normalize();
@@ -341,6 +350,10 @@ impl PlayerController {
         self.fov_y_radians += (target_fov - self.fov_y_radians) * (dt * 10.0).min(1.0);
 
         self.landing_dip += (0.0 - self.landing_dip) * (dt * 12.0).min(1.0);
+        self.hit_recoil *= (-dt * 24.0).exp();
+        if self.hit_recoil < 0.001 {
+            self.hit_recoil = 0.0;
+        }
         self.step_smooth_y *= (-dt * 18.0).exp();
         if self.step_smooth_y.abs() < 1e-4 {
             self.step_smooth_y = 0.0;
@@ -690,11 +703,11 @@ impl PlayerController {
         let (target_bob_amp, bob_freq) = if !moving_on_ground {
             (0.0, 0.0)
         } else if self.crouching {
-            (0.018, 7.0)
+            (0.008, 7.0)
         } else if sprint {
-            (0.056, 13.5)
+            (0.022, 13.5)
         } else {
-            (0.034, 9.5)
+            (0.014, 9.5)
         };
         self.bob_amp += (target_bob_amp - self.bob_amp) * (dt * 12.0).min(1.0);
         if moving_on_ground {

@@ -163,6 +163,9 @@ pub(crate) struct MirugengApp {
     pub(crate) flora_lists: Box<[Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT]>,
     pub(crate) static_flora_colliders: flora_physics::StaticFloraColliders,
     pub(crate) debris: physics::DebrisSystem,
+    pub(crate) last_held_item: Option<usize>,
+    pub(crate) equip_anim_t: f32,
+    pub(crate) swing_anim_t: f32,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
     pub(crate) mining: mining::MiningState,
@@ -452,6 +455,9 @@ impl MirugengApp {
             flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
             static_flora_colliders: flora_physics::StaticFloraColliders::new(),
             debris: physics::DebrisSystem::new(seed),
+            last_held_item: None,
+            equip_anim_t: 1.0,
+            swing_anim_t: 0.0,
             carve_size_idx: crate::mining::SURVIVAL_MAX_CARVE_IDX, // Varsayılan: 0.50 m (Survival max; Creative'de 5.00 m'ye kadar)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             mining: mining::MiningState::default(),

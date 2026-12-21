@@ -270,8 +270,7 @@ impl MirugengApp {
                     }
                 }
                 if debris_dirty || !cluster_impacts.is_empty() || !scrape_events.is_empty() {
-                    let p_slot = mirugeng_render::flora::SPECIES_PARTICLE_CUBE;
-                    self.debris.write_instances(&mut self.flora_lists[p_slot]);
+                    self.debris.write_flora_instances(&mut self.flora_lists);
                     state
                         .pipeline
                         .update_dynamic_flora_instances(&self.flora_lists);
@@ -543,6 +542,22 @@ impl MirugengApp {
                 (self.sun_angle + dt * SUN_RAD_PER_SEC * self.time_scale).rem_euclid(std::f32::consts::TAU);
         }
         self.world_time += dt * self.time_scale;
+        if self.equip_anim_t < 1.0 {
+            self.equip_anim_t = (self.equip_anim_t + dt * 4.8).min(1.0);
+        }
+        let want_swing = self.mining.held || self.mouse_left_held;
+        if self.swing_anim_t > 0.0 {
+            self.swing_anim_t += dt / 0.30;
+            if self.swing_anim_t >= 1.0 {
+                if want_swing {
+                    self.swing_anim_t = (self.swing_anim_t - 1.0).clamp(0.001, 0.999);
+                } else {
+                    self.swing_anim_t = 0.0;
+                }
+            }
+        } else if want_swing {
+            self.swing_anim_t = 0.001;
+        }
         if !ui_blocking && self.pressed_keys.contains(&KeyCode::BracketLeft) {
             self.sun_angle -= dt * 0.9;
             self.world_time -= dt * 55.0;
@@ -1235,10 +1250,10 @@ impl MirugengApp {
                 }
             });
 
-        let eff_shadows = shadows_enabled;
-        let eff_clouds = cloud_mode;
         let prof = std::env::var("MIRUGENG_PROF").unwrap_or_default();
         let prof_has = |k: &str| prof.split(',').any(|x| x == k);
+        let eff_shadows = shadows_enabled && !prof_has("noshadow");
+        let eff_clouds = cloud_mode;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
