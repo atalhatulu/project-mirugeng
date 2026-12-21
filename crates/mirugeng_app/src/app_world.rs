@@ -40,9 +40,10 @@ impl MirugengApp {
         self.seed = new_seed;
         self.world = world;
         self.streamer = streamer;
-        // R ile yeni ada: her zaman Survival modunda ve sıfır (boş) envanterle başlar.
+        // R ile yeni ada: her zaman Survival modunda, net sabah ışığında ve sıfır (boş) envanterle başlar.
         self.game_mode = crate::chat::GameMode::Survival;
         self.player.fly_mode = false;
+        self.sun_angle = 0.92;
         self.reset_world_state(new_seed);
         self.inventory = crate::inventory::InventoryState::empty();
         self.apply_active_hotbar_item();

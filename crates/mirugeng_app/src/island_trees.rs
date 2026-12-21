@@ -77,6 +77,8 @@ pub fn generate_island_trees(
     let mut lists: [Vec<FloraInstance>; FLORA_SPECIES_COUNT] =
         std::array::from_fn(|_| Vec::new());
     let bp = IslandBlueprint::from_seed(seed);
+    let (mx, mz) = bp.to_world(bp.mtn_main.0, bp.mtn_main.1);
+    let vista_dir = Vec3::new(mx - spawn_clear.x, 0.0, mz - spawn_clear.z).normalize_or_zero();
 
     const CELL_M: f32 = 9.2;
     const HALF_CELLS: i32 = 122;
@@ -99,8 +101,17 @@ pub fn generate_island_trees(
             }
             let dx_sp = wx - spawn_clear.x;
             let dz_sp = wz - spawn_clear.z;
-            if dx_sp * dx_sp + dz_sp * dz_sp < 64.0 {
+            let d2_sp = dx_sp * dx_sp + dz_sp * dz_sp;
+            // Doğuş çevresinde 10.5 m açık alan + dağ/göl görüş hattında 58 m'lik deterministik koridor
+            if d2_sp < 10.5 * 10.5 {
                 continue;
+            }
+            if vista_dir.length_squared() > 0.5 && d2_sp < 58.0 * 58.0 {
+                let d_sp = d2_sp.sqrt().max(0.01);
+                let align = (dx_sp * vista_dir.x + dz_sp * vista_dir.z) / d_sp;
+                if align > 0.85 {
+                    continue;
+                }
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
@@ -453,6 +464,27 @@ pub fn generate_island_trees(
         }
     }
 
+    // Doğuş çevresinde ilk 10 m içinde deterministik 1 odak kaya + 1 yosunlu kütük (anında taş + odun erişimi)
+    if vista_dir.length_squared() > 0.5 {
+        let right_dir = Vec3::new(-vista_dir.z, 0.0, vista_dir.x);
+        let focal_rock_p = spawn_clear + vista_dir * 7.2 + right_dir * 3.4;
+        let fr_h = sample_landscape_height_m(focal_rock_p.x, focal_rock_p.z, seed);
+        if fr_h > LANDSCAPE_WATER_Y_M + 0.5 {
+            lists[SPECIES_PROP_ROCK_BASE].push(FloraInstance {
+                pos_scale: [focal_rock_p.x, fr_h - 0.125, focal_rock_p.z, 1.0],
+                rot_color: [0.65, 0.82, 0.84, 0.86],
+            });
+        }
+        let focal_log_p = spawn_clear + vista_dir * 8.0 - right_dir * 3.8;
+        let fl_h = sample_landscape_height_m(focal_log_p.x, focal_log_p.z, seed);
+        if fl_h > LANDSCAPE_WATER_Y_M + 0.5 {
+            lists[SPECIES_PROP_LOG_BASE].push(FloraInstance {
+                pos_scale: [focal_log_p.x, fl_h - 0.0625, focal_log_p.z, 1.0],
+                rot_color: [1.15, 0.90, 0.90, 0.90],
+            });
+        }
+    }
+
     (lists, total_trees)
 }
 
@@ -498,5 +530,39 @@ mod tests {
             total_all < 128_000,
             "Toplam flora ornek sayisi MAX_FLORA_INSTANCES siniri icinde kalmali: total_all={total_all}"
         );
+    }
+
+    #[test]
+    fn test_spawn_opening_corridor_and_focal_resources() {
+        for seed in [DEFAULT_WORLD_SEED, 123_456, 987_654_321] {
+            let (spawn_feet, _) = crate::spawn::find_scenic_spawn(seed);
+            let (lists, _) = generate_island_trees(seed, spawn_feet);
+            // 10 m içinde ağaç gövdesi olmamalı
+            for variant in 0..crate::space_trees::SPACE_TREE_VARIANTS {
+                let slot = SPECIES_TREE_BASE + variant * TREE_LOD_COUNT;
+                for inst in &lists[slot] {
+                    let dx = inst.pos_scale[0] - spawn_feet.x;
+                    let dz = inst.pos_scale[2] - spawn_feet.z;
+                    let d = (dx * dx + dz * dz).sqrt();
+                    assert!(
+                        d >= 10.4,
+                        "dogus noktasina cok yakin agac (seed={seed}, d={d:.2})"
+                    );
+                }
+            }
+            // 10 m içinde odak kaya + odak kütük erişilebilir olmalı
+            let has_near_rock = lists[SPECIES_PROP_ROCK_BASE].iter().any(|i| {
+                let dx = i.pos_scale[0] - spawn_feet.x;
+                let dz = i.pos_scale[2] - spawn_feet.z;
+                dx * dx + dz * dz <= 10.5 * 10.5
+            });
+            let has_near_log = lists[SPECIES_PROP_LOG_BASE].iter().any(|i| {
+                let dx = i.pos_scale[0] - spawn_feet.x;
+                let dz = i.pos_scale[2] - spawn_feet.z;
+                dx * dx + dz * dz <= 10.5 * 10.5
+            });
+            assert!(has_near_rock, "10m icinde odak kaya olmali (seed={seed})");
+            assert!(has_near_log, "10m icinde odak kutuk olmali (seed={seed})");
+        }
     }
 }

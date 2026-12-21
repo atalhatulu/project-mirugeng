@@ -433,7 +433,7 @@ impl MirugengApp {
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
                 .map(|hr| (((hr - 6.0).rem_euclid(24.0)) / 24.0) * std::f32::consts::TAU)
-                .unwrap_or(0.26),
+                .unwrap_or(0.92), // Varsayılan: ~09:30 net sabah ışığı
             auto_sun: true,
             time_scale: 1.0,
             world_time: 0.0,
