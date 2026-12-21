@@ -39,6 +39,7 @@ impl VoxelMeshPipeline {
         frustum_frozen: bool,
         stats: &mut MeshFrameStats,
     ) {
+        let ts_base = (frame_slot * 16) as u32;
         let scene_ext = self.color_target.extent;
         // 1. Color & Depth -> ATTACHMENT_OPTIMAL
         let init_barriers = [
@@ -118,6 +119,14 @@ impl VoxelMeshPipeline {
         };
 
         unsafe {
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 6,
+                );
+            }
             ctx.device.cmd_pipeline_barrier2(
                 cmd,
                 &vk::DependencyInfo::default().image_memory_barriers(&init_barriers),
@@ -203,13 +212,12 @@ impl VoxelMeshPipeline {
                 }
             }
 
-            let ts_base = (frame_slot * 10) as u32;
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
-                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
                     self.timestamp_pool,
-                    ts_base + 2,
+                    ts_base + 7,
                 );
             }
 
@@ -326,6 +334,15 @@ impl VoxelMeshPipeline {
                 }
             }
 
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 8,
+                );
+            }
+
             // B) Gökyüzü + Yörünge Gezegeni (opak arazi ve floradan SONRA, depth_test=LESS_OR_EQUAL z=1.0 -> Early-Z ile sıfır overdraw!)
             if !wireframe {
                 ctx.device.cmd_bind_pipeline(
@@ -354,9 +371,9 @@ impl VoxelMeshPipeline {
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
-                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
                     self.timestamp_pool,
-                    ts_base + 3,
+                    ts_base + 9,
                 );
             }
 
@@ -860,6 +877,15 @@ impl VoxelMeshPipeline {
                 &vk::DependencyInfo::default().image_memory_barriers(&post_barriers),
             );
 
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 10,
+                );
+            }
+
             // 1.6 Sonraki kare için Hi-Z Max-Depth Mip Piramidi üret (F7 dondurmada ve wireframe modunda mevcut Hi-Z korunur)
             if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
@@ -879,16 +905,7 @@ impl VoxelMeshPipeline {
                     cmd,
                     vk::PipelineStageFlags2::ALL_COMMANDS,
                     self.timestamp_pool,
-                    ts_base + 4,
-                );
-            }
-
-            if self.timestamp_pool != vk::QueryPool::null() {
-                ctx.device.cmd_write_timestamp2(
-                    cmd,
-                    vk::PipelineStageFlags2::ALL_GRAPHICS,
-                    self.timestamp_pool,
-                    ts_base + 5,
+                    ts_base + 11,
                 );
             }
 
@@ -941,6 +958,15 @@ impl VoxelMeshPipeline {
                 sun_screen_post,
                 self.debug_cfg.soft_voxels,
             );
+
+            if self.timestamp_pool != vk::QueryPool::null() {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 12,
+                );
+            }
 
             // Pass 3 (LDR `post_target` üzerinde, en son): Debug HUD + Nişangah + Menü (FXAA/Bloom'dan keskin korunur)
             let hud_barrier = vk::ImageMemoryBarrier2::default()
@@ -1102,7 +1128,7 @@ impl VoxelMeshPipeline {
                     cmd,
                     vk::PipelineStageFlags2::BOTTOM_OF_PIPE,
                     self.timestamp_pool,
-                    ts_base + 6,
+                    ts_base + 13,
                 );
             }
         }

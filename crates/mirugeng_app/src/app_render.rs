@@ -1226,21 +1226,23 @@ impl MirugengApp {
 
         let eff_shadows = shadows_enabled;
         let eff_clouds = cloud_mode;
+        let prof = std::env::var("MIRUGENG_PROF").unwrap_or_default();
+        let prof_has = |k: &str| prof.split(',').any(|x| x == k);
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
             cloud_coverage: self.cloud_coverage,
             hiz_cull_enabled: self.hiz_cull_enabled,
             cirrus_enabled: self.cirrus_enabled,
-            trees_enabled: self.trees_enabled,
-            plants_enabled: self.plants_enabled,
-            props_enabled: self.props_enabled,
-            creatures_enabled: self.creatures_enabled,
-            water_enabled: self.water_enabled,
+            trees_enabled: self.trees_enabled && !prof_has("notrees"),
+            plants_enabled: self.plants_enabled && !prof_has("noplants"),
+            props_enabled: self.props_enabled && !prof_has("noprops"),
+            creatures_enabled: self.creatures_enabled && !prof_has("nocreatures"),
+            water_enabled: self.water_enabled && !prof_has("nowater"),
             suppress_weather_particles: overhead_cover || cam_depth > 2.2,
-            fsr_mode: self.fsr_mode,
-            bloom_enabled: self.bloom_enabled,
-            god_rays_enabled: self.god_rays_enabled,
+            fsr_mode: if prof_has("fsr1") { 1 } else if prof_has("fsr2") { 2 } else if prof_has("fsr3") { 3 } else { self.fsr_mode },
+            bloom_enabled: self.bloom_enabled && !prof_has("nobloom"),
+            god_rays_enabled: self.god_rays_enabled && !prof_has("nogod"),
             auto_exposure_enabled: self.auto_exposure_enabled,
             mirror_bounces: self.mirror_bounces,
             path_tracing: self.path_tracing,
@@ -1281,6 +1283,32 @@ impl MirugengApp {
             self.current_frame_ms = (fps_elapsed / self.fps_frames as f32) * 1000.0;
             self.fps_frames = 0;
             self.fps_timer = Instant::now();
+        }
+
+        if self.total_frames % 60 == 0 && std::env::var_os("MIRUGENG_STATS_LOG").is_some() {
+            let s = &self.last_stats;
+            println!(
+                "[STATS] frame={} fps={:.1} frame_ms={:.2} gpu_total={:.2} shadow={:.2} cull={:.2} gi={:.2} planar={:.2} envcube={:.2} solid={:.2} flora={:.2} sky={:.2} water={:.2} fog={:.2} post={:.2} hud={:.2} draws={} hiz_cull={} tris={}",
+                self.total_frames,
+                self.current_fps,
+                self.current_frame_ms,
+                s.gpu_ms_total,
+                s.gpu_ms_shadow,
+                s.gpu_ms_cull,
+                s.gpu_ms_gi,
+                s.gpu_ms_planar,
+                s.gpu_ms_envcube,
+                s.gpu_ms_terrain,
+                s.gpu_ms_flora,
+                s.gpu_ms_clouds,
+                s.gpu_ms_water,
+                s.gpu_ms_fog,
+                s.gpu_ms_post,
+                s.gpu_ms_hud,
+                s.gpu_visible_draws,
+                s.hiz_culled_draws,
+                s.rendered_triangles,
+            );
         }
 
         if let Some(ref out_path) = self.screenshot_path {

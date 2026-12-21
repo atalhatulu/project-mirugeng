@@ -1,4 +1,4 @@
-//! Dinamik 6-yüzlü Çevre Küp Haritası (`256×256` RGBA16F, kare başına 1 yüz güncelleme).
+//! Dinamik 6-yüzlü Çevre Küp Haritası (`128×128` RGBA16F, 2 karede 1 yüz güncelleme).
 //! Crosshair odaklanmasa bile tüm ayna yüzlerinin ağaçları, çimenleri, bulutları ve gökyüzünü yansıtmasını sağlar.
 
 use ash::vk;
@@ -8,7 +8,7 @@ use gpu_allocator::MemoryLocation;
 use super::{GpuBuf, MeshSceneUniforms, RenderTargetImage, FRAMES_IN_FLIGHT};
 use crate::VulkanContext;
 
-pub const ENV_CUBE_RES: u32 = 256;
+pub const ENV_CUBE_RES: u32 = 128;
 
 pub(super) struct EnvCubeResources {
     pub image: vk::Image,
@@ -20,6 +20,7 @@ pub(super) struct EnvCubeResources {
     pub ubos: [GpuBuf; FRAMES_IN_FLIGHT],
     pub desc_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
     pub face_cursor: usize,
+    pub tick: u8,
 }
 
 impl EnvCubeResources {
@@ -215,6 +216,7 @@ impl EnvCubeResources {
             ubos,
             desc_sets,
             face_cursor: 0,
+            tick: 0,
         })
     }
 

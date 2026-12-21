@@ -303,43 +303,27 @@ impl VoxelMeshPipeline {
                 let obj_base = crate::flora::SPECIES_OBJ_BASE;
                 let vm_base = crate::flora::SPECIES_VM_BASE;
                 let lod_cnt = crate::flora::TREE_LOD_COUNT;
-                const BASE_FADE_CUBE: [f32; 21] = [
-                    55.0, 55.0, 55.0, 42.0, 42.0, 42.0, 40.0, 40.0, 58.0, 40.0, 58.0, 140.0, 140.0,
-                    40.0, 280.0, 120.0, 120.0, 120.0, 120.0, 820.0, 820.0,
-                ];
                 for sp in 0..vm_base {
                     let cnt = self.flora_counts[sp];
                     let rng = self.flora_ranges[sp];
                     if cnt == 0 || rng.index_count == 0 || !self.debug_cfg.species_visible(sp) {
                         continue;
                     }
-                    let is_creature_extra = sp >= crate::flora::SPECIES_CREATURE_BASE;
                     let is_obj = (obj_base..crate::flora::SPECIES_CREATURE_BASE).contains(&sp);
-                    let is_prop = (prop_base..obj_base).contains(&sp);
                     let is_tree = (tree_base..prop_base).contains(&sp);
+                    // 128×128 çevre küp haritasında alt-piksel çimen/çiçek/prop çizme;
+                    // ağaçlarda yalnızca en hafif LOD2 siluetini (tüm mesafeler için) kullan.
+                    if !is_tree && !is_obj {
+                        continue;
+                    }
                     let lod_i = if is_tree { (sp - tree_base) % lod_cnt } else { 0 };
-                    let fade_dist = if is_obj {
-                        1200.0
-                    } else if is_creature_extra {
-                        180.0
-                    } else if is_prop {
-                        145.0
-                    } else if is_tree {
-                        900.0
-                    } else {
-                        BASE_FADE_CUBE[sp]
-                    };
-                    let tree_lod_tag = if is_tree { (lod_i + 1) as u32 } else { 0u32 };
-                    let is_particle = sp == crate::flora::SPECIES_PARTICLE_CUBE;
-                    let kind_flag = if is_obj || is_particle {
-                        2u32
-                    } else if is_tree {
-                        1u32
-                    } else if is_prop {
-                        3u32
-                    } else {
-                        0u32
-                    };
+                    if is_tree && lod_i != lod_cnt - 1 {
+                        continue;
+                    }
+                    let fade_dist = if is_obj { 1200.0 } else { 650.0 };
+                    // tree_lod_tag = 0 -> flora.vert mesafe eşiği olmadan doğrudan hafif LOD2 siluetini çizer.
+                    let tree_lod_tag = 0u32;
+                    let kind_flag = if is_obj { 2u32 } else { 1u32 };
                     let push = crate::mesh_pipeline::MeshPushConstants {
                         origin_scale: [
                             rel_anc.x as f32,
@@ -371,24 +355,7 @@ impl VoxelMeshPipeline {
                             let cx = 0.5 * (cmin[0] + cmax[0]);
                             let cz = 0.5 * (cmin[2] + cmax[2]);
                             let d2 = cx * cx + cz * cz;
-                            if is_tree {
-                                let want_lod = if d2 < 55.0 * 55.0 {
-                                    0
-                                } else if d2 < 150.0 * 150.0 {
-                                    1.min(lod_cnt - 1)
-                                } else if d2 < 260.0 * 260.0 {
-                                    lod_cnt - 1
-                                } else {
-                                    continue;
-                                };
-                                if lod_i != want_lod {
-                                    continue;
-                                }
-                            } else if is_prop {
-                                if d2 > 145.0 * 145.0 {
-                                    continue;
-                                }
-                            } else if d2 > 52.0 * 52.0 {
+                            if d2 > 260.0 * 260.0 {
                                 continue;
                             }
                             if !aabb_in_frustum(cube_planes, cmin, cmax) {

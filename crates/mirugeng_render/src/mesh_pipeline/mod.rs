@@ -152,7 +152,7 @@ pub struct VoxelMeshPipeline {
     timestamp_pool: vk::QueryPool,
     timestamp_period_ns: f32,
     timestamp_written: [bool; FRAMES_IN_FLIGHT],
-    last_gpu_ms: [f32; 8],
+    last_gpu_ms: [f32; 14],
     debug_cfg: RenderDebugConfig,
     destroyed: bool,
 }

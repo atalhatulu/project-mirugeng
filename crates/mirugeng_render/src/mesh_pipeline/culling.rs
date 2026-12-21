@@ -61,6 +61,13 @@ pub struct MeshFrameStats {
     pub gpu_ms_clouds: f32,
     pub gpu_ms_post: f32,
     pub gpu_ms_total: f32,
+    /// İnce profil: Hi-Z cull, voxel GI, planar yansıma, env cubemap yüzü, sis/god-ray ve HUD aşamaları.
+    pub gpu_ms_cull: f32,
+    pub gpu_ms_gi: f32,
+    pub gpu_ms_planar: f32,
+    pub gpu_ms_envcube: f32,
+    pub gpu_ms_fog: f32,
+    pub gpu_ms_hud: f32,
     pub vram_terrain_used_mb: f32,
     pub vram_terrain_alloc_mb: f32,
     pub vram_flora_mb: f32,

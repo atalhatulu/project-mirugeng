@@ -918,7 +918,7 @@ impl VoxelMeshPipeline {
                     .create_query_pool(
                         &vk::QueryPoolCreateInfo::default()
                             .query_type(vk::QueryType::TIMESTAMP)
-                            .query_count((10 * FRAMES_IN_FLIGHT) as u32),
+                            .query_count((16 * FRAMES_IN_FLIGHT) as u32),
                         None,
                     )
                     .unwrap_or(vk::QueryPool::null())
@@ -1018,7 +1018,7 @@ impl VoxelMeshPipeline {
             timestamp_pool,
             timestamp_period_ns,
             timestamp_written: [false; FRAMES_IN_FLIGHT],
-            last_gpu_ms: [0.0; 8],
+            last_gpu_ms: [0.0; 14],
             debug_cfg: RenderDebugConfig::default(),
             destroyed: false,
         })

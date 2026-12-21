@@ -674,6 +674,14 @@ impl ApplicationHandler for MirugengApp {
             let atlas_mb = (atlas.vertices.len() * std::mem::size_of::<mirugeng_render::flora::FloraVertex>()
                 + atlas.indices.len() * 4) as f32
                 / (1024.0 * 1024.0);
+            if std::env::var_os("MIRUGENG_STATS_LOG").is_some() {
+                for vi in 0..mirugeng_render::flora::TREE_KIND_COUNT {
+                    let t: Vec<u32> = (0..mirugeng_render::flora::TREE_LOD_COUNT)
+                        .map(|li| atlas.ranges[vi * mirugeng_render::flora::TREE_LOD_COUNT + li].index_count / 3)
+                        .collect();
+                    println!("[TREE LOD] variant {} tris L0={} L1={} L2={}", vi, t[0], t[1], t[2]);
+                }
+            }
             println!(
                 "[Mirugeng] 2 km Ada ormani hazir: {} agac (10x3 LOD, {}K ucgen, {:.1} MB VRAM, {:.0} ms).",
                 tree_count,

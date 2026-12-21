@@ -752,11 +752,11 @@ impl VoxelMeshPipeline {
                     let d_near = (d_center - half_r).max(0.0);
                     let d_far = d_center + half_r;
                     if is_tree_sp {
-                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (uzak hücreler LOD0'da hiç gönderilmez!)
+                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 10/60 m eşikleriyle tam senkron!)
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 30.0,
-                            1 => d_far >= 20.0 && d_near < 158.0,
-                            _ => d_far >= 144.0 && d_near < 920.0,
+                            0 => d_near < 13.0,
+                            1 => d_far >= 8.0 && d_near < 65.0,
+                            _ => d_far >= 55.0 && d_near < 920.0,
                         };
                         if !keep_lod {
                             continue;
@@ -1038,7 +1038,7 @@ impl VoxelMeshPipeline {
         if self.timestamp_pool != vk::QueryPool::null() {
             unsafe {
                 if self.timestamp_written[frame_slot] {
-                    let mut raw = [0u64; 7];
+                    let mut raw = [0u64; 16];
                     if ctx
                         .device
                         .get_query_pool_results(
@@ -1050,35 +1050,32 @@ impl VoxelMeshPipeline {
                         .is_ok()
                     {
                         let ns_to_ms = (self.timestamp_period_ns as f64) * 1e-6;
-                        let sh = raw[1].saturating_sub(raw[0]) as f64 * ns_to_ms;
-                        let tr = raw[2].saturating_sub(raw[1]) as f64 * ns_to_ms;
-                        let fl = raw[3].saturating_sub(raw[2]) as f64 * ns_to_ms;
-                        let wt = raw[4].saturating_sub(raw[3]) as f64 * ns_to_ms;
-                        let cl = raw[5].saturating_sub(raw[4]) as f64 * ns_to_ms;
-                        let pt = raw[6].saturating_sub(raw[5]) as f64 * ns_to_ms;
-                        let tot = raw[6].saturating_sub(raw[0]) as f64 * ns_to_ms;
-                        let sc = tr + fl + wt;
-                        let cur = [
-                            sh as f32,
-                            tr as f32,
-                            fl as f32,
-                            wt as f32,
-                            cl as f32,
-                            pt as f32,
-                            tot as f32,
-                            sc as f32,
-                        ];
-                        for i in 0..8 {
+                        let d = |a: usize, b: usize| (raw[b].saturating_sub(raw[a]) as f64 * ns_to_ms) as f32;
+                        let sh = d(0, 1);
+                        let cull = d(1, 2);
+                        let gi = d(2, 3);
+                        let planar = d(3, 4);
+                        let envcube = d(4, 5);
+                        let solid = d(6, 7);
+                        let fl = d(7, 8);
+                        let sky = d(8, 9);
+                        let wt = d(9, 10);
+                        let fog = d(10, 11);
+                        let pt = d(11, 12);
+                        let hud = d(12, 13);
+                        let tot = d(0, 13);
+                        let sc = solid + fl + sky + wt;
+                        let cur = [sh, solid, fl, wt, sky, pt, tot, sc, cull, gi, planar, envcube, fog, hud];
+                        for i in 0..cur.len() {
                             self.last_gpu_ms[i] = if self.last_gpu_ms[i] <= 0.001 {
                                 cur[i]
                             } else {
                                 self.last_gpu_ms[i] * 0.85 + cur[i] * 0.15
                             };
                         }
-                    }
-                }
+                    }                }
                 ctx.device
-                    .cmd_reset_query_pool(cmd, self.timestamp_pool, ts_base, 10);
+                    .cmd_reset_query_pool(cmd, self.timestamp_pool, ts_base, 16);
                 ctx.device.cmd_write_timestamp2(
                     cmd,
                     vk::PipelineStageFlags2::TOP_OF_PIPE,
@@ -1108,7 +1105,7 @@ impl VoxelMeshPipeline {
             unsafe {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
-                    vk::PipelineStageFlags2::ALL_GRAPHICS,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
                     self.timestamp_pool,
                     ts_base + 1,
                 );
@@ -1136,6 +1133,17 @@ impl VoxelMeshPipeline {
         stats.gpu_visible_draws = gpu_visible_draws;
         stats.hiz_culled_draws = hiz_culled_draws;
 
+        if self.timestamp_pool != vk::QueryPool::null() {
+            unsafe {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 2,
+                );
+            }
+        }
+
         // 3B Voksel GI (Mini Lumen): doluluk değiştiyse veya güneş açısı yenilendiyse compute yayılımını çalıştır
         let sun_y = self.last_sun_y;
         let gi_day_t = ((sun_y + 0.08) / 0.28).clamp(0.0, 1.0);
@@ -1149,6 +1157,23 @@ impl VoxelMeshPipeline {
         self.voxel_gi.record_update(ctx, cmd, sun_bounce_rgb, gi_day_t);
         self.voxel_rt.record_upload(ctx, cmd);
 
+        if self.timestamp_pool != vk::QueryPool::null() {
+            unsafe {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 3,
+                );
+            }
+        }
+
+        let prof_skip = |k: &str| {
+            std::env::var("MIRUGENG_PROF")
+                .map(|v| v.split(',').any(|x| x == k))
+                .unwrap_or(false)
+        };
+        if !prof_skip("noplanar") {
         self.record_planar_reflection_pass(
             ctx,
             cmd,
@@ -1165,8 +1190,21 @@ impl VoxelMeshPipeline {
             cloud_mode,
             wireframe,
         );
+        }
 
-        if !wireframe {
+        if self.timestamp_pool != vk::QueryPool::null() {
+            unsafe {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 4,
+                );
+            }
+        }
+
+        self.env_cube.tick = self.env_cube.tick.wrapping_add(1);
+        if !wireframe && !prof_skip("noenv") && self.env_cube.tick % 4 == 0 {
             self.record_env_cube_face_pass(
                 ctx,
                 cmd,
@@ -1180,6 +1218,17 @@ impl VoxelMeshPipeline {
                 cloud_mode,
             );
             self.env_cube.face_cursor = (cube_face + 1) % 6;
+        }
+
+        if self.timestamp_pool != vk::QueryPool::null() {
+            unsafe {
+                ctx.device.cmd_write_timestamp2(
+                    cmd,
+                    vk::PipelineStageFlags2::ALL_COMMANDS,
+                    self.timestamp_pool,
+                    ts_base + 5,
+                );
+            }
         }
 
         self.record_scene_pass(
@@ -1217,6 +1266,12 @@ impl VoxelMeshPipeline {
         stats.gpu_ms_post = self.last_gpu_ms[5];
         stats.gpu_ms_total = self.last_gpu_ms[6];
         stats.gpu_ms_scene = self.last_gpu_ms[7];
+        stats.gpu_ms_cull = self.last_gpu_ms[8];
+        stats.gpu_ms_gi = self.last_gpu_ms[9];
+        stats.gpu_ms_planar = self.last_gpu_ms[10];
+        stats.gpu_ms_envcube = self.last_gpu_ms[11];
+        stats.gpu_ms_fog = self.last_gpu_ms[12];
+        stats.gpu_ms_hud = self.last_gpu_ms[13];
 
         // Gerçek sistem bazlı VRAM (MB) dağılımı
         const MB: f32 = 1024.0 * 1024.0;

@@ -229,10 +229,12 @@ void main() {
                 float h_hue = fract(sin(dot(vox_cell, vec3(93.989, 67.345, 41.231))) * 43758.5453);
                 // Yumuşak mod: keskin 6.25 cm'lik voksel beneklerini bırak, dünya-uzayında
                 // akışkan düşük frekanslı yaprak ton dalgasına geç (komşu küpler kaynaşır).
-                float soft_n = noise2(v_world_pos.xz * 2.6 + vec2(v_world_pos.y * 1.9, -v_world_pos.y * 1.3));
-                float soft_h = noise2(v_world_pos.xz * 1.1 + vec2(7.3, 4.1) + v_world_pos.y * 2.2);
-                h_val = mix(h_val, (soft_n - 0.5) * 2.0, fol_soft);
-                h_hue = mix(h_hue, soft_h, fol_soft);
+                if (fol_soft > 0.001) {
+                    float soft_n = noise2(v_world_pos.xz * 2.6 + vec2(v_world_pos.y * 1.9, -v_world_pos.y * 1.3));
+                    float soft_h = noise2(v_world_pos.xz * 1.1 + vec2(7.3, 4.1) + v_world_pos.y * 2.2);
+                    h_val = mix(h_val, (soft_n - 0.5) * 2.0, fol_soft);
+                    h_hue = mix(h_hue, soft_h, fol_soft);
+                }
                 vec3 leaf_shift = mix(vec3(0.88, 0.96, 1.04), vec3(1.12, 1.03, 0.84), h_hue);
                 leaf_shift = mix(vec3(1.0), leaf_shift, mix(1.0, 0.45, fol_soft));
                 base_col = clamp(base_col * (1.0 + h_val * mix(0.18, 0.035, fol_soft)) * leaf_shift, 0.01, 1.0);
@@ -257,10 +259,14 @@ void main() {
         } else {
             // Çimen, eğrelti, çiçek, sazlık: 6.25 cm yaprak ton & hafif soğuk/sıcak yeşil kırılımı.
             // Yumuşak modda voksel-başı hash benekleri dünya-uzayı yumuşak ton dalgasına dönüşür.
-            float soft_n = noise2(v_world_pos.xz * 2.8 + vec2(v_world_pos.y * 1.6, -v_world_pos.y * 2.2));
-            float soft_h = noise2(v_world_pos.xz * 1.2 + vec2(3.7, 9.4) + v_world_pos.y * 1.8);
-            float gh_eff = mix(gh, (soft_n - 0.5) * 2.0, fol_soft);
-            float g_hue_eff = mix(g_hue, soft_h, fol_soft);
+            float gh_eff = gh;
+            float g_hue_eff = g_hue;
+            if (fol_soft > 0.001) {
+                float soft_n = noise2(v_world_pos.xz * 2.8 + vec2(v_world_pos.y * 1.6, -v_world_pos.y * 2.2));
+                float soft_h = noise2(v_world_pos.xz * 1.2 + vec2(3.7, 9.4) + v_world_pos.y * 1.8);
+                gh_eff = mix(gh, (soft_n - 0.5) * 2.0, fol_soft);
+                g_hue_eff = mix(g_hue, soft_h, fol_soft);
+            }
             vec3 foliage_shift = mix(vec3(0.92, 0.97, 1.02), vec3(1.08, 1.02, 0.90), g_hue_eff);
             foliage_shift = mix(vec3(1.0), foliage_shift, mix(1.0, 0.40, fol_soft));
             base_col = clamp(base_col * (1.0 + gh_eff * mix(0.12, 0.030, fol_soft)) * foliage_shift, 0.01, 1.0);
@@ -635,9 +641,6 @@ void main() {
     float twilight_mist = smoothstep(-0.14, 0.06, sun_dir.y) * (1.0 - smoothstep(0.16, 0.48, sun_dir.y));
     float mist_boost = 1.25 + twilight_mist * 0.85 + scene.weather_params.x * 0.75 + scene.weather_params.y * 0.85;
     vec2 mist_drift = vec2(time * 0.026, -time * 0.016);
-    float mist_wisp = 0.62
-        + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
-        + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
     float cam_h_f = max(scene.cam_pos_time.y - 64.0, 0.0);
     float dy_f = v_world_pos.y - scene.cam_pos_time.y;
 
@@ -665,6 +668,9 @@ void main() {
 
     float mist_opt_f = 0.0;
     if (dist > 45.0) {
+        float mist_wisp = 0.62
+            + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
+            + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
         const float MIST_H_FALLOFF_F = 0.0240;
         float mb_dy = MIST_H_FALLOFF_F * dy_f;
         float m_int = (abs(mb_dy) > 0.001) ? (1.0 - exp(-mb_dy)) / mb_dy : (1.0 - 0.5 * mb_dy);
