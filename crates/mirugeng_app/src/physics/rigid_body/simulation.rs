@@ -90,19 +90,47 @@ fn build_fallen_tree_log_segments(
         }
         let fallback = seg.first().map(|v| v.1).unwrap_or(b.dominant_material);
         let (shift_local, s_size) = normalize_cluster_voxels(Vec3::ZERO, &mut seg);
+        // Kesik tomruk uçlarına (alt ve üst kapak iç göbeği) açık renkli taze kesilmiş iç odun ver
+        let seg_max_y = seg.iter().map(|&(p, _)| p[1]).max().unwrap_or(0);
+        if seg_max_y >= 2 {
+            let mut min_x = u16::MAX;
+            let mut max_x = 0u16;
+            let mut min_z = u16::MAX;
+            let mut max_z = 0u16;
+            for &(p, _) in &seg {
+                min_x = min_x.min(p[0]);
+                max_x = max_x.max(p[0]);
+                min_z = min_z.min(p[2]);
+                max_z = max_z.max(p[2]);
+            }
+            let cx = (min_x as f32 + max_x as f32) * 0.5;
+            let cz = (min_z as f32 + max_z as f32) * 0.5;
+            let rx = ((max_x - min_x) as f32 * 0.5).max(1.0);
+            let rz = ((max_z - min_z) as f32 * 0.5).max(1.0);
+            for (p, m) in &mut seg {
+                if p[1] == 0 || p[1] == seg_max_y {
+                    let nx = (p[0] as f32 - cx) / rx;
+                    let nz = (p[2] as f32 - cz) / rz;
+                    if nx * nx + nz * nz <= 0.62 {
+                        *m = material::WOOD;
+                    }
+                }
+            }
+        }
         let (_, _, _, _, new_com) = compute_voxel_material_stats(&seg, fallback);
         let s_orig = world_pivot + b.rot * (shift_local - b.com_local + new_com) - new_com;
         let seg_com_world = s_orig + new_com;
         let _ = seg_com_world;
         let sep = if bucket_count > 1 {
-            ((bi as f32) / (bucket_count - 1) as f32 - 0.5) * 0.18
+            // Sadece ileri yönde hafif aralık (asla geriye / kütüğün arkasına itme!)
+            (bi as f32) / (bucket_count - 1) as f32 * 0.08
         } else {
             0.0
         };
-        // Parçalar aynı hizada düz yatsın: yatay spin/tumble verme, hafif ayrılma + aşağı hız.
+        // Parçalar aynı hizada düz yatsın: yatay spin/tumble yok, sadece yumuşak yere oturuş.
         let seg_vel = Vec3::new(
             axis_world.x * sep,
-            (b.vel.y * 0.15).clamp(-1.2, 0.0),
+            -0.35,
             axis_world.z * sep,
         );
         raw.push((s_orig, s_size, seg, b.rot, seg_vel, frac_gen));
@@ -598,8 +626,11 @@ impl DebrisSystem {
             }
 
             if self.falling_bodies[i].resting {
-                if self.falling_bodies[i].anchored {
-                    // Dikili ağaç/köklü kütle: yalnızca hasar sonucu kök bağlantısı kopunca serbest bırakılır.
+                if self.falling_bodies[i].anchored
+                    || (self.falling_bodies[i].break_drop_items > 0
+                        && !self.falling_bodies[i].is_felled_tree)
+                {
+                    // Dikili ağaç/köklü kütle veya yere oturmuş kütük parçası: tekrar uyanıp fiziksel döngüye girmez.
                     i += 1;
                     continue;
                 }
@@ -649,6 +680,133 @@ impl DebrisSystem {
                         }
                     }
                 }
+                i += 1;
+                continue;
+            }
+
+            // Kesilip menteşelenmiş ağaç gövdesi: tabanı kök kütüğünün üst kenarında kilitli kalarak
+            // tam devrilme yönüne yerçekimi ivmesiyle yay çizer; asla ters tarafa/oyuncuya kaymaz.
+            if self.falling_bodies[i].is_felled_tree && self.falling_bodies[i].hinge_world.is_some() {
+                let mut should_split = false;
+                let mut split_info: Option<(i32, Vec<(u8, i32, i32, i32)>, Vec3, Vec3, Vec3, [f32; 4], u8, Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8, u16)>)> = None;
+                {
+                    let b = &mut self.falling_bodies[i];
+                    b.age += step_dt;
+                    let hinge_w = b.hinge_world.unwrap();
+                    let axis = b.hinge_axis;
+                    // Gerçekçi devrilme ivmesi: başta ağır çatırdama, yere yaklaşırken hızlanma
+                    let ang_acc = 2.35 * b.hinge_angle.max(0.18).sin();
+                    b.hinge_ang_vel = (b.hinge_ang_vel + ang_acc * step_dt).min(3.8);
+                    b.hinge_angle = (b.hinge_angle + b.hinge_ang_vel * step_dt).min(1.60);
+                    let new_rot = (Quat::from_axis_angle(axis, b.hinge_angle) * b.hinge_init_rot).normalize();
+                    b.rot = new_rot;
+                    b.origin = hinge_w - b.com_local - new_rot * (b.hinge_base_local - b.com_local);
+                    b.vel = Vec3::ZERO;
+                    b.ang_vel = axis * b.hinge_ang_vel;
+                    b.emit_moved_sub_chunks(&mut moved);
+
+                    // Ağaç havada ASLA bölünmez: yalnızca yataya indiğinde (>= 72° ve zemin teması)
+                    // veya tam yatay konuma (~89°) ulaştığında kökten uca düz kütüklere ayrılır!
+                    let mut upper_hit = b.hinge_angle >= 1.56;
+                    if !upper_hit && b.hinge_angle >= 1.26 && !b.hull_samples.is_empty() {
+                        let min_y = b.hull_samples.iter().map(|c| c[1]).min().unwrap_or(0);
+                        let max_y = b.hull_samples.iter().map(|c| c[1]).max().unwrap_or(0);
+                        let cutoff = min_y + (max_y.saturating_sub(min_y)) * 2 / 3;
+                        let world_pivot = b.origin + b.com_local;
+                        let com = b.com_local;
+                        let rot = b.rot;
+                        let step = (b.hull_samples.len() / 48).max(1);
+                        for c in b.hull_samples.iter().step_by(step) {
+                            if c[1] < cutoff {
+                                continue;
+                            }
+                            let lp = Vec3::new(
+                                (c[0] as f32 + 0.5) * MICRO_VOXEL_M,
+                                (c[1] as f32 + 0.5) * MICRO_VOXEL_M,
+                                (c[2] as f32 + 0.5) * MICRO_VOXEL_M,
+                            );
+                            let wp = world_pivot + rot * (lp - com);
+                            // Yalnızca gövde ucu kök seviyesinin yakınına indiğinde zemine değdi say
+                            if wp.y <= hinge_w.y + 0.55
+                                && is_solid_at(DVec3::new(
+                                    wp.x as f64,
+                                    (wp.y - MICRO_VOXEL_M * 1.1) as f64,
+                                    wp.z as f64,
+                                ))
+                            {
+                                upper_hit = true;
+                                break;
+                            }
+                        }
+                    }
+                    if upper_hit {
+                        let segs = build_fallen_tree_log_segments(b);
+                        if segs.len() >= 2 {
+                            let old_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
+                            split_info = Some((
+                                b.id,
+                                old_keys,
+                                b.origin,
+                                b.size_m,
+                                b.com_local,
+                                b.rot.to_array(),
+                                b.dominant_material,
+                                segs,
+                            ));
+                            should_split = true;
+                        } else {
+                            // Tek parça kaldıysa uykuya al
+                            b.hinge_world = None;
+                            b.vel = Vec3::ZERO;
+                            b.ang_vel = Vec3::ZERO;
+                            b.resting = true;
+                        }
+                    }
+                }
+                if let Some((body_id, old_keys, land_origin, size_m, com_local, rot_quat, dom_mat, tree_segments)) = split_info {
+                    impacts.push(ClusterImpact {
+                        body_id,
+                        evict_keys: old_keys,
+                        land_origin,
+                        size_m,
+                        com_local,
+                        rot_quat,
+                        footprint_occ: None,
+                        impact_center: DVec3::new(
+                            (land_origin.x + size_m.x * 0.5) as f64,
+                            land_origin.y as f64,
+                            (land_origin.z + size_m.z * 0.5) as f64,
+                        ),
+                        erode_depth_vox: 0,
+                        can_erode_stone: false,
+                        side_impact_dir: None,
+                        side_erode_vox: 0,
+                        shatter_all: false,
+                        remesh_body: true,
+                        dominant_material: dom_mat,
+                        shatter_shards: tree_segments,
+                        granular_pile: None,
+                    });
+                }
+                if should_split {
+                    self.falling_bodies.remove(i);
+                    continue;
+                }
+                i += 1;
+                continue;
+            }
+
+            // Bölünmüş kütük parçaları en geç 0.80 sn sonra kesinlikle uykuya geçip kilitlensin (hiçbiri aktif kalmaz).
+            if self.falling_bodies[i].break_drop_items > 0
+                && !self.falling_bodies[i].is_felled_tree
+                && !self.falling_bodies[i].resting
+                && self.falling_bodies[i].age >= 0.80
+            {
+                let b = &mut self.falling_bodies[i];
+                b.vel = Vec3::ZERO;
+                b.ang_vel = Vec3::ZERO;
+                b.resting = true;
+                b.anchored = true;
                 i += 1;
                 continue;
             }
@@ -847,10 +1005,10 @@ impl DebrisSystem {
                         // havada eğiliyor olabilir).
                         let up_y = (b.rot * Vec3::Y).y.abs();
                         let tree_ground_impact = if is_tree_body && b.is_felled_tree {
-                            let mut upper_contact = false;
+                            let mut upper_contact = up_y < 0.14 && hit_bot;
                             // Tüm gövde voxellerini taramak yerine ~1024 yüzey örneğini kullan;
-                            // üst üçte birlik (taç dahil) bölgenin en alçak noktası zemine değdi mi?
-                            if up_y < 0.75 && !b.hull_samples.is_empty() {
+                            // üst yarıdaki herhangi bir nokta zemine değdiyse (eğimli/çukurlu arazide bile) parçalan!
+                            if !upper_contact && up_y < 0.78 && !b.hull_samples.is_empty() {
                                 let mut min_y = u16::MAX;
                                 let mut max_y = 0u16;
                                 for c in &b.hull_samples {
@@ -858,13 +1016,12 @@ impl DebrisSystem {
                                     max_y = max_y.max(c[1]);
                                 }
                                 if max_y > min_y {
-                                    let cutoff = min_y + ((max_y - min_y) * 2) / 3;
+                                    let cutoff = min_y + (max_y - min_y) / 2;
                                     let world_pivot = b.origin + b.com_local;
                                     let com = b.com_local;
                                     let rot = b.rot;
-                                    let mut min_wy = f32::INFINITY;
-                                    let mut min_wp = Vec3::ZERO;
-                                    for c in &b.hull_samples {
+                                    let step = (b.hull_samples.len() / 64).max(1);
+                                    for c in b.hull_samples.iter().step_by(step) {
                                         if c[1] < cutoff {
                                             continue;
                                         }
@@ -874,18 +1031,15 @@ impl DebrisSystem {
                                             (c[2] as f32 + 0.5) * MICRO_VOXEL_M,
                                         );
                                         let wp = world_pivot + rot * (lp - com);
-                                        if wp.y < min_wy {
-                                            min_wy = wp.y;
-                                            min_wp = wp;
-                                        }
-                                    }
-                                    if min_wy.is_finite() {
                                         let probe = DVec3::new(
-                                            min_wp.x as f64,
-                                            (min_wp.y - MICRO_VOXEL_M * 0.9) as f64,
-                                            min_wp.z as f64,
+                                            wp.x as f64,
+                                            (wp.y - MICRO_VOXEL_M * 1.1) as f64,
+                                            wp.z as f64,
                                         );
-                                        upper_contact = is_solid_ext(probe);
+                                        if is_solid_ext(probe) {
+                                            upper_contact = true;
+                                            break;
+                                        }
                                     }
                                 }
                             }
@@ -1192,6 +1346,20 @@ impl DebrisSystem {
                             b.resting = false;
                             false
                         };
+                        // Yere düşmüş bölünmüş kütük parçaları yerde sonsuza dek kıpırdamasın;
+                        // hızlıca sönümlenip uykuya (`resting = true`) geçsin.
+                        if hit_bot && b.break_drop_items > 0 && !b.is_felled_tree && !b.resting {
+                            b.vel *= (-step_dt * 6.5).exp();
+                            b.ang_vel *= (-step_dt * 8.5).exp();
+                            if b.vel.length_squared() < 0.36 && b.ang_vel.length_squared() < 0.64 {
+                                b.sleep_timer += step_dt;
+                            }
+                            if b.sleep_timer >= 0.35 || b.age >= 2.2 {
+                                b.vel = Vec3::ZERO;
+                                b.ang_vel = Vec3::ZERO;
+                                b.resting = true;
+                            }
+                        }
                         let old_keys = if remesh {
                             b.sub_chunks.iter().map(|&(k, _, _)| k).collect()
                         } else {
@@ -1257,9 +1425,22 @@ impl DebrisSystem {
                 let b = &mut self.falling_bodies[i];
                 b.ground_contact_prev = false;
                 b.origin = next_origin;
-                // Havada düşerken / fırlatıldığında açısal hızıyla ağırlık merkezi etrafında döner
+                // Havada düşerken / fırlatıldığında dönme:
+                // Devrilen ağaçlar (`is_felled_tree`) ağırlık merkezi (ortası) yerine TABANI etrafında
+                // menteşelenerek döner; böylece gövdenin dip kısmı kökün ters tarafına asla kaymaz!
                 if b.ang_vel.length_squared() > 1e-4 {
-                    b.rot = (Quat::from_scaled_axis(b.ang_vel * step_dt) * b.rot).normalize();
+                    let dq = Quat::from_scaled_axis(b.ang_vel * step_dt);
+                    if b.is_felled_tree {
+                        let base_local = Vec3::new(b.com_local.x, 0.0, b.com_local.z);
+                        let base_world = b.origin + b.com_local + b.rot * (base_local - b.com_local);
+                        b.rot = (dq * b.rot).normalize();
+                        b.origin = base_world - b.com_local - b.rot * (base_local - b.com_local);
+                        // Gövde yatarken yatay hızı kısıtla; dip kısım kütüğün yanında kalsın
+                        b.vel.x *= (-step_dt * 4.0).exp();
+                        b.vel.z *= (-step_dt * 4.0).exp();
+                    } else {
+                        b.rot = (dq * b.rot).normalize();
+                    }
                     b.ang_vel *= (-step_dt * 0.25).exp();
                 }
                 b.emit_moved_sub_chunks(&mut moved);
@@ -1389,6 +1570,11 @@ impl DebrisSystem {
                     continue;
                 }
 
+                // Bölünmüş kütük parçaları yerde yan yana yatarken birbirini sonsuza dek uyandırmasın.
+                let both_logs = ba.break_drop_items > 0 && bb.break_drop_items > 0;
+                if both_logs && (ba.resting || bb.resting) && (ba.vel - bb.vel).length_squared() < 1.5 {
+                    continue;
+                }
                 // Sadece gerçek bir çarpma hızı uyuyan gövdeyi uyandırır; yavaş temas/oturma
                 // uyuyan gövdeyi dürtmez (aksi halde iki kütük birbirine değince sonsuz uyanma döngüsü olur).
                 let vn = (bb.vel - ba.vel).dot(n_col);
@@ -1586,6 +1772,12 @@ mod tests {
             resting: false,
             anchored: false,
             is_felled_tree: false,
+            hinge_world: None,
+            hinge_axis: Vec3::X,
+            hinge_angle: 0.0,
+            hinge_ang_vel: 0.0,
+            hinge_base_local: Vec3::ZERO,
+            hinge_init_rot: Quat::IDENTITY,
             break_drop_items: 0,
             ground_contact_prev: false,
             hold_dist: 2.2,
@@ -3046,6 +3238,113 @@ mod tests {
             "Uyuyan kütük konumu ve dönüşü sabit kalmalı (origin={:?}->{:?})",
             rest_origin,
             log.origin
+        );
+    }
+
+    #[test]
+    fn test_felled_tree_hinge_lands_forward_and_all_logs_stay_asleep() {
+        let mut sys = DebrisSystem::new(42);
+        let stump_pos = Vec3::new(0.0, 0.0, 0.0);
+        let (_, upper) =
+            crate::space_trees::voxelize_tree_trunk_with_stump(0, stump_pos, 1.0, 0.0, 8)
+                .expect("agac voxellenmeli");
+        let sub_meta: Vec<_> = upper
+            .sub_chunks
+            .iter()
+            .map(|&(off, sp, _)| (sys.alloc_sub_key(), Vec3::from_array(off), sp))
+            .collect();
+        sys.register_falling_body(
+            upper.origin,
+            upper.size_m,
+            sub_meta,
+            upper.voxel_count,
+            upper.dominant_material,
+            upper.voxels,
+            upper.sample_offsets,
+            false,
+            0.0,
+        );
+        let body_id = sys.last_body_id().expect("body_id");
+        sys.mark_felled_tree(body_id);
+        sys.set_break_drop_items(body_id, 6);
+        let fall_dir = Vec3::X;
+        sys.apply_tree_tip_impulse(body_id, fall_dir);
+
+        let ground = |p: DVec3| p.y <= 0.0;
+        let mut shards = Vec::new();
+        for _ in 0..240 {
+            let (_, impacts, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(-4.0, 2.0, 0.0),
+                Vec3::X,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+            for im in impacts {
+                if !im.shatter_shards.is_empty() {
+                    shards.extend(im.shatter_shards);
+                }
+            }
+            if !shards.is_empty() {
+                break;
+            }
+        }
+        assert!(shards.len() >= 2, "devrilen agac yere inince kutuklere bolunmeli");
+        for (s_orig, s_size, s_vox, s_rot, s_vel, fgen, drop_items) in shards {
+            let (_, _, _, dom, com) = compute_voxel_material_stats(&s_vox, material::WOOD);
+            let world_com = s_orig + com;
+            let along = (world_com - stump_pos).dot(fall_dir);
+            assert!(
+                along >= 0.0,
+                "kutuk parcasi kutugun arkasina dusmemeli: along={along:.3} world_com={world_com:?}"
+            );
+            let k = sys.alloc_sub_key();
+            sys.register_falling_body_with_vel(
+                s_orig.to_array(),
+                s_size.to_array(),
+                vec![(k, Vec3::ZERO, 1.0)],
+                s_vox.len(),
+                dom,
+                s_vox,
+                Vec::new(),
+                false,
+                3.0,
+                s_vel,
+                fgen,
+                s_rot,
+            );
+            if let Some(id) = sys.last_body_id() {
+                sys.set_break_drop_items(id, drop_items);
+            }
+        }
+        // 1.2 sn icinde tum kutukler uykuya gecmeli ve sonraki 2 sn boyunca hicbiri uyanmamali
+        for _ in 0..72 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(-4.0, 2.0, 0.0),
+                Vec3::X,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        assert_eq!(
+            sys.active_chunk_keys().len(),
+            0,
+            "1.2 sn sonra hicbir kutuk fiziksel olarak canli kalmamali"
+        );
+        for _ in 0..120 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(-4.0, 2.0, 0.0),
+                Vec3::X,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        assert_eq!(
+            sys.active_chunk_keys().len(),
+            0,
+            "uyuyan kutukler sonraki karelerde tekrar uyanmamali"
         );
     }
 

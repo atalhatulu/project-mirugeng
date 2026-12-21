@@ -153,8 +153,8 @@ impl DebrisSystem {
                 d.pos.z = nz;
             }
             let ny = d.pos.y + d.vel.y * step_dt;
-            if d.vel.y < 0.0
-                && solid(DVec3::new(d.pos.x as f64, (ny - 0.11) as f64, d.pos.z as f64))
+            if d.vel.y <= 0.0
+                && solid(DVec3::new(d.pos.x as f64, (ny - 0.18) as f64, d.pos.z as f64))
             {
                 if d.vel.y.abs() > 1.8 {
                     d.vel.y = -d.vel.y * 0.22;
@@ -169,19 +169,74 @@ impl DebrisSystem {
                 if d.vel.z.abs() < 0.005 {
                     d.vel.z = 0.0;
                 }
-                d.yaw_vel *= 0.42;
-                if d.yaw_vel.abs() <= 0.02 {
-                    d.yaw_vel = 0.0;
-                }
+                // Yere inince vitrin hızına (1.45 rad/sn) yumuşak geçiş yap, durma!
+                d.yaw_vel = d.yaw_vel * 0.80 + 1.45 * 0.20;
             } else {
                 d.pos.y = ny;
             }
-            if d.yaw_vel.abs() > 0.02 {
-                d.yaw += d.yaw_vel * step_dt;
+            // Zeminin altına/içine gömülme koruması: taban noktası katıysa yukarı çıkar
+            for _ in 0..4 {
+                if solid(DVec3::new(d.pos.x as f64, (d.pos.y - 0.15) as f64, d.pos.z as f64)) {
+                    d.pos.y += 0.0625;
+                    if d.vel.y < 0.0 {
+                        d.vel.y = 0.0;
+                    }
+                } else {
+                    break;
+                }
             }
+            // Sürekli 360 derece vitrin dönüşü
+            let spin = if d.yaw_vel.abs() > 0.2 { d.yaw_vel } else { 1.45 };
+            d.yaw = (d.yaw + spin * step_dt).rem_euclid(std::f32::consts::TAU);
             if (d.pos - prev_pos).length_squared() > 1e-8 || (d.yaw - prev_yaw).abs() > 1e-5 {
                 any_moved = true;
             }
+        }
+        // Aynı türdeki yakın düşmüş eşyaları birbirine çekip tek yığında birleştir
+        const MERGE_DIST: f32 = 0.78;
+        const PULL_DIST: f32 = 2.10;
+        let mut i = 0;
+        while i < self.drops.len() {
+            if self.drops[i].age < 0.20 {
+                i += 1;
+                continue;
+            }
+            let item_i = self.drops[i].item_idx.unwrap_or(self.drops[i].item);
+            let mut j = i + 1;
+            while j < self.drops.len() {
+                if self.drops[j].age < 0.20 {
+                    j += 1;
+                    continue;
+                }
+                let item_j = self.drops[j].item_idx.unwrap_or(self.drops[j].item);
+                if item_i == item_j {
+                    let delta = self.drops[i].pos - self.drops[j].pos;
+                    let d2 = delta.length_squared();
+                    if d2 <= MERGE_DIST * MERGE_DIST {
+                        let add_cnt = self.drops[j].count;
+                        let delay_j = self.drops[j].pickup_delay;
+                        self.drops[i].count = self.drops[i].count.saturating_add(add_cnt);
+                        self.drops[i].pickup_delay = self.drops[i].pickup_delay.min(delay_j);
+                        self.drops.swap_remove(j);
+                        any_moved = true;
+                        continue;
+                    } else if d2 <= PULL_DIST * PULL_DIST {
+                        let dist = d2.sqrt().max(0.01);
+                        let dir = delta / dist;
+                        let pull = 2.4 * step_dt;
+                        let cand_x = self.drops[j].pos.x + dir.x * pull;
+                        let cand_z = self.drops[j].pos.z + dir.z * pull;
+                        let cand_y = self.drops[j].pos.y;
+                        if !solid(DVec3::new(cand_x as f64, cand_y as f64, cand_z as f64)) {
+                            self.drops[j].pos.x = cand_x;
+                            self.drops[j].pos.z = cand_z;
+                            any_moved = true;
+                        }
+                    }
+                }
+                j += 1;
+            }
+            i += 1;
         }
         if any_moved {
             self.dirty_gpu = true;
@@ -410,6 +465,84 @@ impl DebrisSystem {
         }
     }
 
+    /// Ağaç kesilirken taçtan dökülen, düşük yerçekimiyle sağa-sola süzülerek inen yaprak parçacıkları.
+    pub fn spawn_falling_leaves(&mut self, samples: &[([f32; 3], u8, Vec3)]) {
+        if samples.is_empty() {
+            return;
+        }
+        for &(p, mat, inherited_vel) in samples {
+            let tone = 0.84 + self.next_f32() * 0.28;
+            let base = material_debris_color(mat);
+            let jx = (self.next_f32() - 0.5) * 1.1;
+            let jz = (self.next_f32() - 0.5) * 1.1;
+            let vel = (inherited_vel + Vec3::new(jx, -0.15 - self.next_f32() * 0.35, jz))
+                .clamp_length_max(3.2);
+            let col = [
+                (base[0] * tone).clamp(0.0, 1.0),
+                (base[1] * tone).clamp(0.0, 1.0),
+                (base[2] * tone).clamp(0.0, 1.0),
+            ];
+            let cube = DebrisCube {
+                pos: Vec3::from_array(p),
+                vel,
+                yaw: self.next_f32() * std::f32::consts::TAU,
+                yaw_vel: (self.next_f32() - 0.5) * 4.2,
+                base_scale: VOXEL_PARTICLE_SCALE * (0.82 + self.next_f32() * 0.42),
+                color: col,
+                end_color: col,
+                gravity_scale: 0.16 + self.next_f32() * 0.09,
+                age: 0.0,
+                max_age: 3.6 + self.next_f32() * 2.0,
+            };
+            self.push_cube(cube);
+        }
+    }
+
+    /// Kamp ateşinden yükselen ince kıvılcım ve hafif duman parçacıkları üretir.
+    /// Ana 3B alev `SPECIES_CAMPFIRE` mesh/shader animasyonu tarafından çizilir.
+    pub fn spawn_campfire_flame(&mut self, base_pos: Vec3, wind_xz: Vec3) {
+        let jx = (self.next_f32() - 0.5) * 0.22;
+        let jz = (self.next_f32() - 0.5) * 0.22;
+        let spark = DebrisCube {
+            pos: base_pos + Vec3::new(jx, 0.08 + self.next_f32() * 0.14, jz),
+            vel: Vec3::new(
+                wind_xz.x * 0.22 + (self.next_f32() - 0.5) * 0.20,
+                0.70 + self.next_f32() * 0.45,
+                wind_xz.z * 0.22 + (self.next_f32() - 0.5) * 0.20,
+            ),
+            yaw: self.next_f32() * std::f32::consts::TAU,
+            yaw_vel: (self.next_f32() - 0.5) * 4.0,
+            base_scale: VOXEL_PARTICLE_SCALE * 0.42,
+            color: [1.0, 0.86, 0.30],
+            end_color: [1.0, 0.38, 0.05],
+            gravity_scale: -0.18,
+            age: 0.0,
+            max_age: 0.42 + self.next_f32() * 0.28,
+        };
+        self.push_cube(spark);
+        if self.next_f32() < 0.45 {
+            let sx = (self.next_f32() - 0.5) * 0.18;
+            let sz = (self.next_f32() - 0.5) * 0.18;
+            let smoke = DebrisCube {
+                pos: base_pos + Vec3::new(sx, 0.30 + self.next_f32() * 0.10, sz),
+                vel: Vec3::new(
+                    wind_xz.x * 0.30 + (self.next_f32() - 0.5) * 0.14,
+                    0.85 + self.next_f32() * 0.40,
+                    wind_xz.z * 0.30 + (self.next_f32() - 0.5) * 0.14,
+                ),
+                yaw: self.next_f32() * std::f32::consts::TAU,
+                yaw_vel: (self.next_f32() - 0.5) * 1.8,
+                base_scale: VOXEL_PARTICLE_SCALE * 0.65,
+                color: [0.24, 0.22, 0.21],
+                end_color: [0.12, 0.12, 0.12],
+                gravity_scale: -0.10,
+                age: 0.0,
+                max_age: 0.75 + self.next_f32() * 0.45,
+            };
+            self.push_cube(smoke);
+        }
+    }
+
     /// Meşale çanağından yükselen dolgun 3B alev, kıvılcım ve duman parçacıkları üretir (kaldırma kuvveti + rüzgar).
     pub fn spawn_torch_flame(&mut self, base_pos: Vec3, wind_xz: Vec3) {
         for layer in 0..2 {
@@ -519,7 +652,16 @@ impl DebrisSystem {
                 let speed = c.vel.abs().max_element().max(0.01);
                 let sub_dt = (0.03 / speed).min(rem);
                 c.vel.y += GRAVITY_MPS2 * c.gravity_scale * sub_dt;
-                c.vel.y = c.vel.y.clamp(-28.0, 3.2);
+                if c.gravity_scale > 0.0 && c.gravity_scale < 0.35 {
+                    // Süzülen yaprak fiziği: düşük terminal hız + havada sağa-sola salınım
+                    c.vel.y = c.vel.y.clamp(-1.45, 0.8);
+                    let flutter_x = (c.age * 4.6 + c.yaw * 1.7).sin() * 1.65 * sub_dt;
+                    let flutter_z = (c.age * 3.9 - c.yaw * 1.3).cos() * 1.65 * sub_dt;
+                    c.vel.x = (c.vel.x + flutter_x) * (-sub_dt * 1.8).exp();
+                    c.vel.z = (c.vel.z + flutter_z) * (-sub_dt * 1.8).exp();
+                } else {
+                    c.vel.y = c.vel.y.clamp(-28.0, 3.2);
+                }
                 if c.gravity_scale < 0.0 {
                     let swirl = (c.age * 16.0 + c.yaw).sin() * 0.45 * sub_dt;
                     c.vel.x += swirl;
@@ -590,8 +732,13 @@ impl DebrisSystem {
             });
         }
         for d in &self.drops {
+            // Vitrin süzülmesi: zeminden güvenli yükseklikte hafif sinüs salınımı + yığın büyüklüğü ölçeği
+            let bob = (d.age * 2.7 + d.yaw * 0.15).sin() * 0.036;
+            let stack_boost = (1.0 + (d.count.saturating_sub(1) as f32).ln_1p() * 0.08).min(1.32);
+            let scale = ITEM_DROP_SCALE * stack_boost;
+            // Negatif ölçek flora.vert içinde vitrin eşyası (kind=8.0, 4x4 voksel doku) olarak işaretlenir
             out.push(FloraInstance {
-                pos_scale: [d.pos.x, d.pos.y, d.pos.z, ITEM_DROP_SCALE],
+                pos_scale: [d.pos.x, d.pos.y + 0.05 + bob, d.pos.z, -scale],
                 rot_color: [d.yaw, d.color[0], d.color[1], d.color[2]],
             });
         }
@@ -696,16 +843,20 @@ mod tests {
             sys.collect_nearby_drops(pos, 2.0).is_empty(),
             "pickup_delay dolmadan toplanmamali"
         );
-        // Yere tamamen oturduktan sonra update_item_drops false dönmeli (dirty GPU spam yok)
+        // Yere oturduktan sonra 360° vitrin dönüşü devam etmeli ve zeminin altına girmemeli
+        let yaw_before = sys.drops[0].yaw;
         for _ in 0..60 {
             sys.update_item_drops(1.0 / 60.0, ground);
         }
-        sys.dirty_gpu = false;
         assert!(
-            !sys.update_item_drops(1.0 / 60.0, ground),
-            "Duran esya dirty_gpu spam yapmamali"
+            (sys.drops[0].yaw - yaw_before).abs() > 0.2,
+            "Yerdeki esya 360 derece vitrin gibi donmeli"
         );
-        assert!(!sys.dirty_gpu);
+        assert!(
+            sys.drops[0].pos.y >= 0.14,
+            "Yerdeki esya zeminin altina girmemeli: y={}",
+            sys.drops[0].pos.y
+        );
         // 1.5 sn geçtiği için artık toplanabilmeli
         let got = sys.collect_nearby_drops(pos, 2.0);
         assert_eq!(got, vec![(1usize, 3u32)]);
@@ -743,5 +894,53 @@ mod tests {
             "Alt adimlar yasi cogaltmamali, age={}",
             c.age
         );
+    }
+
+    #[test]
+    fn test_item_drops_merge_same_type_and_keep_different_types_separate() {
+        let mut sys = DebrisSystem::new(9);
+        let ground = |p: DVec3| p.y <= 0.0;
+        sys.spawn_item_drop_with_delay(
+            Vec3::new(0.0, 0.3, 0.0),
+            Some(Vec3::ZERO),
+            material::WOOD,
+            2,
+            3,
+            0.2,
+        );
+        sys.spawn_item_drop_with_delay(
+            Vec3::new(0.9, 0.3, 0.0),
+            Some(Vec3::ZERO),
+            material::WOOD,
+            2,
+            5,
+            0.2,
+        );
+        sys.spawn_item_drop_with_delay(
+            Vec3::new(0.3, 0.3, 0.0),
+            Some(Vec3::ZERO),
+            material::STONE,
+            1,
+            4,
+            0.2,
+        );
+        for _ in 0..60 {
+            sys.update_item_drops(1.0 / 60.0, ground);
+        }
+        assert_eq!(sys.drops.len(), 2, "Ayni tur esyalar birlesmeli, farkli tur ayri kalmali");
+        let wood_total: u32 = sys
+            .drops
+            .iter()
+            .filter(|d| d.item == 2)
+            .map(|d| d.count)
+            .sum();
+        let stone_total: u32 = sys
+            .drops
+            .iter()
+            .filter(|d| d.item == 1)
+            .map(|d| d.count)
+            .sum();
+        assert_eq!(wood_total, 8);
+        assert_eq!(stone_total, 4);
     }
 }

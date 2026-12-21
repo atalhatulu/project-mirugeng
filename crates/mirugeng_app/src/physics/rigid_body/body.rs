@@ -73,8 +73,15 @@ pub struct FallingClusterBody {
     pub resting: bool,
     /// Dik duran ağaç/statik kütle: kökü kesilene kadar destek kontrolüyle kendiliğinden devrilmez.
     pub anchored: bool,
-    /// Kesilip devrilmiş ağaç gövdesi: ağır devrilme fiziği kullanır ve parçalara ayrılır.
+    /// Kesilip devrilmiş ağaç gövdesi: kök kenarında menteşeli devrilme kullanır ve kütüklere ayrılır.
     pub is_felled_tree: bool,
+    /// Menteşeli ağaç devrilme durumu (taban kök kütüğünün üst kenarında kilitli kalır).
+    pub hinge_world: Option<Vec3>,
+    pub hinge_axis: Vec3,
+    pub hinge_angle: f32,
+    pub hinge_ang_vel: f32,
+    pub hinge_base_local: Vec3,
+    pub hinge_init_rot: Quat,
     /// Bu gövde MC tarzı kırıldığında yere düşecek eşya adedi (0 = normal oyulabilir gövde).
     pub break_drop_items: u16,
     /// Önceki fizik adımında zemine/bloğa temas ediyor muydu (gerçek iniş/darbe ayrımı).
@@ -1543,6 +1550,12 @@ mod tests {
             resting: true,
             anchored: false,
             is_felled_tree: false,
+            hinge_world: None,
+            hinge_axis: Vec3::X,
+            hinge_angle: 0.0,
+            hinge_ang_vel: 0.0,
+            hinge_base_local: Vec3::ZERO,
+            hinge_init_rot: Quat::IDENTITY,
             break_drop_items: 0,
             ground_contact_prev: false,
             hold_dist: 3.0,
@@ -1614,6 +1627,12 @@ mod tests {
             resting: false,
             anchored: false,
             is_felled_tree: false,
+            hinge_world: None,
+            hinge_axis: Vec3::X,
+            hinge_angle: 0.0,
+            hinge_ang_vel: 0.0,
+            hinge_base_local: Vec3::ZERO,
+            hinge_init_rot: Quat::IDENTITY,
             break_drop_items: 0,
             ground_contact_prev: false,
             hold_dist: 3.0,

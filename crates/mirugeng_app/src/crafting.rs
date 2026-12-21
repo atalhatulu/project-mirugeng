@@ -2,89 +2,176 @@
 
 use crate::inventory::InventoryState;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecipeCategory {
+    Tools,
+    Survival,
+    Building,
+}
+
 pub struct Recipe {
     pub name: &'static str,
     /// `CATALOG_ITEMS` indeksi.
     pub output: usize,
     pub output_count: u32,
+    pub category: RecipeCategory,
     /// Gereken `(item_idx, adet)` çiftleri.
     pub inputs: &'static [(usize, u32)],
 }
 
 // CATALOG_ITEMS: 1=Stone 2=Wood 3=RedSandstone 5=Dirt 6=Grass 7=Sand 8=Snow 9=PackedIce
 // 10=LightOrb 11=MirrorBlock 12=Prism 13=StoneAxe 14=StonePickaxe 15=Berry
-// 16=WoodAxe 17=WoodPickaxe 18=WoodShovel 19=StoneShovel
-pub const RECIPES: [Recipe; 12] = [
+// 16=WoodAxe 17=WoodPickaxe 18=WoodShovel 19=StoneShovel 20=StoneSword 21=WoodSword
+// 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
+pub const RECIPES: [Recipe; 21] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
         output_count: 1,
+        category: RecipeCategory::Tools,
         inputs: &[(2, 2)],
     },
     Recipe {
         name: "AHSAP KAZMA",
         output: crate::catalog::ITEM_WOOD_PICKAXE,
         output_count: 1,
+        category: RecipeCategory::Tools,
         inputs: &[(2, 2)],
     },
     Recipe {
         name: "AHSAP KUREK",
         output: crate::catalog::ITEM_WOOD_SHOVEL,
         output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(2, 1)],
+    },
+    Recipe {
+        name: "AHSAP KILIC",
+        output: crate::catalog::ITEM_WOOD_SWORD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
         inputs: &[(2, 2)],
     },
     Recipe {
         name: "TAS BALTA",
         output: crate::catalog::ITEM_STONE_AXE,
         output_count: 1,
+        category: RecipeCategory::Tools,
         inputs: &[(2, 2), (1, 2)],
     },
     Recipe {
         name: "TAS KAZMA",
         output: crate::catalog::ITEM_STONE_PICKAXE,
         output_count: 1,
+        category: RecipeCategory::Tools,
         inputs: &[(2, 2), (1, 3)],
     },
     Recipe {
         name: "TAS KUREK",
         output: crate::catalog::ITEM_STONE_SHOVEL,
         output_count: 1,
+        category: RecipeCategory::Tools,
         inputs: &[(2, 2), (1, 1)],
+    },
+    Recipe {
+        name: "TAS KILIC",
+        output: crate::catalog::ITEM_STONE_SWORD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(2, 1), (1, 2)],
+    },
+    Recipe {
+        name: "DEMIR BALTA",
+        output: crate::catalog::ITEM_IRON_AXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(2, 2), (crate::catalog::ITEM_IRON_INGOT, 3)],
+    },
+    Recipe {
+        name: "DEMIR KAZMA",
+        output: crate::catalog::ITEM_IRON_PICKAXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(2, 2), (crate::catalog::ITEM_IRON_INGOT, 3)],
+    },
+    Recipe {
+        name: "DEMIR KUREK",
+        output: crate::catalog::ITEM_IRON_SHOVEL,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(2, 2), (crate::catalog::ITEM_IRON_INGOT, 1)],
+    },
+    Recipe {
+        name: "DEMIR KILIC",
+        output: crate::catalog::ITEM_IRON_SWORD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(2, 1), (crate::catalog::ITEM_IRON_INGOT, 2)],
     },
     Recipe {
         name: "MESALE",
         output: 10,
         output_count: 2,
+        category: RecipeCategory::Survival,
         inputs: &[(2, 1), (1, 1)],
+    },
+    Recipe {
+        name: "KAMP ATESI",
+        output: crate::catalog::ITEM_CAMPFIRE,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        inputs: &[(2, 4), (1, 4)],
     },
     Recipe {
         name: "ORMAN MEYVESI",
         output: crate::catalog::ITEM_BERRY,
         output_count: 2,
+        category: RecipeCategory::Survival,
         inputs: &[(6, 2), (2, 1)],
+    },
+    Recipe {
+        name: "PISMIS YEMEK",
+        output: crate::catalog::ITEM_COOKED_FOOD,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        inputs: &[(crate::catalog::ITEM_BERRY, 2)],
+    },
+    Recipe {
+        name: "DEMIR KULCE",
+        output: crate::catalog::ITEM_IRON_INGOT,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        inputs: &[
+            (crate::catalog::ITEM_IRON_ORE, 2),
+            (crate::catalog::ITEM_COAL, 1),
+        ],
     },
     Recipe {
         name: "SIKISTIRILMIS BUZ",
         output: 9,
         output_count: 4,
+        category: RecipeCategory::Building,
         inputs: &[(8, 16)],
     },
     Recipe {
         name: "KIZIL KUMTASI",
         output: 3,
         output_count: 12,
+        category: RecipeCategory::Building,
         inputs: &[(7, 12), (5, 8)],
     },
     Recipe {
         name: "AYNA / KROM",
         output: 11,
         output_count: 1,
+        category: RecipeCategory::Building,
         inputs: &[(1, 16), (9, 8)],
     },
     Recipe {
         name: "PRIZMA",
         output: 12,
         output_count: 1,
+        category: RecipeCategory::Building,
         inputs: &[(9, 8), (11, 2)],
     },
 ];
@@ -194,6 +281,32 @@ impl crate::MirugengApp {
             0
         };
         if crafted > 0 {
+            let out_item = RECIPES[idx].output;
+            // Yeni üretilen bir hasat/kazı aleti (balta/kazma/kürek) hotbar'daysa doğrudan ele al.
+            if matches!(
+                crate::catalog::CATALOG_ITEMS.get(out_item).map(|e| e.role),
+                Some(
+                    crate::catalog::ItemRole::WoodAxe
+                        | crate::catalog::ItemRole::WoodPickaxe
+                        | crate::catalog::ItemRole::WoodShovel
+                        | crate::catalog::ItemRole::WoodSword
+                        | crate::catalog::ItemRole::StoneAxe
+                        | crate::catalog::ItemRole::StonePickaxe
+                        | crate::catalog::ItemRole::StoneShovel
+                        | crate::catalog::ItemRole::StoneSword
+                        | crate::catalog::ItemRole::IronAxe
+                        | crate::catalog::ItemRole::IronPickaxe
+                        | crate::catalog::ItemRole::IronShovel
+                        | crate::catalog::ItemRole::IronSword
+                )
+            ) {
+                if let Some(slot) = self.inventory.slots[..crate::inventory::INV_HOTBAR_SLOTS]
+                    .iter()
+                    .position(|s| s.is_some_and(|st| st.item == out_item))
+                {
+                    self.inventory.active_slot = slot;
+                }
+            }
             let active_after = self.inventory.active_stack().map(|s| s.item);
             if active_after != active_before {
                 self.apply_active_hotbar_item();
@@ -276,7 +389,7 @@ mod tests {
     #[test]
     fn test_starter_wood_tools_craft_from_wood_only() {
         let mut inv = InventoryState::empty();
-        inv.add_item(2, 6); // Wood x6
+        inv.add_item(2, 5); // Wood x5 (Balta 2 + Kazma 2 + Kürek 1)
         assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_WOOD_AXE)));
         assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_WOOD_PICKAXE)));
         assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_WOOD_SHOVEL)));

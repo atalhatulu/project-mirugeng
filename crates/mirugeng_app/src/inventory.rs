@@ -86,24 +86,66 @@ const TAB_H: usize = 24;
 const TAB_ENVANTER_X: usize = 29;
 const TAB_CRAFT_X: usize = 261;
 const TAB_W: usize = 222;
-pub(crate) const CRAFT_X: usize = 191;
-pub(crate) const CRAFT_Y: usize = 88;
-pub(crate) const CRAFT_W: usize = 292;
-pub(crate) const CRAFT_H: usize = 26;
-pub(crate) const CRAFT_STRIDE: usize = 28;
+pub(crate) const CRAFT_COLS: usize = 2;
+pub(crate) const CRAFT_COL_GAP: usize = 10;
+pub(crate) const CRAFT_X: usize = TAB_ENVANTER_X;
+pub(crate) const CRAFT_FILTER_Y: usize = 84;
+pub(crate) const CRAFT_FILTER_H: usize = 16;
+pub(crate) const CRAFT_Y: usize = 106;
+pub(crate) const CRAFT_W: usize = TAB_W;
+pub(crate) const CRAFT_H: usize = 36;
+pub(crate) const CRAFT_ROW_GAP: usize = 5;
+pub(crate) const CRAFT_STRIDE_X: usize = CRAFT_W + CRAFT_COL_GAP;
+pub(crate) const CRAFT_STRIDE_Y: usize = CRAFT_H + CRAFT_ROW_GAP;
+pub(crate) const CRAFT_DETAIL_Y: usize = 398;
+pub(crate) const CRAFT_DETAIL_H: usize = 66;
+
+pub(crate) fn craft_filter_rect(idx: usize) -> (usize, usize, usize, usize) {
+    let total_w = CRAFT_COLS * CRAFT_W + (CRAFT_COLS - 1) * CRAFT_COL_GAP;
+    let gap = 6usize;
+    let w = (total_w - gap * 2) / 3;
+    let x = CRAFT_X + idx * (w + gap);
+    (x, CRAFT_FILTER_Y, w, CRAFT_FILTER_H)
+}
+
+pub(crate) fn filtered_recipe_indices(filter: u8) -> Vec<usize> {
+    let cat = match filter {
+        0 => crate::crafting::RecipeCategory::Tools,
+        1 => crate::crafting::RecipeCategory::Survival,
+        _ => crate::crafting::RecipeCategory::Building,
+    };
+    crate::crafting::RECIPES
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| (r.category == cat).then_some(i))
+        .collect()
+}
+
+/// Tek kaynak: hem çizim (`draw_craft_tab`) hem tıklama/hover (`craft_recipe_hit_test`)
+/// için tarif kartı dikdörtgeni `(x, y, w, h)`.
+pub(crate) const fn craft_card_rect(ri: usize) -> (usize, usize, usize, usize) {
+    let col = ri % CRAFT_COLS;
+    let row = ri / CRAFT_COLS;
+    let x = CRAFT_X + col * CRAFT_STRIDE_X;
+    let y = CRAFT_Y + row * CRAFT_STRIDE_Y;
+    (x, y, CRAFT_W, CRAFT_H)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemStack {
     pub item: usize,
     pub count: u32,
+    pub durability: u16,
 }
 
 impl ItemStack {
     pub fn new(item: usize, count: u32) -> Self {
         let item = item.min(CATALOG_ITEMS.len() - 1);
+        let durability = crate::catalog::max_durability_for(CATALOG_ITEMS[item].role);
         Self {
             item,
             count: count.min(max_stack_for(item)).max(1),
+            durability,
         }
     }
 }
@@ -114,8 +156,17 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
         return 25.0;
     };
     match entry.role {
-        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel => return 1.8,
-        ItemRole::StoneAxe | ItemRole::StonePickaxe | ItemRole::StoneShovel => return 3.5,
+        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel | ItemRole::WoodSword => {
+            return 1.8
+        }
+        ItemRole::StoneAxe
+        | ItemRole::StonePickaxe
+        | ItemRole::StoneShovel
+        | ItemRole::StoneSword
+        | ItemRole::IronAxe
+        | ItemRole::IronPickaxe
+        | ItemRole::IronShovel
+        | ItemRole::IronSword => return 3.5,
         ItemRole::ConsumableFood => return 0.25,
         ItemRole::Standard => {}
     }
@@ -138,10 +189,19 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
             ItemRole::WoodAxe
             | ItemRole::WoodPickaxe
             | ItemRole::WoodShovel
+            | ItemRole::WoodSword
             | ItemRole::StoneAxe
             | ItemRole::StonePickaxe
-            | ItemRole::StoneShovel => return 1,
+            | ItemRole::StoneShovel
+            | ItemRole::StoneSword
+            | ItemRole::IronAxe
+            | ItemRole::IronPickaxe
+            | ItemRole::IronShovel
+            | ItemRole::IronSword => return 1,
             ItemRole::Standard => {
+                if item_idx == crate::catalog::ITEM_IRON_INGOT {
+                    return 64;
+                }
                 if matches!(entry.kind, CatalogKind::DestroyPhysics) {
                     return 1;
                 }
@@ -158,9 +218,20 @@ pub fn material_for_item(item_idx: usize) -> u8 {
         return material::STONE;
     };
     match entry.role {
-        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel => return material::WOOD,
-        ItemRole::StoneAxe | ItemRole::StonePickaxe | ItemRole::StoneShovel => {
+        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel | ItemRole::WoodSword => {
+            return material::WOOD
+        }
+        ItemRole::StoneAxe
+        | ItemRole::StonePickaxe
+        | ItemRole::StoneShovel
+        | ItemRole::StoneSword => {
             return material::STONE;
+        }
+        ItemRole::IronAxe
+        | ItemRole::IronPickaxe
+        | ItemRole::IronShovel
+        | ItemRole::IronSword => {
+            return material::IRON_ORE;
         }
         ItemRole::ConsumableFood => return material::RED_FLOWER,
         ItemRole::Standard => {}
@@ -190,6 +261,11 @@ pub fn item_for_material(mat: u8) -> Option<usize> {
     };
     match mat {
         material::AIR | material::WATER => None,
+        material::COAL_ORE => Some(crate::catalog::ITEM_COAL),
+        material::IRON_ORE => Some(crate::catalog::ITEM_IRON_ORE),
+        material::RED_FLOWER | material::YELLOW_FLOWER | material::PURPLE_FLOWER => {
+            Some(crate::catalog::ITEM_BERRY)
+        }
         material::STONE | material::MOSS_STONE | material::WET_GRAVEL => find_block(material::STONE),
         material::WOOD
         | material::PINE_WOOD
@@ -223,9 +299,6 @@ pub fn item_for_material(mat: u8) -> Option<usize> {
         | material::BIRCH_LEAVES
         | material::AUTUMN_LEAVES
         | material::CHERRY_LEAVES
-        | material::RED_FLOWER
-        | material::YELLOW_FLOWER
-        | material::PURPLE_FLOWER
         | material::REED_LILY
         | material::MUSHROOM_CAP
         | material::CACTUS
@@ -261,6 +334,8 @@ pub struct InventoryState {
     pub ui_tab: u8,
     pub hover_slot: Option<usize>,
     pub craft_hover: Option<usize>,
+    /// 0 = ALETLER, 1 = HAYATTA KALMA, 2 = YAPI
+    pub craft_filter: u8,
     /// Envanter açıkken imleçte taşınan yığın.
     pub cursor_stack: Option<ItemStack>,
     /// Eşya başına 512'ye tamamlanmayan artık voxel (0..511). İnşa harcaması ve kırma
@@ -296,6 +371,7 @@ impl InventoryState {
             ui_tab: 0,
             hover_slot: None,
             craft_hover: None,
+            craft_filter: 0,
             cursor_stack: None,
             voxel_remainder: [0; CATALOG_ITEMS.len()],
         }
@@ -367,6 +443,9 @@ impl InventoryState {
                 *slot = Some(ItemStack {
                     item: item_idx,
                     count: put,
+                    durability: crate::catalog::max_durability_for(
+                        CATALOG_ITEMS[item_idx.min(CATALOG_ITEMS.len() - 1)].role,
+                    ),
                 });
                 count -= put;
                 if count == 0 {
@@ -487,22 +566,29 @@ impl InventoryState {
                     self.cursor_stack = Some(ItemStack {
                         item: st.item,
                         count: take,
+                        durability: st.durability,
                     });
                     self.slots[slot] = if st.count > take {
                         Some(ItemStack {
                             item: st.item,
                             count: st.count - take,
+                            durability: st.durability,
                         })
                     } else {
                         None
                     };
                 }
                 (Some(c), None) => {
-                    self.slots[slot] = Some(ItemStack::new(c.item, 1));
+                    self.slots[slot] = Some(ItemStack {
+                        item: c.item,
+                        count: 1,
+                        durability: c.durability,
+                    });
                     self.cursor_stack = if c.count > 1 {
                         Some(ItemStack {
                             item: c.item,
                             count: c.count - 1,
+                            durability: c.durability,
                         })
                     } else {
                         None
@@ -512,11 +598,13 @@ impl InventoryState {
                     self.slots[slot] = Some(ItemStack {
                         item: t.item,
                         count: t.count + 1,
+                        durability: t.durability,
                     });
                     self.cursor_stack = if c.count > 1 {
                         Some(ItemStack {
                             item: c.item,
                             count: c.count - 1,
+                            durability: c.durability,
                         })
                     } else {
                         None
@@ -541,11 +629,13 @@ impl InventoryState {
                     self.slots[slot] = Some(ItemStack {
                         item: t.item,
                         count: t.count + put,
+                        durability: t.durability,
                     });
                     self.cursor_stack = if c.count > put {
                         Some(ItemStack {
                             item: c.item,
                             count: c.count - put,
+                            durability: c.durability,
                         })
                     } else {
                         None
@@ -602,6 +692,7 @@ impl InventoryState {
                 self.slots[idx] = Some(ItemStack {
                     item: stack.item,
                     count: put,
+                    durability: stack.durability,
                 });
                 remaining -= put;
             }
@@ -610,6 +701,7 @@ impl InventoryState {
             Some(ItemStack {
                 item: stack.item,
                 count: remaining,
+                durability: stack.durability,
             })
         } else {
             None
@@ -617,21 +709,65 @@ impl InventoryState {
         before_active_item != self.active_stack().map(|s| s.item)
     }
 
+    /// Bir yığını dayanıklılığını koruyarak envantere ekler; sığmayan kısmı döner.
+    pub fn add_stack(&mut self, stack: ItemStack) -> Option<ItemStack> {
+        if stack.count == 0 || stack.item >= CATALOG_ITEMS.len() {
+            return Some(stack);
+        }
+        if max_stack_for(stack.item) == 1 {
+            for slot in self.slots.iter_mut() {
+                if slot.is_none() {
+                    *slot = Some(stack);
+                    return None;
+                }
+            }
+            return Some(stack);
+        }
+        let leftover = self.add_item(stack.item, stack.count);
+        if leftover == 0 {
+            None
+        } else {
+            Some(ItemStack {
+                count: leftover,
+                ..stack
+            })
+        }
+    }
+
     /// Envanter kapanırken imleçteki yığını çantaya geri koyar; sığmazsa `false`.
     pub fn return_cursor_to_inventory(&mut self) -> bool {
         let Some(cur) = self.cursor_stack else {
             return true;
         };
-        let leftover = self.add_item(cur.item, cur.count);
-        if leftover == 0 {
-            self.cursor_stack = None;
-            true
+        match self.add_stack(cur) {
+            None => {
+                self.cursor_stack = None;
+                true
+            }
+            Some(rest) => {
+                self.cursor_stack = Some(rest);
+                false
+            }
+        }
+    }
+
+    /// Aktif slottaki aletin dayanıklılığını düşürür; `0` olursa slotu boşaltıp kırılan `item_idx`'i döner.
+    pub fn damage_active_tool(&mut self, amount: u16) -> Option<usize> {
+        if amount == 0 {
+            return None;
+        }
+        let slot_idx = self.active_slot.min(INV_HOTBAR_SLOTS - 1);
+        let st = self.slots[slot_idx].as_mut()?;
+        if st.durability == 0 {
+            return None;
+        }
+        st.durability = st.durability.saturating_sub(amount);
+        if st.durability == 0 {
+            let broken = st.item;
+            self.slots[slot_idx] = None;
+            Some(broken)
         } else {
-            self.cursor_stack = Some(ItemStack {
-                item: cur.item,
-                count: leftover,
-            });
-            false
+            None
         }
     }
 }
@@ -688,6 +824,24 @@ fn draw_slot(
             HUD_CYAN
         };
         canvas.fill_rect(bar_x, y + 4 + (bar_h_total - bar_h), 3, bar_h, bar_col);
+        // Alet dayanıklılık çubuğu (yalnızca hasar almış aletlerde görünür).
+        let max_dur = crate::catalog::max_durability_for(entry.role);
+        if st.durability > 0 && st.durability < max_dur {
+            let dfrac = (st.durability as f32 / max_dur as f32).clamp(0.0, 1.0);
+            let dw_total = SLOT_SIZE - 12;
+            let dx = x + 4;
+            let dy = y + SLOT_SIZE - 4;
+            canvas.fill_rect(dx, dy, dw_total, 2, HUD_INPUT_BG);
+            let dw = ((dw_total as f32) * dfrac).round().clamp(1.0, dw_total as f32) as usize;
+            let dcol = if dfrac <= 0.25 {
+                HUD_RED
+            } else if dfrac <= 0.55 {
+                HUD_GOLD
+            } else {
+                HUD_GREEN
+            };
+            canvas.fill_rect(dx, dy, dw, 2, dcol);
+        }
     }
 }
 
@@ -967,46 +1121,41 @@ fn draw_inventory_tab(
 }
 
 fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
-    canvas.draw_text_at(GRID_X, 88, "MALZEMELER", HUD_CYAN, 1);
-    let mut row = 0usize;
     let mut total_mass_kg = 0.0f32;
     for item_idx in 0..CATALOG_ITEMS.len() {
         let count = inv.count_item(item_idx);
-        if count == 0 {
-            continue;
-        }
-        total_mass_kg += unit_mass_kg(item_idx) * count as f32;
-        if row < 15 {
-            let entry = &CATALOG_ITEMS[item_idx];
-            let txt = format!("{} x{}", entry.short, count);
-            canvas.draw_text_at(GRID_X, 108 + row * 14, &txt, HUD_WHITE, 1);
-            row += 1;
+        if count > 0 {
+            total_mass_kg += unit_mass_kg(item_idx) * count as f32;
         }
     }
-    canvas.draw_text_at(
-        GRID_X,
-        108 + 15 * 14 + 8,
-        &format!("TOPLAM {:.0}KG", total_mass_kg),
-        HUD_MUTED,
-        1,
-    );
-    canvas.fill_rect(184, 88, 1, 332, HUD_BORDER);
 
-    for (ri, recipe) in crate::crafting::RECIPES.iter().enumerate() {
-        let x = CRAFT_X;
-        let y = CRAFT_Y + ri * CRAFT_STRIDE;
+    let filter_labels = ["ALETLER (12)", "HAYATTA KALMA (5)", "YAPI (4)"];
+    for (fi, label) in filter_labels.iter().enumerate() {
+        let (fx, fy, fw, fh) = craft_filter_rect(fi);
+        let active = inv.craft_filter as usize == fi;
+        canvas.fill_rect(fx, fy, fw, fh, if active { HUD_BTN_HOVER } else { HUD_INPUT_BG });
+        canvas.draw_rect_border(fx, fy, fw, fh, 1, if active { HUD_CYAN } else { HUD_BORDER });
+        let tx = fx + fw.saturating_sub(label.len() * 6) / 2;
+        canvas.draw_text_at(tx, fy + 4, label, if active { HUD_WHITE } else { HUD_MUTED }, 1);
+    }
+
+    let indices = filtered_recipe_indices(inv.craft_filter);
+    for (vis_idx, &ri) in indices.iter().enumerate() {
+        let recipe = &crate::crafting::RECIPES[ri];
+        let (x, y, w, h) = craft_card_rect(vis_idx);
         let hover = inv.craft_hover == Some(ri);
         let has_inputs = inv.can_craft(ri);
         let max_crafts = inv.recipe_max_crafts(ri);
         let craftable = max_crafts > 0;
         let inv_full = has_inputs && !craftable;
-        canvas.fill_rect(
-            x,
-            y,
-            CRAFT_W,
-            CRAFT_H,
-            if hover { HUD_BTN_HOVER } else { HUD_BTN },
-        );
+        let bg = if hover {
+            HUD_BTN_HOVER
+        } else if craftable {
+            HUD_BTN
+        } else {
+            HUD_INPUT_BG
+        };
+        canvas.fill_rect(x, y, w, h, bg);
         let border = if hover {
             HUD_CYAN
         } else if craftable {
@@ -1016,17 +1165,21 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         } else {
             HUD_BORDER
         };
-        canvas.draw_rect_border(x, y, CRAFT_W, CRAFT_H, if hover { 2 } else { 1 }, border);
+        canvas.draw_rect_border(x, y, w, h, if hover { 2 } else { 1 }, border);
+        // Sol kenar 3px durum şeridi
+        let strip_col = if hover {
+            HUD_CYAN
+        } else if craftable {
+            HUD_GREEN
+        } else if inv_full {
+            HUD_GOLD
+        } else {
+            HUD_BORDER
+        };
+        canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), strip_col);
         let out_entry = &CATALOG_ITEMS[recipe.output];
-        draw_item_icon(canvas, x + 6, y + 5, 20, out_entry);
-        let title = format!("{} x{}", recipe.name, recipe.output_count);
-        canvas.draw_text_at(
-            x + 32,
-            y + 4,
-            &title,
-            if craftable { HUD_WHITE } else { HUD_MUTED },
-            1,
-        );
+        draw_item_icon(canvas, x + 7, y + 7, 24, out_entry);
+
         let badge = if craftable {
             "URET"
         } else if inv_full {
@@ -1041,17 +1194,34 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         } else {
             HUD_RED
         };
-        let bx = x + CRAFT_W.saturating_sub(badge.len() * 6 + 6);
-        canvas.draw_text_at(bx, y + 4, badge, badge_col, 1);
+        let bx = x + w.saturating_sub(badge.len() * 6 + 6);
+        canvas.draw_text_at(bx, y + 6, badge, badge_col, 1);
 
-        let mut ix = x + 32;
-        let iy = y + 17;
+        let title_x = x + 37;
+        let max_title_px = bx.saturating_sub(title_x + 6);
+        let max_chars = (max_title_px / 6).max(1);
+        let raw_title = format!("{} x{}", recipe.name, recipe.output_count);
+        let title: String = if raw_title.chars().count() > max_chars {
+            raw_title.chars().take(max_chars).collect()
+        } else {
+            raw_title
+        };
+        canvas.draw_text_at(
+            title_x,
+            y + 6,
+            &title,
+            if craftable { HUD_WHITE } else { HUD_MUTED },
+            1,
+        );
+
+        let mut ix = title_x;
+        let iy = y + 21;
         for &(item, need) in recipe.inputs {
             let have = inv.count_item(item);
             let short = CATALOG_ITEMS[item].short;
             let seg = format!("{} {}/{}", short, have, need);
-            let w = seg.chars().count() * 6;
-            if ix + w < x + CRAFT_W - 4 {
+            let seg_w = seg.chars().count() * 6;
+            if ix + seg_w <= x + w - 6 {
                 canvas.draw_text_at(
                     ix,
                     iy,
@@ -1059,24 +1229,87 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
                     if have >= need { HUD_GREEN } else { HUD_RED },
                     1,
                 );
-                ix += w + 7;
+                ix += seg_w + 7;
             }
         }
     }
-    canvas.draw_text_at(
-        GRID_X,
-        HUD_HEIGHT - 44,
-        "TARIF KARTINA SOL TIK: 1 URET   SAG TIK: MAX URET",
-        HUD_MUTED,
-        1,
-    );
-    canvas.draw_text_at(
-        GRID_X,
-        HUD_HEIGHT - 26,
-        "MALZEMELER SLOTLARIN AGIRLIK KAPASITESINDEN DUSER",
-        HUD_MUTED,
-        1,
-    );
+
+    // Alt detay kartı (2 sütun toplam genişliği: x=29..483, y=398..464)
+    let detail_x = CRAFT_X;
+    let detail_w = CRAFT_COLS * CRAFT_W + (CRAFT_COLS - 1) * CRAFT_COL_GAP;
+    canvas.fill_rect(detail_x, CRAFT_DETAIL_Y, detail_w, CRAFT_DETAIL_H, HUD_INPUT_BG);
+    canvas.draw_rect_border(detail_x, CRAFT_DETAIL_Y, detail_w, CRAFT_DETAIL_H, 1, HUD_BORDER);
+
+    if let Some(ri) = inv.craft_hover.filter(|&i| i < crate::crafting::RECIPES.len()) {
+        let recipe = &crate::crafting::RECIPES[ri];
+        let out_entry = &CATALOG_ITEMS[recipe.output];
+        let role_hint = match out_entry.role {
+            ItemRole::WoodAxe => "BALTA (ODUN KESME HIZLI)",
+            ItemRole::StoneAxe => "TAS BALTA (ODUN 3.4X)",
+            ItemRole::WoodPickaxe => "KAZMA (TAS KIRMA HIZLI)",
+            ItemRole::StonePickaxe => "TAS KAZMA (TAS 3.2X)",
+            ItemRole::WoodShovel => "KUREK (GENIS KAZI 1.0M)",
+            ItemRole::StoneShovel => "TAS KUREK (GENIS KAZI 1.5M)",
+            ItemRole::WoodSword => "KILIC (YAKIN DOVUS)",
+            ItemRole::StoneSword => "TAS KILIC (GUCLU DOVUS)",
+            ItemRole::IronAxe => "DEMIR BALTA (ODUN 4.6X)",
+            ItemRole::IronPickaxe => "DEMIR KAZMA (KAYA 4.6X)",
+            ItemRole::IronShovel => "DEMIR KUREK (GENIS KAZI 2.0M)",
+            ItemRole::IronSword => "DEMIR KILIC (GUCLU SILAH)",
+            ItemRole::ConsumableFood => "YIYECEK (ACLIK/CAN)",
+            ItemRole::Standard => out_entry.subtitle,
+        };
+        let tip = format!("{}: {}", recipe.name, role_hint);
+        canvas.draw_text_at(detail_x + 10, CRAFT_DETAIL_Y + 8, &tip, HUD_CYAN, 1);
+
+        let mut tx = detail_x + 10;
+        let ty = CRAFT_DETAIL_Y + 26;
+        for &(item, need) in recipe.inputs {
+            let have = inv.count_item(item);
+            let short = CATALOG_ITEMS[item].short;
+            let seg = format!("{} {}/{}", short, have, need);
+            let seg_w = seg.chars().count() * 6;
+            if tx + seg_w <= detail_x + detail_w - 10 {
+                canvas.draw_text_at(
+                    tx,
+                    ty,
+                    &seg,
+                    if have >= need { HUD_GREEN } else { HUD_RED },
+                    1,
+                );
+                tx += seg_w + 10;
+            }
+        }
+        canvas.draw_text_at(
+            detail_x + 10,
+            CRAFT_DETAIL_Y + 46,
+            &format!("SOL TIK: 1 URET   SAG TIK: MAX URET   TOPLAM {:.0}KG", total_mass_kg),
+            HUD_MUTED,
+            1,
+        );
+    } else {
+        canvas.draw_text_at(
+            detail_x + 10,
+            CRAFT_DETAIL_Y + 10,
+            "TARIF KARTINA SOL TIK: 1 URET   SAG TIK: MAX URET",
+            HUD_WHITE,
+            1,
+        );
+        canvas.draw_text_at(
+            detail_x + 10,
+            CRAFT_DETAIL_Y + 28,
+            "MALZEMELER SLOTLARIN AGIRLIK KAPASITESINDEN DUSER",
+            HUD_MUTED,
+            1,
+        );
+        canvas.draw_text_at(
+            detail_x + 10,
+            CRAFT_DETAIL_Y + 46,
+            &format!("ENVANTER TOPLAM AGIRLIK: {:.0} KG", total_mass_kg),
+            HUD_CYAN,
+            1,
+        );
+    }
 }
 
 /// `Tab` ile açılan 512×480 Envanter / Atölye panelini çizer.
@@ -1128,18 +1361,13 @@ pub fn craft_recipe_hit_test(
     let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
     let lx = px as i32 - ox;
     let ly = py as i32 - oy;
-    if lx < CRAFT_X as i32 || lx >= (CRAFT_X + CRAFT_W) as i32 {
-        return None;
+    for ri in 0..recipe_count {
+        let (x, y, w, h) = craft_card_rect(ri);
+        if lx >= x as i32 && lx < (x + w) as i32 && ly >= y as i32 && ly < (y + h) as i32 {
+            return Some(ri);
+        }
     }
-    if ly < CRAFT_Y as i32 {
-        return None;
-    }
-    let rel_y = ly - CRAFT_Y as i32;
-    let row = (rel_y / CRAFT_STRIDE as i32) as usize;
-    if row >= recipe_count || (rel_y % CRAFT_STRIDE as i32) >= CRAFT_H as i32 {
-        return None;
-    }
-    Some(row)
+    None
 }
 
 pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -1198,6 +1426,7 @@ impl crate::MirugengApp {
             match st.item {
                 crate::catalog::ITEM_WOOD_SHOVEL => self.carve_size_idx = 4, // 1.00 m
                 crate::catalog::ITEM_STONE_SHOVEL => self.carve_size_idx = 5, // 1.50 m
+                crate::catalog::ITEM_IRON_SHOVEL => self.carve_size_idx = 6, // 2.00 m
                 _ => self.carve_size_idx = self.carve_size_idx.min(self.max_carve_size_idx()),
             }
         }
@@ -1289,13 +1518,35 @@ impl crate::MirugengApp {
             return;
         }
         if self.inventory.ui_tab == 1 {
+            let ox = (ext_w as i32 - HUD_WIDTH as i32) / 2;
+            let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
+            let lx = self.cursor_pos.0 as i32 - ox;
+            let ly = self.cursor_pos.1 as i32 - oy;
+            for fi in 0..3usize {
+                let (fx, fy, fw, fh) = craft_filter_rect(fi);
+                if lx >= fx as i32
+                    && lx < (fx + fw) as i32
+                    && ly >= fy as i32
+                    && ly < (fy + fh) as i32
+                {
+                    if self.inventory.craft_filter != fi as u8 {
+                        self.inventory.craft_filter = fi as u8;
+                        self.inventory.craft_hover = None;
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        self.menu_dirty = true;
+                    }
+                    return;
+                }
+            }
+            let indices = filtered_recipe_indices(self.inventory.craft_filter);
             let hit = craft_recipe_hit_test(
                 self.cursor_pos.0,
                 self.cursor_pos.1,
                 ext_w,
                 ext_h,
-                crate::crafting::RECIPES.len(),
-            );
+                indices.len(),
+            )
+            .and_then(|vis_idx| indices.get(vis_idx).copied());
             self.handle_craft_click(hit, right_click);
         } else {
             let hit =
@@ -1339,16 +1590,25 @@ impl crate::MirugengApp {
             self.inventory.slots[slot_idx] = Some(ItemStack {
                 item: st.item,
                 count: st.count - 1,
+                durability: st.durability,
             });
         } else {
             self.inventory.slots[slot_idx] = None;
             self.apply_active_hotbar_item();
         }
-        self.vitals.consume_food(35.0, 15.0, 10.0);
-        self.chat.push_line(
-            "+35 ACLIK  +15 SU  +10 CAN",
-            crate::chat::ChatLineKind::Success,
-        );
+        if st.item == crate::catalog::ITEM_COOKED_FOOD {
+            self.vitals.consume_food(70.0, 25.0, 35.0);
+            self.chat.push_line(
+                "+70 ACLIK  +25 SU  +35 CAN",
+                crate::chat::ChatLineKind::Success,
+            );
+        } else {
+            self.vitals.consume_food(35.0, 15.0, 10.0);
+            self.chat.push_line(
+                "+35 ACLIK  +15 SU  +10 CAN",
+                crate::chat::ChatLineKind::Success,
+            );
+        }
         self.chat.show_timer = self.chat.show_timer.max(2.0);
         self.audio.play(crate::audio::SoundId::ItemPickup);
         self.menu_dirty = true;
@@ -1365,6 +1625,7 @@ impl crate::MirugengApp {
             self.inventory.slots[slot_idx] = Some(ItemStack {
                 item: st.item,
                 count: st.count - 1,
+                durability: st.durability,
             });
         } else {
             self.inventory.slots[slot_idx] = None;
@@ -1456,6 +1717,26 @@ mod tests {
     }
 
     #[test]
+    fn test_return_cursor_preserves_tool_durability() {
+        let mut inv = InventoryState::default();
+        inv.slots.fill(None);
+        inv.cursor_stack = Some(ItemStack {
+            item: crate::catalog::ITEM_STONE_AXE,
+            count: 1,
+            durability: 17,
+        });
+        assert!(inv.return_cursor_to_inventory());
+        assert!(inv.cursor_stack.is_none());
+        let found = inv
+            .slots
+            .iter()
+            .flatten()
+            .find(|s| s.item == crate::catalog::ITEM_STONE_AXE)
+            .expect("balta envantere donmeli");
+        assert_eq!(found.durability, 17);
+    }
+
+    #[test]
     fn test_slot_capacity_is_mass_based_not_fixed_64() {
         let stone = 1usize;
         let wood = 2usize;
@@ -1544,12 +1825,30 @@ mod tests {
 
     #[test]
     fn test_craft_tab_recipes_fit_inside_hud_height() {
-        let last_bottom =
-            CRAFT_Y + (crate::crafting::RECIPES.len() - 1) * CRAFT_STRIDE + CRAFT_H;
-        assert!(
-            last_bottom <= HUD_HEIGHT - 44,
-            "Atolye kartlari HUD_HEIGHT icinde kalmali: last_bottom={last_bottom}"
-        );
+        for filter in 0..3u8 {
+            let indices = filtered_recipe_indices(filter);
+            assert!(!indices.is_empty(), "kategori {filter} bos olmamali");
+            for i in 0..indices.len() {
+                let (x, y, w, h) = craft_card_rect(i);
+                assert!(x + w <= HUD_WIDTH, "kart {i} HUD_WIDTH disinda");
+                assert!(
+                    y + h <= CRAFT_DETAIL_Y,
+                    "filter {filter} kart {i} detay kartina tasiyor: {}",
+                    y + h
+                );
+                let cx = (x + w / 2) as f32;
+                let cy = (y + h / 2) as f32;
+                assert_eq!(
+                    craft_recipe_hit_test(cx, cy, HUD_WIDTH as u32, HUD_HEIGHT as u32, indices.len()),
+                    Some(i)
+                );
+                for j in (i + 1)..indices.len() {
+                    let (x2, y2, w2, h2) = craft_card_rect(j);
+                    let overlap = x < x2 + w2 && x + w > x2 && y < y2 + h2 && y + h > y2;
+                    assert!(!overlap, "kart {i} ve {j} cakisiyor");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1564,5 +1863,34 @@ mod tests {
         assert_eq!(st.count, 25_000);
         assert_eq!(format_stack_badge(st, 0), "12.8M");
         assert_eq!(format_stack_badge(ItemStack::new(0, 1), 0), "");
+    }
+
+    #[test]
+    fn test_tool_durability_init_damage_and_break() {
+        let axe = ItemStack::new(crate::catalog::ITEM_WOOD_AXE, 1);
+        assert_eq!(axe.durability, 40);
+        let stone_pick = ItemStack::new(crate::catalog::ITEM_STONE_PICKAXE, 1);
+        assert_eq!(stone_pick.durability, 96);
+        let block = ItemStack::new(1, 5);
+        assert_eq!(block.durability, 0);
+
+        let mut inv = InventoryState::empty();
+        inv.active_slot = 0;
+        // Boş slotta no-op
+        assert_eq!(inv.damage_active_tool(1), None);
+        // Blok slotta no-op
+        inv.slots[0] = Some(block);
+        assert_eq!(inv.damage_active_tool(1), None);
+        assert_eq!(inv.slots[0].unwrap().count, 5);
+        // Alet aşınır ve 0'a inince kırılır
+        inv.slots[0] = Some(ItemStack {
+            item: crate::catalog::ITEM_WOOD_AXE,
+            count: 1,
+            durability: 2,
+        });
+        assert_eq!(inv.damage_active_tool(1), None);
+        assert_eq!(inv.slots[0].unwrap().durability, 1);
+        assert_eq!(inv.damage_active_tool(1), Some(crate::catalog::ITEM_WOOD_AXE));
+        assert!(inv.slots[0].is_none());
     }
 }

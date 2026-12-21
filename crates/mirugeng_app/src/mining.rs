@@ -7,14 +7,15 @@
 use glam::DVec3;
 use mirugeng_voxel::material;
 
-/// Dikili bir ağacı devirmek için sol tık basılı tutularak gereken süre (aletsiz yumruk ~7 sn).
-pub const TREE_CHOP_TIME_S: f32 = 7.0;
-/// Dikili ağaç kesiminin sayılabilir vuruş adımı (yaklaşık 0.7 sn'de bir, %10'luk ilerleme).
-pub const TREE_CHOP_STEPS: u8 = 10;
+/// Dikili bir ağacı devirmek için sol tık basılı tutularak gereken süre (aletsiz ~4.5 sn,
+/// Ahşap Balta ~2.1 sn, Taş Balta ~1.3 sn).
+pub const TREE_CHOP_TIME_S: f32 = 4.5;
+/// Dikili ağaç kesiminin sayılabilir vuruş adımı (8 ritmik vuruş).
+pub const TREE_CHOP_STEPS: u8 = 8;
 /// Sol tık bırakılınca yarım kalan ağacın tamamen iyileşmesi için geçen süre (sn).
 pub const TREE_HEAL_TIME_S: f32 = 18.0;
 /// Yere düşen kütük parçasının MC tarzı kırılma süresi ve vuruş adımı.
-pub const LOG_CHOP_TIME_S: f32 = 0.9;
+pub const LOG_CHOP_TIME_S: f32 = 0.75;
 pub const LOG_CHOP_STEPS: u8 = 3;
 
 /// Survival modda oyuncunun elle/aletle kırabileceği maksimum alan indeksi (`CARVE_BOX_SIZES_M[3] = 0.50 m`).
@@ -99,6 +100,8 @@ pub fn is_pickaxe_material(mat: u8) -> bool {
             | material::ICE_CORE
             | material::CRYSTAL
             | material::PRISM
+            | material::COAL_ORE
+            | material::IRON_ORE
     )
 }
 
@@ -122,18 +125,21 @@ pub fn is_shovel_material(mat: u8) -> bool {
 }
 
 /// Aktif hotbar aletine ve hedef malzemeye göre kazma/kesme hız çarpanı.
-/// - Ahşap Balta: odun/ağaç/kütük üzerinde `1.8x`, Taş Balta: `3.0x`
-/// - Ahşap Kazma: taş/bazalt/sert kaya üzerinde `1.8x`, Taş Kazma: `2.5x`
-/// - Ahşap Kürek: toprak/çimen/kum/kar üzerinde `2.4x`, Taş Kürek: `3.5x`
+/// - Ahşap Balta: odun/ağaç/kütük üzerinde `2.1x`, Taş Balta: `3.4x`
+/// - Ahşap Kazma: taş/bazalt/sert kaya üzerinde `2.2x`, Taş Kazma: `3.2x`
+/// - Ahşap Kürek: toprak/çimen/kum/kar üzerinde `2.6x`, Taş Kürek: `3.8x`
 /// - Diğer durumlar: `1.0x`
 pub fn tool_speed_multiplier(active_item: Option<usize>, mat: u8) -> f32 {
     match active_item {
-        Some(crate::catalog::ITEM_STONE_AXE) if material::is_wood(mat) => 3.0,
-        Some(crate::catalog::ITEM_WOOD_AXE) if material::is_wood(mat) => 1.8,
-        Some(crate::catalog::ITEM_STONE_PICKAXE) if is_pickaxe_material(mat) => 2.5,
-        Some(crate::catalog::ITEM_WOOD_PICKAXE) if is_pickaxe_material(mat) => 1.8,
-        Some(crate::catalog::ITEM_STONE_SHOVEL) if is_shovel_material(mat) => 3.5,
-        Some(crate::catalog::ITEM_WOOD_SHOVEL) if is_shovel_material(mat) => 2.4,
+        Some(crate::catalog::ITEM_IRON_AXE) if material::is_wood(mat) => 4.6,
+        Some(crate::catalog::ITEM_STONE_AXE) if material::is_wood(mat) => 3.4,
+        Some(crate::catalog::ITEM_WOOD_AXE) if material::is_wood(mat) => 2.1,
+        Some(crate::catalog::ITEM_IRON_PICKAXE) if is_pickaxe_material(mat) => 4.6,
+        Some(crate::catalog::ITEM_STONE_PICKAXE) if is_pickaxe_material(mat) => 3.2,
+        Some(crate::catalog::ITEM_WOOD_PICKAXE) if is_pickaxe_material(mat) => 2.2,
+        Some(crate::catalog::ITEM_IRON_SHOVEL) if is_shovel_material(mat) => 4.6,
+        Some(crate::catalog::ITEM_STONE_SHOVEL) if is_shovel_material(mat) => 3.8,
+        Some(crate::catalog::ITEM_WOOD_SHOVEL) if is_shovel_material(mat) => 2.6,
         _ => 1.0,
     }
 }
@@ -146,8 +152,9 @@ pub fn effective_hardness_interval(mat: u8, active_item: Option<usize>) -> f32 {
 
 /// Survival modda seçili kırma boyutuna (`size_m`), malzeme sertliğine ve aktif alete göre
 /// basılı tutarak kırma süresi (saniye).
-/// - `0.50 m` referans boyutunda yumuşak toprak ~0.75 sn, odun ~1.0 sn, taş ~1.35 sn.
-/// - 1 mikro-voksel (`0.0625 m`) boyuta orantılı olarak çok daha hızlı kırılır (~0.18..0.32 sn).
+/// - Sert taş/kaya malzemelerinde kazma kullanılmazsa `2.3x` sertlik cezası uygulanır;
+///   böylece Ahşap Kazma ilk yapıldığında taş kazımında ~5 kat hız sıçraması hissedilir.
+/// - 1 mikro-voksel (`0.0625 m`) boyuta orantılı olarak çok daha hızlı kırılır.
 pub fn break_duration_s(mat: u8, size_m: f32, active_item: Option<usize>) -> f32 {
     let h = material::props(mat).hardness.max(0.4);
     let base_half_m = (0.55 + h * 0.16).clamp(0.60, 2.20);
@@ -158,7 +165,19 @@ pub fn break_duration_s(mat: u8, size_m: f32, active_item: Option<usize>) -> f32
         1.0 + (size_ratio - 1.0) * 0.35
     };
     let mult = tool_speed_multiplier(active_item, mat).max(1.0);
-    ((base_half_m * size_scale) / mult).clamp(0.08, 3.0)
+    let bare_rock_penalty = if mat == material::IRON_ORE
+        && !matches!(
+            active_item,
+            Some(crate::catalog::ITEM_STONE_PICKAXE | crate::catalog::ITEM_IRON_PICKAXE)
+        )
+    {
+        3.5
+    } else if is_pickaxe_material(mat) && mult <= 1.01 {
+        2.3
+    } else {
+        1.0
+    };
+    ((base_half_m * size_scale * bare_rock_penalty) / mult).clamp(0.08, 4.2)
 }
 
 #[cfg(test)]
@@ -191,19 +210,30 @@ mod tests {
     fn test_tool_speed_multipliers_for_axe_and_pickaxe() {
         let wood_axe = Some(crate::catalog::ITEM_WOOD_AXE);
         let wood_pick = Some(crate::catalog::ITEM_WOOD_PICKAXE);
+        let wood_shovel = Some(crate::catalog::ITEM_WOOD_SHOVEL);
         let axe = Some(crate::catalog::ITEM_STONE_AXE);
         let pick = Some(crate::catalog::ITEM_STONE_PICKAXE);
+        let shovel = Some(crate::catalog::ITEM_STONE_SHOVEL);
 
-        assert!((tool_speed_multiplier(wood_axe, material::WOOD) - 1.8).abs() < 1e-5);
-        assert!((tool_speed_multiplier(wood_pick, material::STONE) - 1.8).abs() < 1e-5);
-        assert!((tool_speed_multiplier(axe, material::WOOD) - 3.0).abs() < 1e-5);
-        assert!((tool_speed_multiplier(axe, material::PINE_WOOD) - 3.0).abs() < 1e-5);
+        assert!((tool_speed_multiplier(wood_axe, material::WOOD) - 2.1).abs() < 1e-5);
+        assert!((tool_speed_multiplier(wood_pick, material::STONE) - 2.2).abs() < 1e-5);
+        assert!((tool_speed_multiplier(wood_shovel, material::DIRT) - 2.6).abs() < 1e-5);
+        assert!((tool_speed_multiplier(axe, material::WOOD) - 3.4).abs() < 1e-5);
+        assert!((tool_speed_multiplier(axe, material::PINE_WOOD) - 3.4).abs() < 1e-5);
         assert!((tool_speed_multiplier(axe, material::STONE) - 1.0).abs() < 1e-5);
 
-        assert!((tool_speed_multiplier(pick, material::STONE) - 2.5).abs() < 1e-5);
-        assert!((tool_speed_multiplier(pick, material::BASALT) - 2.5).abs() < 1e-5);
+        assert!((tool_speed_multiplier(pick, material::STONE) - 3.2).abs() < 1e-5);
+        assert!((tool_speed_multiplier(pick, material::BASALT) - 3.2).abs() < 1e-5);
         assert!((tool_speed_multiplier(pick, material::WOOD) - 1.0).abs() < 1e-5);
+        assert!((tool_speed_multiplier(shovel, material::GRASS) - 3.8).abs() < 1e-5);
         assert!((tool_speed_multiplier(None, material::STONE) - 1.0).abs() < 1e-5);
+
+        // Kazmasız taş kırma, Ahşap Kazma ile kırmaya göre belirgin (> 4x) yavaş olmalı
+        let bare_stone = break_duration_s(material::STONE, 0.50, None);
+        let wood_pick_stone = break_duration_s(material::STONE, 0.50, wood_pick);
+        let stone_pick_stone = break_duration_s(material::STONE, 0.50, pick);
+        assert!(bare_stone > wood_pick_stone * 4.0);
+        assert!(stone_pick_stone < wood_pick_stone);
 
         assert!(
             effective_hardness_interval(material::STONE, pick)

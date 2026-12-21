@@ -333,6 +333,8 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::TREE_PINE_BRANCH => [74, 62, 52, 0],
         material::TREE_BIRCH_BRANCH => [64, 58, 54, 0],
         material::TREE_WILLOW_BRANCH => [58, 50, 44, 0],
+        material::COAL_ORE => [46, 48, 52, 0],  // koyu kömür benekli arduvaz
+        material::IRON_ORE => [118, 96, 84, 0], // sıcak pas/gümüş benekli demir cevheri
         _ => [180, 180, 180, 0],
     }
 }
@@ -670,24 +672,37 @@ fn greedy_mesh_chunk_with_scratch(
                     }
                     let rgba = strata_colors[u + v * GREEDY_CHUNK_SIZE];
 
-                    // Genişlik (u boyunca) büyüt
+                    let mat_id = key & 0xFF;
+                    let ao_pack = (key >> 8) & 0xFF;
+                    let ao00 = ao_pack & 3;
+                    let ao10 = (ao_pack >> 2) & 3;
+                    let ao11 = (ao_pack >> 4) & 3;
+                    let ao01 = (ao_pack >> 6) & 3;
+                    let can_merge_u = ao00 == ao10 && ao01 == ao11;
+                    let can_merge_v = ao00 == ao01 && ao10 == ao11;
+
+                    // Genişlik (u boyunca) büyüt: AO u ekseninde değişiyorsa uzatma (çapraz gölge şeridini önler)
                     let mut w = 1;
                     let mut h = 1;
                     if merge {
-                        while u + w < GREEDY_CHUNK_SIZE
-                            && mask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
-                        {
-                            w += 1;
+                        if can_merge_u {
+                            while u + w < GREEDY_CHUNK_SIZE
+                                && mask[(u + w) + v * GREEDY_CHUNK_SIZE] == key
+                            {
+                                w += 1;
+                            }
                         }
 
-                        // Yükseklik (v boyunca) büyüt
-                        'grow_h: while v + h < GREEDY_CHUNK_SIZE {
-                            for k in 0..w {
-                                if mask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
-                                    break 'grow_h;
+                        // Yükseklik (v boyunca) büyüt: AO v ekseninde değişiyorsa uzatma
+                        if can_merge_v {
+                            'grow_h: while v + h < GREEDY_CHUNK_SIZE {
+                                for k in 0..w {
+                                    if mask[(u + k) + (v + h) * GREEDY_CHUNK_SIZE] != key {
+                                        break 'grow_h;
+                                    }
                                 }
+                                h += 1;
                             }
-                            h += 1;
                         }
                     }
 
@@ -697,13 +712,6 @@ fn greedy_mesh_chunk_with_scratch(
                             mask[(u + du) + (v + dv) * GREEDY_CHUNK_SIZE] = 0;
                         }
                     }
-
-                    let mat_id = key & 0xFF;
-                    let ao_pack = (key >> 8) & 0xFF;
-                    let ao00 = ao_pack & 3;
-                    let ao10 = (ao_pack >> 2) & 3;
-                    let ao11 = (ao_pack >> 4) & 3;
-                    let ao01 = (ao_pack >> 6) & 3;
 
                     let s_coord = (slice + if is_pos { 1 } else { 0 }) as u32;
                     let u0 = u as u32;

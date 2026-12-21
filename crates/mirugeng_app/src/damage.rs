@@ -40,6 +40,8 @@ pub struct TreeChopState {
     pub hit_point: Vec3,
     pub progress: f32,
     pub beats_done: u8,
+    /// Son kesim vuruşundan bu yana geçen süre (sn; shader darbe sarsıntısı için).
+    pub hit_age_s: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,17 +62,61 @@ pub(crate) fn tree_chop_key(variant: usize, tree_pos: Vec3) -> (usize, u32, u32,
 }
 
 impl MirugengApp {
-    /// Ağaç kesim vuruşu geri bildirimi: kademeli kıymık patlaması + yükselen HitWood sesi.
+    /// Ağaç kesim vuruşu geri bildirimi: 8 adımda artan kıymık patlaması, üst taçtan dökülen
+    /// canlı yaprak parçacıkları ve tırmanan HitWood sesi.
     pub(crate) fn trigger_tree_chop_beat(&mut self, state: &TreeChopState, beat: u8) {
-        let counts = [6usize, 10, 14, 18];
-        let count = counts[(beat.saturating_sub(1) as usize).min(counts.len() - 1)];
+        let counts = [4usize, 4, 5, 5, 6, 6, 7, 8];
+        let idx = (beat.saturating_sub(1) as usize).min(counts.len() - 1);
+        let count = counts[idx];
+        let chip_dir = (-state.fall_dir + Vec3::new(0.0, 0.30, 0.0)).normalize_or_zero();
+        let chip_pos = state.hit_point - state.fall_dir * 0.16;
+        // Sade, az sayıda odun kıymığı (beyaz/aşırı küp yığını yok)
         self.debris.spawn_mining_burst(
-            state.hit_point,
+            chip_pos,
             mirugeng_voxel::material::WOOD,
             count,
-            state.fall_dir,
+            chip_dir,
         );
-        let gain = 0.78 + 0.08 * beat as f32;
+        // Üst taçtan yalnızca birkaç (3-5 adet) süzülen yaprak
+        let (leaf_a, leaf_b) = match state.variant {
+            0..=2 => (
+                mirugeng_voxel::material::TREE_OAK_LEAF_A,
+                mirugeng_voxel::material::TREE_OAK_LEAF_B,
+            ),
+            3..=5 => (
+                mirugeng_voxel::material::TREE_PINE_LEAF_A,
+                mirugeng_voxel::material::TREE_PINE_LEAF_B,
+            ),
+            6..=7 => (
+                mirugeng_voxel::material::TREE_BIRCH_LEAF_A,
+                mirugeng_voxel::material::TREE_BIRCH_LEAF_B,
+            ),
+            _ => (
+                mirugeng_voxel::material::TREE_WILLOW_LEAF_A,
+                mirugeng_voxel::material::TREE_WILLOW_LEAF_B,
+            ),
+        };
+        let leaf_count = 3 + (idx / 3);
+        let mut leaves = Vec::with_capacity(leaf_count);
+        for i in 0..leaf_count {
+            let ang = (beat as f32 * 2.1 + i as f32 * 2.399_963_2) % std::f32::consts::TAU;
+            let rad = 0.75 + ((i * 5 + idx * 3) % 7) as f32 * 0.34;
+            let h_off = 2.6 + ((i * 3 + idx) % 6) as f32 * 0.75;
+            let pos = Vec3::new(
+                state.tree_pos.x + ang.cos() * rad,
+                state.hit_point.y + h_off,
+                state.tree_pos.z + ang.sin() * rad,
+            );
+            let vel = Vec3::new(
+                ang.cos() * 0.55 + state.fall_dir.x * 0.35,
+                -0.25,
+                ang.sin() * 0.55 + state.fall_dir.z * 0.35,
+            );
+            let mat = if (i + idx) % 3 == 0 { leaf_b } else { leaf_a };
+            leaves.push((pos.to_array(), mat, vel));
+        }
+        self.debris.spawn_falling_leaves(&leaves);
+        let gain = (0.76 + 0.05 * beat as f32).min(1.18);
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
     }
@@ -268,6 +314,23 @@ impl MirugengApp {
         }
     }
 
+    fn wear_active_tool_in_survival(&mut self) {
+        if self.game_mode != crate::chat::GameMode::Survival {
+            return;
+        }
+        if let Some(broken_item) = self.inventory.damage_active_tool(1) {
+            let name = crate::catalog::CATALOG_ITEMS[broken_item.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
+            self.chat.push_line(
+                &format!("ALET KIRILDI: {name}"),
+                crate::chat::ChatLineKind::Info,
+            );
+            self.chat.show_timer = self.chat.show_timer.max(3.0);
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.apply_active_hotbar_item();
+            self.menu_dirty = true;
+        }
+    }
+
     fn resolve_pending_voxel_damage(&mut self, p: PendingVoxelDamage) {
         match p.target {
             DamageTarget::Terrain {
@@ -287,6 +350,19 @@ impl MirugengApp {
                 let voxels = res.carved_voxels;
                 let pos = center.as_vec3();
                 self.grant_break_drops(mat, voxels);
+                self.wear_active_tool_in_survival();
+                if self.game_mode == crate::chat::GameMode::Survival
+                    && mat == mirugeng_voxel::material::IRON_ORE
+                    && !matches!(
+                        self.active_hotbar_item_idx(),
+                        Some(crate::catalog::ITEM_STONE_PICKAXE | crate::catalog::ITEM_IRON_PICKAXE)
+                    )
+                {
+                    self.toasts.push(
+                        "DEMIR ICIN TAS/DEMIR KAZMA GEREKLI",
+                        mirugeng_render::hud::HUD_GOLD,
+                    );
+                }
                 self.mining.last_mat = mat;
                 self.mining.interval = crate::mining::break_duration_s(
                     mat,
@@ -330,6 +406,19 @@ impl MirugengApp {
                 let evict_keys = res.evict_keys;
                 let voxels = res.removed_voxels;
                 self.grant_break_drops(mat, voxels);
+                self.wear_active_tool_in_survival();
+                if self.game_mode == crate::chat::GameMode::Survival
+                    && mat == mirugeng_voxel::material::IRON_ORE
+                    && !matches!(
+                        self.active_hotbar_item_idx(),
+                        Some(crate::catalog::ITEM_STONE_PICKAXE | crate::catalog::ITEM_IRON_PICKAXE)
+                    )
+                {
+                    self.toasts.push(
+                        "DEMIR ICIN TAS/DEMIR KAZMA GEREKLI",
+                        mirugeng_render::hud::HUD_GOLD,
+                    );
+                }
                 self.mining.last_mat = mat;
                 self.mining.interval = crate::mining::break_duration_s(
                     mat,
@@ -410,8 +499,6 @@ impl MirugengApp {
                         0,
                     );
                 }
-                let sfx = self.material_hit_sfx(mat);
-                self.audio.play(sfx);
             }
         }
     }

@@ -73,7 +73,7 @@ impl MirugengApp {
                                     if self.try_consume_active_food() {
                                         return;
                                     }
-                                    if self.is_torch_selected() {
+                                    if self.is_torch_selected() || self.is_campfire_selected() {
                                         self.perform_build_single_place();
                                         return;
                                     }
@@ -137,6 +137,24 @@ impl MirugengApp {
                 }
                 if state == ElementState::Pressed {
                     if !self.cursor_locked {
+                        if let Some(st) = self.render.as_ref() {
+                            if let Some(dir) = crate::gameplay_hud::MinimapCache::hit_test_zoom_button(
+                                self.cursor_pos.0 as f64,
+                                self.cursor_pos.1 as f64,
+                                st.ctx.swapchain.extent.width,
+                            ) {
+                                let changed = if dir > 0 {
+                                    self.minimap.zoom_in()
+                                } else {
+                                    self.minimap.zoom_out()
+                                };
+                                if changed {
+                                    self.menu_dirty = true;
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
+                                return;
+                            }
+                        }
                         self.set_cursor_lock(true);
                     } else {
                         if !self.mouse_right_held {

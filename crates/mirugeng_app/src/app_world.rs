@@ -40,9 +40,11 @@ impl MirugengApp {
         self.seed = new_seed;
         self.world = world;
         self.streamer = streamer;
+        // R ile yeni ada: her zaman Survival modunda ve sıfır (boş) envanterle başlar.
+        self.game_mode = crate::chat::GameMode::Survival;
+        self.player.fly_mode = false;
         self.reset_world_state(new_seed);
-        // Yeni dünya: temiz başlangıç envanteri ve inşa hızlı seçimi.
-        self.inventory = crate::inventory::InventoryState::default();
+        self.inventory = crate::inventory::InventoryState::empty();
         self.apply_active_hotbar_item();
         self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
         self.stream_pending = 0;
@@ -112,6 +114,7 @@ impl MirugengApp {
         self.vitals.reset(self.sun_angle);
         self.toasts.clear();
         self.placed_torches.clear();
+        self.sync_campfire_instances();
         self.minimap.invalidate();
         self.pending_voxel_damages.clear();
         self.standing_tree_bodies.clear();
@@ -523,6 +526,7 @@ impl MirugengApp {
         let Some(chop) = self.tree_chop.as_mut() else {
             return;
         };
+        chop.hit_age_s = (chop.hit_age_s + dt).min(10.0);
         let heal_rate = crate::mining::TREE_CHOP_TIME_S / crate::mining::TREE_HEAL_TIME_S;
         chop.progress = (chop.progress - dt * heal_rate).max(0.0);
         let beat_s = crate::mining::TREE_CHOP_TIME_S / crate::mining::TREE_CHOP_STEPS as f32;
@@ -567,12 +571,14 @@ impl MirugengApp {
                 let mut fall_state: Option<crate::damage::TreeChopState> = None;
                 if let Some(chop) = self.tree_chop.as_mut() {
                     chop.progress += dt * wood_mul;
+                    chop.hit_age_s = (chop.hit_age_s + dt).min(10.0);
                     let beat_s = crate::mining::TREE_CHOP_TIME_S
                         / crate::mining::TREE_CHOP_STEPS as f32;
                     let target_beat = (((chop.progress / beat_s).floor() as u8) + 1)
                         .min(crate::mining::TREE_CHOP_STEPS);
                     if target_beat > chop.beats_done {
                         chop.beats_done = target_beat;
+                        chop.hit_age_s = 0.0;
                         beat_ev = Some((*chop, target_beat));
                     }
                     if chop.progress >= crate::mining::TREE_CHOP_TIME_S {
@@ -951,6 +957,7 @@ impl MirugengApp {
                             hit_point: hit_center,
                             progress: 0.0,
                             beats_done: 0,
+                            hit_age_s: 0.0,
                         },
                         true,
                     ),
@@ -1594,8 +1601,30 @@ impl MirugengApp {
         cluster: mirugeng_voxel::editable_world::DetachedCluster,
     ) {
         let origin = Vec3::from_array(cluster.origin);
+        let stump_center = origin + Vec3::from_array(cluster.size_m) * 0.5;
         let (dirty_chunks, _chipped) =
             self.world.stamp_cluster_f64(origin, &cluster.voxels, 0.0);
+        // Kök kütüğü oyuncunun ayaklarının içine basıldıysa karakteri kütük üstüne/dışına çıkar
+        if !self.player.fly_mode {
+            for _ in 0..8 {
+                let feet = self.player.feet_pos;
+                let stuck = self.world.is_solid_at_f64(feet + DVec3::Y * 0.15)
+                    || self.world.is_solid_at_f64(feet + DVec3::Y * 0.50);
+                if !stuck {
+                    break;
+                }
+                let mut dx = feet.x - stump_center.x as f64;
+                let mut dz = feet.z - stump_center.z as f64;
+                let len = (dx * dx + dz * dz).sqrt();
+                if len > 0.05 {
+                    dx /= len;
+                    dz /= len;
+                    self.player.feet_pos.x += dx * 0.14;
+                    self.player.feet_pos.z += dz * 0.14;
+                }
+                self.player.feet_pos.y += 0.12;
+            }
+        }
         self.gi_dirty = true;
         if dirty_chunks.is_empty() {
             return;

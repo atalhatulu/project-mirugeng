@@ -57,13 +57,16 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                             }
                         } else {
+                            let indices =
+                                crate::inventory::filtered_recipe_indices(self.inventory.craft_filter);
                             let hit = crate::inventory::craft_recipe_hit_test(
                                 self.cursor_pos.0,
                                 self.cursor_pos.1,
                                 ext.width,
                                 ext.height,
-                                crate::crafting::RECIPES.len(),
-                            );
+                                indices.len(),
+                            )
+                            .and_then(|vis_idx| indices.get(vis_idx).copied());
                             if hit != self.inventory.craft_hover {
                                 self.inventory.craft_hover = hit;
                                 self.menu_dirty = true;

@@ -551,27 +551,30 @@ impl MirugengApp {
         // Sol-Alt hayatta kalma göstergeleri ve Sağ-Üst canlı kare mini harita
         let player_pos = self.player.feet_position_f32();
         let hour_f = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
-        let temp_c = crate::gameplay_hud::compute_ambient_temp_c(
+        let fire_positions: Vec<(glam::Vec3, bool)> = self
+            .placed_torches
+            .iter()
+            .map(|t| (t.flame_pos, t.is_campfire))
+            .collect();
+        let warmth_bonus =
+            crate::gameplay_hud::compute_fire_warmth_bonus_ex(player_pos, &fire_positions);
+        let temp_c = (crate::gameplay_hud::compute_ambient_temp_c(
             player_pos,
             self.seed,
             hour_f,
             self.vitals.season_index(),
             &self.weather,
-        );
-        let starter_obj = (self.game_mode == crate::chat::GameMode::Survival)
-            .then(|| {
-                crate::gameplay_hud::survival_starter_objective(
-                    &self.inventory,
-                    !self.build.undo_stack.is_empty(),
-                )
-            })
+        ) + warmth_bonus)
+            .clamp(-40, 55);
+        let starter_checklist = (self.game_mode == crate::chat::GameMode::Survival)
+            .then(|| crate::gameplay_hud::survival_starter_checklist(&self.inventory))
             .flatten();
         crate::gameplay_hud::draw_clock_weather_hud(
             &mut self.hud_canvas,
             self.sun_angle,
             &self.vitals,
             temp_c,
-            starter_obj,
+            starter_checklist,
         );
         crate::gameplay_hud::draw_compass_hud(&mut self.hud_canvas, self.player.yaw);
         crate::gameplay_hud::draw_survival_vitals_hud(
@@ -588,6 +591,14 @@ impl MirugengApp {
             self.player.bob_amp(),
             swinging,
         );
+        let break_prog = if let Some(c) = self.tree_chop {
+            (c.progress / crate::mining::TREE_CHOP_TIME_S).clamp(0.0, 1.0)
+        } else if let Some(c) = self.log_chop {
+            (c.progress / crate::mining::LOG_CHOP_TIME_S).clamp(0.0, 1.0)
+        } else {
+            self.mining.progress_01()
+        };
+        crate::gameplay_hud::write_mining_progress_byte(&mut self.hud_canvas, break_prog);
         let vig = self.vitals.low_vitals_vignette_u8(
             self.world_time,
             self.game_mode == crate::chat::GameMode::Creative,

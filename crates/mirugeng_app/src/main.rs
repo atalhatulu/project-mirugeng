@@ -317,8 +317,10 @@ impl MirugengApp {
                 startup_uploads.push_back((key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh));
             }
         }
+        // Creative modda kaydedilmiş palet envanteri Survival başlangıcına asla taşınmasın.
         let saved_inventory = save_data
             .as_ref()
+            .filter(|s| s.game_mode == chat::GameMode::Survival)
             .map(|s| s.inventory.clone())
             .unwrap_or_else(inventory::InventoryState::empty);
         let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
@@ -549,6 +551,7 @@ impl MirugengApp {
             CARVE_BOX_SIZES_M.len() - 1
         } else {
             let base = match self.inventory.active_stack().map(|s| s.item) {
+                Some(crate::catalog::ITEM_IRON_SHOVEL) => 6,  // 2.00 m geniş kazı
                 Some(crate::catalog::ITEM_STONE_SHOVEL) => 5, // 1.50 m geniş kazı
                 Some(crate::catalog::ITEM_WOOD_SHOVEL) => 4,  // 1.00 m geniş kazı
                 _ => crate::mining::SURVIVAL_MAX_CARVE_IDX,   // 0.50 m

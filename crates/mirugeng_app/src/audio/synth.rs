@@ -367,35 +367,42 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 .collect()
         }
         SoundId::ItemPickup => {
-            let n = (0.12 * sr_f) as usize;
+            let dur = 0.12;
+            let n = (dur * sr_f) as usize;
             (0..n)
                 .map(|i| {
                     let t = i as f32 / sr_f;
-                    let env = (t / 0.008).min(1.0) * (-t * 32.0).exp();
-                    let freq = 560.0 + t * 3400.0;
-                    ((TAU * freq * t).sin() * 0.75 + (TAU * freq * 1.5 * t).sin() * 0.25) * env * 0.45
+                    let fade_out = ((dur - t) / 0.012).clamp(0.0, 1.0);
+                    let env = (t / 0.006).min(1.0) * (-t * 30.0).exp() * fade_out;
+                    let freq = 580.0 + t * 3600.0;
+                    let s = ((TAU * freq * t).sin() * 0.72 + (TAU * freq * 1.5 * t).sin() * 0.28)
+                        * env
+                        * 0.42;
+                    s.clamp(-0.92, 0.92)
                 })
                 .collect()
         }
         SoundId::CraftSuccess => {
-            let n = (0.28 * sr_f) as usize;
+            let dur = 0.28;
+            let n = (dur * sr_f) as usize;
             (0..n)
                 .map(|i| {
                     let t = i as f32 / sr_f;
-                    let n1 = (TAU * 523.25 * t).sin() * (-t * 14.0).exp();
+                    let fade_out = ((dur - t) / 0.020).clamp(0.0, 1.0);
+                    let n1 = (TAU * 523.25 * t).sin() * (t / 0.006).min(1.0) * (-t * 14.0).exp();
                     let n2 = if t > 0.07 {
                         let t2 = t - 0.07;
-                        (TAU * 659.25 * t2).sin() * (-t2 * 12.0).exp()
+                        (TAU * 659.25 * t2).sin() * (t2 / 0.006).min(1.0) * (-t2 * 12.0).exp()
                     } else {
                         0.0
                     };
                     let n3 = if t > 0.14 {
                         let t3 = t - 0.14;
-                        (TAU * 783.99 * t3).sin() * (-t3 * 10.0).exp()
+                        (TAU * 783.99 * t3).sin() * (t3 / 0.006).min(1.0) * (-t3 * 10.0).exp()
                     } else {
                         0.0
                     };
-                    (n1 * 0.45 + n2 * 0.45 + n3 * 0.50) * 0.52
+                    ((n1 * 0.42 + n2 * 0.42 + n3 * 0.48) * 0.48 * fade_out).clamp(-0.92, 0.92)
                 })
                 .collect()
         }

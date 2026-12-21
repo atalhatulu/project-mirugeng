@@ -30,6 +30,7 @@ pub struct PlacedTorch {
     pub aabb_max: DVec3,
     pub flame_pos: Vec3,
     pub undo_edits: Vec<(i32, i32, i32, u8)>,
+    pub is_campfire: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -891,6 +892,30 @@ impl MirugengApp {
         )
     }
 
+    /// `placed_torches` içindeki kamp ateşlerini `SPECIES_CAMPFIRE` GPU instance listesine senkronlar.
+    pub(crate) fn sync_campfire_instances(&mut self) {
+        let slot = mirugeng_render::flora::SPECIES_CAMPFIRE;
+        let list = &mut self.flora_lists[slot];
+        list.clear();
+        for (i, t) in self.placed_torches.iter().enumerate() {
+            if !t.is_campfire {
+                continue;
+            }
+            let cx = ((t.aabb_min.x + t.aabb_max.x) * 0.5) as f32;
+            let cy = t.aabb_min.y as f32;
+            let cz = ((t.aabb_min.z + t.aabb_max.z) * 0.5) as f32;
+            list.push(mirugeng_render::flora::FloraInstance {
+                pos_scale: [cx, cy, cz, 1.0],
+                rot_color: [(i as f32 * 0.7).rem_euclid(std::f32::consts::TAU), 1.0, 1.0, 1.0],
+            });
+        }
+        if let Some(state) = self.render.as_mut() {
+            state
+                .pipeline
+                .update_dynamic_flora_instances(&self.flora_lists);
+        }
+    }
+
     /// Seçili inşa öğesi Minecraft tarzı Meşale (`item_idx == 10`, `CatalogKind::LightOrb`) mi?
     pub(crate) fn is_torch_selected(&self) -> bool {
         self.build.active_item == Some(10)
@@ -900,12 +925,36 @@ impl MirugengApp {
                 .is_some_and(|s| s.item == 10)
     }
 
+    /// Seçili inşa öğesi 3B Kamp Ateşi (`ITEM_CAMPFIRE`) mi?
+    pub(crate) fn is_campfire_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_CAMPFIRE)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_CAMPFIRE)
+    }
+
     /// Tek blok yerleştirme kutusunu (mıknatıs + zemin üstü) hesaplar.
     pub(crate) fn resolve_single_build_box(
         &self,
         hit_pos: DVec3,
         hit_normal: Vec3,
     ) -> (DVec3, DVec3, bool) {
+        if self.is_campfire_selected() {
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let cw = vox * 10.0; // 0.625 m
+            let ch = vox * 4.0; // 0.25 m
+            let n = hit_normal.as_dvec3();
+            let base = hit_pos + n * (vox * 0.5);
+            let gx = (base.x / vox).floor() * vox - cw * 0.5;
+            let gz = (base.z / vox).floor() * vox - cw * 0.5;
+            let gy = (base.y / vox).floor() * vox;
+            return (
+                DVec3::new(gx, gy, gz),
+                DVec3::new(gx + cw, gy + ch, gz + cw),
+                false,
+            );
+        }
         if self.is_torch_selected() {
             let vox = mirugeng_voxel::MICRO_VOXEL_M as f64; // 0.0625 m
             let tw = vox * 4.0; // 0.25 m çanak/kaide genişliği (4x4 mikro-voksel)
@@ -1040,6 +1089,14 @@ impl MirugengApp {
     fn ensure_build_stock(&mut self, est_voxels: usize, mat: u8) -> bool {
         if self.game_mode == crate::chat::GameMode::Creative {
             return true;
+        }
+        if self.is_campfire_selected() {
+            if self.inventory.count_item(crate::catalog::ITEM_CAMPFIRE) >= 1 {
+                return true;
+            }
+            self.build.paint_held = false;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
         }
         if self.is_torch_selected() {
             if self.inventory.count_item(10) >= 1 {
@@ -1296,6 +1353,48 @@ impl MirugengApp {
             }
             return;
         }
+        // Gerçek 3B açılı odun + 3B voksel alevli Kamp Ateşi (`SPECIES_CAMPFIRE`) yerleştirme
+        if self.is_campfire_selected() {
+            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
+            else {
+                return;
+            };
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative && self.inventory.count_item(crate::catalog::ITEM_CAMPFIRE) < 1 {
+                self.build.paint_held = false;
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
+            let (bmin, bmax, _) = self.resolve_single_build_box(hit_pos, hit_normal);
+            let cx = (bmin.x + bmax.x) * 0.5;
+            let cz = (bmin.z + bmax.z) * 0.5;
+            let base_y = bmin.y;
+            let cf_flame = Vec3::new(cx as f32, (base_y + 0.18) as f32, cz as f32);
+            if !is_creative {
+                let _ = self.inventory.remove_item(crate::catalog::ITEM_CAMPFIRE, 1);
+            }
+            self.placed_torches.push(PlacedTorch {
+                aabb_min: bmin,
+                aabb_max: bmax,
+                flame_pos: cf_flame,
+                undo_edits: Vec::new(),
+                is_campfire: true,
+            });
+            self.sync_campfire_instances();
+            self.debris.spawn_campfire_flame(cf_flame, Vec3::ZERO);
+            self.gi_dirty = true;
+            self.gi_sync_cd = 0.0;
+            self.gi_emissive_cd = 0.0;
+            self.menu_dirty = true;
+            self.build.last_placed_box = Some((bmin, bmax));
+            self.build.last_paint_pos = Some((bmin + bmax) * 0.5);
+            self.build.paint_cooldown = 0.22;
+            self.play_build_place_sfx(material::WOOD);
+            if !is_creative && self.inventory.active_stack().is_none() {
+                self.apply_active_hotbar_item();
+            }
+            return;
+        }
         // Mirugeng Ortaçağ Demir-Kafesli Meşale yerleştirme (0.25 x 0.81 x 0.25 m, 4x13x4 mikro-voksel)
         if self.is_torch_selected() {
             let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
@@ -1433,13 +1532,91 @@ impl MirugengApp {
                     bmin.y + vox * 13.0,
                     bmax.z.max(bmax.z + tilt.z),
                 );
-                self.placed_torches.push(PlacedTorch {
-                    aabb_min: torch_min,
-                    aabb_max: torch_max,
-                    flame_pos: flame_tip,
-                    undo_edits: all_undo.clone(),
-                });
-                self.debris.spawn_torch_flame(flame_tip, Vec3::ZERO);
+                let is_campfire =
+                    self.active_hotbar_item_idx() == Some(crate::catalog::ITEM_CAMPFIRE);
+                if is_campfire {
+                    // Gerçek 3B mikro-voksel Kamp Ateşi: taş çemberi + çapraz odun + kor merkezi
+                    let cx = (bmin.x + bmax.x) * 0.5;
+                    let cz = (bmin.z + bmax.z) * 0.5;
+                    let base_y = bmin.y;
+                    let mut cf_edits = Vec::new();
+                    let ring_r = vox * 4.0;
+                    for deg in (0..360).step_by(45) {
+                        let rad = (deg as f64).to_radians();
+                        let sx = cx + rad.cos() * ring_r;
+                        let sz = cz + rad.sin() * ring_r;
+                        let mat = if deg % 90 == 0 {
+                            material::STONE
+                        } else {
+                            material::MOSS_STONE
+                        };
+                        cf_edits.push(
+                            self.world
+                                .place_box_extents_f64_ex(
+                                    DVec3::new(sx - vox * 0.6, base_y, sz - vox * 0.6),
+                                    DVec3::new(sx + vox * 0.6, base_y + vox * 1.4, sz + vox * 0.6),
+                                    mat,
+                                    None,
+                                )
+                                .0,
+                        );
+                    }
+                    // Çapraz odun kütükleri
+                    cf_edits.push(
+                        self.world
+                            .place_box_extents_f64_ex(
+                                DVec3::new(cx - vox * 2.8, base_y, cz - vox * 0.6),
+                                DVec3::new(cx + vox * 2.8, base_y + vox * 1.2, cz + vox * 0.6),
+                                material::WOOD,
+                                None,
+                            )
+                            .0,
+                    );
+                    cf_edits.push(
+                        self.world
+                            .place_box_extents_f64_ex(
+                                DVec3::new(cx - vox * 0.6, base_y + vox * 0.8, cz - vox * 2.8),
+                                DVec3::new(cx + vox * 0.6, base_y + vox * 2.0, cz + vox * 2.8),
+                                material::PINE_WOOD,
+                                None,
+                            )
+                            .0,
+                    );
+                    // Merkez kor
+                    cf_edits.push(
+                        self.world
+                            .place_box_extents_f64_ex(
+                                DVec3::new(cx - vox * 1.2, base_y + vox * 1.0, cz - vox * 1.2),
+                                DVec3::new(cx + vox * 1.2, base_y + vox * 2.2, cz + vox * 1.2),
+                                material::CAMPFIRE_EMBER,
+                                None,
+                            )
+                            .0,
+                    );
+                    let cf_flame = Vec3::new(cx as f32, (base_y + vox * 2.4) as f32, cz as f32);
+                    for res in cf_edits {
+                        if res.carved_voxels > 0 {
+                            self.apply_carve_result(res, cf_flame);
+                        }
+                    }
+                    self.placed_torches.push(PlacedTorch {
+                        aabb_min: DVec3::new(cx - ring_r - vox, base_y, cz - ring_r - vox),
+                        aabb_max: DVec3::new(cx + ring_r + vox, base_y + vox * 3.0, cz + ring_r + vox),
+                        flame_pos: cf_flame,
+                        undo_edits: all_undo.clone(),
+                        is_campfire: true,
+                    });
+                    self.debris.spawn_campfire_flame(cf_flame, Vec3::ZERO);
+                } else {
+                    self.placed_torches.push(PlacedTorch {
+                        aabb_min: torch_min,
+                        aabb_max: torch_max,
+                        flame_pos: flame_tip,
+                        undo_edits: all_undo.clone(),
+                        is_campfire: false,
+                    });
+                    self.debris.spawn_torch_flame(flame_tip, Vec3::ZERO);
+                }
                 self.gi_dirty = true;
                 self.gi_sync_cd = 0.0;
                 self.gi_emissive_cd = 0.0;
@@ -1608,6 +1785,7 @@ impl MirugengApp {
             return false;
         };
         let torch = self.placed_torches.swap_remove(idx);
+        self.sync_campfire_instances();
         let res = self.world.apply_undo_edits(&torch.undo_edits);
         if res.carved_voxels > 0 {
             self.apply_carve_result(res, torch.flame_pos);
@@ -1615,10 +1793,15 @@ impl MirugengApp {
         self.gi_dirty = true;
         self.gi_sync_cd = 0.0;
         self.gi_emissive_cd = 0.0;
-        // Tek bütün meşale kırıldığında yere tek 1 adet fiziksel Meşale item drop olarak düşer (toplayınca envantere gelir)
+        // Tek bütün meşale/kamp ateşi kırıldığında yere tek 1 adet item drop olarak düşer (toplayınca envantere gelir)
         let drop_pos = ((torch.aabb_min + torch.aabb_max) * 0.5).as_vec3();
+        let drop_item = if torch.is_campfire {
+            crate::catalog::ITEM_CAMPFIRE
+        } else {
+            10
+        };
         self.debris
-            .spawn_item_drop(drop_pos, material::CAMPFIRE_EMBER, 10, 1);
+            .spawn_item_drop(drop_pos, material::CAMPFIRE_EMBER, drop_item, 1);
         self.audio.play(crate::audio::SoundId::HitWood);
         self.menu_dirty = true;
         true

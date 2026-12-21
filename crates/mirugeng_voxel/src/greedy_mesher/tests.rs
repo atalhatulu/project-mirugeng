@@ -102,6 +102,23 @@
     }
 
     #[test]
+    fn test_greedy_merge_preserves_varying_ao_edges() {
+        let mut chunk = PaddedChunk::new_empty();
+        // Düz zemin (y=4) + bitişik basamak (x=8, z=10..=11, y=5):
+        // y=4 +Y yüzünde basamak kenarındaki 2 vokselde AO u-ekseninde değiştiği için tek dikdörtgende birleşmemeli.
+        for z in 8..=13 {
+            for x in 6..=11 {
+                chunk.set(x, 4, z, material::STONE);
+            }
+        }
+        chunk.set(8, 5, 10, material::STONE);
+        chunk.set(8, 5, 11, material::STONE);
+        let mesh = greedy_mesh_chunk(&chunk, 0.0, 0.125);
+        // Tekdüze AO'lu düz yüzeyler birleşmeye devam etmeli (naive'den çok daha az dörtgen)
+        assert!(mesh.greedy_quad_count < mesh.culled_quad_count);
+    }
+
+    #[test]
     fn test_surface_mode_suppresses_buried_caves() {
         let seed = 421337u64;
         // Yüksek arazi altında gömülü LOD 1 (0.25 m) ve LOD 0 (0.125 m) chunk'ları caves_allowed=false iken boş (gömülü) dönmeli

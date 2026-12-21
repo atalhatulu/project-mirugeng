@@ -1,7 +1,7 @@
 use super::{
-    add_voxel_box, finish_species, FloraMeshRange, FloraVertex, VoxelPropGrid,
+    add_voxel_box, finish_species, push_tri, FloraMeshRange, FloraVertex, VoxelPropGrid,
     PROP_CACTUS_VARIANTS, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS, PROP_ROCK_VARIANTS,
-    SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE,
+    SPECIES_CAMPFIRE, SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE,
     SPECIES_PROP_ROCK_BASE,
 };
 
@@ -642,4 +642,133 @@ pub(super) fn append_props_and_objects(
         g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_PROP_LOG_BASE + vi, vs, is, idxs);
     }
+
+    append_campfire_mesh(verts, idxs, ranges);
+}
+
+/// Açılı 6 odun kütüğü (açık kesit uçları + koyu kabuk) ve merkezde 3B katmanlı voksel alev heykeli.
+fn append_campfire_mesh(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    ranges: &mut [FloraMeshRange],
+) {
+    let vs = verts.len();
+    let is = idxs.len();
+    let base_v = vs as u32;
+
+    let push_oriented_box =
+        |verts: &mut Vec<FloraVertex>,
+         idxs: &mut Vec<u32>,
+         center: [f32; 3],
+         dir: [f32; 3],
+         half_len: f32,
+         half_w: f32,
+         half_h: f32,
+         bark_col: [f32; 3],
+         bark_dark: [f32; 3],
+         end_inner: [f32; 3],
+         end_ring: [f32; 3]| {
+            let dl = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt().max(1e-5);
+            let fwd = [dir[0] / dl, dir[1] / dl, dir[2] / dl];
+            let up_ref = [0.0f32, 1.0, 0.0];
+            let rx = up_ref[1] * fwd[2] - up_ref[2] * fwd[1];
+            let ry = up_ref[2] * fwd[0] - up_ref[0] * fwd[2];
+            let rz = up_ref[0] * fwd[1] - up_ref[1] * fwd[0];
+            let rl = (rx * rx + ry * ry + rz * rz).sqrt().max(1e-5);
+            let right = [rx / rl, ry / rl, rz / rl];
+            let up = [
+                fwd[1] * right[2] - fwd[2] * right[1],
+                fwd[2] * right[0] - fwd[0] * right[2],
+                fwd[0] * right[1] - fwd[1] * right[0],
+            ];
+            let pt = |u: f32, v: f32, w: f32| -> [f32; 3] {
+                [
+                    center[0] + right[0] * (u * half_w) + up[0] * (v * half_h) + fwd[0] * (w * half_len),
+                    center[1] + right[1] * (u * half_w) + up[1] * (v * half_h) + fwd[1] * (w * half_len),
+                    center[2] + right[2] * (u * half_w) + up[2] * (v * half_h) + fwd[2] * (w * half_len),
+                ]
+            };
+            let mut add_quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], col: [f32; 3], ao: f32| {
+                push_tri(verts, idxs, base_v, a, b, c, 0.0, 0.0, 0.0, ao, ao, ao, col, 0.0);
+                push_tri(verts, idxs, base_v, a, c, d, 0.0, 0.0, 0.0, ao, ao, ao, col, 0.0);
+            };
+            let p000 = pt(-1.0, -1.0, -1.0);
+            let p100 = pt(1.0, -1.0, -1.0);
+            let p110 = pt(1.0, 1.0, -1.0);
+            let p010 = pt(-1.0, 1.0, -1.0);
+            let p001 = pt(-1.0, -1.0, 1.0);
+            let p101 = pt(1.0, -1.0, 1.0);
+            let p111 = pt(1.0, 1.0, 1.0);
+            let p011 = pt(-1.0, 1.0, 1.0);
+            // Yan kabuk yüzleri
+            add_quad(p010, p110, p111, p011, bark_col, 0.96);
+            add_quad(p000, p001, p101, p100, bark_dark, 0.62);
+            add_quad(p100, p101, p111, p110, bark_dark, 0.80);
+            add_quad(p000, p010, p011, p001, bark_col, 0.84);
+            // İki kesit ucu (dış kabuk çerçeve + açık sarı iç odun kapağı)
+            for sign in [-1.0f32, 1.0f32] {
+                let w = sign;
+                let o0 = pt(-1.0, -1.0, w);
+                let o1 = pt(1.0, -1.0, w);
+                let o2 = pt(1.0, 1.0, w);
+                let o3 = pt(-1.0, 1.0, w);
+                let i0 = pt(-0.62, -0.62, w * 1.01);
+                let i1 = pt(0.62, -0.62, w * 1.01);
+                let i2 = pt(0.62, 0.62, w * 1.01);
+                let i3 = pt(-0.62, 0.62, w * 1.01);
+                if sign > 0.0 {
+                    add_quad(o0, o1, o2, o3, end_ring, 0.90);
+                    add_quad(i0, i1, i2, i3, end_inner, 1.0);
+                } else {
+                    add_quad(o0, o3, o2, o1, end_ring, 0.90);
+                    add_quad(i0, i3, i2, i1, end_inner, 1.0);
+                }
+            }
+        };
+
+    // 6 adet çapraz/açılı odun kütüğü (yıldız/çadır düzeni, ~0.52 m uzunluk, ~0.095 m kesit)
+    let bark_a = [0.30, 0.17, 0.09];
+    let bark_b = [0.22, 0.12, 0.06];
+    let end_in = [0.76, 0.56, 0.30];
+    let end_rg = [0.46, 0.28, 0.14];
+    for i in 0..6 {
+        let ang = (i as f32) * std::f32::consts::TAU / 6.0 + 0.18;
+        let tilt = if i % 2 == 0 { 0.36 } else { 0.20 };
+        let cy = if i % 2 == 0 { 0.11 } else { 0.065 };
+        let rad = 0.06;
+        let dir = [ang.cos(), tilt, ang.sin()];
+        let center = [ang.cos() * rad, cy, ang.sin() * rad];
+        push_oriented_box(
+            verts, idxs, center, dir, 0.26, 0.047, 0.047, bark_a, bark_b, end_in, end_rg,
+        );
+    }
+
+    // Merkezde 3B katmanlı voksel alev heykeli (tint_mask = 3.0 -> emissive + flora.vert alev dansı)
+    let fv = 0.042f32;
+    let mut g = VoxelPropGrid::new();
+    let outer = [1.00, 0.34, 0.04];
+    let mid = [1.00, 0.72, 0.08];
+    let core = [1.00, 0.96, 0.62];
+    for y in 0..13i32 {
+        let h_f = y as f32 / 12.0;
+        let max_r = (3.6 * (1.0 - h_f * 0.78)).max(0.6);
+        for z in -4..=4i32 {
+            for x in -4..=4i32 {
+                let d = ((x * x + z * z) as f32).sqrt();
+                let tongue = ((x * 3 + y * 5 + z * 7).abs() % 3) as f32 * 0.35;
+                if d <= max_r - tongue * h_f * 0.65 {
+                    let col = if d < max_r * 0.38 && y <= 7 {
+                        core
+                    } else if d < max_r * 0.72 && y <= 10 {
+                        mid
+                    } else {
+                        outer
+                    };
+                    g.set(x, y + 2, z, col, 3.0, ((y as f32 * fv) / 0.55).clamp(0.0, 1.0));
+                }
+            }
+        }
+    }
+    g.emit(verts, idxs, base_v, fv);
+    finish_species(ranges, SPECIES_CAMPFIRE, vs, is, idxs);
 }

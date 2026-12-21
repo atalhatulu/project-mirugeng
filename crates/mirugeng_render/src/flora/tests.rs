@@ -7,9 +7,10 @@
         assert_eq!(SPECIES_PROP_BASE, 45);
         assert_eq!(PROP_SPECIES_COUNT, 14);
         assert_eq!(SPECIES_OBJ_BASE, 59);
-        assert_eq!(SPECIES_CREATURE_BASE, 59);
-        assert_eq!(SPECIES_VM_BASE, 61);
-        assert_eq!(FLORA_SPECIES_COUNT, 62);
+        assert_eq!(SPECIES_CAMPFIRE, 59);
+        assert_eq!(SPECIES_CREATURE_BASE, 60);
+        assert_eq!(SPECIES_VM_BASE, 62);
+        assert_eq!(FLORA_SPECIES_COUNT, 63);
     }
 
     #[test]
@@ -28,6 +29,7 @@
             SPECIES_PROP_ROCK_BASE,
             SPECIES_PROP_MUSHROOM_BASE,
             SPECIES_PROP_LOG_BASE,
+            SPECIES_CAMPFIRE,
             SPECIES_PARTICLE_CUBE,
         ] {
             assert!(

@@ -37,6 +37,30 @@ fn organic_edge_noise(wx: f32, wz: f32, seed: u64) -> f32 {
     (n0 * 0.58 + n1 * 0.28 + n2 * 0.14) * 2.0 - 1.0
 }
 
+/// `STONE` içinde deterministik, seyrek 3B kömür ve demir cevheri damarları üretir.
+#[inline]
+fn maybe_ore_vein(wx: f32, wy: f32, wz: f32, depth: f32, slope: f32, seed: u64) -> Option<u8> {
+    if depth <= 1.2 && slope <= 0.72 {
+        return None;
+    }
+    let s = ((seed & 0xFFFF) as f32) * 0.013;
+    // Kömür: daha yaygın, orta boy cepler
+    let coal_n = (wx * 0.21 + s).sin() * (wy * 0.24 - s * 0.7).cos() * (wz * 0.22 + s * 1.1).sin();
+    if coal_n > 0.76 {
+        return Some(material::COAL_ORE);
+    }
+    // Demir: daha nadir, küçük cepler, biraz daha derin veya dik uçurumlarda
+    if depth > 2.2 || slope > 0.95 {
+        let iron_n = (wx * 0.29 - s * 1.3 + 4.1).sin()
+            * (wy * 0.31 + s * 0.9 - 2.3).sin()
+            * (wz * 0.28 - s * 0.5 + 7.7).cos();
+        if iron_n > 0.84 {
+            return Some(material::IRON_ORE);
+        }
+    }
+    None
+}
+
 /// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
 pub fn generate_landscape_chunk(
     cx: i32,
@@ -524,6 +548,11 @@ pub fn generate_landscape_chunk_ex(
                             material::RED_SANDSTONE
                         } else {
                             material::DIRT
+                        };
+                        let mat = if mat == material::STONE {
+                            maybe_ore_vein(wx, wy, wz, depth, slope, seed).unwrap_or(mat)
+                        } else {
+                            mat
                         };
                         chunk.set(lx, ly, lz, mat);
                     } else if wy <= local_water_y {

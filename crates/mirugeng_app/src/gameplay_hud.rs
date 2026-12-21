@@ -82,6 +82,22 @@ impl SurvivalVitals {
         self.health <= 0.0
     }
 
+    /// Ateş/sıcaklık etkilerini uygular (soğuk baskısı, soğuk hasarı, ateş yanında can yenilenme).
+    pub fn apply_thermal_effect(&mut self, dt: f32, temp_c: i32, near_fire: bool, creative: bool) {
+        if creative || dt <= 0.0 {
+            return;
+        }
+        if near_fire && self.hunger > 30.0 && self.thirst > 20.0 && self.health < 100.0 {
+            self.health = (self.health + 2.2 * dt).min(100.0);
+        }
+        if temp_c <= 0 {
+            self.energy = (self.energy - 0.8 * dt).max(0.0);
+        }
+        if temp_c <= -5 && !near_fire {
+            self.health = (self.health - 0.6 * dt).max(0.0);
+        }
+    }
+
     /// Düşük can / açlık / susuzluk veya anlık darbe için ekran kenarı kırmızı vinyet şiddeti (`0..=255`).
     pub fn low_vitals_vignette_u8(&self, time_s: f32, creative_mode: bool) -> u8 {
         if creative_mode {
@@ -216,9 +232,60 @@ pub fn compute_ambient_temp_c(
         .clamp(-40.0, 55.0) as i32
 }
 
-/// Survival 5 dakikalık başlangıç döngüsü rehberi:
-/// `1/5 AGAC KES` → `2/5 ALET YAP` → `3/5 TAS TOPLA` → `4/5 MESALE/ISIK YAP` → `5/5 EV INSA ET`.
-/// Tüm adımlar tamamlanınca `None` döner ve satır kendiliğinden kaybolur.
+/// 6.0 m yarıçap içindeki en yakın ateş/meşale kaynağından alınan ısı bonusunu (°C) hesaplar.
+/// Birden fazla kaynakta üst üste binmez (`max`), tavan `+18°C`.
+#[allow(dead_code)]
+pub fn compute_fire_warmth_bonus_c(player_pos: Vec3, fire_positions: &[Vec3]) -> i32 {
+    const FIRE_RADIUS_M: f32 = 6.0;
+    let mut best = 0.0f32;
+    for &fp in fire_positions {
+        let dist = player_pos.distance(fp);
+        if dist < FIRE_RADIUS_M {
+            let bonus = (1.0 - dist / FIRE_RADIUS_M) * 18.0;
+            if bonus > best {
+                best = bonus;
+            }
+        }
+    }
+    best.round().clamp(0.0, 18.0) as i32
+}
+
+/// Meşale (`6 m`, `+18°C`) ve Kamp Ateşi (`8 m`, `+26°C`) için birleşik ısı bonusu.
+pub fn compute_fire_warmth_bonus_ex(player_pos: Vec3, sources: &[(Vec3, bool)]) -> i32 {
+    let mut best = 0.0f32;
+    for &(fp, is_campfire) in sources {
+        let (rad, peak) = if is_campfire { (8.0, 26.0) } else { (6.0, 18.0) };
+        let dist = player_pos.distance(fp);
+        if dist < rad {
+            let bonus = (1.0 - dist / rad) * peak;
+            if bonus > best {
+                best = bonus;
+            }
+        }
+    }
+    best.round().clamp(0.0, 26.0) as i32
+}
+
+/// 4 adımlı Survival başlangıç kontrol listesi:
+/// 1) Odun topla, 2) Taş topla, 3) Balta veya Kazma üret, 4) Meşale üret.
+/// Tümü tamamlandığında `None` döner ve panel otomatik gizlenir.
+pub fn survival_starter_checklist(inv: &InventoryState) -> Option<[bool; 4]> {
+    let has_wood = inv.count_item(2) > 0;
+    let has_stone = inv.count_item(1) > 0;
+    let has_tool = inv.count_item(crate::catalog::ITEM_WOOD_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_WOOD_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_STONE_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_STONE_PICKAXE) > 0;
+    let has_torch = inv.count_item(10) > 0;
+    if has_wood && has_stone && has_tool && has_torch {
+        None
+    } else {
+        Some([has_wood, has_stone, has_tool, has_torch])
+    }
+}
+
+/// Survival 5 dakikalık başlangıç döngüsü rehberi (geriye uyumlu metin sürümü).
+#[allow(dead_code)]
 pub fn survival_starter_objective(
     inv: &InventoryState,
     built_anything: bool,
@@ -253,7 +320,7 @@ pub fn draw_clock_weather_hud(
     sun_angle: f32,
     vitals: &SurvivalVitals,
     temp_c: i32,
-    objective: Option<&str>,
+    checklist: Option<[bool; 4]>,
 ) {
     let y0 = HUD_GAME_TOP_Y;
     canvas.fill_rect(0, y0, 224, 64, HUD_TRANSPARENT);
@@ -358,9 +425,30 @@ pub fn draw_clock_weather_hud(
     let season_str = format!("{} - GUN {}", vitals.season_label(), vitals.day_count);
     canvas.draw_text_at(sx + 10, sy, &season_str, HUD_GOLD, 1);
 
-    if let Some(obj) = objective {
+    if let Some(steps) = checklist {
+        const LABELS: [&str; 4] = ["ODUN", "TAS", "ALET", "ISIK"];
         canvas.fill_rect(2, y0 + 52, 212, 11, HUD_BG);
-        canvas.draw_text_at(6, y0 + 54, obj, HUD_CYAN, 1);
+        canvas.draw_rect_border(2, y0 + 52, 212, 11, 1, HUD_BORDER);
+        let active_idx = steps.iter().position(|&done| !done);
+        let pill_w = 52usize;
+        for (i, (&done, &label)) in steps.iter().zip(LABELS.iter()).enumerate() {
+            let px = 4 + i * pill_w;
+            let py = y0 + 54;
+            let is_next = active_idx == Some(i);
+            let col = if done {
+                HUD_GREEN
+            } else if is_next {
+                HUD_CYAN
+            } else {
+                HUD_MUTED
+            };
+            // Küçük 5x5 onay kutusu
+            canvas.draw_rect_border(px, py + 1, 5, 5, 1, col);
+            if done {
+                canvas.fill_rect(px + 1, py + 2, 3, 3, HUD_GREEN);
+            }
+            canvas.draw_text_at(px + 7, py, label, col, 1);
+        }
     }
 }
 
@@ -540,12 +628,14 @@ pub fn draw_survival_vitals_hud(
     canvas.draw_text_at(seg_x + seg_count * 5 + 8, en_y + 2, &en_str, HUD_GOLD, 1);
 }
 
-/// 4. Sağ-Üst: Canlı üstten görünümlü kare mini harita önbelleği (3. görsel tarzı).
+/// 4. Sağ-Üst: Canlı voksel mini harita önbelleği (`136×136` harita + solunda `+`/`-` yakınlaştırma).
 pub struct MinimapCache {
     size: usize,
     pixels: Vec<u8>,
     last_pos: Option<Vec3>,
     last_seed: u64,
+    last_zoom_idx: usize,
+    pub zoom_idx: usize,
 }
 
 impl Default for MinimapCache {
@@ -556,6 +646,13 @@ impl Default for MinimapCache {
 
 impl MinimapCache {
     pub const MAP_SIZE: usize = 136;
+    pub const PANEL_W: usize = 180;
+    pub const PANEL_H: usize = 160;
+    /// 4×4 px keskin kare voksel blokları -> 34×34 voksel harita ızgarası.
+    const CELL_PX: usize = 4;
+    /// 5 kademeli yakınlaştırma: blok başına metre (`0.5 m` çok yakın .. `8.0 m` geniş ada görünümü).
+    const ZOOM_METERS_PER_CELL: [f32; 5] = [0.5, 1.0, 2.0, 4.0, 8.0];
+    const ZOOM_LABELS: [&'static str; 5] = ["4X", "2X", "1X", ".5", ".2"];
 
     pub fn new() -> Self {
         Self {
@@ -563,6 +660,8 @@ impl MinimapCache {
             pixels: vec![MAP_DEEP_OCEAN; Self::MAP_SIZE * Self::MAP_SIZE],
             last_pos: None,
             last_seed: 0,
+            last_zoom_idx: usize::MAX,
+            zoom_idx: 2, // Varsayılan 1X (2.0 m/blok)
         }
     }
 
@@ -570,8 +669,51 @@ impl MinimapCache {
         self.last_pos = None;
     }
 
-    /// Oyuncu `>= 1.5 m` hareket ettiğinde veya seed değiştiğinde arazi/ağaç haritasını günceller,
-    /// ardından her çağrıda `HUD_MINIMAP_Y` bölgesine çerçeve + yön okuyla çizer.
+    /// Haritayı 1 kademe yakınlaştırır (`+`).
+    pub fn zoom_in(&mut self) -> bool {
+        if self.zoom_idx > 0 {
+            self.zoom_idx -= 1;
+            self.last_pos = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Haritayı 1 kademe uzaklaştırır (`-`).
+    pub fn zoom_out(&mut self) -> bool {
+        if self.zoom_idx + 1 < Self::ZOOM_METERS_PER_CELL.len() {
+            self.zoom_idx += 1;
+            self.last_pos = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Ekran piksel koordinatı (`cx, cy`) mini haritanın solundaki `+` veya `-` butonunun üstünde mi?
+    /// `+` -> `Some(1)`, `-` -> `Some(-1)`, dışarıdaysa `None`.
+    pub fn hit_test_zoom_button(cx: f64, cy: f64, win_w: u32) -> Option<i32> {
+        let map_orig_x = (win_w as f64) - 194.0;
+        let map_orig_y = 14.0;
+        let lx = cx - map_orig_x;
+        let ly = cy - map_orig_y;
+        if !(4.0..=24.0).contains(&lx) {
+            return None;
+        }
+        // + butonu: map_y = 16 -> y = 20..40
+        if (20.0..=40.0).contains(&ly) {
+            return Some(1);
+        }
+        // - butonu: y = 44..64
+        if (44.0..=64.0).contains(&ly) {
+            return Some(-1);
+        }
+        None
+    }
+
+    /// Oyuncu hareket ettiğinde, seed veya yakınlaştırma değiştiğinde voksel haritasını günceller;
+    /// ardından `HUD_MINIMAP_Y` bölgesine sol `+`/`-` butonları, çerçeve ve yön okuyla çizer.
     pub fn draw(
         &mut self,
         canvas: &mut DebugHudCanvas,
@@ -580,13 +722,16 @@ impl MinimapCache {
         seed: u64,
         flora_lists: &[Vec<FloraInstance>],
     ) {
+        let cell_m = Self::ZOOM_METERS_PER_CELL[self.zoom_idx.min(Self::ZOOM_METERS_PER_CELL.len() - 1)];
+        let move_thresh = (cell_m * 0.75).clamp(0.4, 3.0);
         let need_rebuild = self.last_seed != seed
+            || self.last_zoom_idx != self.zoom_idx
             || match self.last_pos {
                 None => true,
                 Some(p) => {
                     let dx = p.x - player_pos.x;
                     let dz = p.z - player_pos.z;
-                    dx * dx + dz * dz >= 1.5 * 1.5
+                    dx * dx + dz * dz >= move_thresh * move_thresh
                 }
             };
 
@@ -594,20 +739,47 @@ impl MinimapCache {
             self.rebuild_terrain(player_pos, seed, flora_lists);
             self.last_pos = Some(player_pos);
             self.last_seed = seed;
+            self.last_zoom_idx = self.zoom_idx;
         }
 
         let y0 = HUD_MINIMAP_Y;
-        let map_x = 8usize;
+        let map_x = 34usize;
         let map_y = y0 + 16;
         let s = self.size;
-        canvas.fill_rect(0, y0, 152, 160, HUD_TRANSPARENT);
+        canvas.fill_rect(0, y0, Self::PANEL_W, Self::PANEL_H, HUD_TRANSPARENT);
+
+        // Sol kenarda `+` (yakınlaştır) ve `-` (uzaklaştır) voksel butonları + ölçek etiketi
+        let btn_x = 4usize;
+        let plus_y = map_y + 4;
+        let minus_y = map_y + 28;
+        let can_in = self.zoom_idx > 0;
+        let can_out = self.zoom_idx + 1 < Self::ZOOM_METERS_PER_CELL.len();
+
+        // `+` butonu
+        canvas.fill_rect(btn_x, plus_y, 20, 20, HUD_BG);
+        canvas.draw_rect_border(btn_x, plus_y, 20, 20, 1, if can_in { HUD_BORDER } else { HUD_INPUT_BG });
+        let plus_col = if can_in { HUD_WHITE } else { HUD_MUTED };
+        canvas.fill_rect(btn_x + 5, plus_y + 9, 10, 2, plus_col);
+        canvas.fill_rect(btn_x + 9, plus_y + 5, 2, 10, plus_col);
+
+        // `-` butonu
+        canvas.fill_rect(btn_x, minus_y, 20, 20, HUD_BG);
+        canvas.draw_rect_border(btn_x, minus_y, 20, 20, 1, if can_out { HUD_BORDER } else { HUD_INPUT_BG });
+        let minus_col = if can_out { HUD_WHITE } else { HUD_MUTED };
+        canvas.fill_rect(btn_x + 5, minus_y + 9, 10, 2, minus_col);
+
+        // Yakınlaştırma etiketi (ör. 4X, 2X, 1X, .5, .2)
+        let z_lbl = Self::ZOOM_LABELS[self.zoom_idx.min(Self::ZOOM_LABELS.len() - 1)];
+        canvas.fill_rect(btn_x, map_y + 54, 20, 14, HUD_BG);
+        canvas.draw_rect_border(btn_x, map_y + 54, 20, 14, 1, HUD_INPUT_BG);
+        canvas.draw_text_at(btn_x + 4, map_y + 57, z_lbl, HUD_GOLD, 1);
 
         // Üst kenarda ortalı "N" etiketi + ince dikey işaret
         let n_x = map_x + s / 2 - 3;
         canvas.draw_text_at(n_x, y0 + 2, "N", HUD_WHITE, 1);
         canvas.fill_rect(map_x + s / 2, y0 + 11, 1, 4, HUD_WHITE);
 
-        // Önbellekli harita piksellerini kopyala
+        // Önbellekli voksel harita piksellerini kopyala
         for py in 0..s {
             let row = py * s;
             for px in 0..s {
@@ -615,7 +787,7 @@ impl MinimapCache {
             }
         }
 
-        // İnce çerçeve + 3. görseldeki 4 beyaz köşe braketi
+        // İnce çerçeve + 4 beyaz köşe braketi
         canvas.draw_rect_border(map_x, map_y, s, s, 1, HUD_BORDER);
         canvas.draw_corner_brackets(map_x - 2, map_y - 2, s + 4, s + 4, 14, 2, HUD_WHITE);
 
@@ -635,64 +807,135 @@ impl MinimapCache {
         flora_lists: &[Vec<FloraInstance>],
     ) {
         let s = self.size;
-        let half = (s as f32) * 0.5;
-        let meters_per_px = 1.0f32;
-        let mut heights = vec![0.0f32; s * s];
+        let cp = Self::CELL_PX;
+        let grid = s / cp; // 34x34 voksel karosu
+        let half_g = (grid as f32) * 0.5;
+        let cell_m = Self::ZOOM_METERS_PER_CELL[self.zoom_idx.min(Self::ZOOM_METERS_PER_CELL.len() - 1)];
+        let step_h_m = (cell_m * 0.9).clamp(1.0, 4.5);
 
-        for py in 0..s {
-            let wz = center.z + (py as f32 - half) * meters_per_px;
-            for px in 0..s {
-                let wx = center.x + (px as f32 - half) * meters_per_px;
-                heights[py * s + px] = sample_landscape_height_m(wx, wz, seed);
+        let mut heights = vec![0.0f32; grid * grid];
+        let mut cell_col = vec![MAP_DEEP_OCEAN; grid * grid];
+
+        for gy in 0..grid {
+            let wz = center.z + (gy as f32 + 0.5 - half_g) * cell_m;
+            for gx in 0..grid {
+                let wx = center.x + (gx as f32 + 0.5 - half_g) * cell_m;
+                heights[gy * grid + gx] = sample_landscape_height_m(wx, wz, seed);
             }
         }
 
-        for py in 0..s {
-            let wz = center.z + (py as f32 - half) * meters_per_px;
-            for px in 0..s {
-                let wx = center.x + (px as f32 - half) * meters_per_px;
-                let h = heights[py * s + px];
+        for gy in 0..grid {
+            let wz = center.z + (gy as f32 + 0.5 - half_g) * cell_m;
+            for gx in 0..grid {
+                let wx = center.x + (gx as f32 + 0.5 - half_g) * cell_m;
+                let h = heights[gy * grid + gx];
                 let code = if h < LANDSCAPE_WATER_Y_M - 6.0 {
                     MAP_DEEP_OCEAN
                 } else if h < LANDSCAPE_WATER_Y_M - 1.5 {
                     MAP_SHALLOW_OCEAN
                 } else if h < LANDSCAPE_WATER_Y_M + 0.3 {
                     MAP_TROPICAL_REEF
-                } else if h < LANDSCAPE_WATER_Y_M + 2.2 {
-                    MAP_DESERT // kumsal/kıyı şeridi
+                } else if h < LANDSCAPE_WATER_Y_M + 2.0 {
+                    MAP_DESERT // kıyı kumsalı
+                } else if h > 158.0 {
+                    MAP_POLAR_SNOW
+                } else if h > 124.0 {
+                    MAP_MOUNTAIN
                 } else {
-                    let h_l = if px > 0 { heights[py * s + px - 1] } else { h };
-                    let h_u = if py > 0 { heights[(py - 1) * s + px] } else { h };
-                    let slope = (h - h_l) + (h - h_u);
-                    if slope.abs() > 1.35 {
-                        if slope > 0.0 {
-                            MAP_MOUNTAIN
-                        } else {
-                            HUD_SHADOW
-                        }
-                    } else if h > 165.0 {
-                        MAP_POLAR_SNOW
-                    } else if h > 130.0 {
-                        MAP_MOUNTAIN
-                    } else {
-                        match sample_biome_at(wx, wz, seed) {
-                            BiomeId::Desert => MAP_DESERT,
-                            BiomeId::Badlands => MAP_RED_CANYON,
-                            BiomeId::Savanna => MAP_SAVANNA,
-                            BiomeId::Tundra => MAP_TUNDRA,
-                            BiomeId::Taiga | BiomeId::Swamp => MAP_TAIGA,
-                            BiomeId::Jungle => MAP_RAINFOREST,
-                            BiomeId::Volcanic => MAP_MOUNTAIN,
-                            BiomeId::Plains | BiomeId::TemperateForest => MAP_TEMPERATE,
+                    match sample_biome_at(wx, wz, seed) {
+                        BiomeId::Desert => MAP_DESERT,
+                        BiomeId::Badlands => MAP_RED_CANYON,
+                        BiomeId::Savanna => MAP_SAVANNA,
+                        BiomeId::Tundra => MAP_TUNDRA,
+                        BiomeId::Taiga | BiomeId::Swamp => MAP_TAIGA,
+                        BiomeId::Jungle => MAP_RAINFOREST,
+                        BiomeId::Volcanic => MAP_MOUNTAIN,
+                        BiomeId::Plains | BiomeId::TemperateForest => {
+                            // Yükseklik basamağına göre canlı voksel çayır/tepe tonları
+                            let band = ((h - LANDSCAPE_WATER_Y_M) / 14.0).floor() as i32;
+                            if band <= 1 {
+                                MAP_TEMPERATE
+                            } else if band == 2 {
+                                MAP_RAINFOREST
+                            } else {
+                                MAP_TAIGA
+                            }
                         }
                     }
                 };
-                self.pixels[py * s + px] = code;
+                cell_col[gy * grid + gx] = code;
             }
         }
 
-        // Yakındaki ağaç taçlarını haritaya dairesel yeşil benekler olarak bas (3. görsel hissi)
-        let max_r = half * meters_per_px + 4.0;
+        // Her 4×4 voksel karosunu keskin blok + yükseklik basamağı gölgesiyle çiz
+        for gy in 0..grid {
+            for gx in 0..grid {
+                let idx = gy * grid + gx;
+                let h = heights[idx];
+                let base_c = cell_col[idx];
+                let is_water = h < LANDSCAPE_WATER_Y_M + 0.3;
+
+                let h_up = if gy > 0 { heights[(gy - 1) * grid + gx] } else { h };
+                let h_left = if gx > 0 { heights[gy * grid + gx - 1] } else { h };
+                let h_dn = if gy + 1 < grid { heights[(gy + 1) * grid + gx] } else { h };
+                let h_rt = if gx + 1 < grid { heights[gy * grid + gx + 1] } else { h };
+
+                let step_up = !is_water && (h - h_up) > step_h_m;
+                let step_left = !is_water && (h - h_left) > step_h_m;
+                let drop_dn = !is_water && (h - h_dn) > step_h_m;
+                let drop_rt = !is_water && (h - h_rt) > step_h_m;
+
+                // Yamaç/basamak için aydınlık ve gölge kenar renkleri
+                let hi_c = match base_c {
+                    MAP_TEMPERATE => MAP_SAVANNA,
+                    MAP_RAINFOREST => MAP_TEMPERATE,
+                    MAP_TAIGA => MAP_RAINFOREST,
+                    MAP_MOUNTAIN => HUD_MUTED,
+                    MAP_DESERT => HUD_GOLD,
+                    _ => base_c,
+                };
+                let sh_c = match base_c {
+                    MAP_TEMPERATE => MAP_RAINFOREST,
+                    MAP_RAINFOREST => MAP_TAIGA,
+                    MAP_TAIGA => HUD_SHADOW,
+                    MAP_MOUNTAIN => HUD_SHADOW,
+                    MAP_POLAR_SNOW => MAP_MOUNTAIN,
+                    MAP_DESERT => MAP_SAVANNA,
+                    _ => base_c,
+                };
+
+                let px0 = gx * cp;
+                let py0 = gy * cp;
+                for ly in 0..cp {
+                    for lx in 0..cp {
+                        let mut c = base_c;
+                        if (ly == 0 && step_up) || (lx == 0 && step_left) {
+                            c = hi_c;
+                        } else if (ly == cp - 1 && drop_dn) || (lx == cp - 1 && drop_rt) {
+                            c = sh_c;
+                        } else if !is_water && (lx == cp - 1 && ly == cp - 1) && ((gx + gy) & 1) == 0 {
+                            // İnce voksel karo doku kırılımı
+                            c = sh_c;
+                        }
+                        self.pixels[(py0 + ly) * s + (px0 + lx)] = c;
+                    }
+                }
+            }
+        }
+
+        // Yakındaki ağaçları yuvarlak nokta yerine kare voksel ağaç blokları + alt-sağ gölgesiyle bas
+        let half_m = half_g * cell_m + cell_m * 2.0;
+        let tree_px = if cell_m <= 0.6 {
+            6i32
+        } else if cell_m <= 1.2 {
+            4i32
+        } else if cell_m <= 2.5 {
+            3i32
+        } else {
+            2i32
+        };
+        let px_per_m = (cp as f32) / cell_m;
+        let half_px = (s as f32) * 0.5;
         for vi in 0..TREE_KIND_COUNT {
             let slot = SPECIES_TREE_BASE + vi * TREE_LOD_COUNT;
             let Some(list) = flora_lists.get(slot) else {
@@ -701,22 +944,31 @@ impl MinimapCache {
             for inst in list {
                 let dx = inst.pos_scale[0] - center.x;
                 let dz = inst.pos_scale[2] - center.z;
-                if dx.abs() > max_r || dz.abs() > max_r {
+                if dx.abs() > half_m || dz.abs() > half_m {
                     continue;
                 }
-                let mx = (half + dx / meters_per_px).round() as i32;
-                let mz = (half + dz / meters_per_px).round() as i32;
-                let rad = ((inst.pos_scale[3] * 1.8).round() as i32).clamp(1, 3);
-                for oy in -rad..=rad {
-                    for ox in -rad..=rad {
-                        if ox * ox + oy * oy > rad * rad {
+                let mx = (half_px + dx * px_per_m).floor() as i32 - tree_px / 2;
+                let mz = (half_px + dz * px_per_m).floor() as i32 - tree_px / 2;
+                // 1 px alt-sağ voksel gölgesi
+                for oy in 1..=tree_px {
+                    for ox in 1..=tree_px {
+                        if ox < tree_px && oy < tree_px {
                             continue;
                         }
                         let tx = mx + ox;
                         let tz = mz + oy;
                         if tx >= 0 && tz >= 0 && (tx as usize) < s && (tz as usize) < s {
-                            // Üst-sol kenara hafif aydınlık, alt-sağa koyu taç gölgesi
-                            let c = if ox + oy < 0 {
+                            self.pixels[tz as usize * s + tx as usize] = HUD_SHADOW;
+                        }
+                    }
+                }
+                // Kare voksel ağaç tacı (üst-sol aydınlık yaprak, alt-sağ koyu gölge)
+                for oy in 0..tree_px {
+                    for ox in 0..tree_px {
+                        let tx = mx + ox;
+                        let tz = mz + oy;
+                        if tx >= 0 && tz >= 0 && (tx as usize) < s && (tz as usize) < s {
+                            let c = if ox == 0 || oy == 0 {
                                 MAP_RAINFOREST
                             } else {
                                 MAP_TAIGA
@@ -993,8 +1245,9 @@ pub fn write_vignette_byte(canvas: &mut DebugHudCanvas, intensity: u8) {
 }
 
 /// Sağ-alt ekrandaki gerçek 3B voksel raymarched elde tutulan eşya parametrelerini
-/// `hud_data` son satırındaki 3 kontrol baytına (`500..=502, 951`) yazar.
-/// GPU (`hud.frag`) bu baytları okuyup tam 60+ FPS gerçek 3B mikro-voksel + ateş animasyonu çizer.
+/// `hud_data` son satırındaki kontrol baytlarına (`500..=503, 951`) yazar.
+/// GPU (`hud.frag`) bu baytları okuyup tam 60+ FPS gerçek 3B mikro-voksel + ateş animasyonu
+/// ve nişangâh çevresi kırma ilerleme halkasını çizer.
 pub fn write_held_viewmodel_params(
     canvas: &mut DebugHudCanvas,
     active_item: Option<usize>,
@@ -1008,6 +1261,14 @@ pub fn write_held_viewmodel_params(
     canvas.set_pixel(500, y, item_code);
     canvas.set_pixel(501, y, bob_u8);
     canvas.set_pixel(502, y, swing_u8);
+}
+
+/// Aktif ağaç kesimi / kütük doğrama / blok kazımı ilerlemesini (`0.0..=1.0`)
+/// `hud_data` son satırındaki `(503, HUD_TOTAL_HEIGHT - 1)` baytına yazar.
+pub fn write_mining_progress_byte(canvas: &mut DebugHudCanvas, progress_01: f32) {
+    let y = HUD_TOTAL_HEIGHT - 1;
+    let p_u8 = (progress_01.clamp(0.0, 1.0) * 255.0).round() as u8;
+    canvas.set_pixel(503, y, p_u8);
 }
 
 #[cfg(test)]
@@ -1035,7 +1296,7 @@ mod tests {
         let mut minimap = MinimapCache::new();
         let empty_flora: Vec<Vec<FloraInstance>> = Vec::new();
 
-        draw_clock_weather_hud(&mut canvas, 0.26, &vitals, 19, Some("1/5 AGAC KES VE ODUN TOPLA"));
+        draw_clock_weather_hud(&mut canvas, 0.26, &vitals, 19, Some([true, false, false, false]));
         draw_compass_hud(&mut canvas, 1.2);
         draw_survival_vitals_hud(&mut canvas, &vitals, &inv);
         minimap.draw(&mut canvas, Vec3::new(0.0, 80.0, 0.0), 1.2, 42, &empty_flora);
@@ -1089,5 +1350,41 @@ mod tests {
         assert_eq!(toasts.len(), 0);
 
         write_vignette_byte(&mut canvas, 180);
+    }
+
+    #[test]
+    fn test_fire_warmth_bonus_radius_and_cap() {
+        let origin = Vec3::ZERO;
+        assert_eq!(compute_fire_warmth_bonus_c(origin, &[]), 0);
+        assert_eq!(compute_fire_warmth_bonus_c(origin, &[Vec3::new(6.1, 0.0, 0.0)]), 0);
+        assert_eq!(compute_fire_warmth_bonus_c(origin, &[Vec3::ZERO]), 18);
+        assert_eq!(compute_fire_warmth_bonus_c(origin, &[Vec3::new(3.0, 0.0, 0.0)]), 9);
+        assert_eq!(
+            compute_fire_warmth_bonus_c(origin, &[Vec3::ZERO, Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)]),
+            18
+        );
+    }
+
+    #[test]
+    fn test_thermal_effect_cold_damage_and_fire_regen() {
+        let mut v = SurvivalVitals::default();
+        v.health = 80.0;
+        v.energy = 80.0;
+        v.hunger = 60.0;
+        v.thirst = 60.0;
+        // Soğukta ateşsiz: enerji ve can düşer
+        v.apply_thermal_effect(10.0, -6, false, false);
+        assert!(v.health < 80.0);
+        assert!(v.energy < 80.0);
+        // Ateş yanında: yeterli açlık/susuzlukta can yenilenir
+        let hp_before = v.health;
+        v.apply_thermal_effect(2.0, 10, true, false);
+        assert!(v.health > hp_before);
+        // Creative modda no-op
+        let hp_c = v.health;
+        let en_c = v.energy;
+        v.apply_thermal_effect(10.0, -20, false, true);
+        assert_eq!(v.health, hp_c);
+        assert_eq!(v.energy, en_c);
     }
 }

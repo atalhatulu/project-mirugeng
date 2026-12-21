@@ -256,14 +256,16 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
     float cascade_span = (ci == 0) ? max(scene.shadow_params.x * 2.0, 64.0) : max(scene.shadow_params.y * 2.0, 256.0);
     float texel_world = cascade_span * scene.shadow_params.w;
-    float vox_bias = min(v_voxel_m * 0.34, (ci == 0) ? 0.18 : 0.54);
-    float ug_tight = mix(1.0, 0.52, smoothstep(2.0, 10.0, scene.planet_seed_params.w));
-    float n_bias = max(texel_world * 1.05, vox_bias) * (0.68 + 1.10 * sun_slope) * ug_tight;
-    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.28);
+    float vox_bias = min(v_voxel_m * 0.34, (ci == 0) ? 0.14 : 0.48);
+    float ug_tight = mix(1.0, 0.58, smoothstep(2.0, 10.0, scene.planet_seed_params.w));
+    // Mikro-voksel çukurlarında normal ötelemesini 1-1.4 texel bandında tut (karşı duvara taşmaz),
+    // eğik yüzlerdeki çapraz gölge aknesi (shadow acne) çizgilerini slope-tabanlı derinlik bias'ı ile temizle.
+    float n_bias = max(texel_world * 0.85, vox_bias) * (0.62 + 0.85 * sun_slope) * ug_tight;
+    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.32);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    float d_bias = ((ci == 0) ? 0.00028 : 0.00078) * (1.0 + 1.75 * sun_slope) + min(v_voxel_m, 2.0) * 0.00026;
+    float d_bias = ((ci == 0) ? 0.00058 : 0.00125) * (1.0 + 2.80 * sun_slope) + min(v_voxel_m, 2.0) * 0.00032;
     float depth = proj.z - d_bias;
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || depth <= 0.0 || depth >= 1.0) {
         return 1.0;
@@ -274,7 +276,7 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
     }
 
     // Yumuşak ve titreşimsiz donanım PCF: Cascade 0'da 3x3 (9-tap) geniş tent, Cascade 1'de 2x2 kutu
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.35 : 1.45);
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.65 : 1.55);
     if (ci == 1) {
         vec2 o = vec2(texel * 0.5);
         float s = texture(shadow_map, vec4(uv + vec2(-o.x, -o.y), 1.0, depth))

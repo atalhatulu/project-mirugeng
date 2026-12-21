@@ -215,7 +215,36 @@ impl MirugengApp {
                                 }
                             }
                             KeyCode::KeyE => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                let ppos = self.player.feet_position_f32();
+                                let near_campfire = self
+                                    .placed_torches
+                                    .iter()
+                                    .any(|t| t.is_campfire && t.flame_pos.distance(ppos) <= 3.5);
+                                if near_campfire {
+                                    if self.inventory.count_item(crate::catalog::ITEM_BERRY) > 0 {
+                                        if self.inventory.room_for_item(crate::catalog::ITEM_COOKED_FOOD) > 0
+                                            && self.inventory.remove_item(crate::catalog::ITEM_BERRY, 1)
+                                        {
+                                            let _ = self.inventory.add_item(crate::catalog::ITEM_COOKED_FOOD, 1);
+                                            self.audio.play(crate::audio::SoundId::CraftSuccess);
+                                            self.toasts.push(
+                                                "PISMIS YEMEK +1",
+                                                mirugeng_render::hud::HUD_GOLD,
+                                            );
+                                            self.menu_dirty = true;
+                                        } else {
+                                            self.toasts.push(
+                                                "ENVANTER DOLU",
+                                                mirugeng_render::hud::HUD_RED,
+                                            );
+                                        }
+                                    } else {
+                                        self.toasts.push(
+                                            "PISIRMEK ICIN MEYVE GEREKLI",
+                                            mirugeng_render::hud::HUD_MUTED,
+                                        );
+                                    }
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build {
                                     self.toggle_build_lock_preview();
                                 }
                             }
@@ -405,8 +434,13 @@ impl MirugengApp {
                                     self.player.adjust_fly_speed(2.0);
                                 }
                             }
-                            KeyCode::Equal => {
-                                self.player.adjust_fly_speed(2.0);
+                            KeyCode::Equal | KeyCode::NumpadAdd => {
+                                if self.player.fly_mode {
+                                    self.player.adjust_fly_speed(2.0);
+                                } else if self.minimap.zoom_in() {
+                                    self.menu_dirty = true;
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
                             }
                             KeyCode::PageDown => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build
@@ -417,8 +451,13 @@ impl MirugengApp {
                                     self.player.adjust_fly_speed(-2.0);
                                 }
                             }
-                            KeyCode::Minus => {
-                                self.player.adjust_fly_speed(-2.0);
+                            KeyCode::Minus | KeyCode::NumpadSubtract => {
+                                if self.player.fly_mode {
+                                    self.player.adjust_fly_speed(-2.0);
+                                } else if self.minimap.zoom_out() {
+                                    self.menu_dirty = true;
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                }
                             }
                             _ => {}
                         }

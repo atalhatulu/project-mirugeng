@@ -40,16 +40,16 @@ pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {
 pub(crate) fn tree_collider_dims(variant_idx: usize, scale: f32) -> (f32, f32) {
     let sc = scale.clamp(0.5, 1.8);
     let (tree_h, trunk_base_r) = match variant_idx {
-        0 => (15.8f32, 0.28f32),
-        1 => (18.0, 0.31),
-        2 => (14.2, 0.25),
-        3 => (16.6, 0.29),
-        4 => (18.8, 0.33),
-        5 => (15.0, 0.26),
-        6 => (16.4, 0.27),
-        7 => (10.6, 0.27),
-        8 => (20.4, 0.36),
-        _ => (12.8, 0.42),
+        0 => (15.8f32, 0.36f32),
+        1 => (18.0, 0.40),
+        2 => (14.2, 0.32),
+        3 => (16.6, 0.37),
+        4 => (18.8, 0.42),
+        5 => (15.0, 0.34),
+        6 => (16.4, 0.35),
+        7 => (10.6, 0.35),
+        8 => (20.4, 0.46),
+        _ => (12.8, 0.52),
     };
     ((trunk_base_r * 1.30) * sc, tree_h * sc)
 }
@@ -175,16 +175,16 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
 
     // 10 farklı boy, genişlik, etek başlangıcı ve eğim profili (7=kuru ölü ağaç, 9=yıldırım çarpmış yaşlı gövde)
     let (tree_h, crown_y0, base_r, trunk_base_r) = match variant_idx {
-        0 => (15.8f32, 3.0f32, 2.25f32, 0.28f32),
-        1 => (18.0, 3.4, 2.45, 0.31),
-        2 => (14.2, 2.8, 2.05, 0.25),
-        3 => (16.6, 3.6, 2.40, 0.29),
-        4 => (18.8, 4.0, 2.55, 0.33),
-        5 => (15.0, 3.1, 2.15, 0.26),
-        6 => (16.4, 3.2, 2.10, 0.27),
-        7 => (10.6, 3.2, 2.10, 0.27), // Kabuğu soyulmuş kuru ölü ağaç
-        8 => (20.4, 4.2, 2.65, 0.36),
-        _ => (12.8, 3.6, 2.50, 0.42), // Yıldırım çarpmış kömürleşmiş/kırık dev gövde
+        0 => (15.8f32, 3.0f32, 2.25f32, 0.36f32),
+        1 => (18.0, 3.4, 2.45, 0.40),
+        2 => (14.2, 2.8, 2.05, 0.32),
+        3 => (16.6, 3.6, 2.40, 0.37),
+        4 => (18.8, 4.0, 2.55, 0.42),
+        5 => (15.0, 3.1, 2.15, 0.34),
+        6 => (16.4, 3.2, 2.10, 0.35),
+        7 => (10.6, 3.2, 2.10, 0.35), // Kabuğu soyulmuş kuru ölü ağaç
+        8 => (20.4, 4.2, 2.65, 0.46),
+        _ => (12.8, 3.6, 2.50, 0.52), // Yıldırım çarpmış kömürleşmiş/kırık dev gövde
     };
 
     let mut nodes: Vec<BranchNode> = Vec::with_capacity(260);
@@ -216,7 +216,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         let dir = Vec3::new(cx, 1.0, cz).normalize();
         cur_pos += dir * trunk_step;
         let parent = nodes.len() - 1;
-        let mut r = trunk_base_r * (1.0 - tf * 0.84).max(0.14);
+        let mut r = trunk_base_r * (1.0 - tf * 0.68).max(0.26);
         if cur_pos.y < 1.5 {
             let flare = (1.0 - (cur_pos.y / 1.50).clamp(0.0, 1.0)).powi(2);
             r *= 1.0 + flare * 0.26;
@@ -224,7 +224,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         nodes.push(BranchNode {
             pos: cur_pos,
             parent: Some(parent),
-            radius: r.max(0.048),
+            radius: r.max(0.085),
             depth: s as u16,
         });
         trunk_indices.push(nodes.len() - 1);
@@ -848,20 +848,164 @@ pub(crate) fn voxelize_tree_trunk_with_stump(
     let (vox_map, r_cells, y_min_c, wood_mat) =
         build_tree_voxel_map(variant_idx, scale, yaw, false)?;
     let step_m = mirugeng_voxel::MICRO_VOXEL_M;
-    let mut stump_voxels: Vec<([u16; 3], u8)> = Vec::new();
+    let mut stump_map: std::collections::HashMap<(i32, i32, i32), u8> =
+        std::collections::HashMap::new();
     let mut upper_voxels: Vec<([u16; 3], u8)> = Vec::with_capacity(vox_map.len());
+    let mut sx = 0.0f32;
+    let mut sz = 0.0f32;
+    let mut sn = 0.0f32;
     for ((ix, iy, iz), mat) in vox_map {
         let lx = (ix + r_cells).max(0) as u16;
         let ly = (iy - y_min_c).max(0) as u16;
         let lz = (iz + r_cells).max(0) as u16;
         if ly < stump_cells {
-            stump_voxels.push(([lx, ly, lz], mat));
+            stump_map.insert((lx as i32, ly as i32, lz as i32), mat);
+            sx += lx as f32;
+            sz += lz as f32;
+            sn += 1.0;
         } else {
             upper_voxels.push(([lx, ly, lz], mat));
         }
     }
     if upper_voxels.is_empty() {
         return None;
+    }
+
+    // Devrilen gövdenin en üstündeki kürdan gibi incelen cılız ucu buda;
+    // geriye kalın, dolgun tomruk gövdesi kalsın ve alt/üst kesim yüzleri taze iç odun olsun.
+    {
+        let mut slice_counts: std::collections::HashMap<u16, usize> =
+            std::collections::HashMap::new();
+        let mut min_ly = u16::MAX;
+        let mut max_ly = 0u16;
+        for &([_, ly, _], _) in &upper_voxels {
+            *slice_counts.entry(ly).or_insert(0) += 1;
+            min_ly = min_ly.min(ly);
+            max_ly = max_ly.max(ly);
+        }
+        // En az 48 voksel (3.0 m) koru; üstten aşağı inerek kesiti 14 vokselin altında kalan ince ucu at.
+        let min_keep_ly = min_ly.saturating_add(48);
+        let mut cut_top_ly = max_ly;
+        while cut_top_ly > min_keep_ly {
+            let cnt = slice_counts.get(&cut_top_ly).copied().unwrap_or(0);
+            if cnt >= 14 {
+                break;
+            }
+            cut_top_ly -= 1;
+        }
+        upper_voxels.retain(|&([_, ly, _], _)| ly <= cut_top_ly);
+
+        // Alt kesim yüzünde (ly == min_ly) ve üst kesim yüzünde (ly == cut_top_ly) taze iç odun göbeği
+        for target_ly in [min_ly, cut_top_ly] {
+            let mut sum_x = 0.0f32;
+            let mut sum_z = 0.0f32;
+            let mut cnt = 0.0f32;
+            for &([lx, ly, lz], _) in &upper_voxels {
+                if ly == target_ly {
+                    sum_x += lx as f32;
+                    sum_z += lz as f32;
+                    cnt += 1.0;
+                }
+            }
+            if cnt >= 9.0 {
+                let cx = sum_x / cnt;
+                let cz = sum_z / cnt;
+                let mut max_r = 1.0f32;
+                for &([lx, ly, lz], _) in &upper_voxels {
+                    if ly == target_ly {
+                        let d = ((lx as f32 - cx).powi(2) + (lz as f32 - cz).powi(2)).sqrt();
+                        max_r = max_r.max(d);
+                    }
+                }
+                let inner_r = (max_r - 1.05).max(0.8);
+                for ([lx, ly, lz], mat) in &mut upper_voxels {
+                    if *ly == target_ly {
+                        let d = ((*lx as f32 - cx).powi(2) + (*lz as f32 - cz).powi(2)).sqrt();
+                        if d <= inner_r {
+                            *mat = mirugeng_voxel::material::WOOD;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Kök kütüğünü görsel olarak zenginleştir:
+    // 1) Kesik üst yüzeyde (ly == stump_cells - 1) dış halka kabuk, iç göbek taze kesilmiş açık odun.
+    // 2) Tabanda (ly = 0..4) yere organik yayılan 5 kök kolu (buttress roots) + dipte hafif yosun.
+    let mut stump_voxels: Vec<([u16; 3], u8)> = Vec::new();
+    if sn > 0.0 && stump_cells >= 3 {
+        let cx = sx / sn;
+        let cz = sz / sn;
+        let mut max_r = 1.5f32;
+        for &(lx, ly, lz) in stump_map.keys() {
+            if ly == 0 {
+                let d = ((lx as f32 - cx).powi(2) + (lz as f32 - cz).powi(2)).sqrt();
+                max_r = max_r.max(d);
+            }
+        }
+        // Kesim üst yüzeyinde açık taze iç odun (heartwood) ve koyu kabuk halkası
+        let top_y = (stump_cells - 1) as i32;
+        let keys_top: Vec<(i32, i32, i32)> = stump_map
+            .keys()
+            .copied()
+            .filter(|&(_, ly, _)| ly == top_y)
+            .collect();
+        for (lx, ly, lz) in keys_top {
+            let d = ((lx as f32 - cx).powi(2) + (lz as f32 - cz).powi(2)).sqrt();
+            if d <= (max_r * 0.72).max(1.0) {
+                stump_map.insert((lx, ly, lz), mirugeng_voxel::material::WOOD);
+            }
+        }
+        // 5 asimetrik organik kök çıkıntısı (gövdeden dışarı alçalarak toprağa tutunur)
+        let root_count = 5usize;
+        let base_ang = yaw + (variant_idx as f32) * 0.73;
+        let max_root_h = (stump_cells as i32 - 2).clamp(2, 5);
+        for ri in 0..root_count {
+            let ang = base_ang
+                + (ri as f32) * (std::f32::consts::TAU / root_count as f32)
+                + ((ri * 17 + variant_idx * 7) % 5) as f32 * 0.07;
+            let dx = ang.cos();
+            let dz = ang.sin();
+            let px = -dz;
+            let pz = dx;
+            let root_len = (max_r + 3.4 + ((ri + variant_idx) % 3) as f32 * 0.85).min(9.0);
+            let steps = (root_len * 2.0).ceil() as i32;
+            for st in 0..=steps {
+                let t = st as f32 / steps.max(1) as f32;
+                let dist = max_r * 0.55 + t * (root_len - max_r * 0.55);
+                // Hafif S-kıvrımı ile doğal kök hattı
+                let bend = (t * std::f32::consts::PI).sin()
+                    * if ri % 2 == 0 { 0.75 } else { -0.75 };
+                let rx = cx + dx * dist + px * bend;
+                let rz = cz + dz * dist + pz * bend;
+                let h_here = (((1.0 - t).powf(1.45) * max_root_h as f32).round() as i32).max(1);
+                let half_w = if t < 0.45 { 1 } else { 0 };
+                for ly in 0..h_here {
+                    for ow in -half_w..=half_w {
+                        let vx = (rx + px * ow as f32 * 0.65).round() as i32;
+                        let vz = (rz + pz * ow as f32 * 0.65).round() as i32;
+                        if vx >= 0 && vz >= 0 {
+                            let is_moss = ly == 0
+                                && t > 0.55
+                                && ((vx.wrapping_mul(31) ^ vz.wrapping_mul(17)) & 3) == 0;
+                            let m = if is_moss {
+                                mirugeng_voxel::material::MOSS_TURF
+                            } else {
+                                wood_mat
+                            };
+                            stump_map.entry((vx, ly, vz)).or_insert(m);
+                        }
+                    }
+                }
+            }
+        }
+        stump_voxels.reserve(stump_map.len());
+        for ((lx, ly, lz), mat) in stump_map {
+            if lx >= 0 && ly >= 0 && lz >= 0 {
+                stump_voxels.push(([lx as u16, ly as u16, lz as u16], mat));
+            }
+        }
     }
     let origin_guess = world_pos
         + Vec3::new(
@@ -1067,10 +1211,25 @@ mod tests {
         let (stump, upper) = voxelize_tree_trunk_with_stump(0, Vec3::ZERO, 1.0, 0.0, 8)
             .expect("govde + kutuk ayrilmali");
         let stump = stump.expect("kok kutugu olmali");
-        assert_eq!(
-            stump.voxels.len() + upper.voxels.len(),
-            full.voxels.len(),
-            "kutuk + ust govde toplami tam govde voxel sayisina esit olmali"
+        assert!(
+            stump.voxels.len() > 20 && upper.voxels.len() > 200,
+            "kutuk ve ust govde dolu olmali: stump={} upper={}",
+            stump.voxels.len(),
+            upper.voxels.len()
+        );
+        assert!(
+            upper.voxels.len() <= full.voxels.len(),
+            "ince ucu budanan ust govde tam govdeden fazla voxel icermemeli"
+        );
+        assert!(
+            upper.size_m[1] >= 4.0,
+            "ust govde tomruk boyu korunmali: {}",
+            upper.size_m[1]
+        );
+        assert!(
+            stump.size_m[0] > 0.5 && stump.size_m[2] > 0.5,
+            "kutuk taban kokleriyle yatayda yayilmali: {:?}",
+            stump.size_m
         );
         assert!(
             (stump.size_m[1] - 0.5).abs() < 1e-3,

@@ -100,6 +100,8 @@ pub mod material {
     pub const TREE_PINE_BRANCH: u8 = 47;
     pub const TREE_BIRCH_BRANCH: u8 = 48;
     pub const TREE_WILLOW_BRANCH: u8 = 49;
+    pub const COAL_ORE: u8 = 50;
+    pub const IRON_ORE: u8 = 51;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -124,6 +126,16 @@ pub mod material {
                 density_kg_m3: 2600.0,
                 hardness: 7.2,
                 toughness: 1.9,
+            },
+            COAL_ORE => MaterialProps {
+                density_kg_m3: 2300.0,
+                hardness: 6.2,
+                toughness: 1.6,
+            },
+            IRON_ORE => MaterialProps {
+                density_kg_m3: 3400.0,
+                hardness: 7.8,
+                toughness: 2.1,
             },
             RED_SANDSTONE => MaterialProps {
                 density_kg_m3: 2250.0,
@@ -271,6 +283,8 @@ pub mod material {
             GRASS | LIGHT_GRASS | MOSS_TURF | SAVANNA_GRASS | TAIGA_GRASS | JUNGLE_GRASS => "CIMEN",
             DIRT | TUNDRA_GROUND => "TOPRAK",
             STONE | MOSS_STONE => "TAS",
+            COAL_ORE => "KOMUR",
+            IRON_ORE => "DEMIR",
             BASALT => "BAZALT",
             RED_SANDSTONE => "KUMTASI",
             SAND | VOLCANIC_SAND => "KUM",
@@ -326,6 +340,8 @@ pub mod material {
             PRISM => "PRISM",
             PINE_WOOD => "PINE_WOOD",
             PINE_LEAVES => "PINE_LEAVES",
+            COAL_ORE => "COAL_ORE",
+            IRON_ORE => "IRON_ORE",
             _ => "UNKNOWN",
         }
     }

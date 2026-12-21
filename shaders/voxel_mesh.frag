@@ -177,7 +177,9 @@ void main() {
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
     bool is_wood_mat = (mat_id == 6u || mat_id == 19u || mat_id == 35u || (mat_id >= 45u && mat_id <= 49u));
     bool is_leaf_mat = is_foliage || (mat_id >= 37u && mat_id <= 44u) || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u || mat_id == 36u);
-    bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u);
+    bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u || mat_id == 50u || mat_id == 51u);
+    bool is_coal_ore = (mat_id == 50u);
+    bool is_iron_ore = (mat_id == 51u);
     bool is_foliage_surface = is_leaf_mat || is_grass_mat;
     float soft_mode = scene.foliage_params.x;
     float fol_soft = soft_mode * (is_foliage_surface ? 1.0 : 0.0);
@@ -338,12 +340,24 @@ void main() {
             rock_bump_h = (grain_med * 0.08 + grain_fine * 0.07) * cliff_relief;
             mat_spec = 0.22 * detail_near;
             mat_rough = 0.62;
+            if (is_coal_ore) {
+                float fleck = step(0.62, fract(sin(dot(floor(tex_w * 7.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453));
+                tex_col = mix(tex_col * 0.88, vec3(0.05, 0.055, 0.065), fleck * 0.82);
+                mat_spec = mix(0.24, 0.48, fleck) * detail_near;
+                mat_rough = mix(0.60, 0.36, fleck);
+            } else if (is_iron_ore) {
+                float fleck = step(0.64, fract(sin(dot(floor(tex_w * 7.0 + vec3(3.1)), vec3(39.346, 11.135, 83.155))) * 43758.5453));
+                vec3 rust_silver = mix(vec3(0.56, 0.38, 0.28), vec3(0.76, 0.78, 0.82), fract(sin(dot(floor(tex_w * 9.0), vec3(7.13, 15.71, 29.41))) * 14321.17));
+                tex_col = mix(tex_col, rust_silver, fleck * 0.85);
+                mat_spec = 0.55;
+                mat_rough = mix(0.52, 0.30, fleck);
+            }
         } else if (is_wood_mat) {
             ivec3 vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
             vec3 bark_cell = vec3(float(vc.x), floor(float(vc.y) * 0.35), float(vc.z));
             float h_grain = fract(sin(dot(bark_cell, vec3(127.1, 311.7, 74.7))) * 43758.5453) * 2.0 - 1.0;
-            float bark_val = 1.0 + h_grain * 0.07;
-            vec3 bark_hue = mix(vec3(0.97, 0.98, 1.01), vec3(1.03, 0.99, 0.94), h_grain * 0.5 + 0.5);
+            float bark_val = 1.0 + h_grain * 0.10;
+            vec3 bark_hue = mix(vec3(0.95, 0.96, 1.00), vec3(1.05, 0.98, 0.92), h_grain * 0.5 + 0.5);
             tex_col = clamp(tex_col * bark_val * bark_hue, 0.01, 1.0);
         } else if (is_leaf_mat) {
             ivec3 vc = ivec3(floor(v_tex_pos - raw_n * 0.25));
@@ -538,8 +552,8 @@ void main() {
         ndotl = mix(ndotl, wrapped, fol_soft);
     }
     float geom_ndotl = dot(n, light_dir);
-    float csm_gate_lo = mix(0.0, -0.35, fol_soft);
-    float csm_gate_hi = mix(0.07, 0.28, fol_soft);
+    float csm_gate_lo = mix(0.02, -0.35, fol_soft);
+    float csm_gate_hi = mix(0.15, 0.28, fol_soft);
     float csm_ndl = mix(ndotl, max(geom_ndotl, 0.0), fol_soft * 0.4);
     // Gercek 2-kademeli donanim golge haritasi (is_emissive icin bosuna CSM + bulut golgesi calismaz!)
     float csm_shadow = (!is_emissive && (is_water || geom_ndotl > csm_gate_lo))
@@ -563,6 +577,7 @@ void main() {
     // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
     float ao_floor = mix(0.32, mix(0.42, 0.54, overcast), steep_cliff);
+    ao_floor = max(ao_floor, mix(0.28, mix(0.32, 0.38, overcast), steep_cliff));
     float ao_pow = mix(1.32, mix(1.12, 0.96, overcast), steep_cliff);
     if (soft_mode > 0.001) {
         // Tüm voksellerde köşe diplerini yumuşat (sert karanlık kenar çizgisi yok)
@@ -582,9 +597,9 @@ void main() {
         vec3 fv = fract(v_tex_pos);
         vec3 ed = min(fv, 1.0 - fv);
         float min_e = abs(raw_n.y) > 0.5 ? min(ed.x, ed.z) : (abs(raw_n.x) > 0.5 ? min(ed.y, ed.z) : min(ed.x, ed.y));
-        // İnce kenar pahı: üst/güneş gören kenarda hafif sıcak parıltı, gölgede ince mikro-derz derinliği
+        // İnce kenar pahı: üst/güneş gören kenarda hafif sıcak parıltı, gölgede çok zarif mikro-derz
         bevel_edge = (1.0 - smoothstep(0.0, 0.13, min_e)) * bevel_fade;
-        ao_lin *= mix(1.0, 0.82, bevel_edge * (1.0 - shadow * 0.55));
+        ao_lin *= mix(1.0, 0.94, bevel_edge * (1.0 - shadow * 0.55));
     }
 
     // 3B Voksel Işık Hacmi (Mini Lumen GI): yalnızca 46 m içi yakın piksellerde çalışır (uzak dağ/ağaçta 0 texel read!)
@@ -637,11 +652,12 @@ void main() {
         // Bulut altındaki ortam ışığını sert soğutmadan yumuşakça kısarak doğal bulut gölgesi ver
         vec3 cloud_shadow_tint = mix(vec3(0.92, 0.95, 1.04), vec3(1.0), cloud_shadow);
         ambient *= mix(0.84, 1.0, cloud_shadow) * mix(vec3(1.0), cloud_shadow_tint, day_t);
-        // Gerçek 3B Voksel GI gökyüzü oklüzyonu + dolaylı sekme ışığı (pencereden odaya yumuşak akış!)
+        // Gerçek 3B Voksel GI gökyüzü oklüzyonu + dolaylı sekme ışığı (açık çukur zifiri siyaha ezilmez!)
         float gi_corner_ao = smoothstep(0.38, 0.85, ao_lin);
-        float local_sky = gi_sky_vis * mix(0.10, 1.0, gi_corner_ao) * mix(1.0, 0.12, cave_dark);
-        ambient *= mix(0.018, 1.0, local_sky);
-        ambient += gi_bounce * (0.04 + 0.96 * gi_corner_ao) * (0.35 + 0.65 * ao_lin);
+        float local_sky = gi_sky_vis * mix(0.18, 1.0, gi_corner_ao) * mix(1.0, 0.12, cave_dark);
+        float amb_floor = mix(0.035, 0.24, day_t * (1.0 - cave_dark * 0.85));
+        ambient *= mix(amb_floor, 1.0, local_sky);
+        ambient += gi_bounce * (0.08 + 0.92 * gi_corner_ao) * (0.45 + 0.55 * ao_lin);
         if (fol_soft > 0.001) {
             // Ground bounce + yükseltilmiş ortam tabanı: gölgedeki çimen/yaprak diplerini canlı tutar.
             vec3 fol_bounce = mix(vec3(0.10, 0.12, 0.07), vec3(0.17, 0.20, 0.10), day_t);

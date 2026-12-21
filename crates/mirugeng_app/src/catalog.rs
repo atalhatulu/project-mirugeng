@@ -15,6 +15,17 @@ pub const ITEM_WOOD_AXE: usize = 16;
 pub const ITEM_WOOD_PICKAXE: usize = 17;
 pub const ITEM_WOOD_SHOVEL: usize = 18;
 pub const ITEM_STONE_SHOVEL: usize = 19;
+pub const ITEM_STONE_SWORD: usize = 20;
+pub const ITEM_WOOD_SWORD: usize = 21;
+pub const ITEM_CAMPFIRE: usize = 22;
+pub const ITEM_COAL: usize = 23;
+pub const ITEM_IRON_ORE: usize = 24;
+pub const ITEM_IRON_INGOT: usize = 25;
+pub const ITEM_IRON_AXE: usize = 26;
+pub const ITEM_IRON_PICKAXE: usize = 27;
+pub const ITEM_IRON_SHOVEL: usize = 28;
+pub const ITEM_IRON_SWORD: usize = 29;
+pub const ITEM_COOKED_FOOD: usize = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogKind {
@@ -33,7 +44,29 @@ pub enum ItemRole {
     StoneAxe,
     StonePickaxe,
     StoneShovel,
+    WoodSword,
+    StoneSword,
+    IronAxe,
+    IronPickaxe,
+    IronShovel,
+    IronSword,
     ConsumableFood,
+}
+
+/// Alet/eşya rolüne göre maksimum dayanıklılık (`0`: aşınmaz).
+pub const fn max_durability_for(role: ItemRole) -> u16 {
+    match role {
+        ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel | ItemRole::WoodSword => 40,
+        ItemRole::StoneAxe
+        | ItemRole::StonePickaxe
+        | ItemRole::StoneShovel
+        | ItemRole::StoneSword => 96,
+        ItemRole::IronAxe
+        | ItemRole::IronPickaxe
+        | ItemRole::IronShovel
+        | ItemRole::IronSword => 220,
+        ItemRole::Standard | ItemRole::ConsumableFood => 0,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +89,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 20] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 31] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -190,7 +223,7 @@ pub const CATALOG_ITEMS: [CatalogEntry; 20] = [
     CatalogEntry {
         name: "TAS BALTA",
         short: "BALTA",
-        subtitle: "ODUN 3.0X HIZ",
+        subtitle: "ODUN 3.4X HIZ",
         kind: CatalogKind::DestroyPhysics,
         role: ItemRole::StoneAxe,
         category: CatalogCategory::Tools,
@@ -200,7 +233,7 @@ pub const CATALOG_ITEMS: [CatalogEntry; 20] = [
     CatalogEntry {
         name: "TAS KAZMA",
         short: "KAZMA",
-        subtitle: "KAYA 2.5X HIZ",
+        subtitle: "KAYA 3.2X HIZ",
         kind: CatalogKind::DestroyPhysics,
         role: ItemRole::StonePickaxe,
         category: CatalogCategory::Tools,
@@ -220,7 +253,7 @@ pub const CATALOG_ITEMS: [CatalogEntry; 20] = [
     CatalogEntry {
         name: "AHSAP BALTA",
         short: "A.BLT",
-        subtitle: "ODUN 1.8X HIZ",
+        subtitle: "ODUN 2.1X HIZ",
         kind: CatalogKind::DestroyPhysics,
         role: ItemRole::WoodAxe,
         category: CatalogCategory::Tools,
@@ -230,7 +263,7 @@ pub const CATALOG_ITEMS: [CatalogEntry; 20] = [
     CatalogEntry {
         name: "AHSAP KAZMA",
         short: "A.KZM",
-        subtitle: "KAYA 1.8X HIZ",
+        subtitle: "KAYA 2.2X HIZ",
         kind: CatalogKind::DestroyPhysics,
         role: ItemRole::WoodPickaxe,
         category: CatalogCategory::Tools,
@@ -257,72 +290,268 @@ pub const CATALOG_ITEMS: [CatalogEntry; 20] = [
         primary_col: HUD_ICON_STONE,
         accent_col: HUD_ICON_STONE_DARK,
     },
+    CatalogEntry {
+        name: "TAS KILIC",
+        short: "T.KLC",
+        subtitle: "TAS SILAH",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::StoneSword,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STONE,
+        accent_col: HUD_ICON_STONE_DARK,
+    },
+    CatalogEntry {
+        name: "AHSAP KILIC",
+        short: "A.KLC",
+        subtitle: "AHSAP SILAH",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::WoodSword,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_ICON_BARK,
+    },
+    CatalogEntry {
+        name: "KAMP ATESI",
+        short: "ATES",
+        subtitle: "ISINMA + PISIRME",
+        kind: CatalogKind::Block(material::CAMPFIRE_EMBER),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_FLAME,
+        accent_col: HUD_ICON_WOOD,
+    },
+    CatalogEntry {
+        name: "KOMUR",
+        short: "KOMUR",
+        subtitle: "YAKIT / ERITME",
+        kind: CatalogKind::Block(material::COAL_ORE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_ICON_BASALT,
+        accent_col: HUD_ICON_STONE_DARK,
+    },
+    CatalogEntry {
+        name: "DEMIR CEVHERI",
+        short: "D.CEV",
+        subtitle: "HAM DEMIR CEVHERI",
+        kind: CatalogKind::Block(material::IRON_ORE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_ICON_STONE,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "DEMIR KULCE",
+        short: "DEMIR",
+        subtitle: "ISLENMIS METAL",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR BALTA",
+        short: "D.BLT",
+        subtitle: "ODUN 4.6X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::IronAxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR KAZMA",
+        short: "D.KZM",
+        subtitle: "KAYA 4.6X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::IronPickaxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR KUREK",
+        short: "D.KRK",
+        subtitle: "GENIS KAZI 2.0M",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::IronShovel,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR KILIC",
+        short: "D.KLC",
+        subtitle: "DEMIR SILAH",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::IronSword,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "PISMIS YEMEK",
+        short: "YEMEK",
+        subtitle: "+70 ACLIK +35 CAN",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::ConsumableFood,
+        category: CatalogCategory::Consumables,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_ICON_FLAME,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç veya meyve).
 pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, size: usize, entry: &CatalogEntry) {
     match entry.role {
-        ItemRole::WoodAxe | ItemRole::StoneAxe => {
+        ItemRole::WoodAxe | ItemRole::StoneAxe | ItemRole::IronAxe => {
             let is_wood = entry.role == ItemRole::WoodAxe;
-            let head_col = if is_wood { HUD_ICON_WOOD } else { HUD_ICON_STONE };
-            let dark_col = if is_wood { HUD_ICON_BARK } else { HUD_ICON_STONE_DARK };
+            let is_iron = entry.role == ItemRole::IronAxe;
+            let head_col = if is_wood {
+                HUD_ICON_WOOD
+            } else if is_iron {
+                HUD_ICON_STEEL
+            } else {
+                HUD_ICON_STONE
+            };
+            let dark_col = if is_wood {
+                HUD_ICON_BARK
+            } else if is_iron {
+                HUD_ICON_BASALT
+            } else {
+                HUD_ICON_STONE_DARK
+            };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // Çapraz ahşap sap + üst-sağda geniş balta ağzı
-            for i in 3..(size.saturating_sub(3)) {
-                let px = x + i;
-                let py = y + size - 1 - i;
-                canvas.fill_rect(px, py.saturating_sub(1), 2, 2, HUD_ICON_BARK);
-            }
-            let head_w = (size * 5 / 11).max(6);
-            let head_h = (size * 4 / 9).max(6);
-            let hx = x + size.saturating_sub(head_w + 2);
-            let hy = y + 2;
-            canvas.fill_rect(hx, hy, head_w, head_h, head_col);
-            canvas.fill_rect(hx, hy + head_h - 2, head_w.saturating_sub(2), 2, dark_col);
-            canvas.fill_rect(hx + head_w - 2, hy + 1, 2, head_h.saturating_sub(2), edge_col);
-            canvas.draw_rect_border(hx, hy, head_w, head_h, 1, dark_col);
+            // Dikey voksel balta ikonu: ahşap sap + koyu deri sargı + X-ip + sol kavisli bıçak + sağ arka çekiç
+            let cx = x + (size * 56 / 100);
+            let sw = (size / 7).max(2);
+            // Ahşap sap
+            canvas.fill_rect(cx, y + 3, sw, size.saturating_sub(5), HUD_ICON_WOOD);
+            // Koyu kahverengi deri sargı şeritleri (sapın orta-altı)
+            let g1 = y + (size * 52 / 100);
+            let g2 = y + (size * 68 / 100);
+            canvas.fill_rect(cx, g1, sw, 2, HUD_ICON_BARK);
+            canvas.fill_rect(cx, g2, sw, 2, HUD_ICON_BARK);
+            // Sol tarafta kavisli bıçak (keskin parlak dış ağız)
+            let bw = (size * 30 / 100).max(5);
+            let bh = (size * 38 / 100).max(7);
+            let bx = cx.saturating_sub(bw);
+            let by = y + 3;
+            canvas.fill_rect(bx + 1, by + 1, bw.saturating_sub(1), bh.saturating_sub(2), head_col);
+            canvas.fill_rect(bx, by + 2, 2, bh.saturating_sub(4), edge_col);
+            canvas.fill_rect(bx + bw.saturating_sub(2), by + 2, 2, bh.saturating_sub(4), dark_col);
+            // Sağ tarafta küçük arka çekiç ucu
+            canvas.fill_rect(cx + sw, by + 3, (bw / 2).max(2), (bh / 2).max(3), dark_col);
+            // Üstte bej/altın X-ip bağlama sargısı
+            canvas.fill_rect(cx.saturating_sub(1), by + 2, sw + 2, 2, HUD_GOLD);
+            canvas.fill_rect(cx, by + 4, sw, 2, HUD_ICON_SAND);
             return;
         }
-        ItemRole::WoodPickaxe | ItemRole::StonePickaxe => {
+        ItemRole::WoodPickaxe | ItemRole::StonePickaxe | ItemRole::IronPickaxe => {
             let is_wood = entry.role == ItemRole::WoodPickaxe;
-            let head_col = if is_wood { HUD_ICON_WOOD } else { HUD_ICON_STONE };
-            let dark_col = if is_wood { HUD_ICON_BARK } else { HUD_ICON_STONE_DARK };
+            let is_iron = entry.role == ItemRole::IronPickaxe;
+            let head_col = if is_wood {
+                HUD_ICON_WOOD
+            } else if is_iron {
+                HUD_ICON_STEEL
+            } else {
+                HUD_ICON_STONE
+            };
+            let dark_col = if is_wood {
+                HUD_ICON_BARK
+            } else if is_iron {
+                HUD_ICON_BASALT
+            } else {
+                HUD_ICON_STONE_DARK
+            };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // Çapraz ahşap sap + üstte kavisli kazma başı
-            for i in 3..(size.saturating_sub(4)) {
-                let px = x + i;
-                let py = y + size - 1 - i;
-                canvas.fill_rect(px, py.saturating_sub(1), 2, 2, HUD_ICON_BARK);
-            }
-            let top_w = size.saturating_sub(6).max(8);
-            canvas.fill_rect(x + 3, y + 3, top_w, 3, head_col);
-            canvas.fill_rect(x + size.saturating_sub(6), y + 3, 3, top_w, head_col);
-            canvas.fill_rect(x + 2, y + 5, 3, 3, dark_col);
-            canvas.fill_rect(x + size.saturating_sub(8), y + size.saturating_sub(5), 3, 3, dark_col);
-            canvas.fill_rect(x + 5, y + 3, top_w.saturating_sub(4), 1, edge_col);
+            // 2. görsel: dikey sap + koyu deri kavrama + bej X-ip + iki yana kavisli taş/ahşap kazma kolları
+            let cx = x + size / 2 - 1;
+            let sw = (size / 8).max(2);
+            canvas.fill_rect(cx, y + 3, sw, size.saturating_sub(5), HUD_ICON_WOOD);
+            canvas.fill_rect(cx, y + (size * 58 / 100), sw, 3, HUD_ICON_BARK);
+            canvas.fill_rect(cx, y + (size * 76 / 100), sw, 2, HUD_ICON_BARK);
+            // Kavisli çift uçlu kazma kolu
+            let top_y = y + 4;
+            canvas.fill_rect(x + 4, top_y, size.saturating_sub(8), 3, head_col);
+            canvas.fill_rect(x + 2, top_y + 2, 3, 3, dark_col);
+            canvas.fill_rect(x + size.saturating_sub(5), top_y + 2, 3, 3, dark_col);
+            canvas.fill_rect(x + 5, top_y, size.saturating_sub(10), 1, edge_col);
+            // X-ip bağlama
+            canvas.fill_rect(cx.saturating_sub(1), top_y, sw + 2, 3, HUD_GOLD);
             return;
         }
-        ItemRole::WoodShovel | ItemRole::StoneShovel => {
+        ItemRole::WoodShovel | ItemRole::StoneShovel | ItemRole::IronShovel => {
             let is_wood = entry.role == ItemRole::WoodShovel;
-            let head_col = if is_wood { HUD_ICON_WOOD } else { HUD_ICON_STONE };
-            let dark_col = if is_wood { HUD_ICON_BARK } else { HUD_ICON_STONE_DARK };
+            let is_iron = entry.role == ItemRole::IronShovel;
+            let head_col = if is_wood {
+                HUD_ICON_WOOD
+            } else if is_iron {
+                HUD_ICON_STEEL
+            } else {
+                HUD_ICON_STONE
+            };
+            let dark_col = if is_wood {
+                HUD_ICON_BARK
+            } else if is_iron {
+                HUD_ICON_BASALT
+            } else {
+                HUD_ICON_STONE_DARK
+            };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // Çapraz ahşap sap (sol-alttan orta-sağa)
-            let stick_end = (size * 62 / 100).max(8);
-            for i in 3..stick_end {
-                let px = x + i;
-                let py = y + size - 1 - i;
-                canvas.fill_rect(px, py.saturating_sub(1), 2, 2, HUD_ICON_BARK);
-            }
-            // Geniş yuvarlatılmış kürek kepçesi (sağ-üstte)
-            let sw = (size * 42 / 100).max(7);
-            let sh = (size * 42 / 100).max(7);
-            let sx = x + size.saturating_sub(sw + 2);
-            let sy = y + 2;
-            canvas.fill_rect(sx, sy + 1, sw, sh.saturating_sub(1), head_col);
-            canvas.fill_rect(sx + 1, sy, sw.saturating_sub(2), 2, edge_col);
-            canvas.fill_rect(sx + sw - 2, sy + 2, 2, sh.saturating_sub(3), dark_col);
-            canvas.fill_rect(sx + 1, sy + sh - 1, sw.saturating_sub(2), 1, dark_col);
+            // 2. görsel: üstte T-sap + koyu deri sargı + altta sivri uçlu geniş kürek kepçesi
+            let cx = x + size / 2 - 1;
+            let sw = (size / 8).max(2);
+            // Üst T-kabza
+            canvas.fill_rect(cx.saturating_sub(3), y + 2, sw + 6, 3, HUD_ICON_WOOD);
+            canvas.fill_rect(cx, y + 4, sw, (size * 48 / 100).max(6), HUD_ICON_WOOD);
+            canvas.fill_rect(cx, y + (size * 28 / 100), sw, 3, HUD_ICON_BARK);
+            // Kepçe + X-ip sargısı
+            let kw = (size * 42 / 100).max(8);
+            let kh = (size * 40 / 100).max(8);
+            let kx = x + (size - kw) / 2;
+            let ky = y + size.saturating_sub(kh + 2);
+            canvas.fill_rect(kx, ky, kw, kh.saturating_sub(2), head_col);
+            canvas.fill_rect(kx + 2, ky + kh.saturating_sub(2), kw.saturating_sub(4), 2, edge_col);
+            canvas.draw_rect_border(kx, ky, kw, kh.saturating_sub(1), 1, dark_col);
+            canvas.fill_rect(cx.saturating_sub(1), ky.saturating_sub(1), sw + 2, 2, HUD_GOLD);
+            return;
+        }
+        ItemRole::WoodSword | ItemRole::StoneSword | ItemRole::IronSword => {
+            let is_wood = entry.role == ItemRole::WoodSword;
+            let is_iron = entry.role == ItemRole::IronSword;
+            let blade_col = if is_wood {
+                HUD_ICON_WOOD
+            } else if is_iron {
+                HUD_ICON_STEEL
+            } else {
+                HUD_ICON_STONE
+            };
+            let dark_col = if is_wood {
+                HUD_ICON_BARK
+            } else if is_iron {
+                HUD_ICON_BASALT
+            } else {
+                HUD_ICON_STONE_DARK
+            };
+            let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
+            // 2. görsel: dikey kılıç — üstte uzun sivri namlu + taş uçlu siperlik & X-ip + deri kabza + taş topuz
+            let cx = x + size / 2 - 2;
+            let bw = 4usize;
+            let guard_y = y + (size * 64 / 100);
+            // Uzun namlu
+            canvas.fill_rect(cx, y + 3, bw, guard_y.saturating_sub(y + 3), blade_col);
+            canvas.fill_rect(cx + 1, y + 2, 2, 2, edge_col);
+            canvas.fill_rect(cx, y + 4, 1, guard_y.saturating_sub(y + 5), edge_col);
+            canvas.fill_rect(cx + bw - 1, y + 4, 1, guard_y.saturating_sub(y + 5), dark_col);
+            // Siperlik (crossguard) + ortada X-ip
+            canvas.fill_rect(cx.saturating_sub(4), guard_y, bw + 8, 3, dark_col);
+            canvas.fill_rect(cx.saturating_sub(2), guard_y, bw + 4, 3, HUD_ICON_WOOD);
+            canvas.fill_rect(cx, guard_y, bw, 3, HUD_GOLD);
+            // Deri kabza + alt taş topuz
+            canvas.fill_rect(cx + 1, guard_y + 3, 2, size.saturating_sub((guard_y - y) + 6).max(3), HUD_ICON_BARK);
+            canvas.fill_rect(cx, y + size - 4, bw, 2, blade_col);
             return;
         }
         ItemRole::ConsumableFood => {

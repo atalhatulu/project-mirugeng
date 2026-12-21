@@ -156,17 +156,37 @@ impl MirugengApp {
                 |p| self.world.is_solid_at_f64(p) || flora_solid_ref.is_solid_point(p),
                 |p| self.world.sample_contact_material_f64(p.x, p.y, p.z),
             );
+            // Hareket eden/devrilen ağaç veya kütük parçası karakterin içine girdiyse dışarı it
+            if !self.player.fly_mode {
+                if let Some(pushed) =
+                    self.debris
+                        .push_player_out_of_bodies(self.player.feet_pos, 0.32, 1.78)
+                {
+                    let head_clear = !self.world.is_solid_at_f64(pushed + glam::DVec3::Y * 1.55);
+                    let waist_clear = !self.world.is_solid_at_f64(pushed + glam::DVec3::Y * 0.75);
+                    if head_clear && waist_clear {
+                        self.player.feet_pos = pushed;
+                    } else {
+                        // Yatayda duvar/yamaç varsa karakteri sıkışmamak için kütüğün üstüne çıkar
+                        self.player.feet_pos.y += 0.35;
+                    }
+                }
+            }
             let mut debris_dirty = self.debris.update(dt, |p| {
                 self.world.is_solid_at_f64(p) || flora_solid_ref.is_solid_point(p)
             });
             // Dünyadaki dikili meşalelerden (tam alev ucundan) canlı 3B ateş + kıvılcım + duman fiziği
             self.torch_fx_accum += dt;
-            if self.torch_fx_accum >= 0.048 {
+            if self.torch_fx_accum >= 0.14 {
                 self.torch_fx_accum = 0.0;
                 let wind_v = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
                 for t in self.placed_torches.iter().take(24) {
                     if (t.flame_pos - eye_now).length_squared() <= 32.0 * 32.0 {
-                        self.debris.spawn_torch_flame(t.flame_pos, wind_v);
+                        if t.is_campfire {
+                            self.debris.spawn_campfire_flame(t.flame_pos, wind_v);
+                        } else {
+                            self.debris.spawn_torch_flame(t.flame_pos, wind_v);
+                        }
                         debris_dirty = true;
                     }
                 }
@@ -539,6 +559,29 @@ impl MirugengApp {
             sprinting_now,
             moving_now,
             self.prev_in_water,
+            self.game_mode == crate::chat::GameMode::Creative,
+        );
+        let player_pos_f32 = self.player.feet_position_f32();
+        let fire_positions: Vec<(glam::Vec3, bool)> = self
+            .placed_torches
+            .iter()
+            .map(|t| (t.flame_pos, t.is_campfire))
+            .collect();
+        let warmth_bonus =
+            crate::gameplay_hud::compute_fire_warmth_bonus_ex(player_pos_f32, &fire_positions);
+        let hour_f = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
+        let ambient_c = crate::gameplay_hud::compute_ambient_temp_c(
+            player_pos_f32,
+            self.seed,
+            hour_f,
+            self.vitals.season_index(),
+            &self.weather,
+        );
+        let eff_temp_c = (ambient_c + warmth_bonus).clamp(-40, 55);
+        self.vitals.apply_thermal_effect(
+            dt,
+            eff_temp_c,
+            warmth_bonus > 0,
             self.game_mode == crate::chat::GameMode::Creative,
         );
         if self.toasts.update(dt) {
@@ -1030,8 +1073,13 @@ impl MirugengApp {
                 + 0.08 * (elapsed * 12.1 + ti as f32 * 1.7).sin()
                 + 0.05 * (elapsed * 19.3 + ti as f32 * 2.9).cos();
             let slot = active_pl as usize;
-            point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, 12.5];
-            point_lights_col_int[slot] = [1.0, 0.58, 0.18, 2.25 * flk];
+            let (rad, intensity) = if t.is_campfire {
+                (14.0, 3.20 * flk)
+            } else {
+                (12.5, 2.25 * flk)
+            };
+            point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, rad];
+            point_lights_col_int[slot] = [1.0, 0.56, 0.16, intensity];
             point_lights_occ_a[slot] = [0.0; 4];
             point_lights_occ_b[slot] = [0.0; 4];
             active_pl += 1;
@@ -1071,7 +1119,7 @@ impl MirugengApp {
                     c.tree_pos.z,
                     (c.progress / crate::mining::TREE_CHOP_TIME_S).clamp(0.0, 1.0),
                 ],
-                [c.hit_point.x, c.hit_point.y, c.hit_point.z, 0.0],
+                [c.hit_point.x, c.hit_point.y, c.hit_point.z, c.hit_age_s],
             ),
             None => ([0.0; 4], [0.0; 4]),
         };

@@ -235,7 +235,7 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         1 => GameMode::Creative,
         _ => GameMode::Survival,
     };
-    let inventory = read_inv(&mut r)?;
+    let mut inventory = read_inv(&mut r)?;
     let sun_angle = read_f32(&mut r)?;
     let auto_sun = read_u8(&mut r)? != 0;
     let time_scale = read_f32(&mut r)?;
@@ -296,6 +296,21 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         }
         if !entries.is_empty() {
             deltas.push(((cx, cy, cz), entries));
+        }
+    }
+    // İsteğe bağlı geriye uyumlu alet dayanıklılığı kuyruğu (`b"DUR1"`).
+    if r.len() >= 4 + INV_TOTAL_SLOTS * 2 && &r[..4] == b"DUR1" {
+        let _ = read_bytes(&mut r, 4)?;
+        for i in 0..INV_TOTAL_SLOTS {
+            let dur = read_u16(&mut r)?;
+            if let Some(st) = inventory.slots[i].as_mut() {
+                let max_d = crate::catalog::max_durability_for(
+                    CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)].role,
+                );
+                if max_d > 0 {
+                    st.durability = if dur == 0 { max_d } else { dur.min(max_d) };
+                }
+            }
         }
     }
     Ok(Some(SaveData {
@@ -360,6 +375,11 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
             write_u16(&mut out, idx);
             out.push(mat);
         }
+    }
+    out.extend_from_slice(b"DUR1");
+    for slot in data.inventory.slots.iter() {
+        let dur = slot.map(|s| s.durability).unwrap_or(0);
+        write_u16(&mut out, dur);
     }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -570,6 +590,11 @@ mod tests {
         inv.active_slot = 3;
         inv.slots[0] = Some(ItemStack::new(1, 777));
         inv.slots[7] = Some(ItemStack::new(2, 42));
+        inv.slots[2] = Some(ItemStack {
+            item: crate::catalog::ITEM_STONE_PICKAXE,
+            count: 1,
+            durability: 37,
+        });
         inv.voxel_remainder[1] = 321;
         let data = SaveData {
             seed: 123_456_789,
@@ -607,6 +632,10 @@ mod tests {
         assert_eq!(loaded.inventory.active_slot, 3);
         assert_eq!(loaded.inventory.slots[0].map(|s| (s.item, s.count)), Some((1, 777)));
         assert_eq!(loaded.inventory.slots[7].map(|s| (s.item, s.count)), Some((2, 42)));
+        assert_eq!(
+            loaded.inventory.slots[2].map(|s| (s.item, s.count, s.durability)),
+            Some((crate::catalog::ITEM_STONE_PICKAXE, 1, 37))
+        );
         assert_eq!(loaded.inventory.voxel_remainder[1], 321);
         assert_eq!(loaded.deltas, data.deltas);
         assert_eq!(loaded.sun_angle, data.sun_angle);

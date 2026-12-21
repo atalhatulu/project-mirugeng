@@ -182,7 +182,106 @@ impl DebrisSystem {
         })
     }
 
-    /// Duran bir bloğa ışın atar -> `Some((body_id, hit_world, hit_normal, hit_t))`.
+    /// Hareket eden veya yeni devrilen/bölünen ağaç/kütük fizik gövdelerinin karakter kapsülünün
+    /// içine girmesini engeller: çakışma varsa oyuncuyu gövdenin lokal uzayında en yakın yan yüzeye
+    /// (gövde eksenine dik yönde) pürüzsüzce dışarı iter.
+    pub fn push_player_out_of_bodies(
+        &self,
+        feet_pos: DVec3,
+        radius: f32,
+        height: f32,
+    ) -> Option<DVec3> {
+        let mut pos = feet_pos;
+        let mut pushed_any = false;
+        let r = radius as f64;
+        let sample_ys = [
+            0.16f64,
+            (height as f64) * 0.35,
+            (height as f64) * 0.65,
+            (height as f64) - 0.14,
+        ];
+        let sample_xz = [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)];
+
+        for _iter in 0..12 {
+            let mut push_dir_xz: Option<(f64, f64, bool)> = None;
+            'body_loop: for b in &self.falling_bodies {
+                if b.held || b.crumble_stage > 0 || b.voxels.is_empty() {
+                    continue;
+                }
+                let wcom = b.world_com();
+                let max_r = (b.size_m.length() + radius + 0.5) as f64;
+                let dx_c = pos.x - wcom.x as f64;
+                let dy_c = (pos.y + (height as f64) * 0.5) - wcom.y as f64;
+                let dz_c = pos.z - wcom.z as f64;
+                if dx_c * dx_c + dy_c * dy_c + dz_c * dz_c > max_r * max_r {
+                    continue;
+                }
+                for &sy in &sample_ys {
+                    for &(ox, oz) in &sample_xz {
+                        let px = pos.x + ox;
+                        let py = pos.y + sy;
+                        let pz = pos.z + oz;
+                        if b.contains_world_point_for_player(px, py, pz) {
+                            // Gövdenin lokal eksenlerinden (X/Z/Y) en yakın dış çıkışı bul:
+                            // uzun yatay kütükte gövde boyunca değil, gövdeye DİK yana iter!
+                            let lp = b.world_to_local(Vec3::new(px as f32, py as f32, pz as f32));
+                            let candidates = [
+                                (lp.x.max(0.0), Vec3::NEG_X),
+                                ((b.size_m.x - lp.x).max(0.0), Vec3::X),
+                                (lp.z.max(0.0), Vec3::NEG_Z),
+                                ((b.size_m.z - lp.z).max(0.0), Vec3::Z),
+                                (lp.y.max(0.0), Vec3::NEG_Y),
+                                ((b.size_m.y - lp.y).max(0.0), Vec3::Y),
+                            ];
+                            let mut best_dist = f32::INFINITY;
+                            let mut best_world_dir = Vec3::X;
+                            let mut lift_up = false;
+                            for (d_face, local_n) in candidates {
+                                let wn = b.rot * local_n;
+                                let horiz = Vec3::new(wn.x, 0.0, wn.z);
+                                if horiz.length_squared() > 0.12 {
+                                    if d_face < best_dist {
+                                        best_dist = d_face;
+                                        best_world_dir = horiz.normalize();
+                                    }
+                                } else if wn.y > 0.65 && sy < 0.55 {
+                                    lift_up = true;
+                                }
+                            }
+                            if !best_dist.is_finite() {
+                                let fallback = Vec3::new(
+                                    (pos.x as f32) - wcom.x,
+                                    0.0,
+                                    (pos.z as f32) - wcom.z,
+                                )
+                                .normalize_or_zero();
+                                best_world_dir = if fallback.length_squared() > 0.01 {
+                                    fallback
+                                } else {
+                                    Vec3::X
+                                };
+                            }
+                            push_dir_xz =
+                                Some((best_world_dir.x as f64, best_world_dir.z as f64, lift_up));
+                            break 'body_loop;
+                        }
+                    }
+                }
+            }
+            let Some((dx, dz, lift_up)) = push_dir_xz else {
+                break;
+            };
+            pushed_any = true;
+            pos.x += dx * 0.14;
+            pos.z += dz * 0.14;
+            if lift_up {
+                pos.y += 0.08;
+            }
+        }
+        pushed_any.then_some(pos)
+    }
+
+    /// Duran bir bloğa (veya yere düşmüş kütük parçasına) ışın atar -> `Some((body_id, hit_world, hit_normal, hit_t))`.
     pub fn raycast_resting_body(
         &self,
         eye: DVec3,
@@ -199,7 +298,12 @@ impl DebrisSystem {
         let mut best_t = max_dist;
 
         for b in &self.falling_bodies {
-            if b.held || !b.resting || b.crumble_stage > 0 || b.voxels.is_empty() {
+            // Kesilip bölünmüş kütük parçaları (`break_drop_items > 0`) yerde hafifçe yerleşirken de kırılabilir.
+            if b.held
+                || (!b.resting && b.break_drop_items == 0)
+                || b.crumble_stage > 0
+                || b.voxels.is_empty()
+            {
                 continue;
             }
             let (wmin, wmax) = b.world_aabb();
@@ -601,12 +705,24 @@ impl DebrisSystem {
                     }
                 }
                 let world_pivot = b.origin + b.com_local + b.rot * (pivot_local - b.com_local);
-                let q = Quat::from_axis_angle(tip_axis, 0.045);
-                let new_rot = (q * b.rot).normalize();
-                b.origin = world_pivot - b.com_local - new_rot * (pivot_local - b.com_local);
+                // Taban menteşesini kütüğün ön kenarında (devrilme yönü tarafında) kilitle:
+                // gövde dik konumdan yatay zemine kadar tam kütük kenarından yay çizerek devrilir,
+                // asla geriye/oyuncuya kaymaz ve kütüğün arkasına taşmaz.
+                let half_r = (b.size_m.x.max(b.size_m.z) * 0.35).clamp(0.18, 0.45);
+                let hinge_w = world_pivot + fall_dir * half_r;
+                let init_rot = b.rot;
+                let init_angle = 0.04f32;
+                let new_rot = (Quat::from_axis_angle(tip_axis, init_angle) * init_rot).normalize();
+                b.origin = hinge_w - b.com_local - new_rot * (pivot_local - b.com_local);
                 b.rot = new_rot;
                 b.vel = Vec3::ZERO;
-                b.ang_vel += tip_axis * 0.95;
+                b.ang_vel = tip_axis * 0.28;
+                b.hinge_world = Some(hinge_w);
+                b.hinge_axis = tip_axis;
+                b.hinge_angle = init_angle;
+                b.hinge_ang_vel = 0.28;
+                b.hinge_base_local = pivot_local;
+                b.hinge_init_rot = init_rot;
                 b.resting = false;
                 b.anchored = false;
                 b.ground_contact_prev = false;
@@ -787,6 +903,12 @@ impl DebrisSystem {
             resting: false,
             anchored: false,
             is_felled_tree: false,
+            hinge_world: None,
+            hinge_axis: Vec3::X,
+            hinge_angle: 0.0,
+            hinge_ang_vel: 0.0,
+            hinge_base_local: Vec3::ZERO,
+            hinge_init_rot: Quat::IDENTITY,
             break_drop_items: 0,
             ground_contact_prev: false,
             hold_dist,
@@ -951,6 +1073,12 @@ mod tests {
             resting: true,
             anchored: false,
             is_felled_tree: false,
+            hinge_world: None,
+            hinge_axis: Vec3::X,
+            hinge_angle: 0.0,
+            hinge_ang_vel: 0.0,
+            hinge_base_local: Vec3::ZERO,
+            hinge_init_rot: Quat::IDENTITY,
             break_drop_items: 0,
             ground_contact_prev: false,
             hold_dist: 3.0,

@@ -142,6 +142,418 @@ mat2 rot2d(float a) {
     return mat2(c, -s, s, c);
 }
 
+// Referans görseldeki 3B voksel balta (16x24x16 yüksek çözünürlüklü voksel modeli):
+// - Dikey 3x3 ahşap sap + alt dip çentiği + 2 grup koyu kahve deri kavrama sargısı
+// - Başta X-şeklinde açık krem/bej ip sargısı ve 4 köşe boğumu
+// - Sol tarafta kavisli, ince parlak ağızlı büyük taş/ahşap bıçak + sağ tarafta arka çekiç çıkıntısı
+vec4 sample_held_axe_voxel(ivec3 p, int tier) {
+    if (any(lessThan(p, ivec3(0))) || p.x >= 16 || p.y >= 24 || p.z >= 16) {
+        return vec4(0.0);
+    }
+    float n = hash3_vox(p);
+    bool is_wood = (tier == 0);
+    bool is_iron = (tier == 2);
+
+    // 1) Ana balta bıçağı (sol / -X tarafı: x = 2..7, y = 14..22)
+    vec3 blade_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.45, 0.48, 0.52));
+    vec3 blade_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.44, 0.28, 0.14) : vec3(0.34, 0.37, 0.41));
+    vec3 blade_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.74, 0.78, 0.82));
+    if (p.x >= 2 && p.x <= 7 && p.y >= 14 && p.y <= 22 && p.z >= 7 && p.z <= 9) {
+        bool in_blade = false;
+        bool is_edge = false;
+        if (p.x == 7 && p.y >= 16 && p.y <= 20) {
+            in_blade = true;
+        } else if (p.x == 6 && p.y >= 15 && p.y <= 21) {
+            in_blade = true;
+            is_edge = (p.y == 15 || p.y == 21);
+        } else if (p.x == 5 && p.y >= 14 && p.y <= 22) {
+            in_blade = (p.z == 8) || (p.y >= 15 && p.y <= 21);
+            is_edge = (p.y == 14 || p.y == 22);
+        } else if (p.x == 4 && p.y >= 14 && p.y <= 22) {
+            in_blade = (p.z == 8) || (p.y >= 16 && p.y <= 20);
+            is_edge = (p.y <= 15 || p.y >= 21);
+        } else if (p.x == 3 && p.y >= 15 && p.y <= 21 && p.z == 8) {
+            in_blade = true;
+            is_edge = true;
+        } else if (p.x == 2 && p.y >= 16 && p.y <= 20 && p.z == 8) {
+            in_blade = true;
+            is_edge = true;
+        }
+        if (in_blade) {
+            vec3 c = is_edge ? blade_edge : mix(blade_mid, blade_dark, n * 0.65);
+            float mat_a = (!is_wood && is_edge) ? 3.0 : 1.0;
+            return vec4(c, mat_a);
+        }
+    }
+
+    // 2) Arka küt çekiç çıkıntısı (sağ / +X tarafı: x = 11..13, y = 17..19)
+    if (p.x >= 11 && p.x <= 13 && p.y >= 17 && p.y <= 19 && p.z >= 7 && p.z <= 9) {
+        bool in_back = (p.x == 11)
+            || (p.x == 12 && (p.z == 8 || p.y == 18))
+            || (p.x == 13 && p.y == 18 && p.z == 8);
+        if (in_back) {
+            bool is_tip = (p.x == 13 || (p.x == 12 && p.y == 19));
+            vec3 c = is_tip ? blade_edge : mix(blade_mid, blade_dark, n * 0.55);
+            return vec4(c, (!is_wood && is_tip) ? 3.0 : 1.0);
+        }
+    }
+
+    // 3) Üst kafa bağlantısı: X-şeklinde açık krem/bej ip sargısı + 4 köşe boğumu (y = 16..21)
+    vec3 rope_light = vec3(0.84, 0.72, 0.46);
+    vec3 rope_mid   = vec3(0.70, 0.56, 0.34);
+    vec3 rope_dark  = vec3(0.46, 0.34, 0.18);
+    if (p.x >= 7 && p.x <= 11 && p.y >= 16 && p.y <= 21 && p.z >= 6 && p.z <= 10) {
+        int dx = p.x - 9;
+        int dy = p.y - 18;
+        // Ön/arka yüzlerde (z = 6 veya z = 10) kabartmalı X-ip çaprazı + orta düğüm
+        if ((p.z == 6 || p.z == 10) && abs(dx) <= 1 && p.y >= 16 && p.y <= 20) {
+            bool on_x = (dx == dy) || (dx == -dy) || (dx == 0 && dy == 0);
+            bool top_band = (p.y == 20 && abs(dx) <= 1);
+            if (on_x || top_band) {
+                vec3 rc = (dx == 0 && dy == 0) ? rope_light : mix(rope_light, rope_mid, n * 0.55);
+                return vec4(rc, 1.0);
+            }
+        }
+        // Sol/sağ yan köşe boğumları (x = 7 veya x = 11, y = 16, 17, 20)
+        if ((p.x == 7 || p.x == 11) && p.z >= 7 && p.z <= 9 && (p.y == 16 || p.y == 20)) {
+            return vec4(mix(rope_light, rope_mid, n * 0.5), 1.0);
+        }
+        // Sap üst başlık halkası (y = 20 yatay bej ip, y = 21 ahşap başlık)
+        if (p.x >= 8 && p.x <= 10 && p.z >= 7 && p.z <= 9) {
+            if (p.y == 20) {
+                return vec4(mix(rope_light, rope_mid, n * 0.45), 1.0);
+            }
+            if (p.y == 18 && p.x == 9) {
+                return vec4(rope_dark, 1.0);
+            }
+        }
+    }
+
+    // 4) Dikey ahşap sap (x = 8..10, z = 7..9, y = 1..21) + alt dip çentiği + koyu deri sargı
+    bool pommel = (p.x == 7 && p.y >= 2 && p.y <= 3 && p.z >= 7 && p.z <= 9);
+    if (pommel) {
+        return vec4(mix(vec3(0.56, 0.36, 0.19), vec3(0.42, 0.25, 0.13), n * 0.6), 1.0);
+    }
+    if (p.x >= 8 && p.x <= 10 && p.z >= 7 && p.z <= 9 && p.y >= 1 && p.y <= 21) {
+        // Koyu kahverengi deri kavrama sargısı (2 grup yatay şerit: y = 4..7 ve y = 9..13)
+        bool leather_dark = (p.y == 4 || p.y == 6 || p.y == 9 || p.y == 11 || p.y == 13);
+        bool leather_mid  = (p.y == 5 || p.y == 10 || p.y == 12);
+        if (leather_dark) {
+            return vec4(mix(vec3(0.24, 0.14, 0.08), vec3(0.18, 0.10, 0.06), n * 0.55), 1.0);
+        }
+        if (leather_mid) {
+            return vec4(mix(vec3(0.36, 0.22, 0.12), vec3(0.29, 0.17, 0.09), n * 0.55), 1.0);
+        }
+        // Ahşap sap: ortada sıcak açık şerit, kenarlarda daha koyu damar (görseldeki 3 şeritli sap)
+        bool center_strip = (p.x == 9 && (p.z == 7 || p.z == 9)) || (p.z == 8 && (p.x == 8 || p.x == 10));
+        vec3 w_light = vec3(0.68, 0.45, 0.24);
+        vec3 w_mid   = vec3(0.55, 0.35, 0.18);
+        vec3 w_dark  = vec3(0.42, 0.26, 0.13);
+        vec3 wc = center_strip ? mix(w_light, w_mid, n * 0.45) : mix(w_mid, w_dark, n * 0.55);
+        return vec4(wc, 1.0);
+    }
+    return vec4(0.0);
+}
+
+// 1. görseldeki 3B voksel Meşale (16x24x16):
+// - Konik genişleyen yivli ahşap sap + ortada çapraz deri sargı
+// - Taçlı/mazgallı koyu demir ateş çanağı + içinde parlayan kor topu
+// - Çok katmanlı sivri voksel alev dili + tepede yükselen mini kıvılcım küpleri
+vec4 sample_held_torch_voxel(ivec3 p, float t) {
+    if (any(lessThan(p, ivec3(0))) || p.x >= 16 || p.y >= 24 || p.z >= 16) {
+        return vec4(0.0);
+    }
+    float n = hash3_vox(p);
+
+    // 1) Konik genişleyen ahşap gövde (y = 0..11) + deri sargı (y = 3..6)
+    if (p.y >= 0 && p.y <= 11) {
+        bool in_shaft = (p.y <= 7)
+            ? (p.x >= 7 && p.x <= 8 && p.z >= 7 && p.z <= 8)
+            : (p.x >= 6 && p.x <= 9 && p.z >= 6 && p.z <= 9);
+        // Geçiş katmanı (y = 8..9) hafif genişleme + köşeler yumuşatılmış
+        if (p.y == 8 || p.y == 9) {
+            bool corner = (p.x == 6 || p.x == 9) && (p.z == 6 || p.z == 9);
+            if (corner) in_shaft = false;
+        }
+        if (in_shaft) {
+            // Ortada koyu kahve çapraz bez/deri kavrama sargısı (y = 3..6)
+            if (p.y >= 3 && p.y <= 6) {
+                bool band = ((p.y + p.x) & 1) == 0;
+                vec3 wrap_c = band ? vec3(0.32, 0.20, 0.11) : vec3(0.22, 0.13, 0.07);
+                return vec4(mix(wrap_c, wrap_c * 0.78, n * 0.5), 1.0);
+            }
+            // Yivli sıcak ahşap sap
+            bool stripe = (p.x == 7 || p.x == 8) && (p.z == 6 || p.z == 9);
+            vec3 w_a = stripe ? vec3(0.66, 0.44, 0.23) : vec3(0.50, 0.32, 0.16);
+            return vec4(mix(w_a, w_a * 0.74, n * 0.55), 1.0);
+        }
+    }
+
+    // 2) Taçlı/mazgallı koyu demir ateş çanağı (y = 11..14)
+    if (p.y >= 11 && p.y <= 14 && p.x >= 5 && p.x <= 10 && p.z >= 5 && p.z <= 10) {
+        bool is_corner = (p.x == 5 || p.x == 10) && (p.z == 5 || p.z == 10);
+        bool is_rim = (p.x == 5 || p.x == 10 || p.z == 5 || p.z == 10);
+        bool in_bowl = false;
+        if (p.y == 11 && p.x >= 6 && p.x <= 9 && p.z >= 6 && p.z <= 9) {
+            in_bowl = true;
+        } else if (p.y == 12 && !is_corner) {
+            in_bowl = true;
+        } else if (p.y == 13) {
+            in_bowl = is_rim || (p.x >= 6 && p.x <= 9 && p.z >= 6 && p.z <= 9);
+        } else if (p.y == 14) {
+            // Kale burcu gibi mazgal dişleri: 4 köşe + kenar ortaları
+            bool crenel = is_corner || (is_rim && ((p.x == 7 || p.x == 8) || (p.z == 7 || p.z == 8)));
+            in_bowl = crenel;
+        }
+        if (in_bowl) {
+            vec3 iron = (p.y == 14) ? vec3(0.30, 0.30, 0.34) : vec3(0.20, 0.20, 0.24);
+            return vec4(mix(iron, iron * 0.68, n * 0.6), 1.0);
+        }
+    }
+
+    // 3) Çanağın içindeki parlayan kor topu (y = 14..17)
+    if (p.y >= 14 && p.y <= 17) {
+        vec3 qc = vec3(p) - vec3(7.5, 15.5, 7.5);
+        float d_coal = length(qc);
+        if (d_coal <= 1.95) {
+            float glow = 0.85 + 0.15 * sin(t * 10.0 + n * 6.0);
+            bool hot_crack = (n > 0.42);
+            vec3 coal_c = hot_crack ? vec3(0.98, 0.46, 0.10) * 1.15 : vec3(0.46, 0.20, 0.08);
+            return vec4(coal_c * glow, hot_crack ? 2.0 : 1.0);
+        }
+    }
+
+    // 4) Çok katmanlı sivri voksel alev dili (y = 15..22) + yükselen kıvılcımlar (y = 20..23)
+    if (p.y >= 15 && p.y <= 23) {
+        float h_f = float(p.y - 15) / 7.5;
+        float sway_x = sin(t * 11.0 + float(p.y) * 0.9) * 0.65 * h_f;
+        float sway_z = cos(t * 9.2 + float(p.y) * 0.8) * 0.55 * h_f;
+        vec2 fc = vec2(7.5 + sway_x, 7.5 + sway_z);
+        float d = length(vec2(float(p.x), float(p.z)) - fc);
+        float max_r = mix(2.55, 0.45, clamp(h_f, 0.0, 1.0)) * (0.88 + 0.20 * sin(t * 14.0 + float(p.y) * 1.4));
+        if (p.y <= 22 && d < max_r) {
+            float core_t = clamp(d / max(max_r, 0.01), 0.0, 1.0);
+            vec3 c_inner = vec3(1.00, 0.92, 0.36);
+            vec3 c_mid   = vec3(1.00, 0.56, 0.10);
+            vec3 c_outer = vec3(0.95, 0.24, 0.04);
+            vec3 fc_col = mix(mix(c_inner, c_mid, clamp(core_t * 1.4, 0.0, 1.0)), c_outer, smoothstep(0.45, 1.0, max(core_t, h_f * 0.85)));
+            return vec4(fc_col * 1.28, 2.0);
+        }
+        // Tepede yükselen 3 adet mini voksel kıvılcım
+        int sp1_y = 20 + int(mod(floor(t * 5.0), 4.0));
+        int sp2_y = 19 + int(mod(floor(t * 4.2 + 2.0), 5.0));
+        if ((p.y == sp1_y && p.x == 6 && p.z == 7) || (p.y == sp2_y && p.x == 9 && p.z == 8)) {
+            return vec4(vec3(1.0, 0.78, 0.22) * 1.35, 2.0);
+        }
+    }
+    return vec4(0.0);
+}
+
+// 2. görseldeki 3B voksel Kazma (16x24x16):
+// - Dikey ahşap sap + koyu deri kavrama + bej X-ip bağlama + çift taraflı kavisli sivri kazma başı
+vec4 sample_held_pickaxe_voxel(ivec3 p, int tier) {
+    if (any(lessThan(p, ivec3(0))) || p.x >= 16 || p.y >= 24 || p.z >= 16) {
+        return vec4(0.0);
+    }
+    float n = hash3_vox(p);
+    bool is_wood = (tier == 0);
+    bool is_iron = (tier == 2);
+    vec3 head_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.47, 0.50, 0.55));
+    vec3 head_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.27, 0.14) : vec3(0.34, 0.37, 0.42));
+    vec3 head_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.78, 0.82, 0.86));
+    vec3 rope_c    = vec3(0.84, 0.72, 0.46);
+
+    // 1) Kavisli çift uçlu kazma başı (x = 1..14, y = 15..20)
+    if (p.y >= 15 && p.y <= 20 && p.x >= 1 && p.x <= 14 && p.z >= 7 && p.z <= 8) {
+        int dx = abs(p.x * 2 - 15); // merkez 7.5'ten uzaklık (1, 3, 5, 7, 9, 11, 13)
+        bool in_arc = false;
+        bool is_tip = false;
+        if (dx <= 5 && p.y >= 18 && p.y <= 20) {
+            in_arc = true;
+            is_tip = (p.y == 20);
+        } else if (dx == 7 && p.y >= 17 && p.y <= 19) {
+            in_arc = true;
+            is_tip = (p.y == 19);
+        } else if (dx == 9 && p.y >= 16 && p.y <= 19) {
+            in_arc = (p.z == 7) || (p.y >= 17 && p.y <= 18);
+            is_tip = (p.y == 19 || p.y == 16);
+        } else if (dx == 11 && p.y >= 16 && p.y <= 18) {
+            in_arc = true;
+            is_tip = true;
+        } else if (dx == 13 && p.y >= 15 && p.y <= 17 && p.z == 7) {
+            in_arc = true;
+            is_tip = true;
+        }
+        if (in_arc) {
+            vec3 c = is_tip ? head_edge : mix(head_mid, head_dark, n * 0.6);
+            return vec4(c, (!is_wood && is_tip) ? 3.0 : 1.0);
+        }
+    }
+
+    // 2) Bej X-şeklinde ip bağlama sargısı (x = 6..9, y = 17..20, z = 6..9)
+    if (p.x >= 6 && p.x <= 9 && p.y >= 17 && p.y <= 20 && p.z >= 6 && p.z <= 9) {
+        if (p.z == 6 || p.z == 9) {
+            int lx = p.x - 6;
+            int ly = p.y - 17;
+            if (lx == ly || lx == (3 - ly) || p.y == 17) {
+                return vec4(mix(rope_c, rope_c * 0.78, n * 0.5), 1.0);
+            }
+        }
+    }
+
+    // 3) Dikey ahşap sap (x = 7..8, z = 7..8, y = 1..21) + koyu deri kavrama (y = 3..9)
+    if (p.x >= 7 && p.x <= 8 && p.z >= 7 && p.z <= 8 && p.y >= 1 && p.y <= 21) {
+        if (p.y >= 3 && p.y <= 9) {
+            bool dark_band = ((p.y & 1) == 1);
+            vec3 lc = dark_band ? vec3(0.24, 0.14, 0.08) : vec3(0.35, 0.21, 0.11);
+            return vec4(mix(lc, lc * 0.78, n * 0.5), 1.0);
+        }
+        vec3 wc = (p.x == 7) ? vec3(0.64, 0.42, 0.22) : vec3(0.50, 0.32, 0.16);
+        return vec4(mix(wc, wc * 0.76, n * 0.5), 1.0);
+    }
+    return vec4(0.0);
+}
+
+// 2. görseldeki 3B voksel Kürek (16x24x16):
+// - Altta yatay ahşap T-kabza + koyu deri sargı + bej X-ip bağlama + üstte geniş sivri taş/ahşap kepçe
+vec4 sample_held_shovel_voxel(ivec3 p, int tier) {
+    if (any(lessThan(p, ivec3(0))) || p.x >= 16 || p.y >= 24 || p.z >= 16) {
+        return vec4(0.0);
+    }
+    float n = hash3_vox(p);
+    bool is_wood = (tier == 0);
+    bool is_iron = (tier == 2);
+    vec3 head_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.48, 0.51, 0.56));
+    vec3 head_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.27, 0.14) : vec3(0.34, 0.37, 0.42));
+    vec3 head_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.78, 0.82, 0.86));
+    vec3 rope_c    = vec3(0.84, 0.72, 0.46);
+
+    // 1) Geniş sivri kürek kepçesi (x = 4..11, y = 14..22, z = 7..9)
+    if (p.y >= 14 && p.y <= 22 && p.x >= 4 && p.x <= 11 && p.z >= 7 && p.z <= 9) {
+        int dx = abs(p.x * 2 - 15); // 1, 3, 5, 7
+        int max_dx = (p.y <= 18) ? 7 : ((p.y == 19) ? 5 : ((p.y == 20) ? 5 : ((p.y == 21) ? 3 : 1)));
+        if (dx <= max_dx) {
+            bool is_rim = (dx == max_dx) || (p.y == 14) || (p.y >= 21);
+            bool in_plate = (p.z == 7) || (is_rim && p.z == 8) || (dx <= 1 && p.y <= 16 && p.z == 8);
+            if (in_plate) {
+                bool is_tip = (p.y >= 20 && dx == max_dx) || (p.y == 22);
+                vec3 c = is_tip ? head_edge : (is_rim ? head_dark : mix(head_mid, head_dark, n * 0.45));
+                return vec4(c, (!is_wood && is_tip) ? 3.0 : 1.0);
+            }
+        }
+    }
+
+    // 2) Kepçe boynunda bej X-ip bağlama (x = 6..9, y = 12..14, z = 6..9)
+    if (p.x >= 6 && p.x <= 9 && p.y >= 12 && p.y <= 14 && p.z >= 6 && p.z <= 9) {
+        bool shell = (p.z == 6 || p.z == 9 || p.x == 6 || p.x == 9);
+        if (shell && !(p.z == 6 && p.x == 6) && !(p.z == 9 && p.x == 9)) {
+            return vec4(mix(rope_c, rope_c * 0.76, n * 0.5), 1.0);
+        }
+    }
+
+    // 3) Alt yatay ahşap T-kabza (x = 5..10, y = 1..2, z = 7..8)
+    if (p.y >= 1 && p.y <= 2 && p.x >= 5 && p.x <= 10 && p.z >= 7 && p.z <= 8) {
+        vec3 wc = (p.y == 2) ? vec3(0.64, 0.42, 0.22) : vec3(0.48, 0.30, 0.15);
+        return vec4(mix(wc, wc * 0.78, n * 0.5), 1.0);
+    }
+
+    // 4) Dikey ahşap sap (x = 7..8, z = 7..8, y = 2..15) + koyu deri kavrama (y = 5..9)
+    if (p.x >= 7 && p.x <= 8 && p.z >= 7 && p.z <= 8 && p.y >= 2 && p.y <= 15) {
+        if (p.y >= 5 && p.y <= 9) {
+            bool dark_band = ((p.y & 1) == 1);
+            vec3 lc = dark_band ? vec3(0.24, 0.14, 0.08) : vec3(0.35, 0.21, 0.11);
+            return vec4(mix(lc, lc * 0.78, n * 0.5), 1.0);
+        }
+        vec3 wc = (p.x == 7) ? vec3(0.64, 0.42, 0.22) : vec3(0.50, 0.32, 0.16);
+        return vec4(mix(wc, wc * 0.76, n * 0.5), 1.0);
+    }
+    return vec4(0.0);
+}
+
+// 2. görseldeki 3B voksel Kılıç (16x24x16):
+// - Taş kabza topuzu + koyu deri sarılı kabza + taş uçlu ahşap siperlik ve X-ip + uzun oluklu namlu
+vec4 sample_held_sword_voxel(ivec3 p, int tier) {
+    if (any(lessThan(p, ivec3(0))) || p.x >= 16 || p.y >= 24 || p.z >= 16) {
+        return vec4(0.0);
+    }
+    float n = hash3_vox(p);
+    bool is_wood = (tier == 0);
+    bool is_iron = (tier == 2);
+    vec3 blade_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.50, 0.53, 0.58));
+    vec3 blade_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.26, 0.13) : vec3(0.34, 0.37, 0.42));
+    vec3 blade_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.80, 0.84, 0.88));
+    vec3 rope_c     = vec3(0.84, 0.72, 0.46);
+
+    // 1) Uzun taş/ahşap namlu (y = 9..22, x = 6..9, z = 7..8; dış kenarlar ince ve parlak keskin ağız)
+    if (p.y >= 9 && p.y <= 22 && p.x >= 6 && p.x <= 9 && p.z >= 7 && p.z <= 8) {
+        bool in_blade = false;
+        bool is_edge = false;
+        bool is_fuller = false;
+        if (p.y <= 20) {
+            bool outer_x = (p.x == 6 || p.x == 9);
+            in_blade = !outer_x || (p.z == 8);
+            is_edge = outer_x;
+            is_fuller = (!outer_x && p.z == 8 && p.y >= 11 && p.y <= 18);
+        } else if (p.y == 21) {
+            in_blade = (p.x >= 7 && p.x <= 8 && p.z == 8);
+            is_edge = true;
+        } else if (p.y == 22) {
+            in_blade = (p.x == 7 && p.z == 8);
+            is_edge = true;
+        }
+        if (in_blade) {
+            vec3 c = is_edge ? blade_edge : (is_fuller ? blade_dark : mix(blade_mid, blade_dark, n * 0.45));
+            return vec4(c, (!is_wood && is_edge) ? 3.0 : 1.0);
+        }
+    }
+
+    // 2) Geniş siperlik (crossguard: y = 7..8, x = 3..12) + ortada bej X-ip bağlama + taş uç kapaklar
+    if (p.y >= 7 && p.y <= 8 && p.x >= 3 && p.x <= 12 && p.z >= 6 && p.z <= 9) {
+        // Ortada kabartmalı X-ip
+        if (p.x >= 6 && p.x <= 9 && (p.z == 6 || p.z == 9)) {
+            bool on_x = (p.x == 6 && p.y == 7) || (p.x == 9 && p.y == 7)
+                     || (p.x == 7 && p.y == 8) || (p.x == 8 && p.y == 8);
+            if (on_x) {
+                return vec4(mix(rope_c, rope_c * 0.78, n * 0.5), 1.0);
+            }
+        }
+        if (p.z >= 7 && p.z <= 8) {
+            bool stone_cap = (p.x <= 4 || p.x >= 11);
+            if (stone_cap) {
+                return vec4(mix(blade_mid, blade_dark, n * 0.55), 1.0);
+            }
+            vec3 gw = (p.y == 8) ? vec3(0.62, 0.40, 0.20) : vec3(0.46, 0.28, 0.14);
+            return vec4(mix(gw, gw * 0.78, n * 0.5), 1.0);
+        }
+    }
+
+    // 3) Koyu kahverengi deri sarılı kabza (y = 3..6, x = 7..8, z = 7..8)
+    if (p.y >= 3 && p.y <= 6 && p.x >= 7 && p.x <= 8 && p.z >= 7 && p.z <= 8) {
+        bool dark_band = ((p.y & 1) == 0);
+        vec3 lc = dark_band ? vec3(0.24, 0.14, 0.08) : vec3(0.36, 0.22, 0.12);
+        return vec4(mix(lc, lc * 0.78, n * 0.5), 1.0);
+    }
+
+    // 4) Alt taş/ahşap kabza topuzu (pommel: y = 1..2, x = 6..9, z = 7..8)
+    if (p.y >= 1 && p.y <= 2 && p.x >= 6 && p.x <= 9 && p.z >= 7 && p.z <= 8) {
+        bool edge = (p.x == 6 || p.x == 9);
+        vec3 pc_col = edge ? blade_dark : blade_mid;
+        return vec4(mix(pc_col, blade_dark, n * 0.5), 1.0);
+    }
+    return vec4(0.0);
+}
+
+// Yüksek çözünürlüklü (16x24x16) elde tutulan eşya seçici (Meşale, Balta, Kazma, Kürek, Kılıç)
+// tier: 0 = Ahşap, 1 = Taş, 2 = Demir/Çelik (26=Demir Balta, 27=Demir Kazma, 28=Demir Kürek, 29=Demir Kılıç)
+vec4 sample_held_hires_voxel(ivec3 p, uint item_id, float t) {
+    if (item_id == 10u) return sample_held_torch_voxel(p, t);
+    if (item_id == 13u || item_id == 16u || item_id == 26u) return sample_held_axe_voxel(p, item_id == 16u ? 0 : (item_id == 26u ? 2 : 1));
+    if (item_id == 14u || item_id == 17u || item_id == 27u) return sample_held_pickaxe_voxel(p, item_id == 17u ? 0 : (item_id == 27u ? 2 : 1));
+    if (item_id == 18u || item_id == 19u || item_id == 28u) return sample_held_shovel_voxel(p, item_id == 18u ? 0 : (item_id == 28u ? 2 : 1));
+    if (item_id == 20u || item_id == 21u || item_id == 29u) return sample_held_sword_voxel(p, item_id == 21u ? 0 : (item_id == 29u ? 2 : 1));
+    return vec4(0.0);
+}
+
 // 12x12x12 yerel voksel uzayında eşya geometrisi ve malzemesi:
 // out.rgb = albedo/emissive renk, out.a = 0 (boş), 1 (mat voksel), 2 (emissive ateş/kristal), 3 (parlak ayna/buz)
 vec4 sample_held_voxel(ivec3 p, uint item_id, float t) {
@@ -194,42 +606,50 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t) {
         return vec4(0.0);
     }
 
-    // 13 (Taş Balta) & 16 (Ahşap Balta): 3B sap + 3B kabartmalı balta başı
+    // 13 (Taş Balta) & 16 (Ahşap Balta): 3B sap + deri bağlama sargısı + pahlı 3B balta başı
     if (item_id == 13u || item_id == 16u) {
         bool is_wood = (item_id == 16u);
-        vec3 head_c = is_wood ? vec3(0.56, 0.39, 0.22) : vec3(0.56, 0.58, 0.62);
-        vec3 edge_c = is_wood ? vec3(0.70, 0.50, 0.28) : vec3(0.78, 0.81, 0.86);
-        // Diyagonal ahşap sap (2 voksel derinlik)
-        if (p.z >= 5 && p.z <= 6 && p.y >= 1 && p.y <= 9 && abs(p.x - p.y) <= 0) {
-            return vec4(mix(vec3(0.45, 0.29, 0.15), vec3(0.32, 0.20, 0.11), n), 1.0);
+        vec3 head_c = is_wood ? vec3(0.58, 0.40, 0.22) : vec3(0.54, 0.57, 0.62);
+        vec3 edge_c = is_wood ? vec3(0.74, 0.54, 0.30) : vec3(0.84, 0.87, 0.92);
+        vec3 wrap_c = vec3(0.30, 0.17, 0.08);
+        // Diyagonal ahşap sap (2 voksel derinlik) + boyunda deri bağlama sargısı
+        if (p.z >= 5 && p.z <= 6 && p.y >= 1 && p.y <= 9 && (p.x == p.y || (p.y >= 2 && p.y <= 8 && p.x == p.y + 1))) {
+            if (p.y >= 7 && p.y <= 8) {
+                return vec4(mix(wrap_c, wrap_c * 0.72, n), 1.0);
+            }
+            if (p.y == 1) {
+                return vec4(mix(vec3(0.34, 0.21, 0.11), vec3(0.24, 0.14, 0.07), n), 1.0);
+            }
+            vec3 wood_a = (p.x == p.y) ? vec3(0.47, 0.30, 0.16) : vec3(0.38, 0.24, 0.13);
+            return vec4(mix(wood_a, wood_a * 0.72, n), 1.0);
         }
-        if (p.z >= 5 && p.z <= 6 && p.y >= 2 && p.y <= 8 && p.x == p.y + 1) {
-            return vec4(mix(vec3(0.38, 0.24, 0.13), vec3(0.28, 0.17, 0.09), n), 1.0);
-        }
-        // 3B Balta başı (sol-üstte geniş ve pahlı)
+        // 3B Balta başı (sol-üstte geniş, taşta keskin parlak pah)
         if (p.z >= 4 && p.z <= 7 && p.y >= 6 && p.y <= 10 && p.x >= 4 && p.x <= 8) {
             bool thick_core = (p.x >= 6 && p.y >= 7 && p.y <= 9);
             bool blade = (p.z >= 5 && p.z <= 6 && p.x >= 4 && p.x <= 7 && p.y >= 6 && p.y <= 10);
             if (thick_core || blade) {
                 bool is_edge = (p.x == 4 || p.y == 10);
-                return vec4(mix(is_edge ? edge_c : head_c, head_c * 0.82, n * 0.35), 1.0);
+                float mat_a = (!is_wood && is_edge) ? 3.0 : 1.0;
+                return vec4(mix(is_edge ? edge_c : head_c, head_c * 0.78, n * 0.35), mat_a);
             }
         }
         return vec4(0.0);
     }
 
-    // 14 (Taş Kazma) & 17 (Ahşap Kazma): 3B sap + kavisli çift uçlu 3B kazma başı
+    // 14 (Taş Kazma) & 17 (Ahşap Kazma): 3B sap + deri sargı + kavisli çift uçlu 3B kazma başı
     if (item_id == 14u || item_id == 17u) {
         bool is_wood = (item_id == 17u);
-        vec3 head_c = is_wood ? vec3(0.56, 0.39, 0.22) : vec3(0.56, 0.58, 0.62);
-        vec3 edge_c = is_wood ? vec3(0.72, 0.52, 0.28) : vec3(0.80, 0.84, 0.88);
-        if (p.z >= 5 && p.z <= 6 && p.y >= 1 && p.y <= 8 && abs(p.x - p.y) <= 0) {
-            return vec4(mix(vec3(0.45, 0.29, 0.15), vec3(0.31, 0.19, 0.10), n), 1.0);
+        vec3 head_c = is_wood ? vec3(0.58, 0.40, 0.22) : vec3(0.54, 0.57, 0.62);
+        vec3 edge_c = is_wood ? vec3(0.75, 0.55, 0.30) : vec3(0.85, 0.89, 0.94);
+        vec3 wrap_c = vec3(0.30, 0.17, 0.08);
+        if (p.z >= 5 && p.z <= 6 && p.y >= 1 && p.y <= 8 && (p.x == p.y || (p.y >= 2 && p.y <= 7 && p.x == p.y + 1))) {
+            if (p.y == 7) {
+                return vec4(mix(wrap_c, wrap_c * 0.72, n), 1.0);
+            }
+            vec3 wood_a = (p.x == p.y) ? vec3(0.47, 0.30, 0.16) : vec3(0.36, 0.22, 0.12);
+            return vec4(mix(wood_a, wood_a * 0.72, n), 1.0);
         }
-        if (p.z >= 5 && p.z <= 6 && p.y >= 2 && p.y <= 7 && p.x == p.y + 1) {
-            return vec4(mix(vec3(0.36, 0.22, 0.12), vec3(0.26, 0.16, 0.09), n), 1.0);
-        }
-        // Kavisli baş (y = 7..10)
+        // Kavisli baş (y = 7..10) + ortada deri bağlama bileziği
         bool arc = (p.z >= 5 && p.z <= 6) && (
             (p.y == 10 && p.x >= 4 && p.x <= 8) ||
             (p.y == 9 && p.x >= 3 && p.x <= 9) ||
@@ -237,21 +657,29 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t) {
             (p.y == 7 && (p.x == 2 || p.x == 9))
         );
         bool collar = (p.z >= 4 && p.z <= 7 && p.x >= 6 && p.x <= 8 && p.y >= 8 && p.y <= 9);
+        if (collar && p.y == 8 && p.x == 7) {
+            return vec4(mix(wrap_c, wrap_c * 0.75, n), 1.0);
+        }
         if (arc || collar) {
             bool is_tip = (p.y <= 8 && (p.x <= 2 || p.x >= 9)) || p.y == 10;
-            return vec4(mix(is_tip ? edge_c : head_c, head_c * 0.80, n * 0.32), 1.0);
+            float mat_a = (!is_wood && is_tip) ? 3.0 : 1.0;
+            return vec4(mix(is_tip ? edge_c : head_c, head_c * 0.78, n * 0.32), mat_a);
         }
         return vec4(0.0);
     }
 
-    // 18 (Ahşap Kürek) & 19 (Taş Kürek): 3B ahşap sap + T-kabza + yanları kıvrık geniş 3B kürek kepçesi
+    // 18 (Ahşap Kürek) & 19 (Taş Kürek): 3B sap + T-kabza + sargı + yanları kıvrık 3B kürek kepçesi
     if (item_id == 18u || item_id == 19u) {
         bool is_wood = (item_id == 18u);
-        vec3 head_c = is_wood ? vec3(0.56, 0.39, 0.22) : vec3(0.56, 0.58, 0.62);
-        vec3 edge_c = is_wood ? vec3(0.72, 0.52, 0.28) : vec3(0.80, 0.84, 0.88);
-        // Diyagonal ahşap sap (y = 1..6)
+        vec3 head_c = is_wood ? vec3(0.58, 0.40, 0.22) : vec3(0.54, 0.57, 0.62);
+        vec3 edge_c = is_wood ? vec3(0.75, 0.55, 0.30) : vec3(0.85, 0.89, 0.94);
+        vec3 wrap_c = vec3(0.30, 0.17, 0.08);
+        // Diyagonal ahşap sap (y = 1..6) + boyunda bağlama sargısı
         if (p.z >= 5 && p.z <= 6 && p.y >= 1 && p.y <= 6 && (p.x == p.y || p.x == p.y + 1)) {
-            return vec4(mix(vec3(0.45, 0.29, 0.15), vec3(0.31, 0.19, 0.10), n), 1.0);
+            if (p.y == 5) {
+                return vec4(mix(wrap_c, wrap_c * 0.72, n), 1.0);
+            }
+            return vec4(mix(vec3(0.47, 0.30, 0.16), vec3(0.31, 0.19, 0.10), n), 1.0);
         }
         // Alt T-kabza
         if (p.z >= 4 && p.z <= 7 && p.y == 1 && p.x >= 0 && p.x <= 2) {
@@ -270,7 +698,8 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t) {
             );
             if (back_plate || rim_lip) {
                 bool is_tip = (p.y == 10 || p.x == 10);
-                return vec4(mix(is_tip ? edge_c : head_c, head_c * 0.82, n * 0.30), 1.0);
+                float mat_a = (!is_wood && is_tip) ? 3.0 : 1.0;
+                return vec4(mix(is_tip ? edge_c : head_c, head_c * 0.80, n * 0.30), mat_a);
             }
         }
         return vec4(0.0);
@@ -451,7 +880,7 @@ void main() {
         return;
     }
 
-    // 1. Minimalist 12x12 px, 1px inceliğinde nişangah (tasarım rehberi: 12x12 px, 1px thickness)
+    // 1. Minimalist 12x12 px, 1px inceliğinde nişangah + aktif kırma/kesme ilerleme halkası
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
     bool ch_dot = (d.x == 0 && d.y == 0);
@@ -459,6 +888,27 @@ void main() {
     if (ch_dot || ch_arm) {
         out_color = vec4(1.00, 1.00, 1.00, 0.88);
         return;
+    }
+    if (d.x <= 18 && d.y <= 18) {
+        uint prog_u8 = read_hud_byte(503, 951);
+        if (prog_u8 > 2u) {
+            float prog = float(prog_u8) / 255.0;
+            vec2 rel = vec2(pixel - center);
+            float rad = length(rel);
+            if (rad >= 11.0 && rad <= 15.5) {
+                // Saat 12'den (yukarı) saat yönünde [0..1] açı
+                float ang = atan(rel.x, -rel.y);
+                float frac = fract((ang < 0.0 ? ang + 6.2831853 : ang) / 6.2831853);
+                float ring_alpha = smoothstep(11.0, 11.9, rad) * (1.0 - smoothstep(14.5, 15.5, rad));
+                if (frac <= prog) {
+                    vec3 fill_c = mix(vec3(0.98, 0.78, 0.24), vec3(0.36, 0.94, 0.46), prog);
+                    out_color = vec4(fill_c, 0.92 * ring_alpha);
+                } else {
+                    out_color = vec4(0.08, 0.10, 0.13, 0.48 * ring_alpha);
+                }
+                return;
+            }
+        }
     }
 
     // 2. Ekran altında ortalı 9-slotlu Hotbar HUD (hud_data satır 380..480 -> toast + banner + 9 slot!)
@@ -706,29 +1156,89 @@ void main() {
                     vec2 uv_h = (vec2(hp) / 296.0) * 2.0 - 1.0;
                     float bob_x = cos(t_now * 7.8) * 0.065 * bob_amp;
                     float bob_y = abs(sin(t_now * 7.8)) * 0.075 * bob_amp;
-                    float swing_val = (swinging > 0.5) ? max(0.0, sin(t_now * 14.5)) : 0.0;
+                    // Ağırlıklı darbe eğrisi: hızlı geri çekme -> sert vuruş -> toparlanma
+                    float swing_strike = 0.0;
+                    float swing_windup = 0.0;
+                    if (swinging > 0.5) {
+                        float ph = fract(t_now * 2.5);
+                        if (ph < 0.26) {
+                            swing_windup = smoothstep(0.0, 0.26, ph);
+                        } else if (ph < 0.50) {
+                            float s = (ph - 0.26) / 0.24;
+                            swing_windup = 1.0 - s;
+                            swing_strike = sin(s * 1.5707963);
+                        } else {
+                            float r = (ph - 0.50) / 0.50;
+                            swing_strike = pow(1.0 - r, 2.2);
+                        }
+                    }
+
+                    bool is_torch = (item_id == 10u);
+                    bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u);
+                    bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u);
+                    bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u);
+                    bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u);
+                    bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
 
                     // 3B kamera ışını (ekran +Y aşağı olduğundan -uv_h.y yukarı bakar)
-                    vec3 ro = vec3(0.0 - bob_x, 0.15 + bob_y, 2.38 - swing_val * 0.28);
+                    float z_push = is_shovel ? (swing_strike * 0.34 - swing_windup * 0.12)
+                                             : (swing_strike * 0.30 - swing_windup * 0.10);
+                    float x_push = (is_axe || is_sword) ? (swing_strike * 0.18 - swing_windup * 0.08) : 0.0;
+                    float y_push = is_shovel ? (-swing_strike * 0.12) : (swing_windup * 0.08);
+                    vec3 ro = vec3(0.0 - bob_x - x_push, 0.15 + bob_y - y_push, 2.38 - z_push);
                     vec3 rd = normalize(vec3(uv_h.x * 0.72, -uv_h.y * 0.72, -1.42));
 
-                    // Eşya türüne göre doğal 3B tutuş açısı + vuruş rotasyonu
-                    float yaw_a = (item_id == 10u) ? 0.25 : ((item_id == 0u || item_id >= 13u) ? -0.42 : 0.62);
-                    float pitch_a = (item_id == 10u) ? -0.14 : ((item_id == 0u || item_id >= 13u) ? -0.18 : 0.34);
-                    pitch_a -= swing_val * 0.68;
-                    yaw_a += swing_val * 0.32;
+                    // Eşya türüne göre doğal 3B tutuş açısı + alet karakterine özel vuruş rotasyonu
+                    float yaw_a = is_torch ? 0.32
+                                : (is_axe ? -0.58
+                                : (is_pick ? -0.46
+                                : (is_shovel ? -0.44
+                                : (is_sword ? -0.52
+                                : ((item_id == 0u) ? -0.42 : 0.62)))));
+                    float pitch_a = is_torch ? -0.14
+                                  : (is_shovel ? -0.24
+                                  : (is_hires ? -0.14
+                                  : ((item_id == 0u) ? -0.18 : 0.34)));
+                    float roll_a = is_axe ? -0.18 : (is_sword ? -0.22 : (is_pick ? -0.14 : 0.0));
+                    if (is_axe) {
+                        // Balta: yandan çapraz kesme vuruşu
+                        yaw_a += swing_strike * 0.68 - swing_windup * 0.24;
+                        pitch_a -= swing_strike * 0.42 - swing_windup * 0.16;
+                        roll_a += swing_strike * 0.36 - swing_windup * 0.12;
+                    } else if (is_sword) {
+                        // Kılıç: hızlı çapraz savurma
+                        yaw_a += swing_strike * 0.82 - swing_windup * 0.28;
+                        pitch_a -= swing_strike * 0.48 - swing_windup * 0.18;
+                        roll_a += swing_strike * 0.52 - swing_windup * 0.14;
+                    } else if (is_pick) {
+                        // Kazma: yukarıdan sert dikey saplama
+                        pitch_a -= swing_strike * 0.92 - swing_windup * 0.32;
+                        yaw_a += swing_strike * 0.16;
+                    } else if (is_shovel) {
+                        // Kürek: alttan öne kepçeleme ve savurma
+                        pitch_a += swing_strike * 0.42 - swing_windup * 0.36;
+                        yaw_a += swing_strike * 0.32 - swing_windup * 0.14;
+                        roll_a = -swing_strike * 0.24;
+                    } else {
+                        pitch_a -= swing_strike * 0.64 - swing_windup * 0.18;
+                        yaw_a += swing_strike * 0.28;
+                    }
 
-                    // Işını 3B lokal [0, 12]^3 voksel uzayına döndür
+                    // Işını 3B lokal voksel uzayına döndür (hires araçlar: 16x24x16, diğerleri: 12x12x12)
+                    if (abs(roll_a) > 0.001) {
+                        ro.xy = rot2d(roll_a) * ro.xy;
+                        rd.xy = rot2d(roll_a) * rd.xy;
+                    }
                     ro.yz = rot2d(pitch_a) * ro.yz;
                     rd.yz = rot2d(pitch_a) * rd.yz;
                     ro.xz = rot2d(yaw_a) * ro.xz;
                     rd.xz = rot2d(yaw_a) * rd.xz;
 
-                    // [-1, 1] -> [0, 12] voksel uzayı
-                    vec3 v_ro = ro * 6.0 + vec3(6.0);
+                    ivec3 grid_dim = is_hires ? ivec3(16, 24, 16) : ivec3(12, 12, 12);
+                    vec3 v_ro = is_hires ? (ro * 11.5 + vec3(8.0, 12.2, 8.0)) : (ro * 6.0 + vec3(6.0));
                     vec3 inv_rd = 1.0 / mix(rd, vec3(1e-5), lessThan(abs(rd), vec3(1e-5)));
                     vec3 t0 = (vec3(0.0) - v_ro) * inv_rd;
-                    vec3 t1 = (vec3(12.0) - v_ro) * inv_rd;
+                    vec3 t1 = (vec3(grid_dim) - v_ro) * inv_rd;
                     vec3 tmin_v = min(t0, t1);
                     vec3 tmax_v = max(t0, t1);
                     float t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.0));
@@ -745,11 +1255,14 @@ void main() {
                         else if (tmin_v.y >= tmin_v.z) face_n = vec3(0.0, -sign(rd.y), 0.0);
                         else face_n = vec3(0.0, 0.0, -sign(rd.z));
 
-                        for (int s = 0; s < 36; s++) {
-                            if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(12)))) {
+                        int max_steps = is_hires ? 64 : 36;
+                        for (int s = 0; s < max_steps; s++) {
+                            if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, grid_dim))) {
                                 break;
                             }
-                            vec4 vox = sample_held_voxel(cell, item_id, t_now);
+                            vec4 vox = is_hires
+                                ? sample_held_hires_voxel(cell, item_id, t_now)
+                                : sample_held_voxel(cell, item_id, t_now);
                             if (vox.a > 0.5) {
                                 // Gerçek 3B dünya ışıklandırması (güneş yönü + gece/gündüz + meşale alevi)
                                 vec3 col = vox.rgb;
@@ -760,10 +1273,28 @@ void main() {
                                     float amb = mix(0.24, 0.44, day_t);
                                     float diff = ndl * mix(0.28, 0.78, day_t);
                                     float side_shade = (face_n.y > 0.5) ? 1.06 : ((face_n.x != 0.0) ? 0.90 : 0.78);
-                                    vec3 lit = col * (amb + diff) * side_shade;
+                                    // Hafif 3B voksel komşu AO (sap-baş birleşiminde ve girintilerde derinlik)
+                                    ivec3 n_i = ivec3(round(face_n));
+                                    ivec3 t1 = (abs(n_i.x) > 0) ? ivec3(0, 1, 0) : ivec3(1, 0, 0);
+                                    ivec3 t2 = (abs(n_i.z) > 0) ? ivec3(0, 1, 0) : ivec3(0, 0, 1);
+                                    ivec3 front = cell + n_i;
+                                    float occ = 0.0;
+                                    if (is_hires) {
+                                        occ += (sample_held_hires_voxel(front + t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front - t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front + t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front - t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                    } else {
+                                        occ += (sample_held_voxel(front + t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front - t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front + t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front - t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                    }
+                                    float vox_ao = 1.0 - occ * 0.085;
+                                    vec3 lit = col * (amb + diff) * side_shade * vox_ao;
                                     // Meşale ahşap sapının üstüne kendi ateşinden sıcak ışık vur
                                     if (item_id == 10u) {
-                                        float to_flame = clamp(1.0 - max(8.5 - float(cell.y), 0.0) / 7.0, 0.0, 1.0);
+                                        float to_flame = clamp(1.0 - max(15.0 - float(cell.y), 0.0) / 11.0, 0.0, 1.0);
                                         float flk = 0.88 + 0.12 * sin(t_now * 15.0);
                                         lit += col * vec3(1.0, 0.55, 0.18) * to_flame * (0.45 + 0.45 * max(face_n.y, 0.0)) * flk;
                                     }
@@ -821,9 +1352,9 @@ void main() {
                 }
             }
 
-            ivec2 map_orig = ivec2(img_size.x - 166, 14);
+            ivec2 map_orig = ivec2(img_size.x - 194, 14);
             ivec2 mp = pixel - map_orig;
-            if (mp.x >= 0 && mp.x < 152 && mp.y >= 0 && mp.y < 160) {
+            if (mp.x >= 0 && mp.x < 180 && mp.y >= 0 && mp.y < 160) {
                 uint idx = uint((792 + mp.y) * 512 + mp.x);
                 uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
                 if (code != 0u) {

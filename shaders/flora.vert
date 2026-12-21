@@ -22,6 +22,18 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 brush_sphere;
     vec4 weather_params;    // x: rain, y: snow, z: wetness, w: snow_cover
     vec4 wind_params;       // x: wind_x, y: wind_z, z: precip_time, w: lightning_flash
+    vec4 point_light_meta;
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
+    vec4 foliage_params;
+    vec4 chop_params;       // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
+    vec4 chop_hit;          // xyz: son vurus dunya konumu, w: son vurustan gecen sure (sn)
 } scene;
 
 layout(push_constant) uniform FloraPush {
@@ -303,7 +315,17 @@ void main() {
 
     // Koherent makro rüzgar: dünya uzayında ilerleyen esinti dalgaları.
     // Yalnızca 6.25 cm çayır/çalı uçları ve ladin dal uçları sallanır; gövde ve katı nesneler sabit kalır.
-    if (!is_solid_prop && !is_placed_obj && !is_billboard && tag >= 0.0) {
+    if (is_placed_obj && in_color_tint.a > 2.5) {
+        // 3B voksel kamp ateşi alev dansı: taban sabit, yükseklik arttıkça canlı esneme ve kıvrılma.
+        float h_f = clamp(in_pos_wind.w, 0.0, 1.0);
+        float p_ph = dot(world_base.xz, vec2(3.7, 5.1)) + local.x * 7.5 + local.z * 6.3;
+        float sway_x = sin(time * 9.0 + p_ph) * 0.032 + sin(time * 15.3 + local.y * 14.0) * 0.014;
+        float sway_z = cos(time * 8.1 + p_ph * 0.9) * 0.028 + cos(time * 13.7 + local.y * 12.0) * 0.012;
+        float stretch = 1.0 + (sin(time * 11.2 + p_ph * 1.1) * 0.14 + sin(time * 17.5) * 0.06) * h_f;
+        rot_p.x += sway_x * h_f * h_f;
+        rot_p.z += sway_z * h_f * h_f;
+        rot_p.y *= stretch;
+    } else if (!is_solid_prop && !is_placed_obj && !is_billboard && tag >= 0.0) {
         float w_coef = 0.0;
         if (is_atomic_tree) {
             // Gövde (tint maskesi 0) rijit; yalnızca yaprak/iğne uçları, gövde eksenine uzaklık ve yükseklikle ağırlıklı
@@ -328,6 +350,46 @@ void main() {
             rot_p.xz += wdir * amp;
             rot_p.y -= abs(amp) * 0.22;
             rot_p.xz += wperp * amp * 0.18 * flutter;
+        }
+    }
+
+    // Kesilen ağacın bütünlüğünü bozmayan rijit kök-pivotlu sallanma:
+    // Yalnızca doğrusal/rijit dönüş uygulanır (T-kavşak yarılması veya parça ayrılması 0!).
+    if (is_atomic_tree && scene.chop_params.w > 0.0005) {
+        vec2 d_root = world_base.xz - scene.chop_params.xz;
+        if (dot(d_root, d_root) < 0.75 && abs(world_base.y - scene.chop_params.y) < 2.2) {
+            float prog = clamp(scene.chop_params.w, 0.0, 1.0);
+            float hit_age = max(scene.chop_hit.w, 0.0);
+            vec2 hit_vec = scene.chop_params.xz - scene.chop_hit.xz;
+            float hlen = length(hit_vec);
+            vec2 push_dir = (hlen > 0.02) ? (hit_vec / hlen) : vec2(1.0, 0.0);
+            vec2 side_dir = vec2(-push_dir.y, push_dir.x);
+
+            // Tok, kısa ve abartısız darbe salınımı (tepede ~25-35 cm, göz hizasında ~3-4 cm)
+            float env = exp(-hit_age * 6.0);
+            float ang_push = sin(hit_age * 20.0) * env * (0.018 + 0.008 * prog);
+            float ang_side = sin(hit_age * 16.0 + 1.1) * env * (0.008 + 0.004 * prog);
+            // Kesim sonuna doğru devrilme yönüne hafif ön eğilme (0..~2.5°)
+            float lean_p = smoothstep(0.45, 1.0, prog);
+            float lean_ang = lean_p * lean_p * 0.042;
+
+            float pitch_f = lean_ang + ang_push;
+            float pitch_s = ang_side;
+            // Kök noktası (0,0,0) etrafında saf rijit 3B eğim dönüşü (gövde + dallar + yapraklar tek parça)
+            float along = dot(rot_p.xz, push_dir);
+            float across = dot(rot_p.xz, side_dir);
+            float cf = cos(pitch_f);
+            float sf = sin(pitch_f);
+            float along_r = along * cf + rot_p.y * sf;
+            float y_r = -along * sf + rot_p.y * cf;
+
+            float cs = cos(pitch_s);
+            float ss = sin(pitch_s);
+            float across_r = across * cs + y_r * ss;
+            float y_final = -across * ss + y_r * cs;
+
+            rot_p.xz = push_dir * along_r + side_dir * across_r;
+            rot_p.y = y_final;
         }
     }
 
@@ -366,7 +428,8 @@ void main() {
     v_rel_pos = rel_pos;
     v_world_pos = world_pos;
     v_normal = curved_rot_n;
-    vec3 inst_hue = is_placed_obj ? inst_rot_color.yzw : (inst_rot_color.yzw * (0.90 + 0.20 * inst_rnd));
+    bool is_item_drop = (!is_placed_obj && !is_atomic_tree && !is_solid_prop && !is_creature && !is_billboard && inst_pos_scale.w < 0.0);
+    vec3 inst_hue = (is_placed_obj || is_item_drop) ? inst_rot_color.yzw : (inst_rot_color.yzw * (0.90 + 0.20 * inst_rnd));
     vec3 base_tint_rgb = in_color_tint.rgb;
     if (!is_placed_obj && in_color_tint.a > 2.5 && inst_rot_color.w < 0.75) {
         // Kahverengi mantar varyantı: kırmızı şapka yerine sıcak krem taban üzerinden tonlanır
@@ -381,15 +444,19 @@ void main() {
     }
     // Yerel (dönmemiş/ölçeklenmemiş) voksel koordinatı: her 6.25/18.75/62.5 cm küpün rengi ve V-ızgarası küp kenarına tam oturur!
     float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.1875 : ((pc.cascade_pad.z >= 3u) ? 0.625 : 0.0625);
-    v_local_vox = vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
+    v_local_vox = is_item_drop
+        ? vec4((in_pos_wind.xyz + 0.07) / 0.14 * 4.0, 0.0)
+        : vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
     v_local_norm = in_norm_ao.xyz;
     v_local_axis_x = local_axis_x;
     v_local_axis_z = local_axis_z;
-    v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : (is_creature ? 0.95 : in_norm_ao.w));
-    v_translucency = (is_placed_obj || is_solid_prop) ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
+    v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : ((is_creature || is_item_drop) ? 0.96 : in_norm_ao.w));
+    v_translucency = (is_placed_obj || is_solid_prop || is_item_drop) ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
     if (is_placed_obj) {
         bool is_emissive_obj = (inst_pos_scale.w < 0.0) || (in_color_tint.a > 2.5);
         v_uv_kind = vec3(in_pos_wind.x + 0.5, in_pos_wind.y, is_emissive_obj ? 5.0 : 4.0);
+    } else if (is_item_drop) {
+        v_uv_kind = vec3((in_pos_wind.x + 0.07) / 0.14, (in_pos_wind.y + 0.07) / 0.14, 8.0);
     } else if (is_atomic_tree) {
         v_uv_kind = vec3(0.5, 1.0, 6.0);
     } else if (is_solid_prop) {
