@@ -984,6 +984,8 @@ impl VoxelMeshPipeline {
             last_sun_screen: [0.5, 0.2, 0.0, 1.0],
             last_weather_params: [0.0; 4],
             last_ambient_params: [0.0; 4],
+            last_tree_zoom_scale: 1.0,
+            last_tree_zoom_l0: 1.0,
             lod0_upload_gen: 0,
             descriptor_set_layout,
             descriptor_pool,

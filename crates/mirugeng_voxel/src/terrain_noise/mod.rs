@@ -1,6 +1,7 @@
 //! Prosedürel gürültü, 2 km Ada iklimi ve yükseklik haritası.
 
 mod config;
+mod infinite;
 mod island;
 #[cfg(test)]
 pub(crate) static TEST_CFG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -113,13 +114,39 @@ pub(super) fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// 2 km ada iklim modeli: ılıman yeşil çayır ve orman kuşağı.
+/// İklim modeli: 2 km ada modunda ılıman yeşil çayır/orman; sonsuz modda geniş ölçekli çok-biyomlu domain-warped iklim.
 /// Dönen değerler: `(abs_lat, temp, moisture, raw_lat)`.
 #[inline]
-pub fn sample_planet_climate(wx: f32, wz: f32, _h_m: f32, seed: u64) -> (f32, f32, f32, f32) {
-    let m_var = fbm2(wx * 0.0045 + 3.1, wz * 0.0045 - 2.7, seed ^ 0x151A, 2);
-    let moisture = (0.46 + m_var * 0.20).clamp(0.42, 0.68);
-    (0.34, 0.56, moisture, 0.34)
+pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32, f32, f32) {
+    if active_world_gen_config().is_island_mode() {
+        let m_var = fbm2(wx * 0.0045 + 3.1, wz * 0.0045 - 2.7, seed ^ 0x151A, 2);
+        let moisture = (0.46 + m_var * 0.20).clamp(0.42, 0.68);
+        (0.34, 0.56, moisture, 0.34)
+    } else {
+        let warp_x = (fbm2(wx * 0.00028 + 11.3, wz * 0.00028 - 7.1, seed ^ 0xA11A, 2) - 0.5) * 680.0;
+        let warp_z = (fbm2(wx * 0.00028 - 5.9, wz * 0.00028 + 9.4, seed ^ 0xB22B, 2) - 0.5) * 680.0;
+        let cwx = wx + warp_x;
+        let cwz = wz + warp_z;
+        let t_var = fbm2(cwx * 0.00042 - 4.7, cwz * 0.00042 + 6.2, seed ^ 0xC110, 3);
+        let m_var = fbm2(cwx * 0.00048 + 3.1, cwz * 0.00048 - 2.7, seed ^ 0x151A, 3);
+        let alt_cool = if h_m > 105.0 {
+            ((h_m - 105.0) / 150.0).clamp(0.0, 0.32)
+        } else {
+            0.0
+        };
+        let mut temp = (0.08 + t_var * 0.76 - alt_cool).clamp(0.08, 0.84);
+        let mut moisture = (0.14 + m_var * 0.72).clamp(0.14, 0.86);
+        let mut abs_lat = (1.0 - temp).clamp(0.05, 0.96);
+
+        let r = wx.hypot(wz);
+        if r < 850.0 {
+            let spawn_t = smoothstep_f32(850.0, 320.0, r);
+            temp = temp * (1.0 - spawn_t) + 0.52 * spawn_t;
+            moisture = moisture * (1.0 - spawn_t) + 0.54 * spawn_t;
+            abs_lat = abs_lat * (1.0 - spawn_t) + 0.38 * spawn_t;
+        }
+        (abs_lat, temp, moisture, abs_lat)
+    }
 }
 
 /// Verilen `(wx, wz)` konumundaki ada arazi yüksekliğini (metre) döndürür.
@@ -140,5 +167,9 @@ pub fn sample_biome_at(wx: f32, wz: f32, seed: u64) -> crate::biome_gen::BiomeId
 
 #[inline]
 pub(crate) fn sample_landscape_full_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32) {
-    sample_island_1km_m(wx, wz, seed)
+    if active_world_gen_config().is_island_mode() {
+        sample_island_1km_m(wx, wz, seed)
+    } else {
+        infinite::sample_infinite_world_m(wx, wz, seed)
+    }
 }

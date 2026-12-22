@@ -221,9 +221,10 @@ impl MirugengApp {
                                     .iter()
                                     .any(|t| t.is_campfire && t.flame_pos.distance(ppos) <= 3.5);
                                 if near_campfire {
-                                    if self.inventory.count_item(crate::catalog::ITEM_BERRY) > 0 {
+                                    let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                                    if is_creative || self.inventory.count_item(crate::catalog::ITEM_BERRY) > 0 {
                                         if self.inventory.room_for_item(crate::catalog::ITEM_COOKED_FOOD) > 0
-                                            && self.inventory.remove_item(crate::catalog::ITEM_BERRY, 1)
+                                            && (is_creative || self.inventory.remove_item(crate::catalog::ITEM_BERRY, 1))
                                         {
                                             let _ = self.inventory.add_item(crate::catalog::ITEM_COOKED_FOOD, 1);
                                             self.audio.play(crate::audio::SoundId::CraftSuccess);

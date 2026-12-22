@@ -118,6 +118,8 @@ pub struct VoxelMeshPipeline {
     last_sun_screen: [f32; 4],
     last_weather_params: [f32; 4],
     last_ambient_params: [f32; 4],
+    last_tree_zoom_scale: f32,
+    last_tree_zoom_l0: f32,
     lod0_upload_gen: u64,
     descriptor_set_layout: vk::DescriptorSetLayout,
     descriptor_pool: vk::DescriptorPool,

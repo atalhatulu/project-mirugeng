@@ -124,7 +124,7 @@ impl ChatState {
         ];
         const ITEM_SUGGESTIONS: &[&str] = &[
             "TAS", "AHSAP", "KUMTASI", "BAZALT", "TOPRAK", "CIMEN", "KUM", "KAR", "BUZ",
-            "LUMEN", "AYNA", "PRIZMA", "YIKIM",
+            "LUMEN", "AYNA", "PRIZMA", "YIKIM", "SU",
         ];
         let raw = self.input.trim_start();
         let body = raw.strip_prefix('/').unwrap_or(raw);
@@ -316,6 +316,7 @@ fn parse_item_name(raw: &str) -> Option<usize> {
         "light" | "lumen" | "isik" | "isikkuresi" => 10,
         "mirror" | "ayna" | "krom" => 11,
         "prism" | "prizma" => 12,
+        "water" | "su" | "kova" => crate::catalog::ITEM_WATER_BUCKET,
         _ => return None,
     };
     Some(alias)

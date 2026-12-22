@@ -161,6 +161,11 @@ pub struct MeshSceneUniforms {
     pub chop_params: [f32; 4],
     /// `xyz`: son vuruşun dünya konumu, `w`: ayrılmış
     pub chop_hit: [f32; 4],
+    /// `x`: tree_zoom_scale (`1.0..=5.0`, Z tuşuyla bakış konisinde ağaç LOD çarpanı),
+    /// `y`: tree_zoom_flash (`0..1`, Z detaylanmasında pembe parlama),
+    /// `z`: flora_stream_flash (`0..1`, yeni akışla yüklenen ağaç hücrelerinde pembe parlama),
+    /// `w`: ayrılmış (0.0)
+    pub tree_zoom_flash: [f32; 4],
 }
 
 #[repr(C)]

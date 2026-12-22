@@ -19,6 +19,7 @@ mod gameplay_hud;
 mod inventory;
 mod mining;
 mod flora_physics;
+mod flora_stream;
 mod gi_sync;
 mod physics;
 mod island_trees;
@@ -86,6 +87,7 @@ pub(crate) struct MirugengApp {
         mirugeng_voxel::GreedyChunkMesh,
     )>,
     pub(crate) coarse_remesh_timer: f32,
+    pub(crate) water_flow_accum: f32,
     pub(crate) gi_emissive_cd: f32,
     pub(crate) rt_pending_dirty: bool,
     pub(crate) gi_nearby_trees: Vec<mirugeng_voxel::editable_world::RtFloraProxy>,
@@ -135,6 +137,7 @@ pub(crate) struct MirugengApp {
     pub(crate) weather: WeatherSystem,
     pub(crate) audio: audio::AudioSystem,
     pub(crate) prev_in_water: bool,
+    pub(crate) water_foam_cd: f32,
     pub(crate) prev_grounded: bool,
     pub(crate) prev_bob_step: i32,
     pub(crate) player: PlayerController,
@@ -161,6 +164,11 @@ pub(crate) struct MirugengApp {
     pub(crate) max_frames: Option<u64>,
     pub(crate) screenshot_path: Option<String>,
     pub(crate) flora_lists: Box<[Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT]>,
+    pub(crate) flora_streamer: flora_stream::FloraCellStreamer,
+    pub(crate) tree_zoom_flash: f32,
+    pub(crate) flora_stream_flash: f32,
+    pub(crate) last_tree_zoom_factor: f32,
+    pub(crate) last_tree_zoom_fwd: Vec3,
     pub(crate) static_flora_colliders: flora_physics::StaticFloraColliders,
     pub(crate) debris: physics::DebrisSystem,
     pub(crate) last_held_item: Option<usize>,
@@ -320,12 +328,7 @@ impl MirugengApp {
                 startup_uploads.push_back((key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh));
             }
         }
-        // Creative modda kaydedilmiş palet envanteri Survival başlangıcına asla taşınmasın.
-        let saved_inventory = save_data
-            .as_ref()
-            .filter(|s| s.game_mode == chat::GameMode::Survival)
-            .map(|s| s.inventory.clone())
-            .unwrap_or_else(inventory::InventoryState::empty);
+        // Oyun daima temiz (boş) envanter ve Creative modda başlar.
         let mut streamer = InfiniteChunkStreamer::new(seed, initial_keys);
         streamer.set_render_chunks(256);
         streamer.register_edited_lod0_chunks(&loaded_edited_keys);
@@ -375,6 +378,7 @@ impl MirugengApp {
             next_cluster_job_id: 1,
             pending_gpu_chunk_uploads: startup_uploads,
             coarse_remesh_timer: 0.0,
+            water_flow_accum: 0.0,
             gi_emissive_cd: 0.0,
             rt_pending_dirty: false,
             gi_nearby_trees: Vec::new(),
@@ -423,6 +427,7 @@ impl MirugengApp {
             weather: WeatherSystem::default(),
             audio: audio::AudioSystem::new(),
             prev_in_water: false,
+            water_foam_cd: 0.0,
             prev_grounded: true,
             prev_bob_step: 0,
             player,
@@ -453,6 +458,11 @@ impl MirugengApp {
             max_frames,
             screenshot_path,
             flora_lists: Box::new(std::array::from_fn(|_| Vec::new())),
+            flora_streamer: flora_stream::FloraCellStreamer::new(),
+            tree_zoom_flash: 0.0,
+            flora_stream_flash: 0.0,
+            last_tree_zoom_factor: 1.0,
+            last_tree_zoom_fwd: Vec3::NEG_Z,
             static_flora_colliders: flora_physics::StaticFloraColliders::new(),
             debris: physics::DebrisSystem::new(seed),
             last_held_item: None,
@@ -476,8 +486,8 @@ impl MirugengApp {
             build_preview_stock_units: 0,
             build_preview_insufficient: false,
             build_preview_overlaps_player: false,
-            inventory: saved_inventory,
-            game_mode: chat::GameMode::Survival,
+            inventory: inventory::InventoryState::empty(),
+            game_mode: chat::GameMode::Creative,
             chat: chat::ChatState::default(),
             vitals: gameplay_hud::SurvivalVitals::default(),
             toasts: gameplay_hud::ToastQueue::new(),
@@ -670,10 +680,12 @@ impl ApplicationHandler for MirugengApp {
             pipeline
                 .set_extra_flora_tree_meshes(&ctx, &atlas.vertices, &atlas.indices, &atlas.ranges)
                 .expect("Space Colonization agac LOD atlasi yuklenemedi");
-            let (tree_lists, tree_count) =
-                island_trees::generate_island_trees(self.seed, self.player.feet_position_f32());
-            pipeline.update_static_flora_instances(DVec3::ZERO, &tree_lists);
-            *self.flora_lists = tree_lists;
+            let tree_count = self.flora_streamer.reset(
+                self.seed,
+                self.player.feet_position_f32(),
+                &mut self.flora_lists,
+            );
+            pipeline.update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
             self.static_flora_colliders
                 .rebuild(self.flora_lists.as_slice());
             let atlas_tris_k = atlas.indices.len() / 3000;

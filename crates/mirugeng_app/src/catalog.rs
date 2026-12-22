@@ -26,6 +26,7 @@ pub const ITEM_IRON_PICKAXE: usize = 27;
 pub const ITEM_IRON_SHOVEL: usize = 28;
 pub const ITEM_IRON_SWORD: usize = 29;
 pub const ITEM_COOKED_FOOD: usize = 30;
+pub const ITEM_WATER_BUCKET: usize = 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogKind {
@@ -51,6 +52,7 @@ pub enum ItemRole {
     IronShovel,
     IronSword,
     ConsumableFood,
+    WaterBucket,
 }
 
 /// Alet/eşya rolüne göre maksimum dayanıklılık (`0`: aşınmaz).
@@ -65,7 +67,7 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
         | ItemRole::IronSword => 220,
-        ItemRole::Standard | ItemRole::ConsumableFood => 0,
+        ItemRole::Standard | ItemRole::ConsumableFood | ItemRole::WaterBucket => 0,
     }
 }
 
@@ -89,7 +91,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 31] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 32] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -400,6 +402,16 @@ pub const CATALOG_ITEMS: [CatalogEntry; 31] = [
         primary_col: HUD_GOLD,
         accent_col: HUD_ICON_FLAME,
     },
+    CatalogEntry {
+        name: "SU KOVASI",
+        short: "SU",
+        subtitle: "SU DOK / AKIS",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::WaterBucket,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_ICON_STEEL,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç veya meyve).
@@ -580,6 +592,24 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                 let sy = (cy - r * 0.35).round().max(y as f32) as usize;
                 canvas.set_pixel(sx, sy, HUD_WHITE);
             }
+            return;
+        }
+        ItemRole::WaterBucket => {
+            // Metalik kova gövdesi + parlak cyan su yüzeyi + beyaz parlama
+            let bx = x + 3;
+            let by = y + (size * 34 / 100);
+            let bw = size.saturating_sub(6);
+            let bh = size.saturating_sub((size * 34 / 100) + 2);
+            // Üst taşıma sapı (kulp)
+            canvas.draw_rect_border(bx + 2, y + 2, bw.saturating_sub(4), (size * 30 / 100).max(4), 1, HUD_ICON_STEEL);
+            // Kova gövdesi
+            canvas.fill_rect(bx, by, bw, bh, HUD_ICON_STEEL);
+            canvas.fill_rect(bx + 2, by + bh.saturating_sub(2), bw.saturating_sub(4), 2, HUD_ICON_STONE_DARK);
+            canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_ICON_STONE_DARK);
+            // İçindeki parlak cyan su + beyaz kenar parlaması
+            let water_h = (bh * 45 / 100).max(3);
+            canvas.fill_rect(bx + 2, by + 1, bw.saturating_sub(4), water_h, HUD_CYAN);
+            canvas.fill_rect(bx + 3, by + 1, bw.saturating_sub(6), 1, HUD_WHITE);
             return;
         }
         ItemRole::Standard => {}

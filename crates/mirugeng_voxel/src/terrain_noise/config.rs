@@ -19,9 +19,9 @@ pub struct WorldGenConfig {
 impl Default for WorldGenConfig {
     fn default() -> Self {
         Self {
-            size_idx: 0,     // 2 KM ADA (R=1000 m, varsayılan odaklı oyun alanı)
+            size_idx: 4,     // SINIRSIZ (sonsuz prosedürel arazi)
             sea_idx: 1,      // DENGELI
-            biome_idx: 1,    // ORMAN (Tek biyom: yeşil çayır + orman + taşlık dağ)
+            biome_idx: 0,    // TUM BIYOMLAR (cok-biyomlu sonsuz iklim haritasi)
             mountain_idx: 1, // NORMAL
         }
     }
@@ -41,7 +41,7 @@ impl WorldGenConfig {
 
     #[inline]
     pub const fn is_default(self) -> bool {
-        self.size_idx == 0 && self.sea_idx == 1 && self.biome_idx == 1 && self.mountain_idx == 1
+        self.size_idx == 4 && self.sea_idx == 1 && self.biome_idx == 0 && self.mountain_idx == 1
     }
 
     #[inline]
@@ -100,9 +100,9 @@ impl WorldGenConfig {
 }
 
 static ACTIVE_WORLD_GEN_CONFIG: AtomicU64 = AtomicU64::new(WorldGenConfig {
-    size_idx: 0,
+    size_idx: 4,
     sea_idx: 1,
-    biome_idx: 1,
+    biome_idx: 0,
     mountain_idx: 1,
 }
 .pack());

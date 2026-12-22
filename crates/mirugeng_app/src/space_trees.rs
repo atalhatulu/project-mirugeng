@@ -456,6 +456,17 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                             let to_iy = |y: f32| ((y / vox_m).floor() as i32 - y_min_c).clamp(0, ny as i32 - 1) as usize;
                             let to_iz = |z: f32| ((z / vox_m).floor() as i32 + r_cells).clamp(0, nz as i32 - 1) as usize;
 
+                            // LOD 1/2'de ince gövde yaprakların altında ezilmesin: alt merkez sütunu (0..2.4 m)
+                            // baştan wood_m olarak işaretlenir.
+                            if li >= 1 {
+                                let ix_center = to_ix(0.0);
+                                let iz_center = to_iz(0.0);
+                                let ty_max = to_iy(2.4);
+                                for iy in 0..=ty_max {
+                                    grid[ix_center + (iy * nz + iz_center) * nx] = wood_m;
+                                }
+                            }
+
                             // A) Yaprak kümelerini lokal AABB'lerine rasterize et (hızlı O(clusters * local_box)!)
                             let is_coarse = vox_m >= 0.45;
                             let coarse_pad = if is_coarse { vox_m * 0.44 } else { 0.0 };
@@ -475,11 +486,18 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                 let inv_rz = 1.0 / rz.max(0.2);
                                 for iy in y0..=y1 {
                                     let wy = (iy as i32 + y_min_c) as f32 * vox_m + vox_m * 0.5;
+                                    if li >= 1 && wy < 1.35 {
+                                        continue;
+                                    }
                                     let dy = (wy - cl.center.y) * inv_ry;
                                     for iz in z0..=z1 {
                                         let wz = (iz as i32 - r_cells) as f32 * vox_m + vox_m * 0.5;
                                         let dz = (wz - cl.center.z) * inv_rz;
                                         for ix in x0..=x1 {
+                                            let idx = ix + (iy * nz + iz) * nx;
+                                            if li >= 1 && grid[idx] == wood_m {
+                                                continue;
+                                            }
                                             let wx = (ix as i32 - r_cells) as f32 * vox_m + vox_m * 0.5;
                                             let dx = (wx - cl.center.x) * inv_rx;
                                             // Yassı üstlü voksel raf formu + 18.75 cm basamaklı organik kırılım ->
@@ -498,7 +516,7 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                             let organic = w1 * 0.28;
                                             let underside_carve = if dy < -0.25 { 0.16 } else { 0.0 };
                                             if d2 <= 0.88 + organic - underside_carve {
-                                                grid[ix + (iy * nz + iz) * nx] = mat;
+                                                grid[idx] = mat;
                                             }
                                         }
                                     }

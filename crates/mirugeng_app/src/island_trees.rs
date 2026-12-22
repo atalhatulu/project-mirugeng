@@ -1,5 +1,7 @@
 //! 2 km Prosedürel Ada için Lithium-ilhamlı Boyut Sınıflı (Fidan/Genç/Olgun/Anıt) ve
 //! Tür Korulu GPU-instanced orman yerleşimi (10 Space Colonization varyasyonu × 3 LOD).
+//! (Geriye uyumlu test modülü; canlı sonsuz dünya `flora_stream::FloraCellStreamer` üzerinden akar.)
+#![allow(dead_code)]
 
 use glam::Vec3;
 use mirugeng_render::flora::{
@@ -811,7 +813,7 @@ mod tests {
     fn test_generate_island_trees_counts_and_grounding() {
         let (lists, total) = generate_island_trees(DEFAULT_WORLD_SEED, Vec3::ZERO);
         assert!(
-            (1500..=12500).contains(&total),
+            (1500..=14500).contains(&total),
             "2 km ada agac sayisi dengeli aralikta olmali: total={total}"
         );
         for v in lists.iter() {

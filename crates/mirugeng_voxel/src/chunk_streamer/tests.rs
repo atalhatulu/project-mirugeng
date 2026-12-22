@@ -183,7 +183,7 @@ use super::*;
             false,
             player_pos,
             Vec3::Z,
-            None,
+            &[],
             lod0_bounds,
             &empty_covered,
             None,
@@ -196,7 +196,7 @@ use super::*;
             false,
             player_pos,
             Vec3::Z,
-            None,
+            &[],
             lod0_bounds,
             &empty_covered,
             None,
@@ -266,6 +266,9 @@ use super::*;
 
     #[test]
     fn test_near_lod0_is_not_hidden_by_lod3_parent() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let seed = 421337u64;
         let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
         let pos = Vec3::new(0.0, ground_y + 2.0, 0.0);
@@ -361,13 +364,16 @@ use super::*;
 
     #[test]
     fn test_ridge_occluded_mid_lods_are_skipped_from_enqueue() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let seed = 421337u64;
         let lod = 4usize;
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod]; // 32 m
         let p_span = span * 2.0; // 64 m
         let mut found = None;
-        'outer: for pz_i in (-280..=280).step_by(35) {
-            for px_i in (-280..=280).step_by(35) {
+        'outer: for pz_i in (-1600..=1600).step_by(80) {
+            for px_i in (-1600..=1600).step_by(80) {
                 let px = px_i as f32;
                 let pz = pz_i as f32;
                 let ground_p = sample_landscape_height_m(px, pz, seed).max(LANDSCAPE_WATER_Y_M);
@@ -444,7 +450,7 @@ use super::*;
             true,
             deep_pos,
             Vec3::NEG_Z,
-            None,
+            &[],
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
@@ -456,7 +462,7 @@ use super::*;
             true,
             deep_pos,
             Vec3::NEG_Z,
-            None,
+            &[],
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
@@ -468,7 +474,7 @@ use super::*;
             true,
             deep_pos,
             Vec3::NEG_Z,
-            None,
+            &[],
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
@@ -514,6 +520,14 @@ use super::*;
 
     #[test]
     fn test_l3_island_pinned_and_ram_mesh_cache_restores() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = crate::terrain_noise::active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+            size_idx: 0,
+            ..Default::default()
+        });
         let seed = 421337u64;
         let l4_key: ChunkKey = (4, 0, 1, 0);
         let mut streamer = InfiniteChunkStreamer::new(seed, [l4_key]);
@@ -522,6 +536,7 @@ use super::*;
 
         // Oyuncu adanın uzak bir ucuna (1.2 km öteye) uçsa bile 2 km ada L4 chunk'ı VRAM'den silinmemeli!
         let tick_far = streamer.update(Vec3::new(1200.0, 90.0, 1200.0), Vec3::Z, None, 0);
+        crate::terrain_noise::set_active_world_gen_config(prev);
         assert!(
             !tick_far.evicted.contains(&l4_key),
             "2 km ada icindeki L4 chunk'i evict edilmemeli"
@@ -529,6 +544,35 @@ use super::*;
         assert!(
             streamer.loaded.contains(&l4_key),
             "2 km ada icindeki L4 chunk'i VRAM'de kalici kalmali"
+        );
+    }
+
+    #[test]
+    fn test_infinite_world_evicts_origin_far_chunks_when_traveling() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = crate::terrain_noise::active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+            size_idx: 4,
+            ..Default::default()
+        });
+        let seed = 421337u64;
+        let l4_key: ChunkKey = (4, 0, 1, 0);
+        let mut streamer = InfiniteChunkStreamer::new(seed, [l4_key]);
+        let g0 = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
+        let _ = streamer.update(Vec3::new(0.0, g0 + 2.0, 0.0), Vec3::Z, None, 0);
+
+        // Sonsuz dunyada oyuncu 3000 m uzaga tasindiginda eski (0,0) L4 chunk'i evict edilmeli!
+        let tick_far = streamer.update(Vec3::new(3000.0, 90.0, 3000.0), Vec3::Z, None, 0);
+        crate::terrain_noise::set_active_world_gen_config(prev);
+        assert!(
+            tick_far.evicted.contains(&l4_key),
+            "Sonsuz dunyada 3000 m uzaga gidince eski (0,0) L4 chunk'i evict edilmeli"
+        );
+        assert!(
+            !streamer.loaded.contains(&l4_key),
+            "Evict edilen L4 chunk'i loaded setinde kalmamali"
         );
     }
 
@@ -589,4 +633,128 @@ fn test_mark_edited_lod0_loaded_extends_bounds_above_terrain() {
     assert!(clo <= 40 && chi >= 40, "evict oncesi col_bounds da genislemeli");
     // Kaba LOD eslemesi: 16x16x16 LOD0 chunk'i bir LOD4 chunk'ina duser.
     assert!(s.edited_col_bounds.contains_key(&(4u8, 0, 0)));
+}
+
+#[test]
+fn test_8_lod_enqueues_far_horizon_up_to_5km() {
+    let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let prev = crate::terrain_noise::active_world_gen_config();
+    crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+        size_idx: 4,
+        ..Default::default()
+    });
+    let seed = 421337u64;
+    let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let _ = streamer.update(Vec3::new(0.0, ground_y + 2.0, 0.0), Vec3::Z, None, 0);
+    crate::terrain_noise::set_active_world_gen_config(prev);
+
+    let span7 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[7]; // 256 m
+    assert!((span7 - 256.0).abs() < 1e-3, "LOD 7 span 256 m olmali, gelen: {span7}");
+    let max_dist_l7 = streamer
+        .pending
+        .iter()
+        .filter(|&&(lod, _, _, _)| lod == 7)
+        .map(|&(_, cx, _, cz)| {
+            let wx = (cx as f32 + 0.5) * span7;
+            let wz = (cz as f32 + 0.5) * span7;
+            (wx * wx + wz * wz).sqrt()
+        })
+        .fold(0.0f32, f32::max);
+    assert!(
+        max_dist_l7 >= 4000.0 && max_dist_l7 <= 12000.0,
+        "LOD 7 (256 m) chunk'lari 4-6+ km ufuk mesafesinde kuyruga alinmali, max_dist={max_dist_l7}"
+    );
+}
+
+#[test]
+fn test_far_lods_skip_chunks_behind_camera_and_load_on_turn() {
+    let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let prev = crate::terrain_noise::active_world_gen_config();
+    crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+        size_idx: 4,
+        ..Default::default()
+    });
+    let seed = 421337u64;
+    let pos = Vec3::new(0.0, 100.0, 0.0);
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let _ = streamer.update(pos, Vec3::Z, None, 0);
+
+    for lod in 4..=7usize {
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+        let behind_count = streamer
+            .pending
+            .iter()
+            .filter(|&&(l, cx, _, cz)| {
+                if l != lod as u8 {
+                    return false;
+                }
+                let wz = (cz as f32 + 0.5) * span;
+                let wx = (cx as f32 + 0.5) * span;
+                let dist = wx.hypot(wz);
+                wz < -span * 2.0 && dist > span * 1.6 && (wz / dist) < -0.18
+            })
+            .count();
+        assert_eq!(
+            behind_count, 0,
+            "LOD {lod}: +Z'ye bakarken kameranin arkasindaki (-Z) uzak chunk'lar kuyrukta olmamali"
+        );
+    }
+
+    // Kamerayı -Z'ye çevirince -Z tarafındaki uzak chunk'lar kuyruğa girmeli.
+    let _ = streamer.update(pos, Vec3::NEG_Z, None, 0);
+    crate::terrain_noise::set_active_world_gen_config(prev);
+
+    let has_neg_z_far = streamer.pending.iter().any(|&(l, _, _, cz)| {
+        if l < 4 || l > 7 {
+            return false;
+        }
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[l as usize];
+        (cz as f32 + 0.5) * span < -span * 2.0
+    });
+    assert!(
+        has_neg_z_far,
+        "Kamera -Z'ye cevrildiginde -Z tarafindaki uzak chunk'lar kuyruga girmeli"
+    );
+}
+
+#[test]
+fn test_zoom_focus_far_mountain_enqueues_adaptive_mid_lods() {
+    let seed = 421337u64;
+    let pos = Vec3::new(0.0, 120.0, 0.0);
+    let zoom_pt = Vec3::new(0.0, 150.0, 2400.0);
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let _ = streamer.update(pos, Vec3::Z, Some(zoom_pt), 0);
+
+    for lod in 4..=5u8 {
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
+        let has_zoom_chunk = streamer.pending.iter().any(|&(l, _, _, cz)| {
+            if l != lod {
+                return false;
+            }
+            let wz = (cz as f32 + 0.5) * span;
+            (wz - zoom_pt.z).abs() < span * 4.0
+        });
+        assert!(
+            has_zoom_chunk,
+            "2400 m zoom odağında LOD {lod} chunk'ları kuyruğa alınmalı"
+        );
+    }
+
+    let has_zoom_lod0 = streamer.pending.iter().any(|&(l, _, _, cz)| {
+        if l != 0 {
+            return false;
+        }
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0];
+        let wz = (cz as f32 + 0.5) * span;
+        (wz - zoom_pt.z).abs() < 200.0
+    });
+    assert!(
+        !has_zoom_lod0,
+        "2400 m uzaktaki zoom odağında gereksiz LOD 0 chunk'ı üretilmemeli"
+    );
 }

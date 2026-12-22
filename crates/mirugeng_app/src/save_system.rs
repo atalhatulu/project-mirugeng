@@ -543,12 +543,11 @@ impl MirugengApp {
                 eprintln!("[Mirugeng] GPU kayit yukleme hatasi: {e}");
             }
             if self.trees_enabled {
-                let (tree_lists, _) =
-                    crate::island_trees::generate_island_trees(seed, feet_v);
+                self.flora_streamer
+                    .reset(seed, feet_v, &mut self.flora_lists);
                 state
                     .pipeline
-                    .update_static_flora_instances(DVec3::ZERO, &tree_lists);
-                *self.flora_lists = tree_lists;
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
                 self.static_flora_colliders
                     .rebuild(self.flora_lists.as_slice());
             }

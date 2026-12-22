@@ -186,7 +186,10 @@ impl VoxelMeshPipeline {
                 for blob in self.pending_dma.drain(..consumed) {
                     if let Some(dch) = self.dynamic_chunks.get_mut(&blob.key) {
                         dch.gpu_ready = true;
-                        self.chunk_flash.insert(blob.key, 1.0);
+                        if dch.flash_on_ready {
+                            self.chunk_flash.insert(blob.key, 1.0);
+                            dch.flash_on_ready = false;
+                        }
                     }
                 }
                 // Eğer aynı key için kuyrukta hâlâ bekleyen başka DMA paketi varsa `gpu_ready = false` kalsın
@@ -753,9 +756,11 @@ impl VoxelMeshPipeline {
                     let d_far = d_center + half_r;
                     if is_tree_sp {
                         // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 10/60 m eşikleriyle tam senkron!)
+                        let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
+                        let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 13.0,
-                            1 => d_far >= 8.0 && d_near < 65.0,
+                            0 => d_near < 10.0 * zs0 + 3.0,
+                            1 => d_far >= 8.0 && d_near < 60.0 * zs1 + 5.0,
                             _ => d_far >= 55.0 && d_near < 920.0,
                         };
                         if !keep_lod {

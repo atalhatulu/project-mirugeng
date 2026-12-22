@@ -934,6 +934,43 @@ impl MirugengApp {
                 .is_some_and(|s| s.item == crate::catalog::ITEM_CAMPFIRE)
     }
 
+    /// Seçili öğe Su Kovası (`ITEM_WATER_BUCKET`) mı?
+    pub(crate) fn is_water_bucket_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_WATER_BUCKET)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_WATER_BUCKET)
+    }
+
+    /// Sağ tık ile hedefe sınırlı bir su kovası döker ve akışı başlatır.
+    pub(crate) fn perform_water_bucket_pour(&mut self) {
+        let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
+            return;
+        };
+        let pour_pos = (hit_pos + hit_normal.as_dvec3() * 0.04).as_vec3();
+        let flow = self.world.place_water_bucket(pour_pos);
+        if !flow.dirty_chunks.is_empty() {
+            self.gi_dirty = true;
+            let mut dirty_lod0 = Vec::new();
+            for (key, origin, mesh) in flow.dirty_chunks {
+                if key.0 == 0 {
+                    self.pending_coarse_lod0.insert((key.1, key.2, key.3));
+                    dirty_lod0.push((key.1, key.2, key.3));
+                }
+                self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+            }
+            if !dirty_lod0.is_empty() {
+                self.streamer.invalidate_mesh_cache_for_lod0(&dirty_lod0);
+                self.streamer.mark_edited_lod0_loaded(&dirty_lod0);
+                self.coarse_remesh_timer = 0.45;
+            }
+        }
+        self.debris.spawn_water_foam_cubes(pour_pos, 1.8, 14);
+        self.audio.play(crate::audio::SoundId::SplashEnter);
+        self.swing_anim_t = 0.001;
+    }
+
     /// Tek blok yerleştirme kutusunu (mıknatıs + zemin üstü) hesaplar.
     pub(crate) fn resolve_single_build_box(
         &self,

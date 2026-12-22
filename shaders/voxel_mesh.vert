@@ -121,7 +121,7 @@ void main() {
     }
 
     uint flags_low = (in_color_rgba >> 24u) & 0x0Fu;
-    if ((flags_low & 1u) != 0u && normal.y > 0.5) {
+    if (false && (flags_low & 1u) != 0u && normal.y > 0.5) {
         float cam_dist = length(rel_pos);
         float detail_near = exp(-cam_dist * 0.0075) * (1.0 - smoothstep(140.0, 260.0, cam_dist));
         float shore_damp = smoothstep(0.68, 0.98, ao);
@@ -133,12 +133,12 @@ void main() {
             float t = scene.cam_pos_time.w;
             vec2 wind_v = scene.wind_params.xy;
             float wind_spd = length(wind_v);
-            vec2 wind_dir = (wind_spd > 0.05) ? (wind_v / wind_spd) : vec2(0.92, 0.39);
-            vec2 wind_perp = vec2(-wind_dir.y, wind_dir.x);
-            float wave_amp = clamp(0.055 + wind_spd * 0.016, 0.045, 0.20);
-            vec2 w_drift = wind_dir * (t * (0.65 + wind_spd * 0.28));
-            float wu = dot(wp - w_drift, wind_dir);
-            float wv = dot(wp - w_drift, wind_perp);
+            const vec2 VERT_WIND_DIR = vec2(0.86, 0.51);
+            const vec2 VERT_WIND_PERP = vec2(-0.51, 0.86);
+            float wave_amp = clamp(0.045 + wind_spd * 0.010, 0.040, 0.14);
+            vec2 w_drift = VERT_WIND_DIR * (t * 0.55);
+            float wu = dot(wp - w_drift, VERT_WIND_DIR);
+            float wv = dot(wp - w_drift, VERT_WIND_PERP);
             float w1 = sin(wu * 0.38 + wv * 0.12 + t * 1.35);
             float w2 = cos(wv * 0.58 - wu * 0.20 - t * 1.10) * 0.52;
             float w3 = sin((wu + wv) * 0.88 + t * 1.95) * 0.26;

@@ -1,4 +1,4 @@
-//! 6-kademeli (`12.5 cm .. 4.0 m`) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış motoru.
+//! 8-kademeli (`6.25 cm .. 8.0 m`) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış motoru.
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -13,18 +13,19 @@ use crate::greedy_mesher::{
 /// Evrensel chunk kimliği: `(lod, cx, cy, cz)`.
 pub type ChunkKey = (u8, i32, i32, i32);
 
-/// 5 iç içe pürüzsüz `2x` kademe (`6.25 cm -> 12.5 cm -> 25 cm -> 50 cm -> 1.0 m` — DENEY):
-pub const LOD_COUNT: usize = 5;
-pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.125, 0.25, 0.50, 1.0];
+/// 8 iç içe pürüzsüz `2x` kademe (`6.25 cm -> 12.5 cm -> 25 cm -> 50 cm -> 1.0 m -> 2.0 m -> 4.0 m -> 8.0 m`):
+/// chunk kenar uzunlukları: `2, 4, 8, 16, 32, 64, 128, 256 m` (~6.5–8 km ufuk).
+pub const LOD_COUNT: usize = 8;
+pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.125, 0.25, 0.50, 1.0, 2.0, 4.0, 8.0];
 
-/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) 5-kademeli LOD yarıçap tablosu.
+/// Kalite profiline göre (`0=KISA, 1=ORTA, 2=YUKSEK, 3=ULTRA`) 8-kademeli LOD yarıçap tablosu.
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 2, 2, 3, 8],   // KISA   (L0:10m, L1:20m, L2:40m, L3:112m, L4:544m)
-        1 => [2, 3, 3, 4, 12],  // ORTA   (L0:10m, L1:28m, L2:56m, L3:144m, L4:800m)
-        2 => [3, 4, 4, 5, 16],  // YUKSEK (L0:14m, L1:36m, L2:72m, L3:176m, L4:1056m -> arena taşması 0!)
-        _ => [4, 5, 5, 6, 18],  // ULTRA  (L0:18m, L1:44m, L2:88m, L3:208m, L4:1184m)
+        0 => [2, 2, 2, 2, 3, 5, 7, 10],   // KISA   (~5.1 km ufuk, ultra akıcı)
+        1 => [2, 2, 2, 3, 4, 6, 8, 12],   // ORTA   (~6.4 km ufuk)
+        2 => [2, 3, 3, 4, 5, 7, 9, 14],   // YUKSEK (~7.4 km ufuk)
+        _ => [3, 4, 4, 5, 6, 8, 10, 16],  // ULTRA  (~8.4 km ufuk)
     }
 }
 
@@ -33,7 +34,7 @@ pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
 pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
     let p = center_c.div_euclid(2);
     let max_r = match lod {
-        4 => 20,
+        l if l >= 4 => 20,
         3 => 12,
         _ => 8,
     };
@@ -87,11 +88,26 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
             let pmax = pmin + 3;
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
-        _ => {
+        4 => {
             let p = ccy.div_euclid(2);
             let pmin = (p - 1).max(min_p);
             let pmax = pmin + 2;
             (pmin * 2, (pmax + 1) * 2 - 1)
+        }
+        5 => {
+            // LOD 5 (64 m): yüzey çevresinde kompakt 2× hizalı dikey aralık
+            let p = ccy.div_euclid(2);
+            let pmin = (p - 1).max(min_p);
+            let pmax = pmin + 1;
+            (pmin * 2, (pmax + 1) * 2 - 1)
+        }
+        6 => {
+            // LOD 6 (128 m): 0..512 m (LOD 7'nin 0..=1 aralığıyla tam 2× hizalı)
+            (0, 3)
+        }
+        _ => {
+            // LOD 7 (256 m): 0..512 m (tüm dağ zirvelerini kapsar, yeraltı israfı 0)
+            (0, 1)
         }
     }
 }
@@ -311,11 +327,11 @@ pub(super) fn is_ridge_occluded(
     }
     let eye_y = player_pos.y + 1.6;
     let slope = (chunk_top_y - eye_y) / dist_xz;
-    for &t in &[0.15f32, 0.28, 0.40, 0.52, 0.65, 0.78, 0.90] {
+    for &t in &[0.10f32, 0.19, 0.28, 0.37, 0.46, 0.56, 0.66, 0.76, 0.86, 0.93] {
         let sx = player_pos.x + dx * t;
         let sz = player_pos.z + dz * t;
         let h_mid = sample_landscape_height_m(sx, sz, seed);
-        if h_mid - 6.0 > eye_y + slope * (dist_xz * t) {
+        if h_mid - 4.0 > eye_y + slope * (dist_xz * t) {
             return true;
         }
     }
@@ -330,7 +346,7 @@ pub(super) fn make_stream_job(
     caves_allowed: bool,
     player_pos: Vec3,
     fwd_xz: Vec3,
-    zoom_focus: Option<Vec3>,
+    zoom_foci: &[Vec3],
     lod0_bounds: [f32; 6],
     covered: &HashSet<ChunkKey>,
     cached_ridge: Option<bool>,
@@ -344,15 +360,24 @@ pub(super) fn make_stream_job(
     let dy = wy - player_pos.y;
     let dz = wz - player_pos.z;
     let mut d2 = dx * dx + dy * dy + dz * dz;
-    if lod < 3 {
-        if let Some(zp) = zoom_focus {
+    let in_zoom_focus = if lod < 6 {
+        let mut hit = false;
+        let r = span * 3.5;
+        let r2 = r * r;
+        for &zp in zoom_foci {
             let zdx = wx - zp.x;
             let zdy = wy - zp.y;
             let zdz = wz - zp.z;
             let zd2 = zdx * zdx + zdy * zdy + zdz * zdz;
             d2 = d2.min(zd2);
+            if zd2 < r2 {
+                hit = true;
+            }
         }
-    }
+        hit
+    } else {
+        false
+    };
     let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
     let dot_f = dir_xz.dot(fwd_xz);
     // 6 m içi tam çevre (360°): ayak altındaki LOD 3 karesinin arkada kalan yarısı
@@ -430,6 +455,9 @@ pub(super) fn make_stream_job(
     } else if immediate_bubble {
         // 1. Öncelik (0): Oyuncunun dibindeki 6 m yarıçap (360°, yamaç altı dahil) -> LOD 3 asla takılı kalmaz!
         0
+    } else if in_zoom_focus {
+        // Zoom odağına (Z tuşu) yakın LOD 0..=5 chunk'larını çevre chunk'lardan öne çek
+        lod.min(5)
     } else if inside_lod0_fully {
         // Zaten LOD 0 kutusunun tamamen içindeki ara katman (LOD 1..3): en düşük öncelik,
         // LOD 0 bitince doğrudan kapsanmış sayılacağı için ara kademe basamaklanması olmaz!
@@ -445,10 +473,8 @@ pub(super) fn make_stream_job(
             1
         } else if is_shield {
             2 + lod.min(3) // 3..=5
-        } else if lod <= 3 {
-            6 + lod // 7..=9
         } else {
-            10 + (LOD_COUNT as u8 - 1 - lod) // 10..
+            6 + lod // 7..=13 (yakından uzağa: LOD 1 -> LOD 7)
         }
     } else if cone == 1 {
         // 3. Öncelik: Çevre yan halkası (uzaklığa göre LOD 0 -> mühür -> LOD 1..3)
@@ -472,7 +498,7 @@ pub(super) fn make_stream_job(
     } else {
         1.0
     };
-    let eff_d2 = if lod <= 1 && zoom_focus.is_none() {
+    let eff_d2 = if lod <= 1 && zoom_foci.is_empty() {
         // LOD 3 (16×16 m) ebeveyn hücresi bazlı gruplama: dağınık sıralamak yerine
         // en yakın LOD 3 hücresinin tüm çocuklarını (64/64) arka arkaya bitirip yakından uzağa açar!
         let shift = 3 - lod;

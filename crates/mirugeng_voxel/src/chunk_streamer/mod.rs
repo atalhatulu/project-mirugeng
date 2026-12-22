@@ -40,8 +40,9 @@ pub struct InfiniteChunkStreamer {
     /// Yakın (LOD 0..2) pişmiş mesh LRU önbelleği: geri dönüşlerde CPU arazi+meshing 0 ms!
     mesh_cache: HashMap<ChunkKey, (u32, [f32; 3], f32, Arc<GreedyChunkMesh>)>,
     last_centers: [(i32, i32, i32); LOD_COUNT],
-    last_zoom_centers: Option<[(i32, i32, i32); 3]>,
+    last_zoom_centers: Vec<[(i32, i32, i32); 6]>,
     last_fwd_xz: Vec3,
+    last_cone_fwd: Vec3,
     smoothed_fwd_xz: Vec3,
     lod_quality: u8,
     lod_radii: [i32; LOD_COUNT],
@@ -53,6 +54,7 @@ pub struct InfiniteChunkStreamer {
     quality_dirty: bool,
     initialized: bool,
     last_player_underground: bool,
+    last_player_underwater: bool,
     last_deep_enclosed: bool,
     true_covered_parents: HashSet<ChunkKey>,
     cached_hidden: Arc<HashSet<ChunkKey>>,
@@ -79,6 +81,19 @@ fn mesh_bytes(mesh: &GreedyChunkMesh) -> usize {
 /// Bekleyen LOD 0 sayısı arttıkça kare başına sonuç toplama bütçesini katlar.
 /// Doğuş/ışınlanma sonrası binlerce 2 m LOD 0 küpi beklerken sabit bütçe saniyelerce
 /// kaba yüzey demekti; kuyruk boşalınca boost kendiliğinden 1'e iner.
+#[inline]
+pub(super) fn zoom_lod_range(z_dist: f32) -> std::ops::RangeInclusive<usize> {
+    if z_dist < 180.0 {
+        1..=2
+    } else if z_dist < 650.0 {
+        2..=3
+    } else if z_dist < 1800.0 {
+        3..=4
+    } else {
+        4..=5
+    }
+}
+
 #[inline]
 pub(super) fn drain_boost(l0_pending: usize) -> u8 {
     if l0_pending > 2048 {
@@ -183,8 +198,9 @@ impl InfiniteChunkStreamer {
             pending: HashSet::new(),
             mesh_cache: HashMap::with_capacity(512),
             last_centers: [(i32::MAX, i32::MAX, i32::MAX); LOD_COUNT],
-            last_zoom_centers: None,
+            last_zoom_centers: Vec::new(),
             last_fwd_xz: Vec3::Z,
+            last_cone_fwd: Vec3::ZERO,
             smoothed_fwd_xz: Vec3::Z,
             lod_quality: 1, // Varsayılan ORTA (LOD 0..3: 12.5 cm .. 1.0 m maks. küp)
             lod_radii: lod_preset_radii(1),
@@ -196,6 +212,7 @@ impl InfiniteChunkStreamer {
             quality_dirty: false,
             initialized: false,
             last_player_underground: false,
+            last_player_underwater: false,
             last_deep_enclosed: false,
             true_covered_parents,
             cached_hidden: Arc::new(HashSet::new()),
@@ -300,10 +317,10 @@ impl InfiniteChunkStreamer {
     pub fn set_render_chunks(&mut self, chunks_16m: u16) {
         let max_l = (LOD_COUNT - 1) as u8;
         let (q, max_lod, preset): (u8, u8, [i32; LOD_COUNT]) = match chunks_16m {
-            0..=2 => (0, max_l - 1, [2, 2, 1, 1, 1]),
-            3..=4 => (0, max_l - 1, [2, 2, 2, 2, 1]),
-            5..=8 => (0, max_l, [2, 2, 1, 2, 2]),
-            9..=16 => (0, max_l, [2, 2, 1, 2, 3]),
+            0..=2 => (0, 3, [2, 2, 1, 1, 1, 1, 1, 1]),
+            3..=4 => (0, 3, [2, 2, 2, 2, 1, 1, 1, 1]),
+            5..=8 => (0, 4, [2, 2, 1, 2, 2, 1, 1, 1]),
+            9..=16 => (0, 4, [2, 2, 1, 2, 3, 1, 1, 1]),
             17..=32 => (0, max_l, lod_preset_radii(0)),
             33..=64 => (1, max_l, lod_preset_radii(1)),
             65..=128 => (1, max_l, lod_preset_radii(1)),
@@ -327,7 +344,7 @@ impl InfiniteChunkStreamer {
             return;
         }
         let max_r = match lod {
-            4 => 20,
+            l if l >= 4 => 20,
             3 => 12,
             _ => 8,
         };
@@ -429,6 +446,23 @@ impl InfiniteChunkStreamer {
         max_drain_per_frame: usize,
         overhead_cover: bool,
     ) -> StreamTick {
+        self.update_with_zoom_foci(
+            player_pos,
+            cam_forward,
+            zoom_focus.as_slice(),
+            max_drain_per_frame,
+            overhead_cover,
+        )
+    }
+
+    pub fn update_with_zoom_foci(
+        &mut self,
+        player_pos: Vec3,
+        cam_forward: Vec3,
+        zoom_foci: &[Vec3],
+        max_drain_per_frame: usize,
+        overhead_cover: bool,
+    ) -> StreamTick {
         self.update_tick = self.update_tick.wrapping_add(1);
         let quality = if player_pos.y > 1500.0 {
             self.lod_quality.max(2)
@@ -494,7 +528,7 @@ impl InfiniteChunkStreamer {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
             // Bakış yönüne hafif öne kaydırma (ayarlardan değiştirilebilir)
-            let forward_shift_m = if lod <= 6 {
+            let forward_shift_m = if lod < LOD_COUNT {
                 let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, radii_cur[lod]);
                 let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
                 half_span_m * self.forward_shift_ratio
@@ -510,19 +544,28 @@ impl InfiniteChunkStreamer {
             );
         }
 
-        let zoom_centers: Option<[(i32, i32, i32); 3]> = zoom_focus.map(|zp| {
-            let zg = sample_landscape_height_m(zp.x, zp.z, self.seed).max(LANDSCAPE_WATER_Y_M);
-            let z_anc_y = zp.y.min(zg + 12.0).max(zg - 4.0).max(MIN_WORLD_Y_M);
-            std::array::from_fn(|lod| {
-                let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
-                let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
-                (
-                    (zp.x / span).floor() as i32,
-                    ((z_anc_y / span).floor() as i32).max(min_cy),
-                    (zp.z / span).floor() as i32,
-                )
+        let zoom_entries: Vec<([(i32, i32, i32); 6], std::ops::RangeInclusive<usize>)> = zoom_foci
+            .iter()
+            .take(5)
+            .copied()
+            .map(|zp| {
+                let zg = sample_landscape_height_m(zp.x, zp.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+                let z_anc_y = zp.y.min(zg + 12.0).max(zg - 4.0).max(MIN_WORLD_Y_M);
+                let zc = std::array::from_fn(|lod| {
+                    let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+                    let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
+                    (
+                        (zp.x / span).floor() as i32,
+                        ((z_anc_y / span).floor() as i32).max(min_cy),
+                        (zp.z / span).floor() as i32,
+                    )
+                });
+                let zrange = zoom_lod_range(zp.distance(player_pos));
+                (zc, zrange)
             })
-        });
+            .collect();
+        let zoom_centers_vec: Vec<[(i32, i32, i32); 6]> =
+            zoom_entries.iter().map(|(c, _)| *c).collect();
 
         let surf_cy_lod0 = ((ground_y / (GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[0])).ceil() as i32) + 2;
         let in_box = |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>,
@@ -620,9 +663,12 @@ impl InfiniteChunkStreamer {
                 {
                     return true;
                 }
-                if lod < 3 {
-                    if let Some(zc) = zoom_centers {
-                        return in_box(col_bounds_map, key, zc[lod as usize], quality.min(1));
+                if lod < 6 {
+                    if zoom_entries.iter().any(|(zc, zrange)| {
+                        zrange.contains(&(lod as usize))
+                            && in_box(col_bounds_map, key, zc[lod as usize], quality.min(0))
+                    }) {
+                        return true;
                     }
                 }
                 false
@@ -631,17 +677,20 @@ impl InfiniteChunkStreamer {
         let mut evicted = Vec::new();
         let mut force_hidden_recompute = false;
         let mut cached_hidden_changed = false;
+        let player_underwater = player_pos.y < LANDSCAPE_WATER_Y_M - 1.5;
         let underground_changed = player_underground != self.last_player_underground;
+        let underwater_changed = player_underwater != self.last_player_underwater;
         let deep_changed = deep_enclosed_cave != self.last_deep_enclosed;
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
-        let zoom_changed = zoom_centers != self.last_zoom_centers;
+        let zoom_changed = zoom_centers_vec != self.last_zoom_centers;
         let ridge_moved = self.initialized
             && ((player_pos - self.last_ridge_pos).length_squared() > 16.0 * 16.0
                 || (player_pos.y - self.last_ridge_pos.y).abs() > 4.0);
         let edited_dirty = self.edited_dirty;
         let centers_changed = quality_changed
             || underground_changed
+            || underwater_changed
             || deep_changed
             || min_lod_changed
             || ridge_moved
@@ -649,6 +698,9 @@ impl InfiniteChunkStreamer {
             || zoom_changed
             || edited_dirty;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
+        let cone_turned = fwd_xz.length_squared() > 0.25
+            && (self.last_cone_fwd.length_squared() < 0.25
+                || self.last_cone_fwd.dot(fwd_xz) < 0.965);
         let mut added = Vec::with_capacity(max_drain_per_frame);
         const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
         // Akış hızı adaptif boost: LOD 0 küpleri 2 m boyutunda; doğuş/ışınlanma çevresinde
@@ -663,20 +715,23 @@ impl InfiniteChunkStreamer {
 
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~25°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
         // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
-        if centers_changed || (turned && (self.update_tick & 3) == 0) {
+        if centers_changed || cone_turned || (turned && (self.update_tick & 3) == 0) {
             self.last_fwd_xz = fwd_xz;
             let mut candidate_jobs: Vec<(ChunkKey, u8)> = Vec::new();
 
-            if centers_changed {
+            if centers_changed || cone_turned {
                 // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt;
                 //    2 km ada içindeki L3 iskeletini (`|cx|, |cz| <= 20`) VRAM'de kalıcı tut (~12 MB)!
+                let is_island = crate::terrain_noise::active_world_gen_config().is_island_mode();
                 let to_evict: Vec<ChunkKey> = self
                     .loaded
                     .iter()
                     .copied()
                     .filter(|&k| {
-                        let pin_l3 =
-                            k.0 == (LOD_COUNT - 1) as u8 && k.1.abs() <= ISLAND_L3_PIN_HALF && k.3.abs() <= ISLAND_L3_PIN_HALF;
+                        let pin_l3 = is_island
+                            && k.0 == 4
+                            && k.1.abs() <= ISLAND_L3_PIN_HALF
+                            && k.3.abs() <= ISLAND_L3_PIN_HALF;
                         !pin_l3 && !in_keep_range(&self.col_bounds, k)
                     })
                     .collect();
@@ -728,6 +783,7 @@ impl InfiniteChunkStreamer {
                     }
                     let full_recompute = quality_changed
                         || underground_changed
+                        || underwater_changed
                         || deep_changed
                         || min_lod_changed
                         || edited_dirty;
@@ -735,6 +791,18 @@ impl InfiniteChunkStreamer {
                     for cz in z_min..=z_max {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
+                            if clear_lod && lod >= 3 && fwd_xz.length_squared() > 0.25 {
+                                let dx = (cx as f32 + 0.5) * span - player_pos.x;
+                                let dz = (cz as f32 + 0.5) * span - player_pos.z;
+                                let dist_xz = dx.hypot(dz);
+                                if dist_xz > span * 1.6 {
+                                    let dot = (dx * fwd_xz.x + dz * fwd_xz.z) / dist_xz;
+                                    let min_dot = if lod == 3 { -0.18 } else { 0.08 };
+                                    if dot < min_dot {
+                                        continue;
+                                    }
+                                }
+                            }
                             let wx0 = cx as f32 * span;
                             if clear_lod && !full_recompute {
                                 // Sütun sınırı zaten var ve tüm chunk'ları yüklü/bekliyorsa yeniden örnekleme yok.
@@ -750,7 +818,7 @@ impl InfiniteChunkStreamer {
                                 }
                             }
                             let (mut col_cy_min, mut col_cy_max, col_surf_min_h, col_surf_max_h) = {
-                                let (col_min_h, col_max_h) = if lod < 2 {
+                                let (mut col_min_h, col_max_h) = if lod < 2 {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
                                     for &(ox, oz) in &[
@@ -794,6 +862,18 @@ impl InfiniteChunkStreamer {
                                     }
                                     (mn, mx)
                                 };
+
+                                if !player_underwater
+                                    && !player_underground
+                                    && col_max_h <= LANDSCAPE_WATER_Y_M + 0.5
+                                    && col_min_h < LANDSCAPE_WATER_Y_M - 8.0
+                                {
+                                    let dist_xz = (wx0 + 0.5 * span - player_pos.x)
+                                        .hypot(wz0 + 0.5 * span - player_pos.z);
+                                    if lod >= 1 || dist_xz > 48.0 {
+                                        col_min_h = LANDSCAPE_WATER_Y_M - 8.0;
+                                    }
+                                }
 
                                 let vox_m = LOD_VOXEL_M[lod];
                                 let min_world_cy = (MIN_WORLD_Y_M / span).floor() as i32;
@@ -860,7 +940,7 @@ impl InfiniteChunkStreamer {
                                 col_cy_min = col_cy_min.min(e_min);
                                 col_cy_max = col_cy_max.max(e_max);
                             }
-                            if clear_lod && !player_underground && (1..=4).contains(&lod) {
+                            if clear_lod && !player_underground && (1..=7).contains(&lod) {
                                 let p_span = span * 2.0;
                                 let px0 = cx.div_euclid(2) as f32 * p_span;
                                 let pz0 = cz.div_euclid(2) as f32 * p_span;
@@ -870,9 +950,10 @@ impl InfiniteChunkStreamer {
                                 let pdz = (pz0 - player_pos.z)
                                     .max(0.0)
                                     .max(player_pos.z - (pz0 + p_span));
+                                let top_pad = if lod <= 4 { 8.0 } else { 14.0 };
                                 let actual_top_y =
-                                    (col_surf_max_h + 24.0).max(LANDSCAPE_WATER_Y_M + 24.0);
-                                if pdx * pdx + pdz * pdz > 128.0 * 128.0
+                                    (col_surf_max_h + top_pad).max(LANDSCAPE_WATER_Y_M + 4.0);
+                                if pdx * pdx + pdz * pdz > 96.0 * 96.0
                                     && is_ridge_occluded(
                                         player_pos,
                                         wx0 + 0.5 * span,
@@ -913,33 +994,39 @@ impl InfiniteChunkStreamer {
                     }
                     if quality_changed
                         || underground_changed
+                        || underwater_changed
                         || deep_changed
                         || min_lod_changed
-                        || (ridge_moved && (1..=4).contains(&lod))
+                        || (ridge_moved && (1..=7).contains(&lod))
+                        || (cone_turned && lod >= 3)
                         || centers[lod] != self.last_centers[lod]
                         || edited_dirty
                     {
                         enqueue_box(lod, centers[lod], quality, true);
                     }
                 }
-                if let Some(zc) = zoom_centers {
-                    let prev_zc = self.last_zoom_centers;
-                    for lod in 0..3 {
-                        if quality_changed || underground_changed || prev_zc.is_none_or(|p| p[lod] != zc[lod]) {
-                            enqueue_box(lod, zc[lod], quality.min(1), false);
+                for (zc, zrange) in &zoom_entries {
+                    for lod in zrange.clone() {
+                        if quality_changed
+                            || underground_changed
+                            || !self.last_zoom_centers.iter().any(|p| p[lod] == zc[lod])
+                        {
+                            enqueue_box(lod, zc[lod], quality.min(0), false);
                         }
                     }
                 }
 
                 // Oyuncu yüzeye çıktığında artık gereksiz olan derin yeraltı LOD 0..3 chunk'larını boşalt
                 if !player_underground {
+                    let is_island = crate::terrain_noise::active_world_gen_config().is_island_mode();
                     let col_bounds_ref = &self.col_bounds;
                     let deep_evict: Vec<ChunkKey> = self
                         .loaded
                         .iter()
                         .copied()
                         .filter(|&(lod, cx, cy, cz)| {
-                            let pin_l3 = lod == (LOD_COUNT - 1) as u8
+                            let pin_l3 = is_island
+                                && lod == 4
                                 && cx.abs() <= ISLAND_L3_PIN_HALF
                                 && cz.abs() <= ISLAND_L3_PIN_HALF;
                             !pin_l3
@@ -972,12 +1059,16 @@ impl InfiniteChunkStreamer {
                 self.initialized = true;
                 self.quality_dirty = false;
                 self.last_player_underground = player_underground;
+                self.last_player_underwater = player_underwater;
                 self.last_deep_enclosed = deep_enclosed_cave;
                 self.last_effective_quality = quality;
                 self.last_min_lod = min_active_lod;
                 self.last_centers = centers;
                 self.last_ridge_pos = player_pos;
-                self.last_zoom_centers = zoom_centers;
+                self.last_zoom_centers = zoom_centers_vec;
+                if fwd_xz.length_squared() > 0.25 {
+                    self.last_cone_fwd = fwd_xz;
+                }
                 self.edited_dirty = false;
             }
 
@@ -1078,7 +1169,7 @@ impl InfiniteChunkStreamer {
                         player_underground,
                         player_pos,
                         fwd_xz,
-                        zoom_focus,
+                        zoom_foci,
                         lod0_bounds,
                         &self.true_covered_parents,
                         None,
@@ -1108,7 +1199,7 @@ impl InfiniteChunkStreamer {
                         player_underground,
                         player_pos,
                         fwd_xz,
-                        zoom_focus,
+                        zoom_foci,
                         lod0_bounds,
                         &self.true_covered_parents,
                         cached_ridge,
@@ -1116,7 +1207,23 @@ impl InfiniteChunkStreamer {
                 })
                 .collect();
             kept_vec.extend(new_jobs);
-            let fast_flight = agl > 55.0 && !player_underground && zoom_focus.is_none();
+            // Kamera yönü önceliği (forward horizon bias): yüksek hızda uçarken baktığın
+            // ufuktaki orta/uzak LOD chunk'ları arkadakilerden önce doldur.
+            if fwd_xz.length_squared() > 0.01 {
+                for j in &mut kept_vec {
+                    if j.key.0 >= 2 && j.behind == 0 {
+                        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[j.key.0 as usize];
+                        let wx = (j.key.1 as f32 + 0.5) * span;
+                        let wz = (j.key.3 as f32 + 0.5) * span;
+                        let to_chunk =
+                            Vec3::new(wx - player_pos.x, 0.0, wz - player_pos.z).normalize_or_zero();
+                        if to_chunk.dot(fwd_xz) > 0.30 {
+                            j.dist_sq *= 0.45;
+                        }
+                    }
+                }
+            }
+            let fast_flight = agl > 55.0 && !player_underground && zoom_foci.is_empty();
             if fast_flight {
                 kept_vec.retain(|j| {
                     if j.behind != 0 && j.key.0 <= 2 {

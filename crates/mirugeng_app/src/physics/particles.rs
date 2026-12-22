@@ -452,6 +452,46 @@ impl DebrisSystem {
         }
     }
 
+    /// Su sıçraması ve suda yürüme için hafif beyaz voksel köpük küpleri üretir.
+    pub fn spawn_water_foam_cubes(&mut self, center: Vec3, vel_scale: f32, count: usize) {
+        let base = material_debris_color(material::SNOW);
+        for _ in 0..count {
+            let ang = self.next_f32() * std::f32::consts::TAU;
+            let spread = 0.22 + self.next_f32() * 0.58;
+            let pos = center
+                + Vec3::new(
+                    ang.cos() * spread * 0.55,
+                    self.next_f32() * 0.08,
+                    ang.sin() * spread * 0.55,
+                );
+            let out_spd = (0.35 + self.next_f32() * 0.85) * vel_scale;
+            let vel = Vec3::new(
+                ang.cos() * out_spd,
+                (0.75 + self.next_f32() * 1.05) * vel_scale,
+                ang.sin() * out_spd,
+            );
+            let tone = 0.90 + self.next_f32() * 0.14;
+            let col = [
+                (base[0] * tone).clamp(0.0, 1.0),
+                (base[1] * tone).clamp(0.0, 1.0),
+                (base[2] * tone).clamp(0.0, 1.0),
+            ];
+            let cube = DebrisCube {
+                pos,
+                vel,
+                yaw: self.next_f32() * std::f32::consts::TAU,
+                yaw_vel: (self.next_f32() - 0.5) * 6.0,
+                base_scale: VOXEL_PARTICLE_SCALE * (0.54 + self.next_f32() * 0.36),
+                color: col,
+                end_color: col,
+                gravity_scale: 0.72,
+                age: 0.0,
+                max_age: 0.42 + self.next_f32() * 0.53,
+            };
+            self.push_cube(cube);
+        }
+    }
+
     /// Havada asılı kalıp bağlantısı kopan voksel kümesini tam 6.25 cm grid konumundan yerçekimiyle düşürür.
     pub fn spawn_falling_cluster(&mut self, voxels: &[([f32; 3], u8)]) {
         if voxels.is_empty() {

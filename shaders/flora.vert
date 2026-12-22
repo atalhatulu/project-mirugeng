@@ -34,6 +34,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 foliage_params;
     vec4 chop_params;       // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
     vec4 chop_hit;          // xyz: son vurus dunya konumu, w: son vurustan gecen sure (sn)
+    vec4 tree_zoom_flash;   // x: tree_zoom_scale, y: tree_zoom_flash, z: flora_stream_flash, w: reserved
 } scene;
 
 layout(push_constant) uniform FloraPush {
@@ -52,6 +53,7 @@ layout(location = 7) out vec4 v_local_vox;
 layout(location = 8) out vec3 v_local_norm;
 layout(location = 9) flat out vec3 v_local_axis_x;
 layout(location = 10) flat out vec3 v_local_axis_z;
+layout(location = 11) out float v_tree_flash;
 
 float hash_inst(uint id) {
     uint h = id * 747796405u + 2891336453u;
@@ -120,6 +122,7 @@ void main() {
         v_local_norm = vec3(0.0, 1.0, 0.0);
         v_local_axis_x = vec3(1.0, 0.0, 0.0);
         v_local_axis_z = vec3(0.0, 0.0, 1.0);
+        v_tree_flash = 0.0;
 
         gl_Position = scene.view_proj * vec4(rel_pos, 1.0);
         gl_Position.z *= 0.12;
@@ -139,6 +142,7 @@ void main() {
     bool is_swimmer = (!is_billboard && tag < -6.5);
     bool is_butterfly = (tag < -0.5 && tag >= -1.5);
 
+    v_tree_flash = 0.0;
     bool is_atomic_tree = (pc.cascade_pad.y == 1u);
     bool is_placed_obj = (pc.cascade_pad.y == 2u);
     bool is_solid_prop = (pc.cascade_pad.y == 3u);
@@ -154,17 +158,36 @@ void main() {
     } else if (is_atomic_tree) {
         // 3-kademeli GPU ağaç LOD seçimi (`1: 0..10 m = 6.25 cm`, `2: 10..60 m = 18.75 cm`, `3: 60..max_d = 62.5 cm`)
         uint t_lod = pc.cascade_pad.z;
-        if (t_lod == 1u && dist >= 10.0) {
+        vec4 p_zc = scene.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
+        vec3 z_cam_fwd = normalize(p_zc.xyz / p_zc.w);
+        float z_scale_l1 = max(scene.tree_zoom_flash.x, 1.0);
+        float z_scale_l0 = max(scene.tree_zoom_flash.w, 1.0);
+        float view_dot = (dist > 0.001) ? dot(base_rel / dist, z_cam_fwd) : 1.0;
+        // Apply zoom LOD boost only inside the forward view cone so off-screen trees don't waste vertices
+        float cone_t = smoothstep(0.76, 0.88, view_dot);
+        float eff_zoom_l0 = mix(1.0, z_scale_l0, cone_t);
+        float eff_zoom_l1 = mix(1.0, z_scale_l1, cone_t);
+        float l0_lim = 10.0 * eff_zoom_l0;
+        float l1_lim = 60.0 * eff_zoom_l1;
+        if (t_lod == 1u && dist >= l0_lim) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (t_lod == 2u && (dist < 10.0 || dist >= 60.0)) {
+        if (t_lod == 2u && (dist < l0_lim || dist >= l1_lim)) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        if (t_lod == 3u && dist < 60.0) {
+        if (t_lod == 3u && dist < l1_lim) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
+        }
+        bool upgraded_by_zoom = ((eff_zoom_l0 > 1.15 && t_lod == 1u && dist >= 10.0)
+            || (eff_zoom_l1 > 1.15 && t_lod == 2u && dist >= 60.0));
+        if (upgraded_by_zoom) {
+            v_tree_flash = max(v_tree_flash, scene.tree_zoom_flash.y);
+        }
+        if (scene.tree_zoom_flash.z > 0.005 && dist > 480.0) {
+            v_tree_flash = max(v_tree_flash, scene.tree_zoom_flash.z * smoothstep(480.0, 560.0, dist));
         }
         // Yalnızca en uzak ufuk kenarında yumuşak geçiş
         float tree_fade_start = max_d * 0.88;

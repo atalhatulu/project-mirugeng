@@ -23,7 +23,7 @@ pub struct Recipe {
 // 10=LightOrb 11=MirrorBlock 12=Prism 13=StoneAxe 14=StonePickaxe 15=Berry
 // 16=WoodAxe 17=WoodPickaxe 18=WoodShovel 19=StoneShovel 20=StoneSword 21=WoodSword
 // 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
-pub const RECIPES: [Recipe; 21] = [
+pub const RECIPES: [Recipe; 22] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
@@ -174,6 +174,13 @@ pub const RECIPES: [Recipe; 21] = [
         category: RecipeCategory::Building,
         inputs: &[(9, 8), (11, 2)],
     },
+    Recipe {
+        name: "SU KOVASI",
+        output: crate::catalog::ITEM_WATER_BUCKET,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        inputs: &[(crate::catalog::ITEM_IRON_INGOT, 3)],
+    },
 ];
 
 impl InventoryState {
@@ -273,7 +280,17 @@ impl crate::MirugengApp {
             return;
         };
         let active_before = self.inventory.active_stack().map(|s| s.item);
-        let crafted = if max {
+        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+        let crafted = if is_creative {
+            let recipe = &RECIPES[idx];
+            if self.inventory.room_for_item(recipe.output) >= recipe.output_count
+                && self.inventory.add_item(recipe.output, recipe.output_count) == 0
+            {
+                1
+            } else {
+                0
+            }
+        } else if max {
             self.inventory.craft_max(idx)
         } else if self.inventory.craft_once(idx) {
             1
@@ -298,6 +315,7 @@ impl crate::MirugengApp {
                         | crate::catalog::ItemRole::IronPickaxe
                         | crate::catalog::ItemRole::IronShovel
                         | crate::catalog::ItemRole::IronSword
+                        | crate::catalog::ItemRole::WaterBucket
                 )
             ) {
                 if let Some(slot) = self.inventory.slots[..crate::inventory::INV_HOTBAR_SLOTS]

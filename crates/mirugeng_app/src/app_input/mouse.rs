@@ -73,6 +73,10 @@ impl MirugengApp {
                                     if self.try_consume_active_food() {
                                         return;
                                     }
+                                    if self.is_water_bucket_selected() {
+                                        self.perform_water_bucket_pour();
+                                        return;
+                                    }
                                     if self.is_torch_selected() || self.is_campfire_selected() {
                                         self.perform_build_single_place();
                                         return;

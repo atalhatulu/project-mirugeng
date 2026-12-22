@@ -467,6 +467,7 @@ impl VoxelMeshPipeline {
             }
 
             // 2) Eski chunk'ı devre dışı bırak / emekliye ayır
+            let was_static = self.static_index_by_key.contains_key(&up.key);
             if let Some(&idx) = self.static_index_by_key.get(&up.key) {
                 let ch = &mut self.chunks[idx];
                 if !ch.disabled {
@@ -498,7 +499,9 @@ impl VoxelMeshPipeline {
                 }
             }
             self.pending_dma.retain(|b| b.key != up.key);
-            if let Some(old) = self.dynamic_chunks.remove(&up.key) {
+            let removed_old = self.dynamic_chunks.remove(&up.key);
+            let is_new = !was_static && removed_old.is_none();
+            if let Some(old) = removed_old {
                 retire_chunk(
                     old,
                     &mut self.retired_vb_slices[slot],
@@ -576,6 +579,7 @@ impl VoxelMeshPipeline {
                     water_index_count: water_ic,
                     voxel_count: up.voxel_count,
                     gpu_ready: false,
+                    flash_on_ready: is_new,
                 },
             );
         }
@@ -761,6 +765,8 @@ impl VoxelMeshPipeline {
         self.last_cam_depth = ubo.planet_seed_params[3];
         self.last_time = ubo.cam_pos_time[3];
         self.last_weather_params = ubo.weather_params;
+        self.last_tree_zoom_scale = ubo.tree_zoom_flash[0].clamp(1.0, 6.0);
+        self.last_tree_zoom_l0 = ubo.tree_zoom_flash[3].clamp(1.0, 3.5);
 
         // Kırılmış güneş yönünün ekran UV projeksiyonu (su altı ışık huzmeleri için)
         let sun_dir = glam::Vec3::new(

@@ -67,6 +67,8 @@ pub(super) struct ArenaDynamicChunk {
     pub(super) voxel_count: u32,
     /// `true` yalnızca tüm DMA kopyaları `GpuOnly` Arena'ya işlendikten sonra olur (0 Z-fighting / 0 boşluk!).
     pub(super) gpu_ready: bool,
+    /// `true` yalnızca ilk kez yüklenen (yeni stream edilen) chunk'larda pembe flaş tetiklemek için.
+    pub(super) flash_on_ready: bool,
 }
 
 /// Birleştirici (coalescing) Free-List alt-tahsisçi (`O(free_blocks)`, < 1 µs).

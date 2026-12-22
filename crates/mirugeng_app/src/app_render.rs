@@ -148,6 +148,33 @@ impl MirugengApp {
                 self.update_hold_mining(dt);
             }
             self.update_pending_voxel_damages(dt);
+            self.water_flow_accum += dt;
+            if self.water_flow_accum >= 0.035 && self.world.active_water_frontier() > 0 {
+                self.water_flow_accum = 0.0;
+                let flow = self
+                    .world
+                    .step_water_flow(self.player.feet_position_f32(), 320, 4);
+                if !flow.dirty_chunks.is_empty() {
+                    self.gi_dirty = true;
+                    let mut dirty_lod0 = Vec::new();
+                    for (key, origin, mesh) in flow.dirty_chunks {
+                        if key.0 == 0 {
+                            self.pending_coarse_lod0.insert((key.1, key.2, key.3));
+                            dirty_lod0.push((key.1, key.2, key.3));
+                        }
+                        self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+                    }
+                    if !dirty_lod0.is_empty() {
+                        self.streamer.invalidate_mesh_cache_for_lod0(&dirty_lod0);
+                        self.streamer.mark_edited_lod0_loaded(&dirty_lod0);
+                        self.coarse_remesh_timer = 0.45;
+                    }
+                }
+                for sp in flow.splash_points {
+                    self.debris
+                        .spawn_water_foam_cubes(sp + Vec3::Y * 0.04, 0.85, 2);
+                }
+            }
             let flora_solid_ref = &self.static_flora_colliders;
             let (moved_bodies, cluster_impacts, scrape_events) = self.debris.update_falling_bodies(
                 dt,
@@ -246,6 +273,20 @@ impl MirugengApp {
                     self.apply_active_hotbar_item();
                     self.menu_dirty = true;
                     self.audio.play(crate::audio::SoundId::ItemPickup);
+                }
+            }
+            if self.trees_enabled
+                && self
+                    .flora_streamer
+                    .update(self.player.feet_position_f32(), &mut self.flora_lists)
+            {
+                self.flora_stream_flash = 1.0;
+                self.static_flora_colliders
+                    .rebuild(self.flora_lists.as_slice());
+                if let Some(state) = self.render.as_mut() {
+                    state
+                        .pipeline
+                        .update_static_flora_instances(glam::DVec3::ZERO, &self.flora_lists);
                 }
             }
             if let Some(state) = self.render.as_mut() {
@@ -475,10 +516,27 @@ impl MirugengApp {
                 self.audio.play(crate::audio::SoundId::Thunder);
             }
             let cur_in_water = self.player.is_in_water();
+            let p = self.player.feet_pos.as_vec3();
             if cur_in_water && !self.prev_in_water {
                 self.audio.play(crate::audio::SoundId::SplashEnter);
+                self.debris.spawn_water_foam_cubes(
+                    Vec3::new(p.x, mirugeng_voxel::LANDSCAPE_WATER_Y_M + 0.08, p.z),
+                    2.4,
+                    16,
+                );
             } else if !cur_in_water && self.prev_in_water {
                 self.audio.play(crate::audio::SoundId::SplashExit);
+            }
+            if self.water_foam_cd > 0.0 {
+                self.water_foam_cd -= dt;
+            }
+            if cur_in_water && moving_for_fx && self.water_foam_cd <= 0.0 {
+                self.water_foam_cd = 0.11;
+                self.debris.spawn_water_foam_cubes(
+                    Vec3::new(p.x, mirugeng_voxel::LANDSCAPE_WATER_Y_M + 0.05, p.z),
+                    1.1,
+                    3,
+                );
             }
             self.prev_in_water = cur_in_water;
 
@@ -1218,6 +1276,38 @@ impl MirugengApp {
             ],
             chop_params,
             chop_hit,
+            tree_zoom_flash: {
+                self.tree_zoom_flash = (self.tree_zoom_flash - dt * 0.85).max(0.0);
+                self.flora_stream_flash = (self.flora_stream_flash - dt * 0.85).max(0.0);
+                let zoom_f = self.player.zoom_factor();
+                let (fwd_now, _, _) = self.player.basis();
+                let tree_l0_scale = if zoom_f > 1.15 {
+                    (1.0 + (zoom_f - 1.0) * 0.65).clamp(1.0, 2.8)
+                } else {
+                    1.0
+                };
+                let tree_l1_scale = if zoom_f > 1.15 {
+                    (zoom_f * 1.45).clamp(1.0, 5.2)
+                } else {
+                    1.0
+                };
+                let zooming_in = zoom_f > 1.20 && (zoom_f - self.last_tree_zoom_factor) > 0.015;
+                let zoom_entered = zoom_f > 1.25 && self.last_tree_zoom_factor <= 1.25;
+                let zoomed_pan = zoom_f > 1.25 && fwd_now.dot(self.last_tree_zoom_fwd) < 0.994;
+                if zooming_in || zoom_entered || zoomed_pan {
+                    self.tree_zoom_flash = 1.0;
+                    self.last_tree_zoom_fwd = fwd_now;
+                } else if zoom_f <= 1.20 {
+                    self.last_tree_zoom_fwd = fwd_now;
+                }
+                self.last_tree_zoom_factor = zoom_f;
+                [
+                    tree_l1_scale,
+                    self.tree_zoom_flash,
+                    self.flora_stream_flash,
+                    tree_l0_scale,
+                ]
+            },
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
         state

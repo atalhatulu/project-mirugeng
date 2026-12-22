@@ -40,8 +40,8 @@ impl MirugengApp {
         self.seed = new_seed;
         self.world = world;
         self.streamer = streamer;
-        // R ile yeni ada: her zaman Survival modunda, net sabah ışığında ve sıfır (boş) envanterle başlar.
-        self.game_mode = crate::chat::GameMode::Survival;
+        // R ile yeni ada: her zaman Creative modunda, net sabah ışığında ve sıfır (boş) envanterle başlar.
+        self.game_mode = crate::chat::GameMode::Creative;
         self.player.fly_mode = false;
         self.sun_angle = 0.92;
         self.reset_world_state(new_seed);
@@ -70,15 +70,17 @@ impl MirugengApp {
                 eprintln!("[Mirugeng] GPU yeni seed sifirlama hatasi: {e}");
             }
             if self.trees_enabled {
-                let (tree_lists, tree_count) =
-                    crate::island_trees::generate_island_trees(new_seed, safe_feet);
+                let tree_count = self.flora_streamer.reset(
+                    new_seed,
+                    safe_feet,
+                    &mut self.flora_lists,
+                );
                 state
                     .pipeline
-                    .update_static_flora_instances(DVec3::ZERO, &tree_lists);
-                *self.flora_lists = tree_lists;
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
                 self.static_flora_colliders
                     .rebuild(self.flora_lists.as_slice());
-                println!("[Mirugeng] Yeni 2 km Ada ormani: {} agac.", tree_count);
+                println!("[Mirugeng] Yeni flora akisi hazir: {} agac.", tree_count);
             }
         }
         self.menu_dirty = true;
@@ -99,6 +101,8 @@ impl MirugengApp {
         self.pending_gpu_chunk_uploads.clear();
         self.static_flora_colliders = crate::flora_physics::StaticFloraColliders::new();
         self.coarse_remesh_timer = 0.0;
+        self.world.clear_water_flow();
+        self.water_flow_accum = 0.0;
         self.gi_nearby_trees.clear();
         self.gi_trees_eye = None;
         self.gi_trees_count = 0;
@@ -217,6 +221,11 @@ impl MirugengApp {
         if removed_slots.is_empty() {
             return;
         }
+        self.flora_streamer.mark_removed(Vec3::new(
+            pos_scale[0],
+            pos_scale[1],
+            pos_scale[2],
+        ));
         self.static_flora_colliders.remove_at(pos_scale);
         if let Some(state) = self.render.as_mut() {
             let mut all_removed = true;
@@ -327,6 +336,11 @@ impl MirugengApp {
             }
         };
         if remove_static {
+            self.flora_streamer.mark_removed(Vec3::new(
+                removed_pos_scale[0],
+                removed_pos_scale[1],
+                removed_pos_scale[2],
+            ));
             self.static_flora_colliders.remove_at(removed_pos_scale);
         }
         if remove_static && !removed_slots.is_empty() {
@@ -1559,6 +1573,9 @@ impl MirugengApp {
         center: Vec3,
     ) {
         self.gi_dirty = true;
+        if res.carved_voxels > 0 {
+            self.world.seed_water_flow_near(center, 2.2);
+        }
         self.debris.spawn_carve_debris(&res.debris_samples, center);
         if !res.detached_voxels.is_empty() {
             self.debris.spawn_falling_cluster(&res.detached_voxels);
@@ -1648,7 +1665,7 @@ impl MirugengApp {
     }
 
     /// `ChunkKey` başına yalnızca en güncel mesh'i tutarak GPU yükleme kuyruğuna ekler.
-    fn queue_gpu_upload(
+    pub(crate) fn queue_gpu_upload(
         &mut self,
         key: ChunkKey,
         origin: [f32; 3],
@@ -1799,39 +1816,80 @@ impl MirugengApp {
             self.stream_pending = 0;
             return;
         }
-        let (forward, _, _) = self.player.basis();
+        let (forward, right, up) = self.player.basis();
         let feet_p = self.player.feet_position_f32();
-        let zoom_focus = if self.player.zoom_factor() > 1.6 {
+        let mut zoom_foci: Vec<Vec3> = Vec::new();
+        if self.player.zoom_factor() > 1.35 {
             let eye_f = self.player.eye_position_f64().as_vec3();
-            let mut hit_p = None;
-            for step in 1..=10 {
-                let t = step as f32 * 48.0;
-                let p = eye_f + forward * t;
-                let gh = sample_landscape_height_m(p.x, p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
-                if p.y <= gh + 2.0 {
-                    let t_mid = (t - 24.0).max(16.0);
-                    let p_mid = eye_f + forward * t_mid;
-                    let gh_mid = sample_landscape_height_m(p_mid.x, p_mid.z, self.seed)
-                        .max(LANDSCAPE_WATER_Y_M);
-                    if p_mid.y <= gh_mid + 2.0 {
-                        hit_p = Some(Vec3::new(p_mid.x, gh_mid, p_mid.z));
-                    } else {
-                        hit_p = Some(Vec3::new(p.x, gh, p.z));
-                    }
+            let tan_half_y = (self.player.fov_y_radians * 0.5).tan();
+            let aspect = self
+                .render
+                .as_ref()
+                .map(|r| {
+                    r.ctx.swapchain.extent.width as f32
+                        / r.ctx.swapchain.extent.height.max(1) as f32
+                })
+                .unwrap_or(16.0 / 9.0);
+            let tan_half_x = tan_half_y * aspect;
+            // Cast center ray first so it always gets priority when deduplicating, then 3x3 grid.
+            let sample_ndc = [
+                (0.0f32, 0.0f32),
+                (-0.62, 0.0),
+                (0.62, 0.0),
+                (0.0, -0.52),
+                (0.0, 0.52),
+                (-0.62, -0.52),
+                (0.62, -0.52),
+                (-0.62, 0.52),
+                (0.62, 0.52),
+            ];
+            for &(nx, ny) in &sample_ndc {
+                if zoom_foci.len() >= 3 {
                     break;
                 }
+                let dir = (forward + right * (nx * tan_half_x) + up * (ny * tan_half_y)).normalize();
+                let mut t_prev = 0.0f32;
+                let mut t = 24.0f32;
+                while t <= 4500.0 {
+                    let p = eye_f + dir * t;
+                    let gh =
+                        sample_landscape_height_m(p.x, p.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+                    if p.y <= gh + 2.5 {
+                        let mut lo = t_prev;
+                        let mut hi = t;
+                        let mut best = Vec3::new(p.x, gh, p.z);
+                        for _ in 0..5 {
+                            let mid = 0.5 * (lo + hi);
+                            let pm = eye_f + dir * mid;
+                            let ghm = sample_landscape_height_m(pm.x, pm.z, self.seed)
+                                .max(LANDSCAPE_WATER_Y_M);
+                            if pm.y <= ghm + 2.5 {
+                                hi = mid;
+                                best = Vec3::new(pm.x, ghm, pm.z);
+                            } else {
+                                lo = mid;
+                            }
+                        }
+                        if zoom_foci
+                            .iter()
+                            .all(|&existing| existing.distance_squared(best) >= 96.0 * 96.0)
+                        {
+                            zoom_foci.push(best);
+                        }
+                        break;
+                    }
+                    t_prev = t;
+                    t += (t * 0.06).clamp(20.0, 96.0);
+                }
             }
-            Some(hit_p.unwrap_or_else(|| eye_f + forward * 320.0))
-        } else {
-            None
-        };
+        }
         let overhead_cover = self
             .world
             .has_overhead_cover(self.player.eye_position(), 28.0);
-        let tick = self.streamer.update_with_cover(
+        let tick = self.streamer.update_with_zoom_foci(
             feet_p,
             forward,
-            zoom_focus,
+            &zoom_foci,
             self.chunk_drain_per_frame,
             overhead_cover,
         );

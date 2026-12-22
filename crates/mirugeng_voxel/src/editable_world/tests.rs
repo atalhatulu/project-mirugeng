@@ -333,6 +333,9 @@
 
 #[test]
 fn test_large_hollow_box_build_and_undo_complete_across_chunks() {
+    let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let seed = 12345u64;
     let mut world = EditableMicroWorld::new(seed);
     let mut max_surf = f32::NEG_INFINITY;

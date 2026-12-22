@@ -891,7 +891,7 @@ void main() {
         float height_integral = (abs(b_dy) > 0.001)
             ? (1.0 - exp(-b_dy)) / b_dy
             : 1.0 - 0.5 * b_dy;
-        valley_optical = fog_dist * (base_sigma * 0.92) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
+        valley_optical = fog_dist * (base_sigma * 0.60) * exp(-H_FALLOFF * cam_h) * clamp(height_integral, 0.0, 2.4);
 
         float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
         float strato_thin = exp(-max(cam_pos.y - 1400.0, 0.0) / 7500.0);
@@ -904,7 +904,7 @@ void main() {
                 ? (1.0 - exp(-mid_b_dy)) / mid_b_dy
                 : 1.0 - 0.5 * mid_b_dy;
             float mid_ramp = smoothstep(35.0, 72.0, dist);
-            float mid_sigma = 0.00115 * clamp(user_fog_scale, 0.45, 2.8)
+            float mid_sigma = 0.00075 * clamp(user_fog_scale, 0.45, 2.8)
                             * (1.0 + twilight_mist * 0.45 + overcast * 0.35);
             mid_haze_opt = (dist - 35.0) * mid_ramp * mid_sigma
                          * exp(-MID_H_FALLOFF * cam_h) * clamp(mid_integral, 0.0, 2.2) * strato_thin;
@@ -928,9 +928,9 @@ void main() {
                 * exp(-MIST_H_FALLOFF * cam_h) * clamp(mist_integral, 0.0, 1.85);
         }
 
-        float aerial_optical = max(dist - 110.0, 0.0) * (base_sigma * 0.82) * strato_thin;
+        float aerial_optical = max(dist - 110.0, 0.0) * (base_sigma * 0.53) * strato_thin;
         total_optical = valley_optical + mid_haze_opt + valley_mist_opt + aerial_optical;
-        float base_hor_end = 2.05 / max(base_sigma, 0.00010);
+        float base_hor_end = 3.85 / max(base_sigma, 0.00010);
         float high_alt_hor = smoothstep(900.0, 2600.0, cam_pos.y);
         hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
         low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
@@ -1472,6 +1472,12 @@ void main() {
         } else if (is_hovered_body || is_hovered_entity) {
             out_alpha = 30.0;
         }
+    }
+
+    // Yeni yüklenen chunk'ların kısa süre pembe parlayıp gerçek dokusuna yumuşakça geçmesi.
+    if (v_flash > 0.005) {
+        float pf = smoothstep(0.0, 1.0, v_flash);
+        col = mix(col, vec3(1.0, 0.18, 0.68) * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.85);
     }
 
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)

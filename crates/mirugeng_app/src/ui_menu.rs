@@ -597,7 +597,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
 
     // Sol üst — Kompakt Grup 1: Motor, FPS ve GPU süresi
     let l_top = format!(
-        "MIRUGENG {:.0} FPS ({:.0}MS) | GPU {:.0}MS{}",
+        "MIRUGENG {:.0} FPS ({:.1}MS) | GPU {:.1}MS{}",
         h.fps, h.frame_ms, h.stats.gpu_ms_total, frz_tag
     );
 
@@ -664,51 +664,70 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         )
     };
 
-    // Sağ üst — Kompakt Grup 2: Chunk, üçgen ve akış kuyruğu
-    let tri_m = h.stats.rendered_triangles as f32 / 1_000_000.0;
+    // Sağ üst — Kompakt Grup 2: Voxel, chunk, üçgen ve akış kuyruğu
+    let fmt_voxels = |n: u64| -> String {
+        if n >= 1_000_000 {
+            format!("{:.2}M", n as f64 / 1_000_000.0)
+        } else if n >= 1_000 {
+            format!("{:.1}K", n as f64 / 1_000.0)
+        } else {
+            format!("{n}")
+        }
+    };
+    let vox_str = fmt_voxels(h.stats.rendered_voxels);
     let r_sys2 = format!(
-        "CHUNK {}/{} | UCGEN {:.2}M | HIZ {}",
+        "VOXEL {} | CHUNK {}/{} | YUKLENEN {} (GPU {})",
+        vox_str,
         h.stats.rendered_chunks,
         h.stats.total_chunks,
-        tri_m,
-        h.stats.hiz_culled_draws
+        h.stream_pending,
+        h.pending_gpu_uploads
     );
+    let r_sys2_col = if h.stream_pending > 0 || h.pending_gpu_uploads > 0 {
+        HUD_GOLD
+    } else {
+        HUD_WHITE
+    };
+    let tri_m = h.stats.rendered_triangles as f32 / 1_000_000.0;
     let r_sys3 = format!(
-        "AKIS {} | GOLGE {:.1} ARAZI {:.1} BULUT {:.1}MS",
-        h.stream_pending, h.stats.gpu_ms_shadow, h.stats.gpu_ms_terrain, h.stats.gpu_ms_clouds
+        "UCGEN {:.2}M | HIZ {} | ARAZI {:.1} AGAC {:.1} BULUT {:.1}MS",
+        tri_m,
+        h.stats.hiz_culled_draws,
+        h.stats.gpu_ms_terrain,
+        h.stats.gpu_ms_flora,
+        h.stats.gpu_ms_clouds
     );
-    let r_res = format!("{}X{} SEED {}", h.extent_w, h.extent_h, h.seed);
 
     canvas.clear();
 
-    // Sol sütun: 1x kompakt font, 13 px satır aralığı (toplam yükseklik ~70 px / 176)
-    canvas.draw_hud_bar_left_small(6, &l_top, fps_col);
-    canvas.draw_hud_bar_left_small(19, &l_pos, HUD_WHITE);
-    canvas.draw_hud_bar_left_small(32, &l_blk, HUD_WHITE);
-    canvas.draw_hud_bar_left_small(45, &l_time, HUD_WHITE);
+    // Sol sütun: 1x kompakt font, 14 px satır aralığı
+    canvas.draw_hud_bar_left_small(8, &l_top, fps_col);
+    canvas.draw_hud_bar_left_small(22, &l_pos, HUD_WHITE);
+    canvas.draw_hud_bar_left_small(36, &l_blk, HUD_WHITE);
+    canvas.draw_hud_bar_left_small(50, &l_time, HUD_WHITE);
 
     let context_hint = if h.build_hud_label.is_some() {
-        "SAG TIK:BASLAT/BITIR | TEKER:BOYUT | ORTA:IPTAL/GERI AL | ESC:IPTAL"
+        "SAG:BASLAT/BITIR | TEKER:BOYUT | ORTA:IPTAL | ESC:CIK"
     } else if h.holding_body {
-        "SAG:BIRAK SOL:FIRLAT TEKER:MESAFE Q+FARE:DONDUR X:DIK K:KAYNAT"
+        "SAG:BIRAK SOL:AT TEKER:MESAFE Q+FARE:DONDUR K:KAYNAT"
     } else if h.creative_mode {
-        "SOL TUT:KAZ SAG:BLOK AL B:KURE/KUP TEKER:BOYUT ENTER:KONSOL"
+        "SOL:KAZ SAG:AL B:SEKIL TEKER:BOYUT Z:ZOOM ENTER:KONSOL"
     } else {
-        "SOL TUT:AGAC KES / BLOK KIR | I:INSA F:MOD TAB:ENVANTER ENTER:KONSOL"
+        "SOL:KAZ/KES I:INSA F:MOD Z:ZOOM TAB:ENV ENTER:KONSOL"
     };
-    canvas.draw_hud_bar_left_small(61, context_hint, HUD_MUTED);
+    canvas.draw_hud_bar_left_small(66, context_hint, HUD_MUTED);
 
     // İnşa modu kompakt şema paneli (şekil ikonu + ölçü + maliyet/stok + durum)
     if let Some(bp) = &h.build_panel {
         let border = if bp.invalid { HUD_RED } else { HUD_CYAN };
-        canvas.fill_rect(8, 78, 320, 88, HUD_BG);
-        canvas.draw_rect_border(8, 78, 320, 88, 1, border);
-        canvas.draw_text_at(16, 84, &bp.title, if bp.invalid { HUD_RED } else { HUD_WHITE }, 1);
-        canvas.draw_text_at(16, 98, &bp.extents, HUD_WHITE, 1);
-        canvas.draw_text_at(16, 112, &bp.cost, HUD_MUTED, 1);
+        canvas.fill_rect(8, 82, 320, 88, HUD_BG);
+        canvas.draw_rect_border(8, 82, 320, 88, 1, border);
+        canvas.draw_text_at(16, 88, &bp.title, if bp.invalid { HUD_RED } else { HUD_WHITE }, 1);
+        canvas.draw_text_at(16, 102, &bp.extents, HUD_WHITE, 1);
+        canvas.draw_text_at(16, 116, &bp.cost, HUD_MUTED, 1);
         canvas.draw_text_at(
             16,
-            126,
+            130,
             &bp.status,
             if bp.invalid {
                 HUD_RED
@@ -719,10 +738,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
             },
             1,
         );
-        canvas.draw_text_at(16, 140, "SAG:BASLAT/BITIR | ORTA:IPTAL | ESC:INSA", HUD_MUTED, 1);
-        draw_build_shape_icon(canvas, 338, 86, 48, bp.shape, border);
+        canvas.draw_text_at(16, 144, "SAG:BASLAT/BITIR | ORTA:IPTAL | ESC:INSA", HUD_MUTED, 1);
+        draw_build_shape_icon(canvas, 338, 90, 48, bp.shape, border);
         let shp_lbl = bp.shape.label();
-        canvas.draw_text_at(338, 142, shp_lbl, HUD_CYAN, 1);
+        canvas.draw_text_at(338, 146, shp_lbl, HUD_CYAN, 1);
     }
 
     // Tanı katmanı paneli (V: LOD renkleri / F10: chunk + düzenlenmiş chunk çerçevesi)
@@ -761,10 +780,10 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         canvas.draw_text_at(px + 8, ly, &info, HUD_GOLD, 1);
     }
 
-    // Sağ sütun: 1x kompakt satırlar
-    canvas.draw_hud_bar_right_small(6, &r_sys1, HUD_WHITE);
-    canvas.draw_hud_bar_right_small(19, &r_sys2, HUD_WHITE);
-    canvas.draw_hud_bar_right_small(32, &r_sys3, HUD_CYAN);
+    // Sağ sütun: 1x kompakt satırlar, 14 px satır aralığı
+    canvas.draw_hud_bar_right_small(8, &r_sys1, HUD_WHITE);
+    canvas.draw_hud_bar_right_small(22, &r_sys2, r_sys2_col);
+    canvas.draw_hud_bar_right_small(36, &r_sys3, HUD_CYAN);
 
     let n_hist = h.fps_history.len();
     let mut min_fps = f32::INFINITY;
@@ -777,17 +796,16 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     }
     let avg_fps = sum_fps / n_hist as f32;
     let r_fps_stats = format!(
-        "FPS MIN {:.0} ORT {:.0} MAX {:.0}",
-        min_fps, avg_fps, max_fps
+        "FPS MIN {:.0} ORT {:.0} MAX {:.0} | {}X{} SEED {}",
+        min_fps, avg_fps, max_fps, h.extent_w, h.extent_h, h.seed
     );
-    canvas.draw_hud_bar_right_small(45, &r_fps_stats, fps_col);
-    canvas.draw_hud_bar_right_small(71, &r_res, HUD_MUTED);
+    canvas.draw_hud_bar_right_small(50, &r_fps_stats, fps_col);
 
-    // Kompakt FPS alan grafiği (120x28 -> 300x70 ekran px; sağa yaslı, y_buf = 60..88)
-    let chart_w = 120usize;
-    let chart_h = 28usize;
+    // Kompakt FPS alan grafiği (160x32; sağa yaslı, y_buf = 66..98)
+    let chart_w = 160usize;
+    let chart_h = 32usize;
     let chart_x = HUD_WIDTH - 8 - chart_w;
-    let chart_y = mirugeng_render::hud::HUD_RIGHT_Y + 60;
+    let chart_y = mirugeng_render::hud::HUD_RIGHT_Y + 66;
     canvas.fill_rect(chart_x, chart_y, chart_w, chart_h, HUD_BG);
     canvas.draw_rect_border(chart_x, chart_y, chart_w, chart_h, 1, HUD_BORDER);
 

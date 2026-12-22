@@ -172,6 +172,7 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
         | ItemRole::IronShovel
         | ItemRole::IronSword => return 3.5,
         ItemRole::ConsumableFood => return 0.25,
+        ItemRole::WaterBucket => return 4.0,
         ItemRole::Standard => {}
     }
     match entry.kind {
@@ -201,7 +202,8 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
             | ItemRole::IronAxe
             | ItemRole::IronPickaxe
             | ItemRole::IronShovel
-            | ItemRole::IronSword => return 1,
+            | ItemRole::IronSword
+            | ItemRole::WaterBucket => return 1,
             ItemRole::Standard => {
                 if item_idx == crate::catalog::ITEM_IRON_INGOT {
                     return 64;
@@ -238,6 +240,7 @@ pub fn material_for_item(item_idx: usize) -> u8 {
             return material::IRON_ORE;
         }
         ItemRole::ConsumableFood => return material::RED_FLOWER,
+        ItemRole::WaterBucket => return material::WATER,
         ItemRole::Standard => {}
     }
     match entry.kind {
@@ -1241,6 +1244,7 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
             ItemRole::IronShovel => "DEMIR KUREK (GENIS KAZI 2.0M)",
             ItemRole::IronSword => "DEMIR KILIC (GUCLU SILAH)",
             ItemRole::ConsumableFood => "YIYECEK (ACLIK/CAN)",
+            ItemRole::WaterBucket => "SU DOK (SINIRLI AKIS)",
             ItemRole::Standard => out_entry.subtitle,
         };
         let tip = format!("{}: {}", recipe.name, role_hint);

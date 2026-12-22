@@ -4,6 +4,7 @@ mod brickmap;
 mod build_ops;
 mod carve_ops;
 mod cluster_physics;
+mod fluid;
 mod gi_grid;
 
 pub use brickmap::{
@@ -36,6 +37,7 @@ pub use cluster_physics::{
     build_cluster_sub_meshes, build_cluster_sub_meshes_lod, normalize_cluster_voxels,
     DetachedCluster, PendingClusterExtract,
 };
+pub use fluid::{WaterFlowTick, WATER_BUCKET_MIN_RADIUS_VOX};
 
 /// `EditableMicroWorld::carve_sphere` çıktısı: oyulan voksel sayısı, baskın malzeme,
 /// kırma parçacığı örnekleri, havada kalıp kopan küçük/büyük voksel kümeleri ve yeniden örülen chunk'lar.
@@ -339,6 +341,9 @@ pub struct EditableMicroWorld {
     voxel_deltas: HashMap<(i32, i32, i32), Arc<ChunkDeltaGrid>>,
     pending_collapse_seeds: VecDeque<(i32, i32, i32)>,
     pending_detach_boxes: VecDeque<([i32; 3], [i32; 3])>,
+    water_frontier: VecDeque<(i32, i32, i32)>,
+    water_frontier_set: HashSet<(i32, i32, i32)>,
+    water_tick_counter: u32,
     worker_pool: Option<WorldWorkerPool>,
 }
 
@@ -351,6 +356,9 @@ impl EditableMicroWorld {
             voxel_deltas: HashMap::new(),
             pending_collapse_seeds: VecDeque::new(),
             pending_detach_boxes: VecDeque::new(),
+            water_frontier: VecDeque::new(),
+            water_frontier_set: HashSet::new(),
+            water_tick_counter: 0,
             worker_pool: None,
         }
     }
@@ -363,6 +371,9 @@ impl EditableMicroWorld {
             voxel_deltas: HashMap::new(),
             pending_collapse_seeds: VecDeque::new(),
             pending_detach_boxes: VecDeque::new(),
+            water_frontier: VecDeque::new(),
+            water_frontier_set: HashSet::new(),
+            water_tick_counter: 0,
             worker_pool: None,
         }
     }
@@ -1284,6 +1295,9 @@ mod lod_sync_tests {
 
     #[test]
     fn test_large_carve_updates_all_coarse_lods_and_opens_cavity() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let seed = 421_337u64;
         let mut world = EditableMicroWorld::new(seed);
 

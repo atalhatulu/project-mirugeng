@@ -11,7 +11,7 @@ fn with_cfg<F: FnOnce()>(cfg: WorldGenConfig, f: F) {
 
 #[test]
 fn test_island_1km_bounds_crag_mountain_and_single_biome() {
-    with_cfg(WorldGenConfig::default(), || {
+    with_cfg(WorldGenConfig { size_idx: 0, biome_idx: 1, ..Default::default() }, || {
         assert!(active_world_gen_config().is_island_mode());
 
         let seed = 421337u64;
@@ -74,6 +74,73 @@ fn test_island_1km_bounds_crag_mountain_and_single_biome() {
         assert!(
             (0.45..=0.68).contains(&temp) && (0.40..=0.72).contains(&moist),
             "Ada iklimi ılıman orman/çayır bandında kalmalı: temp={temp}, moist={moist}"
+        );
+    });
+}
+
+#[test]
+fn test_infinite_world_has_land_mountains_and_water_far_away() {
+    with_cfg(WorldGenConfig::default(), || {
+        assert!(!active_world_gen_config().is_island_mode());
+
+        let seed = 421337u64;
+        for &(cx, cz, label) in &[
+            (0.0f32, 0.0f32, "spawn"),
+            (5000.0, 0.0, "5km"),
+            (15000.0, -12000.0, "15km"),
+        ] {
+            let mut land_found = false;
+            let mut water_found = false;
+            let mut max_mtn = 0.0f32;
+            for dz in (-2000..=2000).step_by(100) {
+                for dx in (-2000..=2000).step_by(100) {
+                    let (h, _, wy) = sample_landscape_full_m(cx + dx as f32, cz + dz as f32, seed);
+                    if h > wy + 2.0 {
+                        land_found = true;
+                    }
+                    if h < wy - 0.5 {
+                        water_found = true;
+                    }
+                    max_mtn = max_mtn.max(h);
+                }
+            }
+            assert!(land_found, "Sonsuz dünya {label} bölgesinde kara bulunmalı");
+            assert!(water_found, "Sonsuz dünya {label} bölgesinde su bulunmalı");
+            assert!(
+                max_mtn > 125.0,
+                "Sonsuz dünya {label} bölgesinde 125 m+ dağ bulunmalı: max_mtn={max_mtn}"
+            );
+        }
+    });
+}
+
+#[test]
+fn test_infinite_world_has_diverse_biomes_far_from_spawn() {
+    use crate::biome_gen::BiomeId;
+
+    with_cfg(WorldGenConfig::default(), || {
+        assert_eq!(active_world_gen_config().biome_idx, 0);
+        let seed = 421337u64;
+
+        let spawn_biome = sample_biome_at(0.0, 0.0, seed);
+        assert!(
+            matches!(spawn_biome, BiomeId::Plains | BiomeId::TemperateForest),
+            "Başlangıç (0,0) ılıman çayır/orman olmalı: {spawn_biome:?}"
+        );
+
+        let mut seen: Vec<BiomeId> = Vec::new();
+        for gz in (-6000..=6000).step_by(400) {
+            for gx in (-6000..=6000).step_by(400) {
+                let b = sample_biome_at(gx as f32, gz as f32, seed);
+                if !seen.contains(&b) {
+                    seen.push(b);
+                }
+            }
+        }
+        assert!(
+            seen.len() >= 4,
+            "12 km çapta en az 4 farklı biyom bulunmalı, bulunan ({}): {seen:?}",
+            seen.len()
         );
     });
 }

@@ -12,6 +12,7 @@ layout(location = 7) in vec4 v_local_vox;
 layout(location = 8) in vec3 v_local_norm;
 layout(location = 9) flat in vec3 v_local_axis_x;
 layout(location = 10) flat in vec3 v_local_axis_z;
+layout(location = 11) in float v_tree_flash;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view_proj;
@@ -38,6 +39,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
     vec4 chop_params;          // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
     vec4 chop_hit;             // xyz: son vurus dunya konumu, w: ayrilmis
+    vec4 tree_zoom_flash;      // x: tree_zoom_scale, y: tree_zoom_flash, z: flora_stream_flash, w: reserved
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -758,6 +760,12 @@ void main() {
                 }
             }
         }
+    }
+
+    // Z tuşuyla LOD yükselen veya yeni yüklenen ağaçların kısa süre pembe parlayıp gerçek dokusuna dönmesi
+    if (v_tree_flash > 0.005) {
+        float pf = smoothstep(0.0, 1.0, v_tree_flash);
+        col = mix(col, vec3(1.0, 0.18, 0.68) * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.85);
     }
 
     out_color = vec4(max(col, vec3(0.0)), 1.0);

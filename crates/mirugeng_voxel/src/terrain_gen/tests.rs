@@ -29,6 +29,9 @@
 
     #[test]
     fn test_steep_cliff_and_water_rim_chunk_borders_are_watertight() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let seed = 421337u64;
         // Farklı koordinatlarda dik uçurum ve kıyı kenarı chunk çiftleri üretip
         // +X/+Z/+Y sınırlarında doluluk (opaque/water) tutarlılığını doğrula.
@@ -101,6 +104,9 @@
 
     #[test]
     fn test_slope_cache_matches_across_chunk_borders() {
+        let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let seed = 421337u64;
         for &vox_m in &[0.125f32, 0.25, 0.50] {
             let mut left = CachedColumnMap::empty();
