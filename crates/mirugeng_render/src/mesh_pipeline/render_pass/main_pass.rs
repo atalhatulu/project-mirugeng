@@ -152,6 +152,7 @@ impl VoxelMeshPipeline {
         // 0-A. Kare-başı sıfır-beklemeli Ring Staging -> GpuOnly Mega-Buffer Arena DMA kopyası!
         // `begin_frame` bu `frame_slot` fence'ini beklediği için `staging_buffers[frame_slot]` %100 boştur!
         if !self.pending_dma.is_empty() {
+            const MAX_DMA_BYTES_PER_FRAME: u64 = 4 * 1024 * 1024;
             let mut vb_copies: Vec<vk::BufferCopy> = Vec::new();
             let mut ib_copies: Vec<vk::BufferCopy> = Vec::new();
             let mut cursor: u64 = 0;
@@ -163,6 +164,9 @@ impl VoxelMeshPipeline {
                         let src_off = (cursor + 7) & !7;
                         let sz = blob.bytes.len() as u64;
                         if src_off + sz > STAGING_RING_BYTES {
+                            break;
+                        }
+                        if consumed > 0 && cursor + sz > MAX_DMA_BYTES_PER_FRAME {
                             break;
                         }
                         mapped[src_off as usize..(src_off + sz) as usize]

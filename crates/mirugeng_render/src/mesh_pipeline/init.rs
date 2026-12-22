@@ -348,6 +348,11 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(13)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -362,7 +367,7 @@ impl VoxelMeshPipeline {
                 .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::STORAGE_BUFFER)
-                .descriptor_count(15 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(18 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(21 * FRAMES_IN_FLIGHT as u32),
@@ -415,6 +420,22 @@ impl VoxelMeshPipeline {
         let voxel_rt = voxel_rt::VoxelRtBrickmap::new(ctx)?;
         let rt_grid_info = voxel_rt.grid_descriptor_info();
         let rt_pool_info = voxel_rt.pool_descriptor_info();
+        let swe_debug_ssbos = [
+            GpuBuf::create(
+                ctx,
+                9216,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::CpuToGpu,
+                "swe_debug_ssbo_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                9216,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::CpuToGpu,
+                "swe_debug_ssbo_1",
+            )?,
+        ];
         let env_cube = env_cube::EnvCubeResources::create(
             ctx,
             color_format,
@@ -463,6 +484,10 @@ impl VoxelMeshPipeline {
                 .buffer(chunk_meta_ssbos[slot].buffer)
                 .offset(0)
                 .range(chunk_meta_ssbos[slot].size);
+            let swe_debug_info = vk::DescriptorBufferInfo::default()
+                .buffer(swe_debug_ssbos[slot].buffer)
+                .offset(0)
+                .range(swe_debug_ssbos[slot].size);
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(dst_set)
@@ -519,6 +544,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(12)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&env_cube_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(dst_set)
+                    .dst_binding(13)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(std::slice::from_ref(&swe_debug_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -1014,6 +1044,7 @@ impl VoxelMeshPipeline {
             hiz_cull,
             voxel_gi,
             voxel_rt,
+            swe_debug_ssbos,
             env_cube,
             path_tracer,
             volumetric_fog,

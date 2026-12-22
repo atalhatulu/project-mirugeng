@@ -800,7 +800,7 @@ fn greedy_mesh_chunk_with_scratch(
         let mut wvis_cols = [0u64; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
         let mut wmask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
-        for &face_dir in &[2u32, 0, 1, 4, 5] {
+        for &face_dir in &[2u32, 3, 0, 1, 4, 5] {
             let axis = (face_dir / 2) as usize; // 0=X, 1=Y, 2=Z
             let is_pos = (face_dir & 1) == 0;
             let mut water_active_mask = 0u64;

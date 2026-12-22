@@ -67,6 +67,7 @@ pub struct InfiniteChunkStreamer {
     edited_dirty: bool,
     hidden_dirty: bool,
     update_tick: u32,
+    turn_requeue_cooldown: u8,
     cached_vis_counts: (usize, usize, usize, usize),
     job_queue: Arc<(Mutex<SharedStreamQueue>, Condvar)>,
     res_rx: Receiver<StreamedChunkResult>,
@@ -222,6 +223,7 @@ impl InfiniteChunkStreamer {
             edited_dirty: false,
             hidden_dirty: true,
             update_tick: 0,
+            turn_requeue_cooldown: 0,
             cached_vis_counts: (0, 0, 0, 0),
             job_queue,
             res_rx,
@@ -698,60 +700,79 @@ impl InfiniteChunkStreamer {
             || zoom_changed
             || edited_dirty;
         let turned = fwd_xz.dot(self.last_fwd_xz) < 0.90;
-        let cone_turned = fwd_xz.length_squared() > 0.25
+        self.turn_requeue_cooldown = self.turn_requeue_cooldown.saturating_sub(1);
+        let cone_turned = self.turn_requeue_cooldown == 0
+            && fwd_xz.length_squared() > 0.25
             && (self.last_cone_fwd.length_squared() < 0.25
-                || self.last_cone_fwd.dot(fwd_xz) < 0.965);
+                || self.last_cone_fwd.dot(fwd_xz) < 0.866);
         let mut added = Vec::with_capacity(max_drain_per_frame);
         const MAX_DRAIN_BYTES_PER_FRAME: usize = 2 * 1024 * 1024;
         // Akış hızı adaptif boost: LOD 0 küpleri 2 m boyutunda; doğuş/ışınlanma çevresinde
         // binlerce LOD 0 beklerken sabit 12/kare bütçe ~10 s kaba yüzey demekti. Kuyruk
         // doluyken bütçe geçici olarak katlanır (kuyruk boşalınca kendiliğinden iner).
         let l0_pending = self.pending.iter().filter(|k| k.0 == 0).count();
-        let boost = drain_boost(l0_pending);
+        let boost = if self.initialized {
+            drain_boost(l0_pending).min(2)
+        } else {
+            drain_boost(l0_pending)
+        };
         let eff_drain = max_drain_per_frame.saturating_mul(boost as usize);
-        let eff_drain_bytes = MAX_DRAIN_BYTES_PER_FRAME.saturating_mul(boost as usize).min(32 * 1024 * 1024);
+        let eff_drain_bytes = if self.initialized {
+            MAX_DRAIN_BYTES_PER_FRAME
+                .saturating_mul(boost as usize)
+                .min(4 * 1024 * 1024)
+        } else {
+            MAX_DRAIN_BYTES_PER_FRAME
+                .saturating_mul(boost as usize)
+                .min(32 * 1024 * 1024)
+        };
         let mut drained_non_empty = 0usize;
         let mut drained_bytes = 0usize;
 
-        // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~25°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
+        // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~30°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
         // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
         if centers_changed || cone_turned || (turned && (self.update_tick & 3) == 0) {
             self.last_fwd_xz = fwd_xz;
+            if cone_turned && self.initialized {
+                self.turn_requeue_cooldown = 12;
+            }
             let mut candidate_jobs: Vec<(ChunkKey, u8)> = Vec::new();
 
             if centers_changed || cone_turned {
                 // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt;
                 //    2 km ada içindeki L3 iskeletini (`|cx|, |cz| <= 20`) VRAM'de kalıcı tut (~12 MB)!
-                let is_island = crate::terrain_noise::active_world_gen_config().is_island_mode();
-                let to_evict: Vec<ChunkKey> = self
-                    .loaded
-                    .iter()
-                    .copied()
-                    .filter(|&k| {
-                        let pin_l3 = is_island
-                            && k.0 == 4
-                            && k.1.abs() <= ISLAND_L3_PIN_HALF
-                            && k.3.abs() <= ISLAND_L3_PIN_HALF;
-                        !pin_l3 && !in_keep_range(&self.col_bounds, k)
-                    })
-                    .collect();
-                for key in to_evict {
-                    self.loaded.remove(&key);
-                    self.true_covered_parents.remove(&key);
-                    let mut cur = key;
-                    while let Some(p) = parent_key(cur) {
-                        self.true_covered_parents.remove(&p);
-                        cur = p;
+                if centers_changed {
+                    let is_island = crate::terrain_noise::active_world_gen_config().is_island_mode();
+                    let to_evict: Vec<ChunkKey> = self
+                        .loaded
+                        .iter()
+                        .copied()
+                        .filter(|&k| {
+                            let pin_l3 = is_island
+                                && k.0 == 4
+                                && k.1.abs() <= ISLAND_L3_PIN_HALF
+                                && k.3.abs() <= ISLAND_L3_PIN_HALF;
+                            !pin_l3 && !in_keep_range(&self.col_bounds, k)
+                        })
+                        .collect();
+                    for key in to_evict {
+                        self.loaded.remove(&key);
+                        self.true_covered_parents.remove(&key);
+                        let mut cur = key;
+                        while let Some(p) = parent_key(cur) {
+                            self.true_covered_parents.remove(&p);
+                            cur = p;
+                        }
+                        self.hidden_dirty = true;
+                        force_hidden_recompute = true;
+                        evicted.push(key);
                     }
-                    self.hidden_dirty = true;
-                    force_hidden_recompute = true;
-                    evicted.push(key);
-                }
 
-                let col_bounds_ro = &self.col_bounds;
-                self.pending.retain(|&k| {
-                    in_keep_range(col_bounds_ro, k) && !is_covered_by_finer_active(k)
-                });
+                    let col_bounds_ro = &self.col_bounds;
+                    self.pending.retain(|&k| {
+                        in_keep_range(col_bounds_ro, k) && !is_covered_by_finer_active(k)
+                    });
+                }
 
                 // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!

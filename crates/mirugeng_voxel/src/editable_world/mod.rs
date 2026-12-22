@@ -5,6 +5,7 @@ mod build_ops;
 mod carve_ops;
 mod cluster_physics;
 mod fluid;
+mod fluid_swe;
 mod gi_grid;
 
 pub use brickmap::{
@@ -37,7 +38,13 @@ pub use cluster_physics::{
     build_cluster_sub_meshes, build_cluster_sub_meshes_lod, normalize_cluster_voxels,
     DetachedCluster, PendingClusterExtract,
 };
-pub use fluid::{WaterFlowTick, WATER_BUCKET_MIN_RADIUS_VOX};
+pub use fluid::{
+    WaterFlowTick, SEA_FLOW_MAX_LEVEL, WATER_BUCKET_MAX_LEVEL, WATER_BUCKET_MIN_RADIUS_VOX,
+};
+pub use fluid_swe::{
+    FluidSweGrid, FoamCube, QuantizedWaterColumn, SweCell, SweConfig, SweSource, SweStepStats,
+    SweVisualSnapshot, WaterfallParticle,
+};
 
 /// `EditableMicroWorld::carve_sphere` çıktısı: oyulan voksel sayısı, baskın malzeme,
 /// kırma parçacığı örnekleri, havada kalıp kopan küçük/büyük voksel kümeleri ve yeniden örülen chunk'lar.
@@ -343,6 +350,7 @@ pub struct EditableMicroWorld {
     pending_detach_boxes: VecDeque<([i32; 3], [i32; 3])>,
     water_frontier: VecDeque<(i32, i32, i32)>,
     water_frontier_set: HashSet<(i32, i32, i32)>,
+    water_levels: HashMap<(i32, i32, i32), u16>,
     water_tick_counter: u32,
     worker_pool: Option<WorldWorkerPool>,
 }
@@ -358,6 +366,7 @@ impl EditableMicroWorld {
             pending_detach_boxes: VecDeque::new(),
             water_frontier: VecDeque::new(),
             water_frontier_set: HashSet::new(),
+            water_levels: HashMap::new(),
             water_tick_counter: 0,
             worker_pool: None,
         }
@@ -373,6 +382,7 @@ impl EditableMicroWorld {
             pending_detach_boxes: VecDeque::new(),
             water_frontier: VecDeque::new(),
             water_frontier_set: HashSet::new(),
+            water_levels: HashMap::new(),
             water_tick_counter: 0,
             worker_pool: None,
         }

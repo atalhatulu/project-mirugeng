@@ -500,7 +500,7 @@ impl VoxelMeshPipeline {
             }
             self.pending_dma.retain(|b| b.key != up.key);
             let removed_old = self.dynamic_chunks.remove(&up.key);
-            let is_new = !was_static && removed_old.is_none();
+            let is_new = !was_static && removed_old.is_none() && up.key.0 != 9;
             if let Some(old) = removed_old {
                 retire_chunk(
                     old,
@@ -756,6 +756,17 @@ impl VoxelMeshPipeline {
             .collect();
         self.chunks = chunks;
         Ok(())
+    }
+
+    pub fn update_swe_debug_heatmap(&mut self, ctx: &VulkanContext, data: &[[u32; 4]; 576]) {
+        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        if let Some(alloc) = self.swe_debug_ssbos[slot].allocation.as_mut() {
+            if let Some(mapped) = alloc.mapped_slice_mut() {
+                let bytes: &[u8] = bytemuck::cast_slice(data.as_slice());
+                let len = bytes.len().min(mapped.len());
+                mapped[..len].copy_from_slice(&bytes[..len]);
+            }
+        }
     }
 
     pub fn update_scene(&mut self, ctx: &VulkanContext, ubo: &MeshSceneUniforms) {

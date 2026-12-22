@@ -148,12 +148,61 @@ impl MirugengApp {
                 self.update_hold_mining(dt);
             }
             self.update_pending_voxel_damages(dt);
+            let mut swe_visual_dirty = false;
+            let mut swe_evict_keys: Vec<mirugeng_voxel::ChunkKey> = Vec::new();
+            let mut swe_has_upload = false;
+            if let Some(grid) = self.swe_grid.as_mut() {
+                let was_sleeping = grid.is_sleeping();
+                if !was_sleeping {
+                    let t_swe = Instant::now();
+                    let stats = grid.step_with_world(dt, &self.world);
+                    self.swe_last_step_ms = t_swe.elapsed().as_secs_f32() * 1000.0;
+                    self.swe_last_substeps = stats.substeps;
+                    swe_visual_dirty = true;
+                    self.swe_baked_after_sleep = false;
+                } else if !self.swe_baked_after_sleep {
+                    self.swe_baked_after_sleep = true;
+                    self.swe_last_substeps = 0;
+                    self.swe_last_step_ms = 0.0;
+                    self.swe_last_foam_cubes = 0;
+                    swe_visual_dirty = true;
+                }
+                if swe_visual_dirty {
+                    let t_mesh = Instant::now();
+                    let changed = grid.build_culled_water_mesh_chunks(&mut self.swe_mesh_buf);
+                    if changed {
+                        self.swe_last_mesh_ms = t_mesh.elapsed().as_secs_f32() * 1000.0;
+                        let mut tris = 0u32;
+                        for (_, _, m) in &self.swe_mesh_buf {
+                            tris += (m.water_indices.len() / 3) as u32;
+                        }
+                        self.swe_last_water_tris = tris;
+                        for old_k in &self.swe_prev_mesh_keys {
+                            if !self.swe_mesh_buf.iter().any(|(k, _, _)| k == old_k) {
+                                swe_evict_keys.push(*old_k);
+                            }
+                        }
+                        self.swe_prev_mesh_keys.clear();
+                        for (k, _, _) in &self.swe_mesh_buf {
+                            self.swe_prev_mesh_keys.push(*k);
+                        }
+                        swe_has_upload = !self.swe_mesh_buf.is_empty();
+                    }
+                }
+            }
+            if swe_has_upload {
+                let mut batch = std::mem::take(&mut self.swe_mesh_buf);
+                for (key, origin, mesh) in batch.drain(..) {
+                    self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+                }
+                self.swe_mesh_buf = batch;
+            }
             self.water_flow_accum += dt;
-            if self.water_flow_accum >= 0.035 && self.world.active_water_frontier() > 0 {
+            if self.water_flow_accum >= 0.13 && self.world.active_water_frontier() > 0 {
                 self.water_flow_accum = 0.0;
                 let flow = self
                     .world
-                    .step_water_flow(self.player.feet_position_f32(), 320, 4);
+                    .step_water_flow(self.player.feet_position_f32(), 180, 3);
                 if !flow.dirty_chunks.is_empty() {
                     self.gi_dirty = true;
                     let mut dirty_lod0 = Vec::new();
@@ -300,18 +349,64 @@ impl MirugengApp {
                         m.pivot_local,
                     );
                 }
-                if !cluster_impacts.is_empty() || !scrape_events.is_empty() {
+                if !cluster_impacts.is_empty() || !scrape_events.is_empty() || !swe_evict_keys.is_empty() {
                     let evict_keys: Vec<_> = cluster_impacts
                         .iter()
                         .flat_map(|im| im.evict_keys.iter().copied())
                         .chain(scrape_events.iter().flat_map(|sc| sc.evict_keys.iter().copied()))
+                        .chain(swe_evict_keys.iter().copied())
                         .collect();
                     if !evict_keys.is_empty() {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
                 }
-                if debris_dirty || !cluster_impacts.is_empty() || !scrape_events.is_empty() {
+                if debris_dirty
+                    || swe_visual_dirty
+                    || !cluster_impacts.is_empty()
+                    || !scrape_events.is_empty()
+                {
                     self.debris.write_flora_instances(&mut self.flora_lists);
+                    // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
+                    // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
+                    if let Some(grid) = self.swe_grid.as_ref() {
+                        if !grid.is_sleeping() {
+                            use std::cell::RefCell;
+                            thread_local! {
+                                static SWE_FOAM_BUF: RefCell<Vec<mirugeng_voxel::FoamCube>> =
+                                    const { RefCell::new(Vec::new()) };
+                            }
+                            let cell_sc = grid.cell_size_m() / 0.14;
+                            let mut pushed = 0u32;
+                            const MAX_FOAM_CUBES: usize = 1500;
+                            let dst = &mut self.flora_lists
+                                [mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
+                            SWE_FOAM_BUF.with(|cell| {
+                                let mut foam_buf = cell.borrow_mut();
+                                grid.fill_foam_cubes(0.34, &mut foam_buf);
+                                for fc in foam_buf.iter().take(MAX_FOAM_CUBES) {
+                                    let sc = (fc.size_m / 0.14).clamp(0.18, 0.90 * cell_sc);
+                                    let col_rgb = if fc.is_airborne {
+                                        let h = fc.id
+                                            .wrapping_mul(747796405)
+                                            .wrapping_add(2891336453);
+                                        if (h % 10) < 6 {
+                                            [0.065, 0.46, 0.49]
+                                        } else {
+                                            [0.92, 0.97, 1.00]
+                                        }
+                                    } else {
+                                        [0.92, 0.97, 1.00]
+                                    };
+                                    dst.push(mirugeng_render::flora::FloraInstance {
+                                        pos_scale: [fc.pos.x, fc.pos.y, fc.pos.z, sc],
+                                        rot_color: [0.0, col_rgb[0], col_rgb[1], col_rgb[2]],
+                                    });
+                                    pushed += 1;
+                                }
+                            });
+                            self.swe_last_foam_cubes = pushed;
+                        }
+                    }
                     state
                         .pipeline
                         .update_dynamic_flora_instances(&self.flora_lists);
@@ -1308,8 +1403,27 @@ impl MirugengApp {
                     tree_l0_scale,
                 ]
             },
+            swe_debug_origin_size: match self.swe_grid.as_ref() {
+                Some(g) => [
+                    g.origin_m().x,
+                    g.origin_m().z,
+                    g.grid_size_m(),
+                    if self.water_debug_heatmap {
+                        g.width().min(96) as f32
+                    } else {
+                        0.0
+                    },
+                ],
+                None => [0.0; 4],
+            },
         };
         state.pipeline.update_scene(&state.ctx, &ubo);
+        if self.water_debug_heatmap {
+            if let Some(g) = self.swe_grid.as_ref() {
+                let flat = g.sample_debug_speed_96x96();
+                state.pipeline.update_swe_debug_heatmap(&state.ctx, &flat);
+            }
+        }
         state
             .pipeline
             .set_ambient_weather({
@@ -1399,6 +1513,25 @@ impl MirugengApp {
             self.current_frame_ms = (fps_elapsed / self.fps_frames as f32) * 1000.0;
             self.fps_frames = 0;
             self.fps_timer = Instant::now();
+        }
+
+        self.swe_perf_log_accum += dt;
+        if self.swe_perf_log_accum >= 1.0 && self.swe_grid.is_some() {
+            self.swe_perf_log_accum = 0.0;
+            let s = &self.last_stats;
+            eprintln!(
+                "[SWE-PERF] fps={:.0} frame_ms={:.2} swe_step_ms={:.3} swe_mesh_ms={:.3} water_tris={} foam_cubes={} substeps={} gpu_ms_water={:.2} gpu_ms_flora={:.2} gpu_ms_world={:.2}",
+                self.current_fps,
+                self.current_frame_ms,
+                self.swe_last_step_ms,
+                self.swe_last_mesh_ms,
+                self.swe_last_water_tris,
+                self.swe_last_foam_cubes,
+                self.swe_last_substeps,
+                s.gpu_ms_water,
+                s.gpu_ms_flora,
+                s.gpu_ms_terrain,
+            );
         }
 
         if self.total_frames % 60 == 0 && std::env::var_os("MIRUGENG_STATS_LOG").is_some() {

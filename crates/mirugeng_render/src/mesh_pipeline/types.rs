@@ -115,7 +115,7 @@ pub const SHADOW_MAP_RES: u32 = 1536;
 
 /// `voxel_mesh.vert/frag`, `shadow_depth.vert`, `volumetric_clouds.frag` ve `sky_hud.frag` `SceneUBO` (`binding = 0`).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct MeshSceneUniforms {
     pub view_proj: [[f32; 4]; 4],
     pub inv_view_proj: [[f32; 4]; 4],
@@ -166,6 +166,14 @@ pub struct MeshSceneUniforms {
     /// `z`: flora_stream_flash (`0..1`, yeni akışla yüklenen ağaç hücrelerinde pembe parlama),
     /// `w`: ayrılmış (0.0)
     pub tree_zoom_flash: [f32; 4],
+    /// `xy`: SWE debug hız haritası dünya başlangıcı (m), `z`: grid boyutu (m), `w`: grid çözünürlüğü (96.0 = 96x96, 0.0 = kapalı)
+    pub swe_debug_origin_size: [f32; 4],
+}
+
+impl Default for MeshSceneUniforms {
+    fn default() -> Self {
+        bytemuck::Zeroable::zeroed()
+    }
 }
 
 #[repr(C)]

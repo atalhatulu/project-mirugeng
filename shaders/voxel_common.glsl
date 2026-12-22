@@ -37,6 +37,10 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 mirror_plane;             // xyz: aktif ayna normali (0 ise su), w: kamera-göreli düzlem d
     vec4 rt_origin_cell;           // xyz: 6.25cm RT Brickmap başlangıcı (m), w: voksel boyutu (0.0625)
     vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
+    vec4 chop_params;          // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
+    vec4 chop_hit;             // xyz: son vurus dunya konumu, w: son vurustan gecen sure (sn)
+    vec4 tree_zoom_flash;      // x: l1_scale, y: tree_zoom_flash, z: flora_stream_flash, w: l0_scale
+    vec4 swe_debug_origin_size; // xy: SWE grid origin XZ, z: grid size (m), w: grid dim (96.0 = active, 0.0 = off)
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -47,6 +51,9 @@ layout(set = 0, binding = 8) uniform sampler2D planar_refl_tex;
 #endif
 layout(set = 0, binding = 9) uniform sampler3D gi_volume_tex;
 #if WATER_PASS == 1
+layout(std430, set = 0, binding = 13) readonly buffer SweDebugHeatmap {
+    uvec4 swe_debug_speed[576];
+};
 layout(std430, set = 0, binding = 10) readonly buffer RtBrickGrid {
     uint rt_grid[];
 };

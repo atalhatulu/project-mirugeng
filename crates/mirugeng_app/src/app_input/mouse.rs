@@ -221,6 +221,47 @@ impl MirugengApp {
                         && self.debris.has_held_body()
                     {
                         self.debris.reset_held_rotation();
+                    } else if let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() {
+                        // Orta tık (Minecraft blok kopyalama): bakılan bloğu boş hotbar slotuna al.
+                        let sample = hit_pos - hit_normal.as_dvec3() * 0.03;
+                        let vx = (sample.x / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+                        let vy = (sample.y / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+                        let vz = (sample.z / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+                        let mat = self.world.get_voxel(vx, vy, vz);
+                        let picked = if mat == mirugeng_voxel::material::WATER {
+                            Some(crate::catalog::ITEM_WATER_BUCKET)
+                        } else {
+                            crate::inventory::item_for_material(mat)
+                        };
+                        if let Some(item_id) = picked {
+                            if let Some(slot) = (0..9)
+                                .find(|&i| self.inventory.slots[i].is_some_and(|s| s.item == item_id))
+                            {
+                                self.inventory.active_slot = slot;
+                            } else if let Some(empty_slot) =
+                                (0..9).find(|&i| self.inventory.slots[i].is_none())
+                            {
+                                let count = if item_id == crate::catalog::ITEM_WATER_BUCKET {
+                                    1
+                                } else {
+                                    crate::inventory::max_stack_for(item_id)
+                                };
+                                self.inventory.slots[empty_slot] =
+                                    Some(crate::inventory::ItemStack::new(item_id, count));
+                                self.inventory.active_slot = empty_slot;
+                            } else if self.game_mode == crate::chat::GameMode::Creative {
+                                let count = if item_id == crate::catalog::ITEM_WATER_BUCKET {
+                                    1
+                                } else {
+                                    crate::inventory::max_stack_for(item_id)
+                                };
+                                self.inventory.slots[self.inventory.active_slot] =
+                                    Some(crate::inventory::ItemStack::new(item_id, count));
+                            }
+                            self.apply_active_hotbar_item();
+                            self.menu_dirty = true;
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                        }
                     }
                 }
             }

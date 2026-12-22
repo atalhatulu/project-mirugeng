@@ -148,6 +148,7 @@ pub struct VoxelMeshPipeline {
     hiz_cull: HizCullResources,
     voxel_gi: voxel_gi::VoxelGiVolume,
     voxel_rt: voxel_rt::VoxelRtBrickmap,
+    swe_debug_ssbos: [GpuBuf; FRAMES_IN_FLIGHT],
     env_cube: env_cube::EnvCubeResources,
     path_tracer: path_tracer::PathTracerResources,
     volumetric_fog: volumetric_fog::VolumetricFogResources,
@@ -294,6 +295,9 @@ impl VoxelMeshPipeline {
         self.hiz_cull.destroy(ctx);
         self.voxel_gi.destroy(ctx);
         self.voxel_rt.destroy(ctx);
+        for buf in &mut self.swe_debug_ssbos {
+            buf.destroy(ctx);
+        }
         self.env_cube.destroy(ctx);
         self.path_tracer.destroy(ctx);
         self.volumetric_fog.destroy(ctx);

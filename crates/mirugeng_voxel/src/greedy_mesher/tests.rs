@@ -173,8 +173,8 @@
         let mesh = greedy_mesh_chunk(&column, 0.0, MICRO_VOXEL_M);
         assert_eq!(
             mesh.water_indices.len(),
-            5 * 6,
-            "Su sutunu 1 ust (+Y) + 4 yan (+X,-X,+Z,-Z) olmak uzere tam 5 greedy quad uretmeli"
+            6 * 6,
+            "Su sutunu 1 ust (+Y) + 1 alt (-Y) + 4 yan (+X,-X,+Z,-Z) olmak uzere tam 6 greedy quad uretmeli"
         );
         let mut normal_counts = [0usize; 6];
         for v in mesh.water_vertices.chunks_exact(4) {
@@ -184,7 +184,7 @@
         assert_eq!(normal_counts[0], 1, "+X selale yan yuzu uretilmeli");
         assert_eq!(normal_counts[1], 1, "-X selale yan yuzu uretilmeli");
         assert_eq!(normal_counts[2], 1, "+Y su ust yuzu uretilmeli");
-        assert_eq!(normal_counts[3], 0, "-Y alt yuz uretilmemeli");
+        assert_eq!(normal_counts[3], 1, "-Y alt yuz (havadaki su bloklari icin) uretilmeli");
         assert_eq!(normal_counts[4], 1, "+Z selale yan yuzu uretilmeli");
         assert_eq!(normal_counts[5], 1, "-Z selale yan yuzu uretilmeli");
 
@@ -206,12 +206,12 @@
         let nid = (ocean_mesh.water_vertices[0].packed0 >> 18) & 0x7;
         assert_eq!(nid, 2);
 
-        // Taş duvarla çevrili su havuzu: taşla komşu yan yüzler elenmeli, yalnızca +Y üst yüzü üretilmeli
+        // Taş duvar+tabanla çevrili su havuzu: taşla komşu yan/alt yüzler elenmeli, yalnızca +Y üst yüzü üretilmeli
         let mut pool = PaddedChunk::new_empty();
         for z in 4..=9 {
-            for y in 2..=6 {
+            for y in 1..=6 {
                 for x in 4..=9 {
-                    let is_wall = x == 4 || x == 9 || z == 4 || z == 9;
+                    let is_wall = y == 1 || x == 4 || x == 9 || z == 4 || z == 9;
                     pool.set(x, y, z, if is_wall { material::STONE } else { material::WATER });
                 }
             }

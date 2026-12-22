@@ -396,6 +396,16 @@ impl MirugengApp {
                                     ));
                                 }
                             }
+                            KeyCode::F9 => {
+                                self.water_debug_heatmap = !self.water_debug_heatmap;
+                                let msg = if self.water_debug_heatmap {
+                                    "SU: DEBUG ISI HARITASI (F9)"
+                                } else {
+                                    "SU: GERCEK SU (F9)"
+                                };
+                                self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                            }
                             KeyCode::F11 => self.toggle_fullscreen(),
                             KeyCode::Tab => {}
                             KeyCode::ArrowUp => {

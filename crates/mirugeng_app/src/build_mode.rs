@@ -943,30 +943,84 @@ impl MirugengApp {
                 .is_some_and(|s| s.item == crate::catalog::ITEM_WATER_BUCKET)
     }
 
-    /// Sağ tık ile hedefe sınırlı bir su kovası döker ve akışı başlatır.
+    /// Sağ tık ile hedefe constant-head SWE su kaynağı ekler; Shift+Sağ Tık tüm kaynakları temizler.
     pub(crate) fn perform_water_bucket_pour(&mut self) {
+        let shift_held = self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+            || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
+        if shift_held {
+            if let Some(grid) = self.swe_grid.as_mut() {
+                grid.clear_sources();
+            }
+            self.toasts.push("SU KAYNAKLARI TEMIZLENDI", mirugeng_render::hud::HUD_CYAN);
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return;
+        }
         let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
             return;
         };
         let pour_pos = (hit_pos + hit_normal.as_dvec3() * 0.04).as_vec3();
-        let flow = self.world.place_water_bucket(pour_pos);
-        if !flow.dirty_chunks.is_empty() {
-            self.gi_dirty = true;
-            let mut dirty_lod0 = Vec::new();
-            for (key, origin, mesh) in flow.dirty_chunks {
-                if key.0 == 0 {
-                    self.pending_coarse_lod0.insert((key.1, key.2, key.3));
-                    dirty_lod0.push((key.1, key.2, key.3));
+        const SWE_DIM: usize = 96; // 96x96 @ 6.25 cm = 6.0x6.0 m
+        const SWE_CELL_M: f32 = mirugeng_voxel::MICRO_VOXEL_M;
+        let half_m = SWE_DIM as f32 * SWE_CELL_M * 0.5;
+        let needs_new = match self.swe_grid.as_ref() {
+            None => true,
+            Some(g) => match g.world_to_cell(pour_pos) {
+                None => true,
+                Some((gx, gz)) => {
+                    gx < 10 || gz < 10 || gx + 10 >= g.width() || gz + 10 >= g.depth()
                 }
-                self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+            },
+        };
+        if needs_new {
+            let t_sync = std::time::Instant::now();
+            let ox = ((pour_pos.x - half_m) / SWE_CELL_M).floor() * SWE_CELL_M;
+            let oz = ((pour_pos.z - half_m) / SWE_CELL_M).floor() * SWE_CELL_M;
+            let mut grid = mirugeng_voxel::FluidSweGrid::new(
+                Vec3::new(ox, 0.0, oz),
+                SWE_DIM,
+                SWE_DIM,
+                SWE_CELL_M,
+                mirugeng_voxel::SweConfig::default(),
+            );
+            // Lazy sync: ilk sağ tıkta tüm 96x96 yerine yalnızca tıklanan nokta çevresi (~1.5 m) taranır!
+            let init_rad = (1.5 / SWE_CELL_M).ceil() as usize;
+            let (cgx, cgz) = grid
+                .world_to_cell(pour_pos)
+                .unwrap_or((SWE_DIM / 2, SWE_DIM / 2));
+            let y0 = ((pour_pos.y - 2.5) / mirugeng_voxel::MICRO_VOXEL_M).floor() as i32;
+            let y1 = ((pour_pos.y + 2.5) / mirugeng_voxel::MICRO_VOXEL_M).ceil() as i32;
+            grid.sync_terrain_from_world(
+                &self.world,
+                cgx.saturating_sub(init_rad),
+                (cgx + init_rad).min(SWE_DIM - 1),
+                cgz.saturating_sub(init_rad),
+                (cgz + init_rad).min(SWE_DIM - 1),
+                y0.max(16),
+                y1,
+            );
+            let sync_ms = t_sync.elapsed().as_secs_f32() * 1000.0;
+            eprintln!("[SWE] Ilk sag-tik lazy arazi senkronu (96x96 @ 6.25cm, ~1.5m yaricap): {sync_ms:.2} ms");
+            if !self.swe_prev_mesh_keys.is_empty() {
+                if let Some(state) = self.render.as_mut() {
+                    state.pipeline.evict_chunks(&state.ctx, &self.swe_prev_mesh_keys);
+                }
+                self.swe_prev_mesh_keys.clear();
             }
-            if !dirty_lod0.is_empty() {
-                self.streamer.invalidate_mesh_cache_for_lod0(&dirty_lod0);
-                self.streamer.mark_edited_lod0_loaded(&dirty_lod0);
-                self.coarse_remesh_timer = 0.45;
-            }
+            self.swe_mesh_buf.clear();
+            self.swe_grid = Some(grid);
         }
-        self.debris.spawn_water_foam_cubes(pour_pos, 1.8, 14);
+        if let Some(grid) = self.swe_grid.as_mut() {
+            self.swe_baked_after_sleep = false;
+            if let Some((gx, gz)) = grid.world_to_cell(pour_pos) {
+                let terrain_y = grid
+                    .cell(gx, gz)
+                    .map(|c| c.terrain_h)
+                    .unwrap_or(pour_pos.y);
+                grid.add_constant_head_source(gx, gz, terrain_y + 0.12);
+            }
+            grid.add_water_depth_circle(pour_pos, 0.18, 0.12);
+        }
+        self.debris.spawn_water_foam_cubes(pour_pos, 1.4, 8);
         self.audio.play(crate::audio::SoundId::SplashEnter);
         self.swing_anim_t = 0.001;
     }
@@ -1569,91 +1623,14 @@ impl MirugengApp {
                     bmin.y + vox * 13.0,
                     bmax.z.max(bmax.z + tilt.z),
                 );
-                let is_campfire =
-                    self.active_hotbar_item_idx() == Some(crate::catalog::ITEM_CAMPFIRE);
-                if is_campfire {
-                    // Gerçek 3B mikro-voksel Kamp Ateşi: taş çemberi + çapraz odun + kor merkezi
-                    let cx = (bmin.x + bmax.x) * 0.5;
-                    let cz = (bmin.z + bmax.z) * 0.5;
-                    let base_y = bmin.y;
-                    let mut cf_edits = Vec::new();
-                    let ring_r = vox * 4.0;
-                    for deg in (0..360).step_by(45) {
-                        let rad = (deg as f64).to_radians();
-                        let sx = cx + rad.cos() * ring_r;
-                        let sz = cz + rad.sin() * ring_r;
-                        let mat = if deg % 90 == 0 {
-                            material::STONE
-                        } else {
-                            material::MOSS_STONE
-                        };
-                        cf_edits.push(
-                            self.world
-                                .place_box_extents_f64_ex(
-                                    DVec3::new(sx - vox * 0.6, base_y, sz - vox * 0.6),
-                                    DVec3::new(sx + vox * 0.6, base_y + vox * 1.4, sz + vox * 0.6),
-                                    mat,
-                                    None,
-                                )
-                                .0,
-                        );
-                    }
-                    // Çapraz odun kütükleri
-                    cf_edits.push(
-                        self.world
-                            .place_box_extents_f64_ex(
-                                DVec3::new(cx - vox * 2.8, base_y, cz - vox * 0.6),
-                                DVec3::new(cx + vox * 2.8, base_y + vox * 1.2, cz + vox * 0.6),
-                                material::WOOD,
-                                None,
-                            )
-                            .0,
-                    );
-                    cf_edits.push(
-                        self.world
-                            .place_box_extents_f64_ex(
-                                DVec3::new(cx - vox * 0.6, base_y + vox * 0.8, cz - vox * 2.8),
-                                DVec3::new(cx + vox * 0.6, base_y + vox * 2.0, cz + vox * 2.8),
-                                material::PINE_WOOD,
-                                None,
-                            )
-                            .0,
-                    );
-                    // Merkez kor
-                    cf_edits.push(
-                        self.world
-                            .place_box_extents_f64_ex(
-                                DVec3::new(cx - vox * 1.2, base_y + vox * 1.0, cz - vox * 1.2),
-                                DVec3::new(cx + vox * 1.2, base_y + vox * 2.2, cz + vox * 1.2),
-                                material::CAMPFIRE_EMBER,
-                                None,
-                            )
-                            .0,
-                    );
-                    let cf_flame = Vec3::new(cx as f32, (base_y + vox * 2.4) as f32, cz as f32);
-                    for res in cf_edits {
-                        if res.carved_voxels > 0 {
-                            self.apply_carve_result(res, cf_flame);
-                        }
-                    }
-                    self.placed_torches.push(PlacedTorch {
-                        aabb_min: DVec3::new(cx - ring_r - vox, base_y, cz - ring_r - vox),
-                        aabb_max: DVec3::new(cx + ring_r + vox, base_y + vox * 3.0, cz + ring_r + vox),
-                        flame_pos: cf_flame,
-                        undo_edits: all_undo.clone(),
-                        is_campfire: true,
-                    });
-                    self.debris.spawn_campfire_flame(cf_flame, Vec3::ZERO);
-                } else {
-                    self.placed_torches.push(PlacedTorch {
-                        aabb_min: torch_min,
-                        aabb_max: torch_max,
-                        flame_pos: flame_tip,
-                        undo_edits: all_undo.clone(),
-                        is_campfire: false,
-                    });
-                    self.debris.spawn_torch_flame(flame_tip, Vec3::ZERO);
-                }
+                self.placed_torches.push(PlacedTorch {
+                    aabb_min: torch_min,
+                    aabb_max: torch_max,
+                    flame_pos: flame_tip,
+                    undo_edits: all_undo.clone(),
+                    is_campfire: false,
+                });
+                self.debris.spawn_torch_flame(flame_tip, Vec3::ZERO);
                 self.gi_dirty = true;
                 self.gi_sync_cd = 0.0;
                 self.gi_emissive_cd = 0.0;

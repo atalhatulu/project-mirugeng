@@ -103,6 +103,16 @@ impl MirugengApp {
         self.coarse_remesh_timer = 0.0;
         self.world.clear_water_flow();
         self.water_flow_accum = 0.0;
+        self.swe_grid = None;
+        self.swe_sync_accum = 0.0;
+        self.swe_baked_after_sleep = false;
+        self.swe_mesh_buf.clear();
+        if !self.swe_prev_mesh_keys.is_empty() {
+            if let Some(state) = self.render.as_mut() {
+                state.pipeline.evict_chunks(&state.ctx, &self.swe_prev_mesh_keys);
+            }
+            self.swe_prev_mesh_keys.clear();
+        }
         self.gi_nearby_trees.clear();
         self.gi_trees_eye = None;
         self.gi_trees_count = 0;
@@ -1575,6 +1585,52 @@ impl MirugengApp {
         self.gi_dirty = true;
         if res.carved_voxels > 0 {
             self.world.seed_water_flow_near(center, 2.2);
+            if let Some(grid) = self.swe_grid.as_mut() {
+                if let Some((gx, gz)) = grid.world_to_cell(center) {
+                    let sleeping_before = grid.is_sleeping();
+                    let old_h = grid.cell(gx, gz).map(|c| c.terrain_h).unwrap_or(0.0);
+                    let old_d = grid.cell(gx, gz).map(|c| c.water_depth).unwrap_or(0.0);
+                    let rad_c = 18usize; // +2+ padding around typical carve radius @ 6.25 cm
+                    let min_gx = gx.saturating_sub(rad_c);
+                    let max_gx = (gx + rad_c).min(grid.width().saturating_sub(1));
+                    let min_gz = gz.saturating_sub(rad_c);
+                    let max_gz = (gz + rad_c).min(grid.depth().saturating_sub(1));
+                    let cvy = (center.y / mirugeng_voxel::MICRO_VOXEL_M).floor() as i32;
+                    let y0 = (cvy - 24).max(16);
+                    let y1 = cvy + 24;
+                    grid.sync_terrain_from_world(
+                        &self.world,
+                        min_gx,
+                        max_gx,
+                        min_gz,
+                        max_gz,
+                        y0,
+                        y1,
+                    );
+                    self.swe_baked_after_sleep = false;
+                    // 1e-5 fark kontrolüne takılmadan koşulsuz uyandır!
+                    grid.wake();
+                    let new_h = grid.cell(gx, gz).map(|c| c.terrain_h).unwrap_or(0.0);
+                    let mut min_th = f32::MAX;
+                    let mut max_pit_d = 0.0f32;
+                    let mut pit_vol = 0.0f64;
+                    let area = (grid.cell_size_m() * grid.cell_size_m()) as f64;
+                    for cz in min_gz..=max_gz {
+                        for cx in min_gx..=max_gx {
+                            if let Some(c) = grid.cell(cx, cz) {
+                                min_th = min_th.min(c.terrain_h);
+                                max_pit_d = max_pit_d.max(c.water_depth);
+                                pit_vol += c.water_depth as f64 * area;
+                            }
+                        }
+                    }
+                    eprintln!(
+                        "[SWE-CARVE] ({gx},{gz}) old_h={old_h:.3} new_h={new_h:.3} depth={old_d:.3} min_th={min_th:.3} max_pit_d={max_pit_d:.4} pit_vol={pit_vol:.6} sleep={sleeping_before}->{} particles={}",
+                        grid.is_sleeping(),
+                        grid.active_particles()
+                    );
+                }
+            }
         }
         self.debris.spawn_carve_debris(&res.debris_samples, center);
         if !res.detached_voxels.is_empty() {
