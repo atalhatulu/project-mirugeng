@@ -687,8 +687,8 @@ impl InfiniteChunkStreamer {
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers_vec != self.last_zoom_centers;
         let ridge_moved = self.initialized
-            && ((player_pos - self.last_ridge_pos).length_squared() > 16.0 * 16.0
-                || (player_pos.y - self.last_ridge_pos.y).abs() > 4.0);
+            && ((player_pos - self.last_ridge_pos).length_squared() > 32.0 * 32.0
+                || (player_pos.y - self.last_ridge_pos.y).abs() > 10.0);
         let edited_dirty = self.edited_dirty;
         let centers_changed = quality_changed
             || underground_changed
@@ -728,6 +728,12 @@ impl InfiniteChunkStreamer {
         };
         let mut drained_non_empty = 0usize;
         let mut drained_bytes = 0usize;
+        let t_stream_total = std::time::Instant::now();
+        let mut evict_ms = 0.0f32;
+        let mut enqueue_ms = 0.0f32;
+        let mut cache_ms = 0.0f32;
+        let mut reprioritize_ms = 0.0f32;
+        let hidden_ms: f32;
 
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~30°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
         // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
@@ -741,6 +747,7 @@ impl InfiniteChunkStreamer {
             if centers_changed || cone_turned {
                 // 1. Menzil dışına çıkan chunk'ları (histerezis +1 ile) boşalt;
                 //    2 km ada içindeki L3 iskeletini (`|cx|, |cz| <= 20`) VRAM'de kalıcı tut (~12 MB)!
+                let t_ev = std::time::Instant::now();
                 if centers_changed {
                     let is_island = crate::terrain_noise::active_world_gen_config().is_island_mode();
                     let to_evict: Vec<ChunkKey> = self
@@ -773,6 +780,7 @@ impl InfiniteChunkStreamer {
                         in_keep_range(col_bounds_ro, k) && !is_covered_by_finer_active(k)
                     });
                 }
+                evict_ms = t_ev.elapsed().as_secs_f32() * 1000.0;
 
                 // 2. Yeni işleri ve LOD 0..9 sütun yükseklik sınırlarını mutex dışında hesapla.
                 // Önce tüm sütun sınırları (col_bounds) doldurulur ki make_stream_job içinde all_lod0_children_loaded doğru çalışsın!
@@ -784,7 +792,15 @@ impl InfiniteChunkStreamer {
                 let loaded = &self.loaded;
                 let pending = &mut self.pending;
                 let edited_col_bounds = &self.edited_col_bounds;
+                let mut ridge_checks_left = if self.initialized { 16u32 } else { u32::MAX };
+                let enq_budget_ms = if self.initialized && !cfg!(test) { 1.2f32 } else { f32::MAX };
+                let mut enq_lod_done = [true; LOD_COUNT];
+                let mut enq_budget_hit = false;
                 let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
+                    if enq_budget_hit && lod >= 3 {
+                        enq_lod_done[lod] = false;
+                        return;
+                    }
                     let (ccx, ccy, ccz) = center;
                     let r_use = if q_use == quality {
                         radii_cur[lod]
@@ -796,10 +812,13 @@ impl InfiniteChunkStreamer {
                     let (cy_min, _cy_max) = lod_cy_range(lod, ccy);
                     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
                     if clear_lod {
-                        // Artımlı: kutudaki aktif sütunlar korunur, yalnız kutu dışına çıkanlar silinir.
+                        // Artımlı: `in_box` +2 padding ile eşleşen aktif sütunlar korunur.
                         col_bounds.retain(|&(l, bx, bz), _| {
                             l != lod as u8
-                                || (bx >= x_min && bx <= x_max && bz >= z_min && bz <= z_max)
+                                || (bx >= x_min - 2
+                                    && bx <= x_max + 2
+                                    && bz >= z_min - 2
+                                    && bz <= z_max + 2)
                         });
                     }
                     let full_recompute = quality_changed
@@ -809,7 +828,12 @@ impl InfiniteChunkStreamer {
                         || min_lod_changed
                         || edited_dirty;
 
-                    for cz in z_min..=z_max {
+                    'cz_loop: for cz in z_min..=z_max {
+                        if lod >= 3 && t_ev.elapsed().as_secs_f32() * 1000.0 - evict_ms > enq_budget_ms {
+                            enq_budget_hit = true;
+                            enq_lod_done[lod] = false;
+                            break 'cz_loop;
+                        }
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
                             if clear_lod && lod >= 3 && fwd_xz.length_squared() > 0.25 {
@@ -839,7 +863,7 @@ impl InfiniteChunkStreamer {
                                 }
                             }
                             let (mut col_cy_min, mut col_cy_max, col_surf_min_h, col_surf_max_h) = {
-                                let (mut col_min_h, col_max_h) = if lod < 2 {
+                                let (mut col_min_h, col_max_h) = if lod < 2 || lod >= 4 {
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
                                     for &(ox, oz) in &[
@@ -863,7 +887,7 @@ impl InfiniteChunkStreamer {
                                     }
                                     (mn, mx)
                                 } else {
-                                    // LOD 2..9: geniş sütun içi vadi çöküntülerini kaçırmamak için 3×3 örnekleme
+                                    // LOD 2..3: orta kademe vadi çöküntülerini kaçırmamak için 3×3 örnekleme
                                     let mut mn = f32::MAX;
                                     let mut mx = LANDSCAPE_WATER_Y_M;
                                     for &oz in &[0.0f32, 0.5, 1.0] {
@@ -961,7 +985,11 @@ impl InfiniteChunkStreamer {
                                 col_cy_min = col_cy_min.min(e_min);
                                 col_cy_max = col_cy_max.max(e_max);
                             }
-                            if clear_lod && !player_underground && (1..=7).contains(&lod) {
+                            if clear_lod
+                                && centers_changed
+                                && !player_underground
+                                && (1..=7).contains(&lod)
+                            {
                                 let p_span = span * 2.0;
                                 let px0 = cx.div_euclid(2) as f32 * p_span;
                                 let pz0 = cz.div_euclid(2) as f32 * p_span;
@@ -975,15 +1003,18 @@ impl InfiniteChunkStreamer {
                                 let actual_top_y =
                                     (col_surf_max_h + top_pad).max(LANDSCAPE_WATER_Y_M + 4.0);
                                 if pdx * pdx + pdz * pdz > 96.0 * 96.0
-                                    && is_ridge_occluded(
+                                    && ridge_checks_left > 0
+                                {
+                                    ridge_checks_left -= 1;
+                                    if is_ridge_occluded(
                                         player_pos,
                                         wx0 + 0.5 * span,
                                         actual_top_y,
                                         wz0 + 0.5 * span,
                                         seed,
-                                    )
-                                {
-                                    continue;
+                                    ) {
+                                        continue;
+                                    }
                                 }
                             }
                             col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
@@ -1078,19 +1109,25 @@ impl InfiniteChunkStreamer {
                 }
 
                 self.initialized = true;
-                self.quality_dirty = false;
-                self.last_player_underground = player_underground;
-                self.last_player_underwater = player_underwater;
-                self.last_deep_enclosed = deep_enclosed_cave;
-                self.last_effective_quality = quality;
-                self.last_min_lod = min_active_lod;
-                self.last_centers = centers;
-                self.last_ridge_pos = player_pos;
-                self.last_zoom_centers = zoom_centers_vec;
-                if fwd_xz.length_squared() > 0.25 {
-                    self.last_cone_fwd = fwd_xz;
+                if !enq_budget_hit {
+                    self.quality_dirty = false;
+                    self.last_player_underground = player_underground;
+                    self.last_player_underwater = player_underwater;
+                    self.last_deep_enclosed = deep_enclosed_cave;
+                    self.last_effective_quality = quality;
+                    self.last_min_lod = min_active_lod;
+                    self.last_ridge_pos = player_pos;
+                    self.last_zoom_centers = zoom_centers_vec;
+                    if fwd_xz.length_squared() > 0.25 {
+                        self.last_cone_fwd = fwd_xz;
+                    }
+                    self.edited_dirty = false;
                 }
-                self.edited_dirty = false;
+                for lod in 0..LOD_COUNT {
+                    if enq_lod_done[lod] {
+                        self.last_centers[lod] = centers[lod];
+                    }
+                }
             }
 
             let r0_use = self.lod_radii[0];
@@ -1141,13 +1178,14 @@ impl InfiniteChunkStreamer {
             // Önbellekte (RAM LRU) zaten pişmiş halde duran yakın chunk'ları 0 ms'de anında geri yükle;
             // bunu işçi kuyruğuna eklemeden önce yap ki işçiler gereksiz yere aynı chunk'ı tekrar üretip
             // önbelleği ham (oyulmamış) araziyle ezmesin!
+            let t_ca = std::time::Instant::now();
             if centers_changed && !self.mesh_cache.is_empty() {
                 let cur_tick = self.update_tick;
                 let mut cache_hits: Vec<ChunkKey> = self
                     .pending
                     .iter()
                     .copied()
-                    .filter(|k| (1..(LOD_COUNT as u8 - 1)).contains(&k.0) && self.mesh_cache.contains_key(k))
+                    .filter(|k| (1..=2).contains(&k.0) && self.mesh_cache.contains_key(k))
                     .collect();
                 // Deterministik, oyuncuya yakın önce: bütçe dolunca kalanlar işçilere gider.
                 cache_hits.sort_unstable_by_key(|k| {
@@ -1179,6 +1217,8 @@ impl InfiniteChunkStreamer {
                 }
             }
 
+            cache_ms = t_ca.elapsed().as_secs_f32() * 1000.0;
+            let t_rep = std::time::Instant::now();
             let new_jobs: Vec<StreamJob> = candidate_jobs
                 .into_iter()
                 .filter(|(key, _)| self.pending.contains(key))
@@ -1193,72 +1233,88 @@ impl InfiniteChunkStreamer {
                         zoom_foci,
                         lod0_bounds,
                         &self.true_covered_parents,
-                        None,
+                        Some(false),
                     )
                 })
                 .collect();
 
-            // Bekleyen işlerin önceliklerini kilit DIŞINDA yeniden hesapla (worker thread'ler arazi örneklemesi beklerken kilitlenmez!)
-            let prev_jobs: Vec<StreamJob> = {
-                let (lock, _) = &*self.job_queue;
-                let mut guard = lock.lock();
-                guard.jobs.drain().collect()
-            };
-            let mut kept_vec: Vec<StreamJob> = prev_jobs
-                .into_iter()
-                .filter(|j| self.pending.contains(&j.key))
-                .map(|j| {
-                    let cached_ridge = if !centers_changed {
-                        j.ridge_occluded
-                    } else {
-                        None
-                    };
-                    make_stream_job(
-                        self.seed,
-                        j.key,
-                        j.underground,
-                        player_underground,
-                        player_pos,
-                        fwd_xz,
-                        zoom_foci,
-                        lod0_bounds,
-                        &self.true_covered_parents,
-                        cached_ridge,
-                    )
-                })
-                .collect();
-            kept_vec.extend(new_jobs);
-            // Kamera yönü önceliği (forward horizon bias): yüksek hızda uçarken baktığın
-            // ufuktaki orta/uzak LOD chunk'ları arkadakilerden önce doldur.
-            if fwd_xz.length_squared() > 0.01 {
-                for j in &mut kept_vec {
-                    if j.key.0 >= 2 && j.behind == 0 {
-                        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[j.key.0 as usize];
-                        let wx = (j.key.1 as f32 + 0.5) * span;
-                        let wz = (j.key.3 as f32 + 0.5) * span;
-                        let to_chunk =
-                            Vec3::new(wx - player_pos.x, 0.0, wz - player_pos.z).normalize_or_zero();
-                        if to_chunk.dot(fwd_xz) > 0.30 {
-                            j.dist_sq *= 0.45;
+            // Dönüşte (cone_turned && !centers_changed) tüm kuyruğu boşaltıp ridge taramasını
+            // ana thread'de tekrarlama: yalnızca yeni aday işleri kuyruğa ekle.
+            if !centers_changed {
+                if !new_jobs.is_empty() {
+                    let (lock, cvar) = &*self.job_queue;
+                    let mut guard = lock.lock();
+                    for j in new_jobs {
+                        guard.jobs.push(j);
+                    }
+                    cvar.notify_all();
+                }
+            } else {
+                // Bekleyen işlerin önceliklerini kilit DIŞINDA yeniden hesapla (worker thread'ler kilitlenmez).
+                // Ridge sonucu yalnızca `ridge_moved` olduğunda sıfırlanır; zoom/dönüşte önbellekten korunur.
+                let prev_jobs: Vec<StreamJob> = {
+                    let (lock, _) = &*self.job_queue;
+                    let mut guard = lock.lock();
+                    guard.jobs.drain().collect()
+                };
+                let mut kept_vec: Vec<StreamJob> = prev_jobs
+                    .into_iter()
+                    .filter(|j| self.pending.contains(&j.key))
+                    .map(|j| {
+                        let cached_ridge = if !ridge_moved {
+                            j.ridge_occluded
+                        } else {
+                            None
+                        };
+                        make_stream_job(
+                            self.seed,
+                            j.key,
+                            j.underground,
+                            player_underground,
+                            player_pos,
+                            fwd_xz,
+                            zoom_foci,
+                            lod0_bounds,
+                            &self.true_covered_parents,
+                            cached_ridge,
+                        )
+                    })
+                    .collect();
+                kept_vec.extend(new_jobs);
+                // Kamera yönü önceliği (forward horizon bias): yüksek hızda uçarken baktığın
+                // ufuktaki orta/uzak LOD chunk'ları arkadakilerden önce doldur.
+                if fwd_xz.length_squared() > 0.01 {
+                    for j in &mut kept_vec {
+                        if j.key.0 >= 2 && j.behind == 0 {
+                            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[j.key.0 as usize];
+                            let wx = (j.key.1 as f32 + 0.5) * span;
+                            let wz = (j.key.3 as f32 + 0.5) * span;
+                            let to_chunk = Vec3::new(wx - player_pos.x, 0.0, wz - player_pos.z)
+                                .normalize_or_zero();
+                            if to_chunk.dot(fwd_xz) > 0.30 {
+                                j.dist_sq *= 0.45;
+                            }
                         }
                     }
                 }
+                let fast_flight = agl > 55.0 && !player_underground && zoom_foci.is_empty();
+                if fast_flight {
+                    kept_vec.retain(|j| {
+                        if j.behind != 0 && j.key.0 <= 2 {
+                            self.pending.remove(&j.key);
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+                let (lock, cvar) = &*self.job_queue;
+                let mut guard = lock.lock();
+                guard.jobs = BinaryHeap::from(kept_vec);
+                cvar.notify_all();
             }
-            let fast_flight = agl > 55.0 && !player_underground && zoom_foci.is_empty();
-            if fast_flight {
-                kept_vec.retain(|j| {
-                    if j.behind != 0 && j.key.0 <= 2 {
-                        self.pending.remove(&j.key);
-                        false
-                    } else {
-                        true
-                    }
-                });
-            }
-            let (lock, cvar) = &*self.job_queue;
-            let mut guard = lock.lock();
-            guard.jobs = BinaryHeap::from(kept_vec);
-            cvar.notify_all();
+            reprioritize_ms = t_rep.elapsed().as_secs_f32() * 1000.0;
+            enqueue_ms = t_ca.duration_since(t_stream_total).as_secs_f32() * 1000.0 - evict_ms;
         }
 
         // 3. Arka planda hazır olan chunk'ları topla (boş/menzil dışı eski sonuçlar bütçeyi yemez; 2 MiB/kare tavanı!)
@@ -1288,7 +1344,8 @@ impl InfiniteChunkStreamer {
                                     )
                                 {
                                     self.true_covered_parents.insert(k);
-                                    if Arc::make_mut(&mut self.cached_hidden).insert(k) {
+                                    if !self.cached_hidden.contains(&k) {
+                                        force_hidden_recompute = true;
                                         cached_hidden_changed = true;
                                     }
                                 } else {
@@ -1314,8 +1371,9 @@ impl InfiniteChunkStreamer {
                                         }
                                     }
                                     if has_visible_ancestor(&self.loaded, &self.cached_hidden, k)
-                                        && Arc::make_mut(&mut self.cached_hidden).insert(k)
+                                        && !self.cached_hidden.contains(&k)
                                     {
+                                        force_hidden_recompute = true;
                                         cached_hidden_changed = true;
                                     }
                                 }
@@ -1342,8 +1400,8 @@ impl InfiniteChunkStreamer {
                         if !res.mesh.is_empty() {
                             drained_non_empty += 1;
                             drained_bytes += mesh_bytes(&res.mesh);
-                            // Yakın (LOD 0..2) boş olmayan pişmiş mesh'i RAM LRU önbelleğine kaydet
-                            if (1..(LOD_COUNT as u8 - 1)).contains(&res.key.0) {
+                            // Yakın (LOD 1..=2) boş olmayan pişmiş mesh'i RAM LRU önbelleğine kaydet
+                            if (1..=2).contains(&res.key.0) {
                                 self.mesh_cache.insert(
                                     res.key,
                                     (
@@ -1360,7 +1418,9 @@ impl InfiniteChunkStreamer {
                                         .map(|(&ck, &(t, _, _, _))| (ck, t))
                                         .collect();
                                     ages.sort_unstable_by_key(|&(_, t)| t);
-                                    let drop_n = (MAX_RAM_MESH_CACHE / 7).max(1);
+                                    let drop_n = (self.mesh_cache.len() - MAX_RAM_MESH_CACHE)
+                                        .min(16)
+                                        .max(1);
                                     for (old_k, _) in ages.into_iter().take(drop_n) {
                                         self.mesh_cache.remove(&old_k);
                                     }
@@ -1374,18 +1434,21 @@ impl InfiniteChunkStreamer {
             }
         }
 
+        let t_hid = std::time::Instant::now();
         let need_full_recompute = self.hidden_dirty
             && (force_hidden_recompute
                 || edited_dirty
                 || self.pending.is_empty()
-                || (self.update_tick & 7) == 0);
+                || (self.update_tick & 15) == 0);
 
         let out_covered_parents = if need_full_recompute {
-            // Aşağıdan yukarıya (LOD 1 -> LOD 4) tek geçişli O(N) kapsama hesabı (0 özyineleme!):
+            // Aşağıdan yukarıya (LOD 1 -> LOD 7) tek geçişli O(N) kapsama hesabı (0 özyineleme!):
             // Ara LOD'lar yüklü olmasa bile (ör. sadece LOD 0 yüklüyse) aday ebeveynleri yukarı taşır.
-            let mut covered_all: HashSet<ChunkKey> = HashSet::new();
-            let mut candidates: Vec<HashSet<ChunkKey>> =
-                (0..LOD_COUNT).map(|_| HashSet::new()).collect();
+            let mut covered_all: HashSet<ChunkKey> =
+                HashSet::with_capacity(self.true_covered_parents.len().max(64));
+            let mut candidates: [HashSet<ChunkKey>; LOD_COUNT] =
+                std::array::from_fn(|_| HashSet::with_capacity(self.loaded.len() / 8 + 16));
+            let mut scratch: Vec<ChunkKey> = Vec::with_capacity(256);
             for &key in &self.loaded {
                 if let Some(p) = parent_key(key) {
                     candidates[p.0 as usize].insert(p);
@@ -1398,9 +1461,10 @@ impl InfiniteChunkStreamer {
             // içinde tamamen havada kalan LOD 2/LOD 1 alt-bloklarının yüklü çocuğu olmasa bile
             // candidates'a girip "boşluktan kapsanmış" sayılmasını sağlar (LOD 3 kilitlenmesini çözer!).
             for lod in (2..LOD_COUNT).rev() {
-                let parents: Vec<ChunkKey> = candidates[lod].iter().copied().collect();
+                scratch.clear();
+                scratch.extend(candidates[lod].iter().copied());
                 let child_lod = (lod - 1) as u8;
-                for (_, cx, cy, cz) in parents {
+                for &(_, cx, cy, cz) in &scratch {
                     for dz in 0..2 {
                         let chz = cz * 2 + dz;
                         for dx in 0..2 {
@@ -1421,8 +1485,9 @@ impl InfiniteChunkStreamer {
                 }
             }
             for lod in 1..LOD_COUNT {
-                let cands: Vec<ChunkKey> = candidates[lod].iter().copied().collect();
-                for p in cands {
+                scratch.clear();
+                scratch.extend(candidates[lod].iter().copied());
+                for &p in &scratch {
                     if is_parent_covered_fast(&self.loaded, &covered_all, &self.col_bounds, p) {
                         covered_all.insert(p);
                         if let Some(gp) = parent_key(p) {
@@ -1431,15 +1496,16 @@ impl InfiniteChunkStreamer {
                     }
                 }
             }
-            let covered_parents: HashSet<ChunkKey> = covered_all
-                .iter()
-                .copied()
-                .filter(|k| self.loaded.contains(k))
-                .collect();
+            let mut hidden_chunks: HashSet<ChunkKey> =
+                HashSet::with_capacity(self.cached_hidden.len().max(64));
+            for &k in &covered_all {
+                if self.loaded.contains(&k) {
+                    hidden_chunks.insert(k);
+                }
+            }
             self.true_covered_parents = covered_all;
 
-            // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..4) hâlâ görünürken gizle (0 Z-fighting!)
-            let mut hidden_chunks = covered_parents;
+            // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..7) hâlâ görünürken gizle (0 Z-fighting!)
             for &k in &self.loaded {
                 if has_visible_ancestor(&self.loaded, &self.true_covered_parents, k) {
                     hidden_chunks.insert(k);
@@ -1453,6 +1519,17 @@ impl InfiniteChunkStreamer {
         } else {
             None
         };
+        hidden_ms = t_hid.elapsed().as_secs_f32() * 1000.0;
+
+        let total_ms = t_stream_total.elapsed().as_secs_f32() * 1000.0;
+        if total_ms > 12.0 && std::env::var_os("MIRUGENG_STATS_LOG").is_some() {
+            eprintln!(
+                "[STREAM-SLOW] total={total_ms:.2}ms evict={evict_ms:.2} enq={enqueue_ms:.2} cache={cache_ms:.2} reprio={reprioritize_ms:.2} hidden={hidden_ms:.2} evicted={} added={} pend={}",
+                evicted.len(),
+                added.len(),
+                self.pending.len(),
+            );
+        }
 
         if (self.update_tick & 7) == 0 || self.update_tick <= 1 {
             let mut visible_loaded_count = 0usize;

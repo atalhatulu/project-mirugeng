@@ -592,6 +592,15 @@ impl VoxelMeshPipeline {
             return;
         }
         let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        if !self.pending_dma.is_empty() {
+            if keys.len() > 8 {
+                let ev_set: std::collections::HashSet<(u8, i32, i32, i32)> =
+                    keys.iter().copied().collect();
+                self.pending_dma.retain(|b| !ev_set.contains(&b.key));
+            } else {
+                self.pending_dma.retain(|b| !keys.contains(&b.key));
+            }
+        }
         for key in keys {
             if let Some(&idx) = self.static_index_by_key.get(key) {
                 let ch = &mut self.chunks[idx];
@@ -623,7 +632,6 @@ impl VoxelMeshPipeline {
                     }
                 }
             }
-            self.pending_dma.retain(|b| b.key != *key);
             self.dynamic_rotations.remove(key);
             self.dynamic_tex_shifts.remove(key);
             self.chunk_flash.remove(key);
@@ -911,8 +919,8 @@ impl VoxelMeshPipeline {
             "mesh_water_refract_target",
         )?;
         let refl_ext = vk::Extent2D {
-            width: target.width.max(1),
-            height: target.height.max(1),
+            width: (target.width / 2).max(1),
+            height: (target.height / 2).max(1),
         };
         self.planar_refl_color = RenderTargetImage::create(
             ctx,

@@ -763,9 +763,9 @@ impl VoxelMeshPipeline {
                         let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
                         let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 10.0 * zs0 + 3.0,
-                            1 => d_far >= 8.0 && d_near < 60.0 * zs1 + 5.0,
-                            _ => d_far >= 55.0 && d_near < 920.0,
+                            0 => d_near < 9.5 * zs0 + 2.5,
+                            1 => d_far >= 7.5 && d_near < 42.0 * zs1 + 4.0,
+                            _ => d_far >= 38.0 && d_near < 525.0,
                         };
                         if !keep_lod {
                             continue;
@@ -945,7 +945,8 @@ impl VoxelMeshPipeline {
         let (cube_vp, _) = crate::mesh_pipeline::env_cube::EnvCubeResources::face_view_proj(cube_face);
         let cube_planes = extract_frustum_planes(cube_vp);
         let mut env_cube_draws: Vec<(u32, u32, i32, u32)> = Vec::new();
-        if !wireframe {
+        let will_update_envcube = !wireframe && (self.env_cube.tick.wrapping_add(1) % 12 == 0);
+        if will_update_envcube {
             for ch in &self.chunks {
                 if ch.disabled || ch.index_count == 0 || is_covered(ch.key) || chunk_metas.len() >= max_metas {
                     continue;
@@ -1043,11 +1044,11 @@ impl VoxelMeshPipeline {
             }
         }
         let indirect_buf = self.indirect_buffers[frame_slot].buffer;
-        let ts_base = (frame_slot * 10) as u32;
+        let ts_base = (frame_slot * 16) as u32;
         if self.timestamp_pool != vk::QueryPool::null() {
             unsafe {
                 if self.timestamp_written[frame_slot] {
-                    let mut raw = [0u64; 16];
+                    let mut raw = [0u64; 14];
                     if ctx
                         .device
                         .get_query_pool_results(
@@ -1213,7 +1214,7 @@ impl VoxelMeshPipeline {
         }
 
         self.env_cube.tick = self.env_cube.tick.wrapping_add(1);
-        if !wireframe && !prof_skip("noenv") && self.env_cube.tick % 4 == 0 {
+        if !wireframe && !prof_skip("noenv") && self.env_cube.tick % 12 == 0 {
             self.record_env_cube_face_pass(
                 ctx,
                 cmd,

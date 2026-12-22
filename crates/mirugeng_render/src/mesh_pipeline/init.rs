@@ -79,8 +79,8 @@ impl VoxelMeshPipeline {
                 .map_err(|e| format!("Water refract sampler hatasi: {e}"))?
         };
         let refl_ext = vk::Extent2D {
-            width: ext.width.max(1),
-            height: ext.height.max(1),
+            width: (ext.width / 2).max(1),
+            height: (ext.height / 2).max(1),
         };
         let planar_refl_color = RenderTargetImage::create(
             ctx,

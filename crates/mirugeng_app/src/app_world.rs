@@ -1863,14 +1863,19 @@ impl MirugengApp {
         if self.pending_coarse_tasks.is_empty() {
             return;
         }
-        let tasks: Vec<(u8, i32, i32, i32)> = self.pending_coarse_tasks.drain(..).collect();
+        const MAX_COARSE_PER_FRAME: usize = 24;
+        let take_n = self.pending_coarse_tasks.len().min(MAX_COARSE_PER_FRAME);
+        let tasks: Vec<(u8, i32, i32, i32)> = self.pending_coarse_tasks.drain(..take_n).collect();
         self.world.enqueue_coarse_tasks(&tasks);
+        if !self.pending_coarse_tasks.is_empty() {
+            self.coarse_remesh_timer = 0.05;
+        }
     }
 
-    pub(crate) fn pump_infinite_streaming(&mut self) {
+    pub(crate) fn pump_infinite_streaming(&mut self, overhead_cover: bool) -> (usize, usize) {
         if self.frozen_cull_vp.is_some() {
             self.stream_pending = 0;
-            return;
+            return (0, 0);
         }
         let (forward, right, up) = self.player.basis();
         let feet_p = self.player.feet_position_f32();
@@ -1939,9 +1944,6 @@ impl MirugengApp {
                 }
             }
         }
-        let overhead_cover = self
-            .world
-            .has_overhead_cover(self.player.eye_position(), 28.0);
         let tick = self.streamer.update_with_zoom_foci(
             feet_p,
             forward,
@@ -1954,6 +1956,7 @@ impl MirugengApp {
         }
         self.stream_pending = tick.pending_count;
 
+        let evict_count = tick.evicted.len();
         if !tick.evicted.is_empty() {
             let mut gpu_evict = Vec::with_capacity(tick.evicted.len());
             for &(lod, cx, cy, cz) in &tick.evicted {
@@ -1975,17 +1978,27 @@ impl MirugengApp {
         }
 
         if tick.added.is_empty() {
-            return;
+            return (0, evict_count);
         }
 
-        let mut meshes_to_upload: Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)> =
-            Vec::with_capacity(tick.added.len());
+        const MAX_SYNC_REMESH_PER_FRAME: usize = 4;
+        let mut sync_remesh_count = 0usize;
+        let mut upload_count = 0usize;
         for res in tick.added {
             let (lod, cx, cy, cz) = res.key;
             if lod == 0 && self.world.is_edited_lod0((cx, cy, cz)) {
-                if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
-                    if !mesh.is_empty() {
-                        meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                if sync_remesh_count < MAX_SYNC_REMESH_PER_FRAME {
+                    sync_remesh_count += 1;
+                    if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
+                        if !mesh.is_empty() {
+                            self.queue_gpu_upload(res.key, origin, res.voxel_m, mesh);
+                            upload_count += 1;
+                        }
+                    }
+                } else {
+                    self.pending_coarse_lod0.insert((cx, cy, cz));
+                    if self.coarse_remesh_timer <= 0.0 {
+                        self.coarse_remesh_timer = 0.05;
                     }
                 }
                 continue;
@@ -1994,11 +2007,20 @@ impl MirugengApp {
                 && res.padded_lod0.is_none()
                 && self.world.has_voxel_deltas((cx, cy, cz))
             {
-                if let Some((origin, mesh)) =
-                    self.world.ensure_streamed_lod0_from_deltas((cx, cy, cz))
-                {
-                    if !mesh.is_empty() {
-                        meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                if sync_remesh_count < MAX_SYNC_REMESH_PER_FRAME {
+                    sync_remesh_count += 1;
+                    if let Some((origin, mesh)) =
+                        self.world.ensure_streamed_lod0_from_deltas((cx, cy, cz))
+                    {
+                        if !mesh.is_empty() {
+                            self.queue_gpu_upload(res.key, origin, res.voxel_m, mesh);
+                            upload_count += 1;
+                        }
+                    }
+                } else {
+                    self.pending_coarse_lod0.insert((cx, cy, cz));
+                    if self.coarse_remesh_timer <= 0.0 {
+                        self.coarse_remesh_timer = 0.05;
                     }
                 }
                 continue;
@@ -2014,52 +2036,28 @@ impl MirugengApp {
             // Boş mesh olsa bile RAM'deki LOD 0 verisi (kazı/halo için) kaydedilmeli.
             if let Some(padded) = res.padded_lod0 {
                 if self.world.insert_streamed_lod0((cx, cy, cz), padded) {
-                    if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
-                        if !mesh.is_empty() {
-                            meshes_to_upload.push((res.key, origin, res.voxel_m, mesh));
+                    if sync_remesh_count < MAX_SYNC_REMESH_PER_FRAME {
+                        sync_remesh_count += 1;
+                        if let Some((origin, mesh)) = self.world.remesh_lod0((cx, cy, cz)) {
+                            if !mesh.is_empty() {
+                                self.queue_gpu_upload(res.key, origin, res.voxel_m, mesh);
+                                upload_count += 1;
+                            }
+                        }
+                    } else {
+                        self.pending_coarse_lod0.insert((cx, cy, cz));
+                        if self.coarse_remesh_timer <= 0.0 {
+                            self.coarse_remesh_timer = 0.05;
                         }
                     }
                     continue;
                 }
             }
             if !res.mesh.is_empty() {
-                meshes_to_upload.push((res.key, res.origin, res.voxel_m, res.mesh));
+                self.queue_gpu_upload(res.key, res.origin, res.voxel_m, res.mesh);
+                upload_count += 1;
             }
         }
-
-        if meshes_to_upload.is_empty() {
-            return;
-        }
-        let uploads: Vec<DynamicChunkUpload<'_>> = meshes_to_upload
-            .iter()
-            .map(|(key, origin, vox_m, mesh)| DynamicChunkUpload {
-                key: *key,
-                origin: *origin,
-                voxel_m: *vox_m,
-                aabb_min: [
-                    origin[0] + mesh.local_aabb_min[0],
-                    origin[1] + mesh.local_aabb_min[1],
-                    origin[2] + mesh.local_aabb_min[2],
-                ],
-                aabb_max: [
-                    origin[0] + mesh.local_aabb_max[0],
-                    origin[1] + mesh.local_aabb_max[1],
-                    origin[2] + mesh.local_aabb_max[2],
-                ],
-                vertex_bytes: bytemuck::cast_slice(&mesh.vertices),
-                index_bytes: bytemuck::cast_slice(&mesh.indices),
-                index_count: mesh.indices.len() as u32,
-                dir_index_counts: mesh.dir_index_counts,
-                water_vertex_bytes: bytemuck::cast_slice(&mesh.water_vertices),
-                water_index_bytes: bytemuck::cast_slice(&mesh.water_indices),
-                water_index_count: mesh.water_indices.len() as u32,
-                voxel_count: mesh.naive_quad_count / 6,
-            })
-            .collect();
-        if let Some(state) = self.render.as_mut() {
-            if let Err(e) = state.pipeline.update_dynamic_chunks(&state.ctx, &uploads) {
-                eprintln!("[Mirugeng] Akis chunk GPU hatasi: {e}");
-            }
-        }
+        (upload_count, evict_count)
     }
 }

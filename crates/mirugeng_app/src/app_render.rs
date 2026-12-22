@@ -39,6 +39,7 @@ impl MirugengApp {
     pub(crate) fn render_frame(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         let raw_dt = (now - self.last_frame_time).as_secs_f32().max(0.0005);
+        let mut flora_stream_ms = 0.0f32;
         let dt = raw_dt.min(0.1);
         self.last_frame_time = now;
         if self.total_frames > 0 {
@@ -324,18 +325,29 @@ impl MirugengApp {
                     self.audio.play(crate::audio::SoundId::ItemPickup);
                 }
             }
-            if self.trees_enabled
-                && self
-                    .flora_streamer
-                    .update(self.player.feet_position_f32(), &mut self.flora_lists)
             {
-                self.flora_stream_flash = 1.0;
-                self.static_flora_colliders
-                    .rebuild(self.flora_lists.as_slice());
-                if let Some(state) = self.render.as_mut() {
-                    state
-                        .pipeline
-                        .update_static_flora_instances(glam::DVec3::ZERO, &self.flora_lists);
+                use std::cell::Cell;
+                thread_local! {
+                    static FLORA_GPU_PENDING: Cell<bool> = const { Cell::new(false) };
+                }
+                let t_fl = Instant::now();
+                let updated = self.trees_enabled
+                    && self
+                        .flora_streamer
+                        .update(self.player.feet_position_f32(), &mut self.flora_lists);
+                if updated {
+                    self.flora_stream_flash = 1.0;
+                    self.static_flora_colliders
+                        .rebuild(self.flora_lists.as_slice());
+                    FLORA_GPU_PENDING.with(|f| f.set(true));
+                    flora_stream_ms = t_fl.elapsed().as_secs_f32() * 1000.0;
+                } else if FLORA_GPU_PENDING.with(|f| f.replace(false)) {
+                    if let Some(state) = self.render.as_mut() {
+                        state
+                            .pipeline
+                            .update_static_flora_instances(glam::DVec3::ZERO, &self.flora_lists);
+                    }
+                    flora_stream_ms = t_fl.elapsed().as_secs_f32() * 1000.0;
                 }
             }
             if let Some(state) = self.render.as_mut() {
@@ -577,6 +589,7 @@ impl MirugengApp {
                 }
             }
         }
+        let t_coarse = Instant::now();
         if self.coarse_remesh_timer > 0.0 {
             self.coarse_remesh_timer -= dt;
             if self.coarse_remesh_timer <= 0.0 {
@@ -584,7 +597,10 @@ impl MirugengApp {
                 self.flush_pending_coarse_lod_remesh();
             }
         }
+        let coarse_remesh_ms = t_coarse.elapsed().as_secs_f32() * 1000.0;
+        let t_async = Instant::now();
         self.poll_async_world_jobs();
+        let async_poll_ms = t_async.elapsed().as_secs_f32() * 1000.0;
         {
             let eye = self.player.eye_position();
             self.weather.update(dt, eye.x, eye.y, eye.z, self.seed);
@@ -685,7 +701,12 @@ impl MirugengApp {
                 }
             }
         }
-        self.pump_infinite_streaming();
+        let frame_overhead_cover = self
+            .world
+            .has_overhead_cover(self.player.eye_position(), 48.0);
+        let t_stream = Instant::now();
+        let (stream_uploads, stream_evicts) = self.pump_infinite_streaming(frame_overhead_cover);
+        let stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
 
         // 1 tam gün-gece döngüsü = 48 dakika (2880 saniye), T tuşuyla 1x / 2x / 5x / 10x hızlanır
         const DAY_CYCLE_SECONDS: f32 = 48.0 * 60.0;
@@ -1084,6 +1105,7 @@ impl MirugengApp {
             return;
         }
 
+        let t_beg = Instant::now();
         let frame = match state.ctx.begin_frame(size.width, size.height) {
             Ok(Some(f)) => f,
             Ok(None) => {
@@ -1096,6 +1118,7 @@ impl MirugengApp {
                 return;
             }
         };
+        let begin_frame_ms = t_beg.elapsed().as_secs_f32() * 1000.0;
 
         if let Err(e) = state.pipeline.ensure_extent(&state.ctx) {
             eprintln!("[Mirugeng] ensure_extent hatasi: {e}");
@@ -1104,7 +1127,9 @@ impl MirugengApp {
         }
 
         let (image_index, cmd) = frame;
+        let t_fr = Instant::now();
         state.pipeline.flush_retired(&state.ctx);
+        let flush_retired_ms = t_fr.elapsed().as_secs_f32() * 1000.0;
         let ext = state.ctx.swapchain.extent;
         let aspect = ext.width as f32 / ext.height.max(1) as f32;
         let ground_y = mirugeng_voxel::sample_landscape_height_m(eye.x, eye.z, self.seed);
@@ -1176,7 +1201,7 @@ impl MirugengApp {
             || (eye.y >= 63.5
                 && eye.y < 64.35
                 && self.world.is_water_at(Vec3::new(eye.x, 63.5, eye.z)));
-        let overhead_cover = !in_or_near_water && self.world.has_overhead_cover(eye, 48.0);
+        let overhead_cover = !in_or_near_water && frame_overhead_cover;
         // Yapay kamera-tabanlı karartma kaldırıldı: kapalı oda / pencere ışığı artık gerçek 3B Voksel GI
         // (GPU Radiance Volume) ile her pikselin kendi konumunda hesaplanıyor.
         let cam_depth = if in_or_near_water {
@@ -1199,6 +1224,7 @@ impl MirugengApp {
         self.gi_sync_cd = (self.gi_sync_cd - dt).max(0.0);
         self.gi_emissive_cd = (self.gi_emissive_cd - dt).max(0.0);
         let need_rt = self.path_tracing || self.last_mirror_plane.is_some();
+        let t_gi = Instant::now();
         let gi_out = crate::gi_sync::sync_voxel_gi_and_lights(
             &self.world,
             self.flora_lists.as_slice(),
@@ -1223,6 +1249,7 @@ impl MirugengApp {
             eye,
             sun_dir.y,
         );
+        let gi_sync_ms = t_gi.elapsed().as_secs_f32() * 1000.0;
         let gi_origin_cell = gi_out.gi_origin_cell;
         let rt_origin_cell = gi_out.rt_origin_cell;
         if cam_depth > 4.0 {
@@ -1417,7 +1444,9 @@ impl MirugengApp {
                 None => [0.0; 4],
             },
         };
+        let t_upd_scene = Instant::now();
         state.pipeline.update_scene(&state.ctx, &ubo);
+        let update_scene_ms = t_upd_scene.elapsed().as_secs_f32() * 1000.0;
         if self.water_debug_heatmap {
             if let Some(g) = self.swe_grid.as_ref() {
                 let flat = g.sample_debug_speed_96x96();
@@ -1480,6 +1509,7 @@ impl MirugengApp {
         });
         let center_overlay_open = self.menu_open || self.inventory.open || self.mode_wheel.open;
         let _ = state.pipeline.ensure_extent(&state.ctx);
+        let t_rec = Instant::now();
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
             cmd,
@@ -1495,7 +1525,9 @@ impl MirugengApp {
             center_overlay_open,
             self.frozen_cull_vp.is_some(),
         );
+        let record_ms = t_rec.elapsed().as_secs_f32() * 1000.0;
 
+        let t_end = Instant::now();
         if let Err(e) = state
             .ctx
             .end_frame(image_index, cmd, size.width, size.height)
@@ -1504,6 +1536,7 @@ impl MirugengApp {
             event_loop.exit();
             return;
         }
+        let end_frame_ms = t_end.elapsed().as_secs_f32() * 1000.0;
 
         self.total_frames += 1;
         self.fps_frames += 1;
@@ -1531,6 +1564,26 @@ impl MirugengApp {
                 s.gpu_ms_water,
                 s.gpu_ms_flora,
                 s.gpu_ms_terrain,
+            );
+        }
+
+        let frame_cpu_ms = now.elapsed().as_secs_f32() * 1000.0;
+        if frame_cpu_ms > 16.0 && std::env::var_os("MIRUGENG_STATS_LOG").is_some() {
+            println!(
+                "[SPIKE] frame_ms={:.2} begin_frame_ms={:.2} flush_ret_ms={:.2} stream_ms={:.2} async_poll_ms={:.2} coarse_remesh_ms={:.2} flora_stream_ms={:.2} gi_sync_ms={:.2} upd_scene_ms={:.2} record_ms={:.2} end_frame_ms={:.2} upload_count={} evict_count={}",
+                frame_cpu_ms,
+                begin_frame_ms,
+                flush_retired_ms,
+                stream_ms,
+                async_poll_ms,
+                coarse_remesh_ms,
+                flora_stream_ms,
+                gi_sync_ms,
+                update_scene_ms,
+                record_ms,
+                end_frame_ms,
+                stream_uploads,
+                stream_evicts,
             );
         }
 

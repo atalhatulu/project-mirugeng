@@ -57,9 +57,9 @@ pub(crate) fn sync_voxel_gi_and_lights(
         [0.0, 0.0, 0.0, 0.0]
     } else {
         let (gi_snap, gi_total_steps, gi_init_steps) = match gi_quality {
-            1 => (GI_CELL_M * 8.0, 6u32, 2u32),
-            2 => (GI_CELL_M * 6.0, 10u32, 4u32),
-            _ => (GI_CELL_M * 4.0, 14u32, 6u32),
+            1 => (GI_CELL_M * 12.0, 6u32, 2u32),
+            2 => (GI_CELL_M * 8.0, 10u32, 4u32),
+            _ => (GI_CELL_M * 6.0, 14u32, 6u32),
         };
         let gi_half_xz = (GI_DIM_XZ as f32) * GI_CELL_M * 0.5;
         let gi_half_y = (GI_DIM_Y as f32) * GI_CELL_M * 0.5;
@@ -72,13 +72,29 @@ pub(crate) fn sync_voxel_gi_and_lights(
         if cur_lod0_gen != *gi_last_lod0_gen && gi_last_origin.is_none() {
             *gi_last_lod0_gen = cur_lod0_gen;
             *gi_dirty = true;
-        } else if cur_lod0_gen.saturating_sub(*gi_last_lod0_gen) >= 24 {
+        } else if cur_lod0_gen.saturating_sub(*gi_last_lod0_gen) >= 128 {
             *gi_last_lod0_gen = cur_lod0_gen;
             *gi_dirty = true;
         }
-        if origin_changed_or_ready(gi_last_origin, gi_target_origin)
-            || (*gi_dirty && *gi_sync_cd <= 0.0)
-        {
+        let need_new_sync = origin_changed_or_ready(gi_last_origin, gi_target_origin)
+            || (*gi_dirty && *gi_sync_cd <= 0.0);
+        // Kare başına <= 0.45 ms dilimli GI doluluk üretimi (`3.26–4.84 ms` takılmasını keser).
+        struct GiSliceState {
+            staging: Vec<u8>,
+            surf_y_cache: Vec<f32>,
+            origin: Option<Vec3>,
+            cz_cursor: Option<i32>,
+        }
+        thread_local! {
+            static GI_SLICE: std::cell::RefCell<GiSliceState> = std::cell::RefCell::new(GiSliceState {
+                staging: Vec::new(),
+                surf_y_cache: Vec::new(),
+                origin: None,
+                cz_cursor: None,
+            });
+        }
+        if gi_last_origin.is_none() && need_new_sync {
+            // İlk karede tam doldur ki doğuş anında ışık/oklüzyon hazır olsun.
             world.fill_gi_occupancy_grid(
                 gi_target_origin,
                 GI_DIM_XZ as usize,
@@ -93,20 +109,68 @@ pub(crate) fn sync_voxel_gi_and_lights(
                 gi_init_steps,
             );
             *gi_last_origin = Some(gi_target_origin);
-            if *gi_dirty {
-                *rt_pending_dirty = true;
-            }
             *gi_dirty = false;
-            *gi_sync_cd = 0.20;
+            *gi_sync_cd = 1.20;
             *gi_last_sun_y = sun_y;
             synced_this_frame = true;
             if *gi_emissive_cd <= 0.0 {
                 rebuild_emissive_point_lights(world, gi_occ_buf, gi_target_origin, eye, cached_emissive_lights);
                 *gi_emissive_cd = 1.8;
             }
-        } else if (sun_y - *gi_last_sun_y).abs() > 0.05 {
-            pipeline.mark_gi_sun_dirty(gi_total_steps, gi_init_steps);
-            *gi_last_sun_y = sun_y;
+        } else {
+            let mut finished_origin: Option<Vec3> = None;
+            GI_SLICE.with(|cell| {
+                let mut st_guard = cell.borrow_mut();
+                let st = &mut *st_guard;
+                if st.origin.is_none() && need_new_sync {
+                    if st.staging.len() != gi_occ_buf.len() {
+                        st.staging.resize(gi_occ_buf.len(), 0);
+                    }
+                    st.origin = Some(gi_target_origin);
+                    st.cz_cursor = None;
+                }
+                if let Some(org) = st.origin {
+                    let next_cz = world.fill_gi_occupancy_grid_slice(
+                        org,
+                        GI_DIM_XZ as usize,
+                        GI_DIM_Y as usize,
+                        GI_CELL_M,
+                        &mut st.staging,
+                        &mut st.surf_y_cache,
+                        st.cz_cursor,
+                        0.45,
+                    );
+                    st.cz_cursor = next_cz;
+                    if next_cz.is_none() {
+                        gi_occ_buf.copy_from_slice(&st.staging);
+                        st.origin = None;
+                        finished_origin = Some(org);
+                    }
+                }
+            });
+            if let Some(org) = finished_origin {
+                pipeline.upload_gi_occupancy(
+                    org.to_array(),
+                    gi_occ_buf,
+                    gi_total_steps,
+                    gi_init_steps,
+                );
+                *gi_last_origin = Some(org);
+                if *gi_dirty {
+                    *rt_pending_dirty = true;
+                }
+                *gi_dirty = false;
+                *gi_sync_cd = 1.20;
+                *gi_last_sun_y = sun_y;
+                synced_this_frame = true;
+                if *gi_emissive_cd <= 0.0 {
+                    rebuild_emissive_point_lights(world, gi_occ_buf, org, eye, cached_emissive_lights);
+                    *gi_emissive_cd = 1.8;
+                }
+            } else if (sun_y - *gi_last_sun_y).abs() > 0.05 {
+                pipeline.mark_gi_sun_dirty(gi_total_steps, gi_init_steps);
+                *gi_last_sun_y = sun_y;
+            }
         }
         let o = gi_last_origin.unwrap_or(gi_target_origin);
         [o.x, o.y, o.z, GI_CELL_M]

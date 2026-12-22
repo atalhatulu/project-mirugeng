@@ -16,7 +16,7 @@ use glam::Vec3;
 use mirugeng_render::flora::{FloraMeshRange, FloraVertex, TREE_ATLAS_SLOTS, TREE_LOD_COUNT};
 
 pub const SPACE_TREE_VARIANTS: usize = 10;
-const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.0625, 0.25, 0.625];
+const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.28, 0.65];
 
 /// Ağaç varyasyonunun ölçekli taç başlangıç yüksekliği (m); alt gövde kesim hedefidir.
 pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {

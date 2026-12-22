@@ -152,10 +152,8 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
         return 1.0;
     }
     float texel = scene.shadow_params.w * 1.38;
-    if (dist > 48.0 || ci == 1) {
-        vec2 o = vec2(texel * 0.45);
-        float s = (texture(shadow_map, vec4(uv + vec2(-o.x, -o.y), float(ci), d))
-                 + texture(shadow_map, vec4(uv + vec2( o.x,  o.y), float(ci), d))) * 0.5;
+    if (dist > 60.0 || ci == 1) {
+        float s = texture(shadow_map, vec4(uv, float(ci), d));
         return mix(1.0, s, smoothstep(0.06, 0.14, light_dir.y));
     }
     const vec2 ROT_OFF[4] = vec2[4](
@@ -287,7 +285,7 @@ void main() {
     bool is_foliage_surface = is_ground_foliage || is_atomic_tree_leaf || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5);
     float fol_soft_mask = fol_soft * (is_foliage_surface ? 1.0 : 0.0);
     bool static_voxel_geo = is_atomic_tree_f || is_solid_prop_f || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5);
-    if (fol_soft > 0.001 && static_voxel_geo) {
+    if (fol_soft > 0.001 && static_voxel_geo && dist_pre < 35.0) {
         // Yumuşak mod: her voksel küpünü yuvarlak köşeli göster (köşe/kenar çizgileri görünmez olur).
         vec3 lg = normalize(v_local_norm);
         vec3 cell_f = v_local_vox.xyz - floor(v_local_vox.xyz - lg * 0.25);
@@ -329,7 +327,7 @@ void main() {
         * v_translucency * mix(0.88, 0.55, fol_soft_mask) * fol_tip_mask;
 
     float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
-    float cld = (scene.shadow_params.z > 0.5)
+    float cld = (scene.shadow_params.z > 0.5 && dist < 180.0)
         ? compute_cloud_shadow(v_world_pos, light_dir, scene.cam_pos_time.w)
         : 1.0;
     float vis = csm * mix(0.32, 1.0, cld);
@@ -465,12 +463,12 @@ void main() {
         float alt_snow = smoothstep(126.0, 148.0, v_world_pos.y);
         float eff_snow = max(scene.weather_params.w, alt_snow);
         if (eff_snow > 0.01) {
-            float sn_n = noise2(v_world_pos.xz * 0.45) * 0.6 + noise2(v_world_pos.xz * 1.8) * 0.4;
             // Yalnızca yaprak/dal yüzeyleri (gövde kabuğu temiz koyu kahverengi kalır)
             float foliage_gate = is_atomic_tree_f ? smoothstep(0.10, 0.35, v_translucency) : 1.0;
-            // Uzak LOD'larda (yatay bakışta yan yüzler baskındır) karlı dağ ağaçları yeşil kalmasın:
-            // yakında üst yüzler karlı + alt yüzler koyu yeşil, uzakta ise tüm yaprak konisi karlı görünür.
             float far_snow_wrap = is_atomic_tree_f ? (smoothstep(45.0, 165.0, dist) * alt_snow * 0.78) : 0.0;
+            float sn_n = (is_atomic_tree_f && dist > 120.0)
+                ? 0.75
+                : (noise2(v_world_pos.xz * 0.45) * 0.6 + noise2(v_world_pos.xz * 1.8) * 0.4);
             float side_frost = alt_snow * 0.28 * smoothstep(0.42, 0.80, sn_n);
             float face_snow = max(smoothstep(0.08, 0.48, n.y), max(side_frost, far_snow_wrap));
             float patch_snow = mix(

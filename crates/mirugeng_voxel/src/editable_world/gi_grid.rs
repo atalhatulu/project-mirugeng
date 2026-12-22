@@ -63,22 +63,25 @@ impl EditableMicroWorld {
         (blocked_w / total_w).clamp(0.0, 1.0)
     }
 
-    /// 3B Voksel GI hacmi (`dim_xz × dim_y × dim_xz`, `cell_m = 0.75 m`) için doluluk ızgarasını doldurur.
-    /// Chunk başına tek `HashMap::get` + 2×2 yükseklik önbelleğiyle < 0.3 ms'de üretir (`0` = boş, `1` = katı, `255` = emissive).
-    pub fn fill_gi_occupancy_grid(
+    /// 3B Voksel GI hacmini `cz` chunk satırları halinde zaman bütçeli olarak doldurur.
+    /// `cz_cursor` `None` ise baştan başlatır; süre dolarsa kalan `Some(next_cz)` döner.
+    /// Tüm dilimler tamamlandığında `None` döner.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_gi_occupancy_grid_slice(
         &self,
         origin_m: Vec3,
         dim_xz: usize,
         dim_y: usize,
         cell_m: f32,
         out: &mut [u8],
-    ) {
+        surf_y_cache: &mut Vec<f32>,
+        cz_cursor: Option<i32>,
+        budget_ms: f32,
+    ) -> Option<i32> {
         let total = dim_xz * dim_y * dim_xz;
         if out.len() != total {
-            return;
+            return None;
         }
-        out.fill(0);
-
         let vox_m = MICRO_VOXEL_M;
         let cs = GREEDY_CHUNK_SIZE as i32;
         let stride = GREEDY_CHUNK_SIZE + 2;
@@ -100,46 +103,53 @@ impl EditableMicroWorld {
         let c_max_z = (max_vz - 1).div_euclid(cs);
 
         let half_xz = (dim_xz + 1) / 2;
-        let mut surf_y_cache = vec![f32::NAN; half_xz * half_xz];
+        let cache_len = half_xz * half_xz;
+        let start_cz = match cz_cursor {
+            Some(c) if c > c_min_z && c <= c_max_z => c,
+            _ => {
+                out.fill(0);
+                if surf_y_cache.len() != cache_len {
+                    surf_y_cache.resize(cache_len, f32::NAN);
+                } else {
+                    surf_y_cache.fill(f32::NAN);
+                }
+                c_min_z
+            }
+        };
 
-        for cy in c_min_y..=c_max_y {
-            let ch_vy0 = cy * cs;
-            let ch_min_y_m = ch_vy0 as f32 * vox_m;
-            for cz in c_min_z..=c_max_z {
+        let t0 = std::time::Instant::now();
+        let o0 = (step_v / 4).clamp(0, step_v - 1);
+        let o1 = ((step_v * 3) / 4).clamp(0, step_v - 1);
+        let offs = [o0, o1];
+        let solid = |m: u8| m != material::AIR && m != material::WATER;
+        let is_emissive = |m: u8| m == material::CAMPFIRE_EMBER;
+
+        for cz in start_cz..=c_max_z {
+            let ch_vz0 = cz * cs;
+            let gz0 = ((ch_vz0 - base_vz + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
+            let gz1 = ((ch_vz0 + cs - base_vz + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
+            for cy in c_min_y..=c_max_y {
+                let ch_vy0 = cy * cs;
+                let ch_min_y_m = ch_vy0 as f32 * vox_m;
+                let gy0 = ((ch_vy0 - base_vy + step_v - 1).div_euclid(step_v)).clamp(0, dim_y as i32) as usize;
+                let gy1 = ((ch_vy0 + cs - base_vy + step_v - 1).div_euclid(step_v)).clamp(0, dim_y as i32) as usize;
                 for cx in c_min_x..=c_max_x {
                     let ch_vx0 = cx * cs;
-                    let ch_vz0 = cz * cs;
-
                     let gx0 = ((ch_vx0 - base_vx + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
                     let gx1 = ((ch_vx0 + cs - base_vx + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
-                    let gy0 = ((ch_vy0 - base_vy + step_v - 1).div_euclid(step_v)).clamp(0, dim_y as i32) as usize;
-                    let gy1 = ((ch_vy0 + cs - base_vy + step_v - 1).div_euclid(step_v)).clamp(0, dim_y as i32) as usize;
-                    let gz0 = ((ch_vz0 - base_vz + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
-                    let gz1 = ((ch_vz0 + cs - base_vz + step_v - 1).div_euclid(step_v)).clamp(0, dim_xz as i32) as usize;
 
                     if let Some(ch) = self.chunks.get(&(cx, cy, cz)) {
-                        // Konservatif 3×3×3 örnekleme (X, Y ve Z boyunca ör. step_v=12 için {2, 6, 10}):
-                        // ince duvar ve tavanların 0.75 m GI hücresinden kaçıp ışık sızdırmasını önler.
-                        let o0 = (step_v / 6).clamp(0, step_v - 1);
-                        let o1 = (step_v / 2).clamp(0, step_v - 1);
-                        let o2 = ((step_v * 5) / 6).clamp(0, step_v - 1);
-                        let offs = [o0, o1, o2];
-                        let solid = |m: u8| m != material::AIR && m != material::WATER;
-                        let is_emissive = |m: u8| m == material::CAMPFIRE_EMBER;
-
                         for gz in gz0..gz1 {
                             let vz0 = base_vz + (gz as i32) * step_v;
                             let lzs = [
                                 (vz0 + offs[0] - ch_vz0).clamp(0, cs - 1) as usize + 1,
                                 (vz0 + offs[1] - ch_vz0).clamp(0, cs - 1) as usize + 1,
-                                (vz0 + offs[2] - ch_vz0).clamp(0, cs - 1) as usize + 1,
                             ];
                             for gy in gy0..gy1 {
                                 let vy0 = base_vy + (gy as i32) * step_v;
                                 let lys = [
                                     (vy0 + offs[0] - ch_vy0).clamp(0, cs - 1) as usize + 1,
                                     (vy0 + offs[1] - ch_vy0).clamp(0, cs - 1) as usize + 1,
-                                    (vy0 + offs[2] - ch_vy0).clamp(0, cs - 1) as usize + 1,
                                 ];
                                 let row_base = (gz * dim_y + gy) * dim_xz;
                                 for gx in gx0..gx1 {
@@ -152,7 +162,6 @@ impl EditableMicroWorld {
                                     let lxs = [
                                         (vx0 + offs[0] - ch_vx0).clamp(0, cs - 1) as usize + 1,
                                         (vx0 + offs[1] - ch_vx0).clamp(0, cs - 1) as usize + 1,
-                                        (vx0 + offs[2] - ch_vx0).clamp(0, cs - 1) as usize + 1,
                                     ];
 
                                     let mut v = prev;
@@ -204,6 +213,33 @@ impl EditableMicroWorld {
                     }
                 }
             }
+            if cz < c_max_z && t0.elapsed().as_secs_f32() * 1000.0 >= budget_ms {
+                return Some(cz + 1);
+            }
         }
+        None
+    }
+
+    /// 3B Voksel GI hacmi (`dim_xz × dim_y × dim_xz`, `cell_m = 0.75 m`) için doluluk ızgarasını doldurur.
+    /// Chunk başına tek `HashMap::get` + 2×2 yükseklik önbelleğiyle < 0.3 ms'de üretir (`0` = boş, `1` = katı, `255` = emissive).
+    pub fn fill_gi_occupancy_grid(
+        &self,
+        origin_m: Vec3,
+        dim_xz: usize,
+        dim_y: usize,
+        cell_m: f32,
+        out: &mut [u8],
+    ) {
+        let mut cache = Vec::new();
+        let _ = self.fill_gi_occupancy_grid_slice(
+            origin_m,
+            dim_xz,
+            dim_y,
+            cell_m,
+            out,
+            &mut cache,
+            None,
+            f32::MAX,
+        );
     }
 }

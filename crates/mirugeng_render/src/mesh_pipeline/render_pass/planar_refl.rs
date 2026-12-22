@@ -447,7 +447,7 @@ impl VoxelMeshPipeline {
                                 rel_anc.x as f32,
                                 rel_anc.y as f32,
                                 rel_anc.z as f32,
-                                900.0,
+                                200.0,
                             ],
                             cascade_pad: [0, 1, 0, 0],
                         };
@@ -478,7 +478,10 @@ impl VoxelMeshPipeline {
                                     cell.aabb_max[1] + rel_anc.y as f32,
                                     cell.aabb_max[2] + rel_anc.z as f32,
                                 ];
-                                if cell.aabb_max[1] + (self.flora_anchor.y as f32) < 63.0
+                                let cx = 0.5 * (cmin[0] + cmax[0]);
+                                let cz = 0.5 * (cmin[2] + cmax[2]);
+                                if cx * cx + cz * cz > 200.0 * 200.0
+                                    || cell.aabb_max[1] + (self.flora_anchor.y as f32) < 63.0
                                     || !aabb_in_frustum(rp, cmin, cmax)
                                 {
                                     continue;

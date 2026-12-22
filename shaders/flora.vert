@@ -167,8 +167,8 @@ void main() {
         float cone_t = smoothstep(0.76, 0.88, view_dot);
         float eff_zoom_l0 = mix(1.0, z_scale_l0, cone_t);
         float eff_zoom_l1 = mix(1.0, z_scale_l1, cone_t);
-        float l0_lim = 10.0 * eff_zoom_l0;
-        float l1_lim = 60.0 * eff_zoom_l1;
+        float l0_lim = 8.5 * eff_zoom_l0;
+        float l1_lim = 40.0 * eff_zoom_l1;
         if (t_lod == 1u && dist >= l0_lim) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
@@ -181,8 +181,8 @@ void main() {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        bool upgraded_by_zoom = ((eff_zoom_l0 > 1.15 && t_lod == 1u && dist >= 10.0)
-            || (eff_zoom_l1 > 1.15 && t_lod == 2u && dist >= 60.0));
+        bool upgraded_by_zoom = ((eff_zoom_l0 > 1.15 && t_lod == 1u && dist >= 8.5)
+            || (eff_zoom_l1 > 1.15 && t_lod == 2u && dist >= 40.0));
         if (upgraded_by_zoom) {
             v_tree_flash = max(v_tree_flash, scene.tree_zoom_flash.y);
         }
