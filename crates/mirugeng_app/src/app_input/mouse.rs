@@ -74,6 +74,22 @@ impl MirugengApp {
                                         return;
                                     }
                                     if self.is_water_bucket_selected() {
+                                        let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                            || self.pressed_keys.contains(&KeyCode::ShiftRight);
+                                        if shift_held
+                                            && self.game_mode == crate::chat::GameMode::Survival
+                                            && self.vitals.thirst < 99.0
+                                        {
+                                            self.vitals.thirst = (self.vitals.thirst + 45.0).min(100.0);
+                                            self.vitals.energy = (self.vitals.energy + 10.0).min(100.0);
+                                            self.toasts.push(
+                                                "+45 SU ICILDI".to_string(),
+                                                mirugeng_render::hud::HUD_CYAN,
+                                            );
+                                            self.audio.play(crate::audio::SoundId::SplashEnter);
+                                            self.menu_dirty = true;
+                                            return;
+                                        }
                                         self.perform_water_bucket_pour();
                                         return;
                                     }
@@ -173,6 +189,19 @@ impl MirugengApp {
                                         }
                                     } else {
                                         if self.try_break_placed_torch_under_crosshair() {
+                                            return;
+                                        }
+                                        let is_sword = self.inventory.active_stack().is_some_and(|s| {
+                                            matches!(
+                                                crate::catalog::CATALOG_ITEMS[s.item].role,
+                                                crate::catalog::ItemRole::WoodSword
+                                                    | crate::catalog::ItemRole::StoneSword
+                                                    | crate::catalog::ItemRole::IronSword
+                                            )
+                                        });
+                                        if is_sword {
+                                            self.vm_combo ^= 1;
+                                            self.swing_anim_t = 0.001;
                                             return;
                                         }
                                         self.begin_hold_mining();

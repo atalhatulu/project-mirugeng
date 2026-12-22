@@ -186,6 +186,13 @@ pub(crate) struct MirugengApp {
     pub(crate) last_held_item: Option<usize>,
     pub(crate) equip_anim_t: f32,
     pub(crate) swing_anim_t: f32,
+    pub(crate) vm_sway_x: f32,
+    pub(crate) vm_sway_y: f32,
+    pub(crate) vm_prev_yaw: f32,
+    pub(crate) vm_prev_pitch: f32,
+    pub(crate) vm_combo: u8,
+    pub(crate) vm_hitstop: f32,
+    pub(crate) vm_hit_flash: f32,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
     pub(crate) mining: mining::MiningState,
@@ -376,6 +383,8 @@ impl MirugengApp {
             scenic_target
         };
         let mut player = PlayerController::new(feet, target);
+        let init_vm_yaw = player.yaw;
+        let init_vm_pitch = player.pitch;
         player.fly_mode = wireframe || far_fly;
 
         let now = Instant::now();
@@ -492,6 +501,13 @@ impl MirugengApp {
             last_held_item: None,
             equip_anim_t: 1.0,
             swing_anim_t: 0.0,
+            vm_sway_x: 0.0,
+            vm_sway_y: 0.0,
+            vm_prev_yaw: init_vm_yaw,
+            vm_prev_pitch: init_vm_pitch,
+            vm_combo: 0,
+            vm_hitstop: 0.0,
+            vm_hit_flash: 0.0,
             carve_size_idx: crate::mining::SURVIVAL_MAX_CARVE_IDX, // Varsayılan: 0.50 m (Survival max; Creative'de 5.00 m'ye kadar)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             mining: mining::MiningState::default(),

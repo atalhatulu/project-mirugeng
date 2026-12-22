@@ -117,7 +117,10 @@ impl MirugengApp {
         }
         self.debris.spawn_falling_leaves(&leaves);
         let gain = (0.76 + 0.05 * beat as f32).min(1.18);
-        self.player.trigger_hit_recoil(0.25);
+        self.player.trigger_hit_recoil(0.28);
+        self.swing_anim_t = 0.46;
+        self.vm_hitstop = 0.032;
+        self.vm_hit_flash = 1.0;
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
     }
@@ -221,7 +224,10 @@ impl MirugengApp {
             Vec3::ZERO,
         );
         let gain = 0.80 + 0.10 * beat as f32;
-        self.player.trigger_hit_recoil(0.18);
+        self.player.trigger_hit_recoil(0.20);
+        self.swing_anim_t = 0.46;
+        self.vm_hitstop = 0.028;
+        self.vm_hit_flash = 0.85;
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
     }
@@ -243,16 +249,40 @@ const TREE_CHOPS_TO_FELL: u8 = 4;
 
 impl MirugengApp {
     pub(crate) fn emit_damage_crack(&mut self, center: Vec3, mat: u8, dir: Vec3) {
-        let count = if self.mining_carve_size_m() <= mirugeng_voxel::MICRO_VOXEL_M * 2.1 {
+        let active_item = self.active_hotbar_item_idx();
+        let mult = crate::mining::tool_speed_multiplier(active_item, mat);
+        let good_match = mult > 1.5;
+        let wrong_hard = crate::mining::is_pickaxe_material(mat) && mult <= 1.01;
+        let base_count = if self.mining_carve_size_m() <= mirugeng_voxel::MICRO_VOXEL_M * 2.1 {
+            1usize
+        } else {
+            2usize
+        };
+        let count = if good_match {
+            base_count + 2
+        } else if wrong_hard {
             1
         } else {
-            2
+            base_count
         };
         if mat != mirugeng_voxel::material::AIR && mat != mirugeng_voxel::material::WATER {
             self.debris.spawn_mining_burst(center, mat, count, dir);
         }
         let sfx = self.material_hit_sfx(mat);
-        self.audio.play(sfx);
+        let gain = if good_match {
+            1.12
+        } else if wrong_hard {
+            0.76
+        } else {
+            0.96
+        };
+        self.player
+            .trigger_hit_recoil(if good_match { 0.22 } else if wrong_hard { 0.08 } else { 0.14 });
+        self.vm_hit_flash = if good_match { 0.85 } else if wrong_hard { 0.25 } else { 0.50 };
+        if good_match {
+            self.vm_hitstop = 0.024;
+        }
+        self.audio.play_scaled(sfx, gain, 0.0);
     }
 
     /// Arazi hedefini gecikmesiz olarak anında kırar; parçacıklar yalnızca `res.debris_samples`
@@ -320,16 +350,31 @@ impl MirugengApp {
         if self.game_mode != crate::chat::GameMode::Survival {
             return;
         }
+        let warn_info = self.inventory.active_stack().and_then(|st| {
+            let max_d = crate::catalog::max_durability_for(
+                crate::catalog::CATALOG_ITEMS[st.item.min(crate::catalog::CATALOG_ITEMS.len() - 1)].role,
+            );
+            (max_d > 0 && st.durability > 1).then_some((st.item, st.durability, max_d))
+        });
         if let Some(broken_item) = self.inventory.damage_active_tool(1) {
             let name = crate::catalog::CATALOG_ITEMS[broken_item.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
-            self.chat.push_line(
-                &format!("ALET KIRILDI: {name}"),
-                crate::chat::ChatLineKind::Info,
-            );
+            let msg = format!("ALET KIRILDI: {name}");
+            self.chat.push_line(&msg, crate::chat::ChatLineKind::Info);
             self.chat.show_timer = self.chat.show_timer.max(3.0);
-            self.audio.play(crate::audio::SoundId::UiClick);
+            self.toasts.push(msg, mirugeng_render::hud::HUD_RED);
+            self.audio.play(crate::audio::SoundId::BlockBreak);
             self.apply_active_hotbar_item();
             self.menu_dirty = true;
+        } else if let Some((item_idx, prev_dur, max_d)) = warn_info {
+            let low_thresh = (max_d / 5).max(1);
+            if prev_dur > low_thresh && prev_dur.saturating_sub(1) == low_thresh {
+                let name = crate::catalog::CATALOG_ITEMS[item_idx.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
+                self.toasts.push(
+                    format!("AZALAN DAYANIKLILIK: {name}"),
+                    mirugeng_render::hud::HUD_GOLD,
+                );
+                self.menu_dirty = true;
+            }
         }
     }
 

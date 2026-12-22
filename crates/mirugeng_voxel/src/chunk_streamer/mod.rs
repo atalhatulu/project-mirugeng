@@ -735,6 +735,7 @@ impl InfiniteChunkStreamer {
         let mut reprioritize_ms = 0.0f32;
         let hidden_ms: f32;
 
+        let mut enq_budget_hit = false;
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~30°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
         // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
         if centers_changed || cone_turned || (turned && (self.update_tick & 3) == 0) {
@@ -795,7 +796,6 @@ impl InfiniteChunkStreamer {
                 let mut ridge_checks_left = if self.initialized { 16u32 } else { u32::MAX };
                 let enq_budget_ms = if self.initialized && !cfg!(test) { 1.2f32 } else { f32::MAX };
                 let mut enq_lod_done = [true; LOD_COUNT];
-                let mut enq_budget_hit = false;
                 let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
                     if enq_budget_hit && lod >= 3 {
                         enq_lod_done[lod] = false;
@@ -1238,9 +1238,9 @@ impl InfiniteChunkStreamer {
                 })
                 .collect();
 
-            // Dönüşte (cone_turned && !centers_changed) tüm kuyruğu boşaltıp ridge taramasını
-            // ana thread'de tekrarlama: yalnızca yeni aday işleri kuyruğa ekle.
-            if !centers_changed {
+            // Dönüşte (cone_turned && !centers_changed) veya dilimli enqueue devam ederken (enq_budget_hit)
+            // tüm kuyruğu boşaltıp ridge taramasını ana thread'de tekrarlama: yalnızca yeni aday işleri kuyruğa ekle.
+            if !centers_changed || enq_budget_hit {
                 if !new_jobs.is_empty() {
                     let (lock, cvar) = &*self.job_queue;
                     let mut guard = lock.lock();
@@ -1261,11 +1261,7 @@ impl InfiniteChunkStreamer {
                     .into_iter()
                     .filter(|j| self.pending.contains(&j.key))
                     .map(|j| {
-                        let cached_ridge = if !ridge_moved {
-                            j.ridge_occluded
-                        } else {
-                            None
-                        };
+                        let cached_ridge = j.ridge_occluded;
                         make_stream_job(
                             self.seed,
                             j.key,

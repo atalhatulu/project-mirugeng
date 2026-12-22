@@ -15,6 +15,8 @@ pub struct Recipe {
     pub output: usize,
     pub output_count: u32,
     pub category: RecipeCategory,
+    /// `true` ise uretim icin Survival modda 4.5 m icinde kamp atesi gerekir.
+    pub requires_campfire: bool,
     /// Gereken `(item_idx, adet)` çiftleri.
     pub inputs: &'static [(usize, u32)],
 }
@@ -29,6 +31,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_WOOD_AXE,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2)],
     },
     Recipe {
@@ -36,6 +39,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_WOOD_PICKAXE,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2)],
     },
     Recipe {
@@ -43,6 +47,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_WOOD_SHOVEL,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 1)],
     },
     Recipe {
@@ -50,6 +55,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_WOOD_SWORD,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2)],
     },
     Recipe {
@@ -57,6 +63,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_STONE_AXE,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2), (1, 2)],
     },
     Recipe {
@@ -64,6 +71,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_STONE_PICKAXE,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2), (1, 3)],
     },
     Recipe {
@@ -71,6 +79,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_STONE_SHOVEL,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2), (1, 1)],
     },
     Recipe {
@@ -78,6 +87,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_STONE_SWORD,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 1), (1, 2)],
     },
     Recipe {
@@ -85,6 +95,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_IRON_AXE,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2), (crate::catalog::ITEM_IRON_INGOT, 3)],
     },
     Recipe {
@@ -92,6 +103,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_IRON_PICKAXE,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2), (crate::catalog::ITEM_IRON_INGOT, 3)],
     },
     Recipe {
@@ -99,6 +111,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_IRON_SHOVEL,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 2), (crate::catalog::ITEM_IRON_INGOT, 1)],
     },
     Recipe {
@@ -106,6 +119,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_IRON_SWORD,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(2, 1), (crate::catalog::ITEM_IRON_INGOT, 2)],
     },
     Recipe {
@@ -113,6 +127,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: 10,
         output_count: 2,
         category: RecipeCategory::Survival,
+        requires_campfire: false,
         inputs: &[(2, 1), (1, 1)],
     },
     Recipe {
@@ -120,6 +135,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_CAMPFIRE,
         output_count: 1,
         category: RecipeCategory::Survival,
+        requires_campfire: false,
         inputs: &[(2, 4), (1, 4)],
     },
     Recipe {
@@ -127,6 +143,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_BERRY,
         output_count: 2,
         category: RecipeCategory::Survival,
+        requires_campfire: false,
         inputs: &[(6, 2), (2, 1)],
     },
     Recipe {
@@ -134,6 +151,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_COOKED_FOOD,
         output_count: 1,
         category: RecipeCategory::Survival,
+        requires_campfire: true,
         inputs: &[(crate::catalog::ITEM_BERRY, 2)],
     },
     Recipe {
@@ -141,6 +159,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_IRON_INGOT,
         output_count: 1,
         category: RecipeCategory::Survival,
+        requires_campfire: true,
         inputs: &[
             (crate::catalog::ITEM_IRON_ORE, 2),
             (crate::catalog::ITEM_COAL, 1),
@@ -151,6 +170,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: 9,
         output_count: 4,
         category: RecipeCategory::Building,
+        requires_campfire: false,
         inputs: &[(8, 16)],
     },
     Recipe {
@@ -158,6 +178,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: 3,
         output_count: 12,
         category: RecipeCategory::Building,
+        requires_campfire: false,
         inputs: &[(7, 12), (5, 8)],
     },
     Recipe {
@@ -165,6 +186,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: 11,
         output_count: 1,
         category: RecipeCategory::Building,
+        requires_campfire: false,
         inputs: &[(1, 16), (9, 8)],
     },
     Recipe {
@@ -172,6 +194,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: 12,
         output_count: 1,
         category: RecipeCategory::Building,
+        requires_campfire: false,
         inputs: &[(9, 8), (11, 2)],
     },
     Recipe {
@@ -179,6 +202,7 @@ pub const RECIPES: [Recipe; 22] = [
         output: crate::catalog::ITEM_WATER_BUCKET,
         output_count: 1,
         category: RecipeCategory::Tools,
+        requires_campfire: false,
         inputs: &[(crate::catalog::ITEM_IRON_INGOT, 3)],
     },
 ];
@@ -275,12 +299,28 @@ impl InventoryState {
 }
 
 impl crate::MirugengApp {
+    pub(crate) fn is_near_campfire(&self) -> bool {
+        let p = self.player.feet_pos.as_vec3();
+        self.placed_torches
+            .iter()
+            .any(|t| t.is_campfire && t.flame_pos.distance(p) <= 4.5)
+    }
+
     pub(crate) fn handle_craft_click(&mut self, recipe_idx: Option<usize>, max: bool) {
         let Some(idx) = recipe_idx else {
             return;
         };
         let active_before = self.inventory.active_stack().map(|s| s.item);
         let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+        if !is_creative && RECIPES[idx].requires_campfire && !self.is_near_campfire() {
+            self.toasts.push(
+                "ATES GEREK (4.5M)".to_string(),
+                mirugeng_render::hud::HUD_RED,
+            );
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.menu_dirty = true;
+            return;
+        }
         let crafted = if is_creative {
             let recipe = &RECIPES[idx];
             if self.inventory.room_for_item(recipe.output) >= recipe.output_count

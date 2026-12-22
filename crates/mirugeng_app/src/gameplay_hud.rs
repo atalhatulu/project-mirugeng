@@ -1309,6 +1309,25 @@ pub fn write_held_viewmodel_params(
     canvas.set_pixel(504, y, equip_u8);
 }
 
+/// Viewmodel ek kontrol baytlarını (`505..=508, 951`) yazar:
+/// kamera dönüş gecikmesi (`sway_x/y`), kılıç kombo / kazma gerilme biti ve vuruş darbe flaşı.
+pub fn write_held_viewmodel_extra(
+    canvas: &mut DebugHudCanvas,
+    sway_x: f32,
+    sway_y: f32,
+    combo_bits: u8,
+    hit_flash: f32,
+) {
+    let y = HUD_TOTAL_HEIGHT - 1;
+    let sx = ((sway_x.clamp(-1.0, 1.0) * 0.5 + 0.5) * 255.0).round() as u8;
+    let sy = ((sway_y.clamp(-1.0, 1.0) * 0.5 + 0.5) * 255.0).round() as u8;
+    let hf = (hit_flash.clamp(0.0, 1.0) * 255.0).round() as u8;
+    canvas.set_pixel(505, y, sx);
+    canvas.set_pixel(506, y, sy);
+    canvas.set_pixel(507, y, combo_bits);
+    canvas.set_pixel(508, y, hf);
+}
+
 /// Aktif ağaç kesimi / kütük doğrama / blok kazımı ilerlemesini (`0.0..=1.0`)
 /// `hud_data` son satırındaki `(503, HUD_TOTAL_HEIGHT - 1)` baytına yazar.
 pub fn write_mining_progress_byte(canvas: &mut DebugHudCanvas, progress_01: f32) {

@@ -178,13 +178,13 @@ impl PlayerController {
 
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
         let (sy, cy) = self.yaw.sin_cos();
-        let eff_pitch = (self.pitch + self.hit_recoil * 0.0035).clamp(-1.54, 1.54);
+        let eff_pitch = (self.pitch + self.hit_recoil * 0.0045).clamp(-1.54, 1.54);
         let (sp, cp) = eff_pitch.sin_cos();
         let fwd_flat = Vec3::new(cy, 0.0, sy);
         let base_right = fwd_flat.cross(Vec3::Y).normalize();
         let forward = Vec3::new(cy * cp, sp, sy * cp).normalize();
         let base_up = base_right.cross(forward).normalize();
-        let (sr, cr) = self.roll.sin_cos();
+        let (sr, cr) = (self.roll + self.hit_recoil * 0.0065).sin_cos();
         let right = base_right * cr + base_up * sr;
         let up = base_up * cr - base_right * sr;
         (forward, right, up)

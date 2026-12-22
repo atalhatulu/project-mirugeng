@@ -759,6 +759,32 @@ impl InventoryState {
     }
 
     /// Aktif slottaki aletin dayanıklılığını düşürür; `0` olursa slotu boşaltıp kırılan `item_idx`'i döner.
+    pub fn repair_tool_in_slot(&mut self, slot: usize) -> Result<(usize, usize), Option<usize>> {
+        let Some(st) = self.slots.get(slot).and_then(|s| *s) else {
+            return Err(None);
+        };
+        let role = CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)].role;
+        let max_d = crate::catalog::max_durability_for(role);
+        if max_d == 0 || st.durability >= max_d {
+            return Err(None);
+        }
+        let mat = match role {
+            ItemRole::WoodAxe | ItemRole::WoodPickaxe | ItemRole::WoodShovel | ItemRole::WoodSword => 2,
+            ItemRole::StoneAxe | ItemRole::StonePickaxe | ItemRole::StoneShovel | ItemRole::StoneSword => 1,
+            ItemRole::IronAxe | ItemRole::IronPickaxe | ItemRole::IronShovel | ItemRole::IronSword => {
+                crate::catalog::ITEM_IRON_INGOT
+            }
+            _ => return Err(None),
+        };
+        if !self.remove_item(mat, 1) {
+            return Err(Some(mat));
+        }
+        if let Some(slot_mut) = self.slots[slot].as_mut() {
+            slot_mut.durability = max_d;
+        }
+        Ok((st.item, mat))
+    }
+
     pub fn damage_active_tool(&mut self, amount: u16) -> Option<usize> {
         if amount == 0 {
             return None;
@@ -1075,12 +1101,21 @@ fn draw_inventory_tab(
             } else {
                 format!("x{}", st.count)
             };
+            let dur_txt = {
+                let max_d = crate::catalog::max_durability_for(entry.role);
+                if max_d > 0 {
+                    format!(" [{}/{}]", st.durability, max_d)
+                } else {
+                    String::new()
+                }
+            };
             format!(
-                "[{}] {} {} - {} ({:.0} KG)",
+                "[{}] {} {} - {}{} ({:.0} KG)",
                 cat,
                 entry.name,
                 amt,
                 entry.subtitle,
+                dur_txt,
                 slot_mass_kg(st),
             )
         } else {
@@ -1118,7 +1153,7 @@ fn draw_inventory_tab(
     }
 }
 
-fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
+fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState, near_campfire: bool) {
     let mut total_mass_kg = 0.0f32;
     for item_idx in 0..CATALOG_ITEMS.len() {
         let count = inv.count_item(item_idx);
@@ -1129,7 +1164,11 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
 
     let total_filter_w = CRAFT_COLS * CRAFT_W + (CRAFT_COLS - 1) * CRAFT_COL_GAP;
     canvas.fill_rect(CRAFT_X, CRAFT_FILTER_Y + CRAFT_FILTER_H - 1, total_filter_w, 1, HUD_BORDER);
-    let filter_labels = ["ALETLER (12)", "HAYATTA KALMA (5)", "YAPI (4)"];
+    let filter_labels = [
+        format!("ALETLER ({})", filtered_recipe_indices(0).len()),
+        format!("HAYATTA KALMA ({})", filtered_recipe_indices(1).len()),
+        format!("YAPI ({})", filtered_recipe_indices(2).len()),
+    ];
     for (fi, label) in filter_labels.iter().enumerate() {
         let (fx, fy, fw, fh) = craft_filter_rect(fi);
         let active = inv.craft_filter as usize == fi;
@@ -1147,8 +1186,9 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         let hover = inv.craft_hover == Some(ri);
         let has_inputs = inv.can_craft(ri);
         let max_crafts = inv.recipe_max_crafts(ri);
-        let craftable = max_crafts > 0;
-        let inv_full = has_inputs && !craftable;
+        let needs_fire = recipe.requires_campfire && !near_campfire;
+        let craftable = max_crafts > 0 && !needs_fire;
+        let inv_full = has_inputs && max_crafts == 0 && !needs_fire;
         let bg = if hover {
             HUD_BTN_HOVER
         } else if craftable {
@@ -1161,6 +1201,8 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         // Sol kenar 3px durum şeridi (yalnızca üretilebilir veya dolu kartlarda)
         if craftable {
             canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), HUD_GREEN);
+        } else if needs_fire {
+            canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), HUD_RED);
         } else if inv_full {
             canvas.fill_rect(x + 1, y + 1, 3, h.saturating_sub(2), HUD_GOLD);
         }
@@ -1170,7 +1212,9 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
         let out_entry = &CATALOG_ITEMS[recipe.output];
         draw_item_icon(canvas, x + 9, y + 7, 24, out_entry);
 
-        let (badge, badge_bg, badge_fg, badge_w) = if craftable {
+        let (badge, badge_bg, badge_fg, badge_w) = if needs_fire {
+            ("ATES GEREK", HUD_BADGE_MUTED, HUD_RED, 66usize)
+        } else if craftable {
             ("URET", HUD_BADGE_GREEN, HUD_WHITE, 36usize)
         } else if inv_full {
             ("DOLU", HUD_TAB_AMBER, HUD_GOLD, 36usize)
@@ -1308,16 +1352,17 @@ pub fn draw_inventory_menu(
     ext_h: u32,
     cursor_x: f32,
     cursor_y: f32,
+    near_campfire: bool,
 ) {
     canvas.draw_panel_frame(
         if inv.ui_tab == 0 { "ENVANTER" } else { "ATOLYE" },
-        Some("TAB / ESC: KAPAT   SHIFT+TIK: TASI   Q: YERE BIRAK"),
+        Some("TAB: KAPAT  SHIFT+SOL: TASI  SHIFT+SAG: TAMIR  Q: BIRAK"),
     );
     draw_inventory_tabs(canvas, inv);
     if inv.ui_tab == 0 {
         draw_inventory_tab(canvas, inv, ext_w, ext_h, cursor_x, cursor_y);
     } else {
-        draw_craft_tab(canvas, inv);
+        draw_craft_tab(canvas, inv, near_campfire);
     }
 }
 
@@ -1552,6 +1597,25 @@ impl crate::MirugengApp {
         let Some(slot) = slot else {
             return;
         };
+        if shift_held && right_click {
+            match self.inventory.repair_tool_in_slot(slot) {
+                Ok((item_idx, _)) => {
+                    let name = CATALOG_ITEMS[item_idx.min(CATALOG_ITEMS.len() - 1)].name;
+                    self.toasts.push(format!("TAMIR EDILDI: {name}"), HUD_GREEN);
+                    self.audio.play(crate::audio::SoundId::ItemPickup);
+                }
+                Err(Some(mat_idx)) => {
+                    let mat_name = CATALOG_ITEMS[mat_idx.min(CATALOG_ITEMS.len() - 1)].short;
+                    self.toasts.push(format!("TAMIR ICIN 1 {mat_name} GEREK"), HUD_GOLD);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                }
+                Err(None) => {
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                }
+            }
+            self.menu_dirty = true;
+            return;
+        }
         self.audio.play(crate::audio::SoundId::UiClick);
         let active_changed = if shift_held && !right_click {
             self.inventory.quick_transfer_slot(slot)

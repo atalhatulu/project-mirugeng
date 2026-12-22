@@ -266,8 +266,13 @@ impl AudioSystem {
 
     pub fn play_scaled(&self, id: SoundId, gain_scale: f32, pan: f32) {
         let buf = Arc::clone(&self.buffers[id as usize]);
-        let (pitch_j, gain_j) = match id.bus() {
-            AudioBus::Ui => (0.02, 0.04),
+        let (pitch_j, gain_j) = match id {
+            SoundId::UiClick | SoundId::UiOpen => (0.02, 0.04),
+            SoundId::HitWood
+            | SoundId::HitStone
+            | SoundId::HitDirt
+            | SoundId::HitSoft
+            | SoundId::BlockBreak => (0.10, 0.14),
             _ => (0.06, 0.14),
         };
         let mut m = self.mixer.lock();

@@ -616,6 +616,14 @@ impl MirugengApp {
             self.swing_anim_t,
             self.equip_anim_t,
         );
+        let combo_bits = (self.vm_combo & 1) | if self.mining.held { 2 } else { 0 };
+        crate::gameplay_hud::write_held_viewmodel_extra(
+            &mut self.hud_canvas,
+            self.vm_sway_x,
+            self.vm_sway_y,
+            combo_bits,
+            self.vm_hit_flash,
+        );
         let break_prog = if let Some(c) = self.tree_chop {
             (c.progress / crate::mining::TREE_CHOP_TIME_S).clamp(0.0, 1.0)
         } else if let Some(c) = self.log_chop {
@@ -648,6 +656,8 @@ impl MirugengApp {
             .map(|s| (s.ctx.swapchain.extent.width, s.ctx.swapchain.extent.height))
             .unwrap_or((1280, 720));
         self.hud_canvas.clear();
+        let near_campfire = self.game_mode == crate::chat::GameMode::Creative
+            || self.is_near_campfire();
         crate::inventory::draw_inventory_menu(
             &mut self.hud_canvas,
             &self.inventory,
@@ -655,6 +665,7 @@ impl MirugengApp {
             ext_h,
             self.cursor_pos.0,
             self.cursor_pos.1,
+            near_campfire,
         );
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());

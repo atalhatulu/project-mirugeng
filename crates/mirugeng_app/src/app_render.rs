@@ -719,14 +719,71 @@ impl MirugengApp {
         if self.equip_anim_t < 1.0 {
             self.equip_anim_t = (self.equip_anim_t + dt * 4.8).min(1.0);
         }
-        let want_swing = self.mining.held || self.mouse_left_held;
+        // Kamera dönüş gecikmesi (look lag sway) — yumuşak üstel sönüm
+        let mut dyaw = self.player.yaw - self.vm_prev_yaw;
+        if dyaw > std::f32::consts::PI {
+            dyaw -= std::f32::consts::TAU;
+        } else if dyaw < -std::f32::consts::PI {
+            dyaw += std::f32::consts::TAU;
+        }
+        let dpitch = self.player.pitch - self.vm_prev_pitch;
+        self.vm_prev_yaw = self.player.yaw;
+        self.vm_prev_pitch = self.player.pitch;
+        let target_sx = (-dyaw * 2.2).clamp(-1.0, 1.0);
+        let target_sy = (dpitch * 2.2).clamp(-1.0, 1.0);
+        let sway_k = (dt * 12.0).min(1.0);
+        self.vm_sway_x += (target_sx - self.vm_sway_x) * sway_k;
+        self.vm_sway_y += (target_sy - self.vm_sway_y) * sway_k;
+        self.vm_hit_flash = (self.vm_hit_flash - dt * 11.0).max(0.0);
+        if self.vm_hitstop > 0.0 {
+            self.vm_hitstop = (self.vm_hitstop - dt).max(0.0);
+        }
+
+        let active_role_opt = self
+            .inventory
+            .active_stack()
+            .map(|s| crate::catalog::CATALOG_ITEMS[s.item].role);
+        let is_sword_active = matches!(
+            active_role_opt,
+            Some(
+                crate::catalog::ItemRole::WoodSword
+                    | crate::catalog::ItemRole::StoneSword
+                    | crate::catalog::ItemRole::IronSword
+            )
+        );
+        let swing_dur = match active_role_opt {
+            Some(
+                crate::catalog::ItemRole::WoodSword
+                | crate::catalog::ItemRole::StoneSword
+                | crate::catalog::ItemRole::IronSword,
+            ) => 0.22f32,
+            Some(
+                crate::catalog::ItemRole::WoodPickaxe
+                | crate::catalog::ItemRole::StonePickaxe
+                | crate::catalog::ItemRole::IronPickaxe,
+            ) => 0.28,
+            Some(
+                crate::catalog::ItemRole::WoodAxe
+                | crate::catalog::ItemRole::StoneAxe
+                | crate::catalog::ItemRole::IronAxe,
+            ) => 0.32,
+            Some(
+                crate::catalog::ItemRole::WoodShovel
+                | crate::catalog::ItemRole::StoneShovel
+                | crate::catalog::ItemRole::IronShovel,
+            ) => 0.34,
+            _ => 0.30,
+        };
+        let want_swing = !is_sword_active && (self.mining.held || self.mouse_left_held);
         if self.swing_anim_t > 0.0 {
-            self.swing_anim_t += dt / 0.30;
-            if self.swing_anim_t >= 1.0 {
-                if want_swing {
-                    self.swing_anim_t = (self.swing_anim_t - 1.0).clamp(0.001, 0.999);
-                } else {
-                    self.swing_anim_t = 0.0;
+            if self.vm_hitstop <= 0.0 {
+                self.swing_anim_t += dt / swing_dur;
+                if self.swing_anim_t >= 1.0 {
+                    if want_swing {
+                        self.swing_anim_t = (self.swing_anim_t - 1.0).clamp(0.001, 0.999);
+                    } else {
+                        self.swing_anim_t = 0.0;
+                    }
                 }
             }
         } else if want_swing {

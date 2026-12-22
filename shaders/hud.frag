@@ -1249,7 +1249,14 @@ void main() {
                     uint item_id = held_code - 1u;
                     float bob_amp = float(read_hud_byte(501, 951)) / 255.0;
                     float swing_ph = float(read_hud_byte(502, 951)) / 255.0;
+                    float mine_prog = float(read_hud_byte(503, 951)) / 255.0;
                     float equip_t = float(read_hud_byte(504, 951)) / 255.0;
+                    float sway_x = (float(read_hud_byte(505, 951)) / 255.0) * 2.0 - 1.0;
+                    float sway_y = (float(read_hud_byte(506, 951)) / 255.0) * 2.0 - 1.0;
+                    uint combo_bits = read_hud_byte(507, 951);
+                    float combo_sign = ((combo_bits & 1u) != 0u) ? -1.0 : 1.0;
+                    float mine_held = ((combo_bits & 2u) != 0u) ? 1.0 : 0.0;
+                    float hit_flash = float(read_hud_byte(508, 951)) / 255.0;
                     float t_now = scene.cam_pos_time.w;
 
                     float aspect = float(vm_size.x) / float(vm_size.y);
@@ -1257,24 +1264,31 @@ void main() {
                     vec2 uv_h = vec2(ndc.x * aspect, ndc.y);
                     float idle_x = cos(t_now * 1.15) * 0.012;
                     float idle_y = sin(t_now * 2.25) * 0.018;
-                    float bob_x = cos(t_now * 7.8) * 0.075 * bob_amp + idle_x;
-                    float bob_y = abs(sin(t_now * 7.8)) * 0.085 * bob_amp + idle_y;
+                    float bob_x = cos(t_now * 7.8) * 0.075 * bob_amp + idle_x + sway_x * 0.14;
+                    float bob_y = abs(sin(t_now * 7.8)) * 0.085 * bob_amp + idle_y + sway_y * 0.10;
                     float equip_drop = pow(clamp(1.0 - equip_t, 0.0, 1.0), 2.0) * 0.78;
-                    // Gerçek tıklama-senkronlu 3 aşamalı geniş hedefe-doğru vuruş yayı
+                    // Gerçek tıklama-senkronlu 3 aşamalı geniş hedefe-doğru vuruş yayı + darbe sekmesi
                     float swing_strike = 0.0;
                     float swing_windup = 0.0;
+                    float swing_recoil = 0.0;
                     if (swing_ph > 0.002) {
                         if (swing_ph < 0.18) {
                             swing_windup = smoothstep(0.0, 0.18, swing_ph);
-                        } else if (swing_ph < 0.52) {
-                            float s = (swing_ph - 0.18) / 0.34;
+                        } else if (swing_ph < 0.50) {
+                            float s = (swing_ph - 0.18) / 0.32;
                             swing_windup = 1.0 - s;
                             swing_strike = sin(s * 1.5707963);
+                        } else if (swing_ph < 0.62) {
+                            float b = (swing_ph - 0.50) / 0.12;
+                            swing_strike = 1.0 - b * 0.18;
+                            swing_recoil = sin(b * 3.1415926);
                         } else {
-                            float r = (swing_ph - 0.52) / 0.48;
-                            swing_strike = pow(1.0 - r, 2.1);
+                            float r = (swing_ph - 0.62) / 0.38;
+                            swing_strike = 0.82 * pow(1.0 - r, 2.0);
                         }
                     }
+                    // Basılı kazma sırasında kademeli gerilme (mining.timer / mining.interval)
+                    float tension = mine_held * mine_prog * 0.14;
 
                     bool is_torch = (item_id == 10u);
                     bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u);
@@ -1284,15 +1298,21 @@ void main() {
                     bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
 
                     // 3B kamera ışını (ro.x(+) objeyi sola/nişangaha, ro.y(-) yukarı, ro.z(-) ileri taşır)
-                    float x_arc = (is_axe || is_sword)
-                                ? (swing_strike * 1.15 - swing_windup * 0.22)
-                                : (is_pick ? (swing_strike * 0.62 - swing_windup * 0.14)
-                                : (is_shovel ? (swing_strike * 0.72 - swing_windup * 0.12)
-                                             : (swing_strike * 0.58 - swing_windup * 0.10)));
-                    float y_arc = sin(swing_strike * 3.1415926) * (is_pick ? 0.34 : (is_hires ? 0.26 : 0.18))
-                                - swing_windup * 0.14;
-                    float z_arc = is_shovel ? (swing_strike * 0.58 - swing_windup * 0.18)
-                                            : (is_hires ? (swing_strike * 0.52 - swing_windup * 0.16)
+                    float x_arc = is_axe
+                                ? (swing_strike * 1.18 - swing_windup * 0.24 - tension * 0.4)
+                                : (is_sword
+                                ? ((swing_strike * 1.24 - swing_windup * 0.26) * (combo_sign > 0.0 ? 1.0 : 0.72))
+                                : (is_pick ? (swing_strike * 0.60 - swing_windup * 0.16 - swing_recoil * 0.10 - tension * 0.3)
+                                : (is_shovel ? (swing_strike * 0.74 - swing_windup * 0.14)
+                                             : (swing_strike * 0.58 - swing_windup * 0.10))));
+                    float shovel_lift = is_shovel ? (sin(clamp((swing_ph - 0.42) / 0.58, 0.0, 1.0) * 3.1415926) * 0.28) : 0.0;
+                    float y_arc = sin(swing_strike * 3.1415926) * (is_pick ? 0.38 : (is_hires ? 0.26 : 0.18))
+                                - swing_windup * (is_pick ? 0.22 : 0.14)
+                                - swing_recoil * 0.08
+                                + shovel_lift
+                                - tension * 0.35;
+                    float z_arc = is_shovel ? (swing_strike * 0.64 - swing_windup * 0.20)
+                                            : (is_hires ? (swing_strike * 0.54 - swing_windup * 0.18 - swing_recoil * 0.12 - hit_flash * 0.06)
                                                         : (swing_strike * 0.34 - swing_windup * 0.10));
                     float base_x = is_hires ? -0.82 : -0.96;
                     float base_y = is_hires ? 0.62 : 0.66;
@@ -1302,37 +1322,37 @@ void main() {
 
                     // Eşya türüne göre doğal birinci şahıs tutuş açısı:
                     // Aletlerin -X bıçak/uç ekseni pozitif yaw ile ileri (-Z) ve hafif sola (-X) bakar.
-                    float yaw_a = is_torch ? 0.36
+                    float yaw_a = (is_torch ? 0.36
                                 : (is_axe ? 1.15
                                 : (is_pick ? 1.05
                                 : (is_shovel ? 0.92
                                 : (is_sword ? 1.18
-                                : ((item_id == 0u) ? 0.85 : 0.72)))));
+                                : ((item_id == 0u) ? 0.85 : 0.72)))))) + sway_x * 0.09;
                     float pitch_a = (is_torch ? -0.14
                                   : (is_shovel ? -0.22
                                   : (is_axe ? -0.16
                                   : (is_sword ? -0.18
                                   : (is_hires ? -0.14
-                                  : ((item_id == 0u) ? -0.18 : 0.38)))))) + equip_drop * 0.45;
-                    float roll_a = is_axe ? 0.08 : (is_sword ? 0.12 : (is_pick ? 0.06 : (is_shovel ? 0.04 : 0.0)));
+                                  : ((item_id == 0u) ? -0.18 : 0.38)))))) + equip_drop * 0.45 + sway_y * 0.08;
+                    float roll_a = (is_axe ? 0.08 : (is_sword ? 0.12 : (is_pick ? 0.06 : (is_shovel ? 0.04 : 0.0)))) + sway_x * 0.07;
                     if (is_axe) {
                         // Balta: sağ-alttan nişangaha geniş çapraz kesme
-                        yaw_a += swing_strike * 0.72 - swing_windup * 0.26;
-                        pitch_a -= swing_strike * 0.58 - swing_windup * 0.22;
-                        roll_a += swing_strike * 0.38 - swing_windup * 0.12;
+                        yaw_a += swing_strike * 0.76 - swing_windup * 0.30 - tension * 0.45;
+                        pitch_a -= swing_strike * 0.62 - swing_windup * 0.26 - swing_recoil * 0.12;
+                        roll_a += swing_strike * 0.42 - swing_windup * 0.16;
                     } else if (is_sword) {
-                        // Kılıç: geniş ve hızlı çapraz savurma
-                        yaw_a += swing_strike * 0.90 - swing_windup * 0.30;
-                        pitch_a -= swing_strike * 0.56 - swing_windup * 0.20;
-                        roll_a += swing_strike * 0.52 - swing_windup * 0.16;
+                        // Kılıç: sol tıkta dönüşümlü çapraz/yatay savurma (combo 1 <-> 2)
+                        yaw_a += (swing_strike * 0.96 - swing_windup * 0.34) * combo_sign;
+                        pitch_a -= swing_strike * 0.54 - swing_windup * 0.20;
+                        roll_a += (swing_strike * 0.62 - swing_windup * 0.18) * combo_sign;
                     } else if (is_pick) {
-                        // Kazma: tepeden hedefe dikey ve hafif içe saplanma
-                        pitch_a -= swing_strike * 1.05 - swing_windup * 0.36;
-                        yaw_a += swing_strike * 0.32 - swing_windup * 0.10;
+                        // Kazma: geri çekilme -> sert dikey iniş -> hafif geri sekme
+                        pitch_a -= swing_strike * 1.12 - swing_windup * 0.44 - swing_recoil * 0.20 - tension * 0.5;
+                        yaw_a += swing_strike * 0.30 - swing_windup * 0.10;
                         roll_a += swing_strike * 0.14;
                     } else if (is_shovel) {
-                        // Kürek: alttan ileri-içe kepçeleme
-                        pitch_a += swing_strike * 0.52 - swing_windup * 0.40;
+                        // Kürek: öne-aşağı dalış ve hafif yukarı küreme
+                        pitch_a += swing_strike * 0.56 - swing_windup * 0.42 + shovel_lift * 0.45;
                         yaw_a += swing_strike * 0.42 - swing_windup * 0.14;
                         roll_a -= swing_strike * 0.24;
                     } else {
@@ -1385,7 +1405,9 @@ void main() {
                                 vec3 col = vox.rgb;
                                 if (vox.a < 1.5 || vox.a > 2.5) {
                                     float day_t = smoothstep(-0.18, 0.25, scene.sun_dir_intensity.y);
-                                    vec3 ldir = normalize(vec3(0.45, 0.78, 0.42));
+                                    float sunset_t = smoothstep(-0.12, 0.08, scene.sun_dir_intensity.y) * (1.0 - smoothstep(0.14, 0.44, scene.sun_dir_intensity.y));
+                                    vec3 sun_w = normalize(scene.sun_dir_intensity.xyz + vec3(0.0, 0.001, 0.0));
+                                    vec3 ldir = normalize(mix(vec3(0.45, 0.78, 0.42), vec3(sun_w.x * 0.5 + 0.35, max(sun_w.y, 0.28), 0.42), day_t));
                                     float ndl = max(dot(face_n, ldir), 0.0);
                                     float amb = mix(0.24, 0.44, day_t);
                                     float diff = ndl * mix(0.28, 0.78, day_t);
@@ -1409,7 +1431,7 @@ void main() {
                                     }
                                     float vox_ao = 1.0 - occ * 0.085;
                                     // Sıcak güneş + serin gökyüzü dolgu ışığı
-                                    vec3 sun_col = mix(vec3(0.62, 0.70, 0.88), vec3(1.06, 0.96, 0.84), day_t);
+                                    vec3 sun_col = mix(vec3(0.62, 0.70, 0.88), mix(vec3(1.06, 0.96, 0.84), vec3(1.12, 0.70, 0.42), sunset_t), day_t);
                                     vec3 sky_fill = mix(vec3(0.14, 0.20, 0.34), vec3(0.28, 0.36, 0.48), day_t);
                                     vec3 lit = col * (sky_fill + sun_col * (amb * 0.45 + diff)) * side_shade * vox_ao;
                                     // Hafif 3B kenar vurgusu (micro-bevel / rim highlight)
