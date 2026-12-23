@@ -39,6 +39,10 @@ pub const ITEM_LEATHER: usize = 40;
 pub const ITEM_WOOL: usize = 41;
 pub const ITEM_BOW: usize = 42;
 pub const ITEM_ARROW: usize = 43;
+pub const ITEM_CHEST: usize = 44;
+pub const ITEM_WORKBENCH: usize = 45;
+pub const ITEM_BANDAGE: usize = 46;
+pub const ITEM_LEATHER_VEST: usize = 47;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogKind {
@@ -66,6 +70,8 @@ pub enum ItemRole {
     ConsumableFood,
     WaterBucket,
     Bow,
+    Bandage,
+    LeatherVest,
 }
 
 /// Alet/eşya rolüne göre maksimum dayanıklılık (`0`: aşınmaz).
@@ -81,7 +87,11 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
         | ItemRole::IronSword => 220,
-        ItemRole::Standard | ItemRole::ConsumableFood | ItemRole::WaterBucket => 0,
+        ItemRole::Standard
+        | ItemRole::ConsumableFood
+        | ItemRole::WaterBucket
+        | ItemRole::Bandage
+        | ItemRole::LeatherVest => 0,
     }
 }
 
@@ -105,7 +115,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 44] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 48] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -546,6 +556,46 @@ pub const CATALOG_ITEMS: [CatalogEntry; 44] = [
         primary_col: HUD_ICON_WOOD,
         accent_col: HUD_WHITE,
     },
+    CatalogEntry {
+        name: "SANDIK",
+        short: "SANDIK",
+        subtitle: "27 SLOT DEPOLAMA",
+        kind: CatalogKind::Block(material::WOOD),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_GOLD,
+    },
+    CatalogEntry {
+        name: "CALISMA MASASI",
+        short: "TEZGAH",
+        subtitle: "ILERI URETIM MASASI",
+        kind: CatalogKind::Block(material::WOOD),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_ICON_BARK,
+    },
+    CatalogEntry {
+        name: "BANDAJ",
+        short: "BANDAJ",
+        subtitle: "+25 CAN IYILESTIR",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Bandage,
+        category: CatalogCategory::Consumables,
+        primary_col: HUD_WHITE,
+        accent_col: HUD_RED,
+    },
+    CatalogEntry {
+        name: "DERI YELEK",
+        short: "YELEK",
+        subtitle: "-30% HASAR +40% YUK",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::LeatherVest,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_SAND,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç veya meyve).
@@ -763,7 +813,105 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.fill_rect(x + size.saturating_sub(5), mid_y.saturating_sub(1), 3, 3, HUD_ICON_STONE);
             return;
         }
-        ItemRole::Standard => {}
+        ItemRole::Bandage => {
+            // Rulo beyaz gazlı bez bandaj + kırmızı ilk yardım artısı
+            let pad = 3;
+            let bw = size.saturating_sub(pad * 2);
+            let bh = (size * 64 / 100).max(8);
+            let bx = x + pad;
+            let by = y + (size - bh) / 2;
+            canvas.fill_rect(bx, by, bw, bh, HUD_WHITE);
+            canvas.fill_rect(bx, by + bh.saturating_sub(3), bw, 3, HUD_ICON_SNOW);
+            canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_ICON_STONE);
+            // Sağ kenar rulo kat çizgisi
+            canvas.fill_rect(bx + bw.saturating_sub(4), by + 1, 1, bh.saturating_sub(2), HUD_ICON_STONE);
+            // Merkezde kırmızı haç
+            let mid_x = bx + bw / 2 - 2;
+            let mid_y = by + bh / 2;
+            let arm = (bh / 3).max(2);
+            canvas.fill_rect(mid_x, mid_y.saturating_sub(1), 4, 2, HUD_RED);
+            canvas.fill_rect(mid_x + 1, mid_y.saturating_sub(arm / 2 + 1), 2, arm + 2, HUD_RED);
+            return;
+        }
+        ItemRole::LeatherVest => {
+            // Kahverengi deri zırh yeleği: omuz askıları + yaka boşluğu + açık dikiş + altın toka
+            let pad = (size / 6).max(2);
+            let vx = x + pad;
+            let vy = y + 3;
+            let vw = size.saturating_sub(pad * 2);
+            let vh = size.saturating_sub(6);
+            let shoulder_w = (vw / 3).max(4);
+            let neck_w = vw.saturating_sub(shoulder_w * 2).max(2);
+            // Omuz askıları
+            canvas.fill_rect(vx, vy, shoulder_w, 4, HUD_ICON_BARK);
+            canvas.fill_rect(vx + vw - shoulder_w, vy, shoulder_w, 4, HUD_ICON_BARK);
+            // Gövde
+            let body_y = vy + 4;
+            let body_h = vh.saturating_sub(4);
+            canvas.fill_rect(vx + 1, body_y, vw.saturating_sub(2), body_h, HUD_ICON_BARK);
+            canvas.fill_rect(vx + 3, body_y + 1, vw.saturating_sub(6), body_h.saturating_sub(3), HUD_ICON_WOOD);
+            // Yaka altı açık bej deri astar / dikişler
+            canvas.fill_rect(vx + shoulder_w, body_y, neck_w, 2, HUD_ICON_SAND);
+            let mid_x = x + size / 2;
+            canvas.fill_rect(mid_x.saturating_sub(1), body_y + 2, 2, body_h.saturating_sub(4), HUD_ICON_BARK);
+            // Alt kemer ve altın toka
+            let belt_y = vy + vh.saturating_sub(5);
+            canvas.fill_rect(vx + 1, belt_y, vw.saturating_sub(2), 2, HUD_ICON_STONE_DARK);
+            canvas.fill_rect(mid_x.saturating_sub(2), belt_y, 4, 2, HUD_GOLD);
+            canvas.draw_rect_border(vx + 1, body_y, vw.saturating_sub(2), body_h, 1, HUD_INPUT_BG);
+            return;
+        }
+        ItemRole::Standard => {
+            if entry.name == "SANDIK" {
+                let pad = 2;
+                let bw = size.saturating_sub(pad * 2);
+                let bh = (size * 76 / 100).max(10);
+                let bx = x + pad;
+                let by = y + (size - bh) / 2;
+                canvas.fill_rect(bx, by, bw, bh, HUD_ICON_WOOD);
+                // Kapak üst vurgusu
+                canvas.fill_rect(bx + 1, by + 1, bw.saturating_sub(2), 2, HUD_ICON_SAND);
+                // Yan çerçeveler ve kapak ayırıcı koyu çizgi
+                canvas.fill_rect(bx, by, 2, bh, HUD_ICON_BARK);
+                canvas.fill_rect(bx + bw.saturating_sub(2), by, 2, bh, HUD_ICON_BARK);
+                let seam_y = by + bh * 40 / 100;
+                canvas.fill_rect(bx, seam_y, bw, 2, HUD_ICON_BARK);
+                canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_INPUT_BG);
+                // Altın kilit tokası
+                let lx = bx + bw / 2 - 2;
+                canvas.fill_rect(lx, seam_y.saturating_sub(1), 4, 5, HUD_GOLD);
+                canvas.fill_rect(lx + 1, seam_y + 1, 2, 2, HUD_ICON_YELLOW);
+                return;
+            }
+            if entry.name == "CALISMA MASASI" {
+                let pad = 2;
+                let bw = size.saturating_sub(pad * 2);
+                let bx = x + pad;
+                let by = y + 3;
+                let bh = size.saturating_sub(6);
+                let top_h = (bh * 42 / 100).max(5);
+                // Üst tabla
+                canvas.fill_rect(bx, by, bw, top_h, HUD_ICON_WOOD);
+                canvas.fill_rect(bx + 1, by + 1, bw.saturating_sub(2), 1, HUD_ICON_SAND);
+                // Üstte 2x2 çizgi ızgarası
+                let gx = bx + bw / 4;
+                let gy = by + 2;
+                canvas.set_pixel(gx, gy, HUD_ICON_BARK);
+                canvas.set_pixel(gx + 3, gy, HUD_ICON_BARK);
+                canvas.set_pixel(gx, gy + 2, HUD_ICON_BARK);
+                canvas.set_pixel(gx + 3, gy + 2, HUD_ICON_BARK);
+                // Ön gövde ve ayaklar
+                let body_y = by + top_h;
+                let body_h = bh.saturating_sub(top_h);
+                canvas.fill_rect(bx + 1, body_y, bw.saturating_sub(2), body_h, HUD_ICON_BARK);
+                canvas.fill_rect(bx + 3, body_y + 1, bw.saturating_sub(6), body_h.saturating_sub(3), HUD_ICON_WOOD);
+                // Çekiç / testere detayı (çelik ucu)
+                canvas.fill_rect(bx + 4, body_y + 2, 3, 4, HUD_ICON_STEEL);
+                canvas.fill_rect(bx + bw.saturating_sub(7), body_y + 2, 2, 5, HUD_ICON_STONE_DARK);
+                canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_INPUT_BG);
+                return;
+            }
+        }
     }
     match entry.kind {
         CatalogKind::LightOrb => {
@@ -845,6 +993,25 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.fill_rect(x + pad + s - sh, y + pad + 2, sh, s - 2, entry.accent_col);
             canvas.fill_rect(x + pad, y + pad + s - sh, s, sh, entry.accent_col);
             canvas.draw_rect_border(x + pad, y + pad, s, s, 1, HUD_INPUT_BG);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_faz1_catalog_entries_and_durability() {
+        assert_eq!(CATALOG_ITEMS.len(), 48);
+        assert_eq!(CATALOG_ITEMS[ITEM_CHEST].name, "SANDIK");
+        assert_eq!(CATALOG_ITEMS[ITEM_WORKBENCH].name, "CALISMA MASASI");
+        assert_eq!(CATALOG_ITEMS[ITEM_BANDAGE].name, "BANDAJ");
+        assert_eq!(CATALOG_ITEMS[ITEM_LEATHER_VEST].name, "DERI YELEK");
+        assert_eq!(CATALOG_ITEMS[ITEM_BANDAGE].role, ItemRole::Bandage);
+        assert_eq!(CATALOG_ITEMS[ITEM_LEATHER_VEST].role, ItemRole::LeatherVest);
+        for id in [ITEM_CHEST, ITEM_WORKBENCH, ITEM_BANDAGE, ITEM_LEATHER_VEST] {
+            assert_eq!(max_durability_for(CATALOG_ITEMS[id].role), 0);
         }
     }
 }

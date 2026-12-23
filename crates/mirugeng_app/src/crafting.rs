@@ -26,7 +26,8 @@ pub struct Recipe {
 // 16=WoodAxe 17=WoodPickaxe 18=WoodShovel 19=StoneShovel 20=StoneSword 21=WoodSword
 // 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
 // 31=WaterBucket 32=RawMeat 33=Bed 34=Door 35=Furnace 36=Fiber 37=Seeds 38=Petal 39=Stick 40=Leather 41=Wool 42=Bow 43=Arrow
-pub const RECIPES: [Recipe; 28] = [
+// 44=Chest 45=Workbench 46=Bandage 47=LeatherVest
+pub const RECIPES: [Recipe; 33] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
@@ -212,7 +213,7 @@ pub const RECIPES: [Recipe; 28] = [
         output_count: 1,
         category: RecipeCategory::Survival,
         requires_campfire: false,
-        inputs: &[(2, 6)],
+        inputs: &[(2, 4), (crate::catalog::ITEM_WOOL, 3)],
     },
     Recipe {
         name: "KAPI",
@@ -244,7 +245,7 @@ pub const RECIPES: [Recipe; 28] = [
         output_count: 1,
         category: RecipeCategory::Tools,
         requires_campfire: false,
-        inputs: &[(2, 3), (crate::catalog::ITEM_FIBER, 3)],
+        inputs: &[(crate::catalog::ITEM_STICK, 3), (crate::catalog::ITEM_FIBER, 3)],
     },
     Recipe {
         name: "OK",
@@ -252,9 +253,65 @@ pub const RECIPES: [Recipe; 28] = [
         output_count: 4,
         category: RecipeCategory::Tools,
         requires_campfire: false,
-        inputs: &[(2, 1), (1, 1)],
+        inputs: &[(crate::catalog::ITEM_STICK, 2), (1, 1)],
+    },
+    Recipe {
+        name: "CUBUK",
+        output: crate::catalog::ITEM_STICK,
+        output_count: 4,
+        category: RecipeCategory::Building,
+        requires_campfire: false,
+        inputs: &[(2, 1)],
+    },
+    Recipe {
+        name: "SANDIK",
+        output: crate::catalog::ITEM_CHEST,
+        output_count: 1,
+        category: RecipeCategory::Building,
+        requires_campfire: false,
+        inputs: &[(2, 8)],
+    },
+    Recipe {
+        name: "CALISMA MASASI",
+        output: crate::catalog::ITEM_WORKBENCH,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: false,
+        inputs: &[(2, 4), (crate::catalog::ITEM_STICK, 2)],
+    },
+    Recipe {
+        name: "BANDAJ",
+        output: crate::catalog::ITEM_BANDAGE,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_PETAL, 2), (crate::catalog::ITEM_FIBER, 2)],
+    },
+    Recipe {
+        name: "DERI YELEK",
+        output: crate::catalog::ITEM_LEATHER_VEST,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_LEATHER, 4), (crate::catalog::ITEM_FIBER, 2)],
     },
 ];
+
+/// Verilen tarif indeksinin Survival modda calisma masasi (`ITEM_WORKBENCH`) gerektirip gerektirmedigini doner.
+pub fn recipe_requires_workbench(recipe_idx: usize) -> bool {
+    let Some(recipe) = RECIPES.get(recipe_idx) else {
+        return false;
+    };
+    matches!(
+        recipe.output,
+        crate::catalog::ITEM_IRON_AXE
+            | crate::catalog::ITEM_IRON_PICKAXE
+            | crate::catalog::ITEM_IRON_SHOVEL
+            | crate::catalog::ITEM_IRON_SWORD
+            | crate::catalog::ITEM_WATER_BUCKET
+            | crate::catalog::ITEM_LEATHER_VEST
+    )
+}
 
 impl InventoryState {
     pub fn can_craft(&self, recipe_idx: usize) -> bool {
@@ -355,6 +412,14 @@ impl crate::MirugengApp {
             .any(|t| t.is_campfire && t.flame_pos.distance(p) <= 4.5)
     }
 
+    pub(crate) fn is_near_workbench(&self) -> bool {
+        crate::storage::PlacedWorkbench::is_player_near(
+            &self.placed_workbenches,
+            self.player.feet_pos,
+            4.5,
+        )
+    }
+
     pub(crate) fn handle_craft_click(&mut self, recipe_idx: Option<usize>, max: bool) {
         let Some(idx) = recipe_idx else {
             return;
@@ -364,6 +429,15 @@ impl crate::MirugengApp {
         if !is_creative && RECIPES[idx].requires_campfire && !self.is_near_campfire() {
             self.toasts.push(
                 "ATES GEREK (4.5M)".to_string(),
+                mirugeng_render::hud::HUD_RED,
+            );
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.menu_dirty = true;
+            return;
+        }
+        if !is_creative && recipe_requires_workbench(idx) && !self.is_near_workbench() {
+            self.toasts.push(
+                "TEZGAH GEREK (4.5M)".to_string(),
                 mirugeng_render::hud::HUD_RED,
             );
             self.audio.play(crate::audio::SoundId::UiClick);
@@ -540,5 +614,132 @@ mod tests {
         assert!(!inv.craft_once(axe_r));
         assert_eq!(inv.count_item(2), 10);
         assert_eq!(inv.count_item(1), 10);
+    }
+
+    #[test]
+    fn test_orphan_items_are_used_in_recipes() {
+        // ITEM_SEEDS ekim (storage::PlantedCrop) icin kullanilir; diger tum yetim esyalar
+        // dogrudan en az bir uretim tarifinin girdisidir.
+        let recipe_items = [
+            crate::catalog::ITEM_FIBER,
+            crate::catalog::ITEM_PETAL,
+            crate::catalog::ITEM_STICK,
+            crate::catalog::ITEM_LEATHER,
+            crate::catalog::ITEM_WOOL,
+        ];
+        for item in recipe_items {
+            assert!(
+                RECIPES
+                    .iter()
+                    .any(|r| r.inputs.iter().any(|&(in_item, _)| in_item == item)),
+                "esya {item} hicbir tarifte kullanilmiyor"
+            );
+        }
+        assert!(crate::catalog::CATALOG_ITEMS[crate::catalog::ITEM_SEEDS].name == "TOHUM");
+    }
+
+    #[test]
+    fn test_new_faz1_recipes_craft_properly() {
+        // Wood -> Stick x4
+        let mut inv = InventoryState::empty();
+        inv.add_item(2, 1);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_STICK)));
+        assert_eq!(inv.count_item(2), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 4);
+
+        // Chest: Wood x8
+        let mut inv = InventoryState::empty();
+        inv.add_item(2, 8);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_CHEST)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_CHEST), 1);
+        assert_eq!(inv.count_item(2), 0);
+
+        // Workbench: Wood x4 + Stick x2
+        let mut inv = InventoryState::empty();
+        inv.add_item(2, 4);
+        inv.add_item(crate::catalog::ITEM_STICK, 2);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_WORKBENCH)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_WORKBENCH), 1);
+        assert_eq!(inv.count_item(2), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 0);
+
+        // Bandage: Petal x2 + Fiber x2
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_PETAL, 2);
+        inv.add_item(crate::catalog::ITEM_FIBER, 2);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_BANDAGE)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_BANDAGE), 1);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_PETAL), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_FIBER), 0);
+
+        // Leather Vest: Leather x4 + Fiber x2
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_LEATHER, 4);
+        inv.add_item(crate::catalog::ITEM_FIBER, 2);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_LEATHER_VEST)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_LEATHER_VEST), 1);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_LEATHER), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_FIBER), 0);
+
+        // Bed: Wood x4 + Wool x3
+        let mut inv = InventoryState::empty();
+        inv.add_item(2, 4);
+        inv.add_item(crate::catalog::ITEM_WOOL, 3);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_BED)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_BED), 1);
+        assert_eq!(inv.count_item(2), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_WOOL), 0);
+
+        // Bow: Stick x3 + Fiber x3
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_STICK, 3);
+        inv.add_item(crate::catalog::ITEM_FIBER, 3);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_BOW)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_BOW), 1);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_FIBER), 0);
+
+        // Arrow x4: Stick x2 + Stone x1
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_STICK, 2);
+        inv.add_item(1, 1);
+        assert!(inv.craft_once(recipe_idx_for(crate::catalog::ITEM_ARROW)));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_ARROW), 4);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 0);
+        assert_eq!(inv.count_item(1), 0);
+    }
+
+    #[test]
+    fn test_recipe_requires_workbench_tiers() {
+        for iron_item in [
+            crate::catalog::ITEM_IRON_AXE,
+            crate::catalog::ITEM_IRON_PICKAXE,
+            crate::catalog::ITEM_IRON_SHOVEL,
+            crate::catalog::ITEM_IRON_SWORD,
+            crate::catalog::ITEM_WATER_BUCKET,
+            crate::catalog::ITEM_LEATHER_VEST,
+        ] {
+            assert!(
+                recipe_requires_workbench(recipe_idx_for(iron_item)),
+                "esya {iron_item} calisma masasi gerektirmeli"
+            );
+        }
+        for starter in [
+            crate::catalog::ITEM_WOOD_AXE,
+            crate::catalog::ITEM_STONE_PICKAXE,
+            crate::catalog::ITEM_STICK,
+            crate::catalog::ITEM_CHEST,
+            crate::catalog::ITEM_WORKBENCH,
+            crate::catalog::ITEM_BANDAGE,
+            crate::catalog::ITEM_BED,
+            crate::catalog::ITEM_BOW,
+            crate::catalog::ITEM_ARROW,
+        ] {
+            assert!(
+                !recipe_requires_workbench(recipe_idx_for(starter)),
+                "esya {starter} elde uretilebilmeli"
+            );
+        }
+        assert!(!recipe_requires_workbench(usize::MAX));
     }
 }

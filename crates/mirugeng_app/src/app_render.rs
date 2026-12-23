@@ -54,7 +54,10 @@ impl MirugengApp {
                 self.menu_dirty = true;
             }
         }
-        let ui_blocking = self.menu_open || self.inventory.open || self.chat.open;
+        let ui_blocking = self.menu_open
+            || self.inventory.open
+            || self.chat.open
+            || self.open_station.is_open();
         let can_sprint = self.game_mode == crate::chat::GameMode::Creative
             || self.vitals.energy > 1.0;
         if !ui_blocking {
@@ -122,6 +125,7 @@ impl MirugengApp {
                 && self.tool_mode == crate::build_mode::ToolMode::Build
                 && self.cursor_locked
                 && !self.mode_wheel.open
+                && !self.is_discrete_station_selected()
                 && self.build.drag_start.is_none()
                 && self.build.paint_cooldown <= 0.0
             {
@@ -449,6 +453,10 @@ impl MirugengApp {
                     || !scrape_events.is_empty()
                 {
                     self.debris.write_flora_instances(&mut self.flora_lists);
+                    crate::build_mode::append_planted_crop_instances_to(
+                        &self.planted_crops,
+                        &mut self.flora_lists,
+                    );
                     // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
                     // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
                     if let Some(grid) = self.swe_grid.as_ref() {
@@ -915,25 +923,12 @@ impl MirugengApp {
                     self.player.pitch = (self.player.pitch - prev_dip).clamp(-1.55, 1.55);
                 }
             }
-            // Aktif taş ocakların yakıt/pişirme ve kor parçacık güncellemesi (0.16s sıklıkla)
-            let mut f_accum = f32::from_bits(
-                FURNACE_FX_ACCUM.load(std::sync::atomic::Ordering::Relaxed),
-            ) + dt;
-            let emit_furnace_fx = if f_accum >= 0.16 {
-                f_accum = 0.0;
-                true
-            } else {
-                false
-            };
-            FURNACE_FX_ACCUM.store(
-                f_accum.to_bits(),
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            let wind_f = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
-            for f in self.placed_furnaces.iter_mut() {
-                let fr = f.tick(dt);
-                if emit_furnace_fx && fr.emit_ember {
-                    self.debris.spawn_torch_flame(f.flame_pos(), wind_f);
+            if !self.planted_crops.is_empty() {
+                let prev_sum: u32 = self.planted_crops.iter().map(|c| c.stage as u32).sum();
+                crate::storage::PlantedCrop::tick_all(&mut self.planted_crops, dt);
+                let next_sum: u32 = self.planted_crops.iter().map(|c| c.stage as u32).sum();
+                if next_sum != prev_sum {
+                    self.sync_planted_crop_instances();
                 }
             }
             // Yay okları balistik güncelleme ve yerden geri toplama
@@ -1132,7 +1127,10 @@ impl MirugengApp {
                 && !self.player.is_in_water()
                 && fall_impact > 10.5
             {
-                let dmg = ((fall_impact - 10.5) * 6.5).clamp(4.0, 95.0);
+                let raw_dmg = ((fall_impact - 10.5) * 6.5).clamp(4.0, 95.0);
+                let reduction =
+                    crate::inventory::damage_reduction_ratio(self.leather_vest_equipped);
+                let dmg = raw_dmg * (1.0 - reduction);
                 let _ = self.vitals.apply_damage(dmg);
                 self.audio.play_scaled(crate::audio::SoundId::Land, 1.15, 0.0);
                 self.toasts.push(
@@ -1149,6 +1147,7 @@ impl MirugengApp {
                     crate::spawn::ensure_safe_spawn_above_world(&self.world, scenic_feet)
                 };
                 let _ = self.debris.release_held_body();
+                self.close_station();
                 self.stop_hold_mining();
                 self.tree_chop = None;
                 self.log_chop = None;
@@ -1175,6 +1174,39 @@ impl MirugengApp {
                 self.menu_dirty = true;
             }
         }
+        if !self.menu_open {
+            // Aktif taş ocakların yakıt/pişirme ve kor parçacık güncellemesi (istasyon paneli açıkken de akar)
+            let mut f_accum = f32::from_bits(
+                FURNACE_FX_ACCUM.load(std::sync::atomic::Ordering::Relaxed),
+            ) + dt;
+            let emit_furnace_fx = if f_accum >= 0.16 {
+                f_accum = 0.0;
+                true
+            } else {
+                false
+            };
+            FURNACE_FX_ACCUM.store(
+                f_accum.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let wind_f = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
+            for f in self.placed_furnaces.iter_mut() {
+                let fr = f.tick(dt);
+                if emit_furnace_fx && fr.emit_ember {
+                    self.debris.spawn_torch_flame(f.flame_pos(), wind_f);
+                }
+            }
+            if self.leather_vest_equipped
+                && self.game_mode == crate::chat::GameMode::Survival
+                && !crate::inventory::inventory_has_item(
+                    &self.inventory,
+                    crate::catalog::ITEM_LEATHER_VEST,
+                )
+            {
+                self.leather_vest_equipped = false;
+                self.menu_dirty = true;
+            }
+        }
         if self.toasts.update(dt) {
             self.menu_dirty = true;
         }
@@ -1187,14 +1219,25 @@ impl MirugengApp {
             self.menu_dirty = true;
         }
 
+        if self.open_station.is_open() && !self.station_still_valid() {
+            self.close_station();
+            self.set_cursor_lock(true);
+        }
         let overlay_open = self.menu_open
             || self.inventory.open
             || self.chat.open
+            || self.open_station.is_open()
             || self.chat.show_timer > 0.0;
 
         if self.menu_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
                 self.refresh_menu();
+                self.hud_timer = Instant::now();
+            }
+        } else if self.open_station.is_open() {
+            if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.10 {
+                self.refresh_station_panel();
+                self.menu_dirty = false;
                 self.hud_timer = Instant::now();
             }
         } else if self.inventory.open {
@@ -1255,6 +1298,7 @@ impl MirugengApp {
         if self.cursor_locked
             && !self.menu_open
             && !self.inventory.open
+            && !self.open_station.is_open()
             && !self.mode_wheel.open
             && self.tool_mode == crate::build_mode::ToolMode::Build
         {
@@ -1341,6 +1385,7 @@ impl MirugengApp {
         } else if self.cursor_locked
             && !self.menu_open
             && !self.inventory.open
+            && !self.open_station.is_open()
         {
             let (cy, sy) = (self.player.yaw.cos() as f64, self.player.yaw.sin() as f64);
             let (cp, sp) = (self.player.pitch.cos() as f64, self.player.pitch.sin() as f64);
@@ -1914,7 +1959,10 @@ impl MirugengApp {
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
         });
-        let center_overlay_open = self.menu_open || self.inventory.open || self.mode_wheel.open;
+        let center_overlay_open = self.menu_open
+            || self.inventory.open
+            || self.open_station.is_open()
+            || self.mode_wheel.open;
         let _ = state.pipeline.ensure_extent(&state.ctx);
         let t_rec = Instant::now();
         self.last_stats = state.pipeline.record_and_blit(

@@ -28,6 +28,7 @@ mod player;
 mod projectiles;
 mod space_trees;
 mod spawn;
+mod storage;
 mod ui_menu;
 mod save_system;
 mod weather;
@@ -245,6 +246,12 @@ pub(crate) struct MirugengApp {
     pub(crate) placed_beds: Vec<build_mode::PlacedBed>,
     pub(crate) placed_doors: Vec<build_mode::PlacedDoor>,
     pub(crate) placed_furnaces: Vec<furnace::PlacedFurnace>,
+    pub(crate) placed_chests: Vec<storage::PlacedChest>,
+    pub(crate) placed_workbenches: Vec<storage::PlacedWorkbench>,
+    pub(crate) planted_crops: Vec<storage::PlantedCrop>,
+    pub(crate) leather_vest_equipped: bool,
+    pub(crate) open_station: gameplay_hud::OpenStation,
+    pub(crate) station_hover: Option<gameplay_hud::StationSlotHit>,
     pub(crate) respawn_pos: Option<DVec3>,
     pub(crate) wildlife: wildlife::WildlifeSystem,
     pub(crate) projectiles: projectiles::ProjectileSystem,
@@ -571,6 +578,12 @@ impl MirugengApp {
             placed_beds: Vec::new(),
             placed_doors: Vec::new(),
             placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: Vec::new(),
+            leather_vest_equipped: false,
+            open_station: gameplay_hud::OpenStation::None,
+            station_hover: None,
             respawn_pos: None,
             wildlife: wildlife::WildlifeSystem::new(),
             projectiles: projectiles::ProjectileSystem::new(),
@@ -610,6 +623,12 @@ impl MirugengApp {
             app.placed_beds = s.placed_beds;
             app.placed_doors = s.placed_doors;
             app.placed_furnaces = s.placed_furnaces;
+            app.placed_chests = s.placed_chests;
+            app.placed_workbenches = s.placed_workbenches;
+            app.planted_crops = s.planted_crops;
+            app.leather_vest_equipped = s.leather_vest_equipped;
+            app.open_station = gameplay_hud::OpenStation::None;
+            app.station_hover = None;
             app.inventory.open = false;
             app.inventory.ui_tab = 0;
             app.inventory.hover_slot = None;
@@ -794,6 +813,7 @@ impl ApplicationHandler for MirugengApp {
             window,
         });
         self.sync_campfire_instances();
+        self.sync_planted_crop_instances();
     }
 
     fn window_event(

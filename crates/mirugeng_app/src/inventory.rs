@@ -27,6 +27,32 @@ pub const INV_SLOT_CAPACITY_KG: f32 = 1_280_000.0;
 /// Blok/eşya yığın alt ve üst sınırı.
 pub const MIN_ITEM_STACK: u32 = 100;
 pub const MAX_ITEM_STACK: u32 = 100_000;
+/// Bandaj (`ITEM_BANDAGE`) kullaniminda yenilenen can miktari.
+pub const BANDAGE_HEAL_HP: f32 = 25.0;
+/// Deri yelek (`ITEM_LEATHER_VEST`) takiliyken alinan hasar azaltma orani (`%30`).
+pub const LEATHER_VEST_DAMAGE_REDUCTION: f32 = 0.30;
+/// Deri yelek (`ITEM_LEATHER_VEST`) takiliyken tasima kapasitesi carpani (`%140`).
+pub const LEATHER_VEST_CARRY_BONUS: f32 = 1.40;
+
+pub fn is_bandage_item(item: usize) -> bool {
+    item == crate::catalog::ITEM_BANDAGE
+}
+
+pub fn is_leather_vest_item(item: usize) -> bool {
+    item == crate::catalog::ITEM_LEATHER_VEST
+}
+
+pub fn inventory_has_item(inv: &InventoryState, item: usize) -> bool {
+    inv.count_item(item) > 0
+}
+
+pub fn damage_reduction_ratio(vest_equipped: bool) -> f32 {
+    if vest_equipped {
+        LEATHER_VEST_DAMAGE_REDUCTION
+    } else {
+        0.0
+    }
+}
 
 /// Eşya mikro-voksel tabanlı inşa bloğu mu (hotbar'da ham voksel `12.2K` formatında gösterilir)?
 pub fn is_voxel_block_item(item_idx: usize) -> bool {
@@ -36,6 +62,10 @@ pub fn is_voxel_block_item(item_idx: usize) -> bool {
             | crate::catalog::ITEM_BED
             | crate::catalog::ITEM_DOOR
             | crate::catalog::ITEM_FURNACE
+            | crate::catalog::ITEM_CHEST
+            | crate::catalog::ITEM_WORKBENCH
+            | crate::catalog::ITEM_BANDAGE
+            | crate::catalog::ITEM_LEATHER_VEST
     ) {
         return false;
     }
@@ -252,12 +282,20 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
         ItemRole::ConsumableFood => return 0.25,
         ItemRole::WaterBucket => return 4.0,
         ItemRole::Bow => return 2.2,
+        ItemRole::Bandage => return 0.1,
+        ItemRole::LeatherVest => return 1.8,
         ItemRole::Standard => {
             if item_idx == crate::catalog::ITEM_BED {
                 return 12.0;
             }
             if item_idx == crate::catalog::ITEM_DOOR || item_idx == crate::catalog::ITEM_FURNACE {
                 return 8.0;
+            }
+            if item_idx == crate::catalog::ITEM_CHEST {
+                return 4.0;
+            }
+            if item_idx == crate::catalog::ITEM_WORKBENCH {
+                return 3.5;
             }
             if matches!(
                 item_idx,
@@ -289,6 +327,7 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
     if let Some(entry) = CATALOG_ITEMS.get(item_idx) {
         match entry.role {
             ItemRole::ConsumableFood => return 64,
+            ItemRole::Bandage => return 16,
             ItemRole::WoodAxe
             | ItemRole::WoodPickaxe
             | ItemRole::WoodShovel
@@ -302,7 +341,8 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
             | ItemRole::IronShovel
             | ItemRole::IronSword
             | ItemRole::WaterBucket
-            | ItemRole::Bow => return 1,
+            | ItemRole::Bow
+            | ItemRole::LeatherVest => return 1,
             ItemRole::Standard => {
                 if item_idx == crate::catalog::ITEM_IRON_INGOT
                     || matches!(
@@ -318,10 +358,14 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
                 {
                     return 64;
                 }
-                if item_idx == crate::catalog::ITEM_BED
-                    || item_idx == crate::catalog::ITEM_DOOR
-                    || item_idx == crate::catalog::ITEM_FURNACE
-                {
+                if matches!(
+                    item_idx,
+                    crate::catalog::ITEM_BED
+                        | crate::catalog::ITEM_DOOR
+                        | crate::catalog::ITEM_FURNACE
+                        | crate::catalog::ITEM_CHEST
+                        | crate::catalog::ITEM_WORKBENCH
+                ) {
                     return 16;
                 }
                 if matches!(entry.kind, CatalogKind::DestroyPhysics) {
@@ -358,8 +402,16 @@ pub fn material_for_item(item_idx: usize) -> u8 {
         ItemRole::ConsumableFood => return material::RED_FLOWER,
         ItemRole::WaterBucket => return material::WATER,
         ItemRole::Bow => return material::WOOD,
+        ItemRole::Bandage => return material::SNOW,
+        ItemRole::LeatherVest => return material::WOOD,
         ItemRole::Standard => {
-            if item_idx == crate::catalog::ITEM_BED || item_idx == crate::catalog::ITEM_DOOR {
+            if matches!(
+                item_idx,
+                crate::catalog::ITEM_BED
+                    | crate::catalog::ITEM_DOOR
+                    | crate::catalog::ITEM_CHEST
+                    | crate::catalog::ITEM_WORKBENCH
+            ) {
                 return material::WOOD;
             }
             if item_idx == crate::catalog::ITEM_FURNACE {
@@ -583,6 +635,14 @@ impl InventoryState {
             .filter(|s| s.item == item_idx)
             .map(|s| s.count)
             .sum()
+    }
+
+    pub fn effective_carry_limit_kg(&self, vest_equipped: bool) -> f32 {
+        if vest_equipped {
+            INV_SLOT_CAPACITY_KG * LEATHER_VEST_CARRY_BONUS
+        } else {
+            INV_SLOT_CAPACITY_KG
+        }
     }
 
     /// Bu eşyadan envantere daha kaç adet sığabileceğini döndürür.
@@ -1565,9 +1625,17 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState, near_campfi
         // Başlık
         let title_str: String = recipe.name.chars().take(24).collect();
         canvas.draw_text_at(CRAFT_PANEL_X + 10, CRAFT_PANEL_Y + 9, &title_str, HUD_WHITE, 1);
-        let tag_s = if recipe.requires_campfire { "OCAK / ATES" } else { "ELDE" };
+        let tag_s = if recipe.requires_campfire {
+            "OCAK / ATES"
+        } else if crate::crafting::recipe_requires_workbench(ri) {
+            "TEZGAH"
+        } else {
+            "ELDE"
+        };
         let tag_col = if recipe.requires_campfire {
             if near_campfire { HUD_GOLD } else { HUD_RED }
+        } else if crate::crafting::recipe_requires_workbench(ri) {
+            HUD_CYAN
         } else {
             HUD_GREEN
         };
@@ -1689,6 +1757,8 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState, near_campfi
             ItemRole::IronSword => "DEMIR KILIC (GUCLU SILAH)",
             ItemRole::ConsumableFood => "YIYECEK (ACLIK / CAN)",
             ItemRole::WaterBucket => "SU DOK (SINIRLI AKIS)",
+            ItemRole::Bandage => "BANDAJ (+25 CAN)",
+            ItemRole::LeatherVest => "ZIRH (-30% HASAR +40% YUK)",
             _ => out_entry.subtitle,
         };
         canvas.draw_text_at(CRAFT_PANEL_X + 10, desc_y + 6, role_hint, HUD_CYAN, 1);
@@ -1868,10 +1938,22 @@ fn draw_creative_catalog_tab(
     canvas.draw_text_at(
         32,
         CRAFT_DETAIL_Y + 48,
-        "ARAMA ICIN KUTUYA TIKLA VE YAZ  |  ESC: ODAGI BIRAK",
+        "ARAMA ICIN KUTUYA TIKLA  |  TEKERLEK / < >: SAYFA",
         HUD_MUTED,
         1,
     );
+    if total_pages > 1 {
+        let (px, py, pw, ph) = creative_page_btn_rect(false);
+        let (nx, ny, nw, nh) = creative_page_btn_rect(true);
+        canvas.fill_rect(px, py, pw, ph, HUD_BTN);
+        canvas.draw_rect_border(px, py, pw, ph, 1, if page > 0 { HUD_CYAN } else { HUD_BORDER });
+        canvas.draw_text_at(px + 9, py + 6, "<", if page > 0 { HUD_WHITE } else { HUD_MUTED }, 1);
+        canvas.fill_rect(nx, ny, nw, nh, HUD_BTN);
+        canvas.draw_rect_border(nx, ny, nw, nh, 1, if page + 1 < total_pages { HUD_CYAN } else { HUD_BORDER });
+        canvas.draw_text_at(nx + 9, ny + 6, ">", if page + 1 < total_pages { HUD_WHITE } else { HUD_MUTED }, 1);
+        let pg = format!("{}/{}", page + 1, total_pages);
+        canvas.draw_text_at(px + pw + 4, py + 6, &pg, HUD_CYAN, 1);
+    }
 
     draw_cursor_stack_icon(canvas, inv, ext_w, ext_h, cursor_x, cursor_y);
 }
@@ -1980,6 +2062,15 @@ pub fn craft_recipe_hit_test(
         }
     }
     None
+}
+
+pub(crate) const fn creative_page_btn_rect(next: bool) -> (usize, usize, usize, usize) {
+    let y = CRAFT_DETAIL_Y + 34;
+    if next {
+        (456, y, 24, 20)
+    } else {
+        (402, y, 24, 20)
+    }
 }
 
 pub fn creative_catalog_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<usize> {
@@ -2230,6 +2321,36 @@ impl crate::MirugengApp {
                     self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                     return;
+                }
+            }
+            // Sayfalama dugmeleri (`<` / `>`)
+            {
+                let items = creative_filtered_items(&self.inventory.creative_search);
+                let total_pages = items.len().max(1).div_ceil(CREATIVE_PER_PAGE);
+                if total_pages > 1 {
+                    let (px, py, pw, ph) = creative_page_btn_rect(false);
+                    let (nx, ny, nw, nh) = creative_page_btn_rect(true);
+                    if lx >= px as i32
+                        && lx < (px + pw) as i32
+                        && ly >= py as i32
+                        && ly < (py + ph) as i32
+                    {
+                        self.inventory.creative_page = self.inventory.creative_page.saturating_sub(1);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        self.menu_dirty = true;
+                        return;
+                    }
+                    if lx >= nx as i32
+                        && lx < (nx + nw) as i32
+                        && ly >= ny as i32
+                        && ly < (ny + nh) as i32
+                    {
+                        self.inventory.creative_page =
+                            (self.inventory.creative_page + 1).min(total_pages - 1);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        self.menu_dirty = true;
+                        return;
+                    }
                 }
             }
             // Katalog eşya tıklaması
@@ -2711,5 +2832,53 @@ mod tests {
         assert_eq!(inv.slots[0].unwrap().durability, 1);
         assert_eq!(inv.damage_active_tool(1), Some(crate::catalog::ITEM_WOOD_AXE));
         assert!(inv.slots[0].is_none());
+    }
+
+    #[test]
+    fn test_faz1_items_stack_mass_and_helpers() {
+        for id in [
+            crate::catalog::ITEM_CHEST,
+            crate::catalog::ITEM_WORKBENCH,
+            crate::catalog::ITEM_BANDAGE,
+            crate::catalog::ITEM_LEATHER_VEST,
+        ] {
+            assert!(!is_voxel_block_item(id), "item {id} voksel blok olmamali");
+        }
+        assert_eq!(max_stack_for(crate::catalog::ITEM_CHEST), 16);
+        assert_eq!(max_stack_for(crate::catalog::ITEM_WORKBENCH), 16);
+        assert_eq!(max_stack_for(crate::catalog::ITEM_BANDAGE), 16);
+        assert_eq!(max_stack_for(crate::catalog::ITEM_LEATHER_VEST), 1);
+
+        assert!((unit_mass_kg(crate::catalog::ITEM_CHEST) - 4.0).abs() < 1e-4);
+        assert!((unit_mass_kg(crate::catalog::ITEM_WORKBENCH) - 3.5).abs() < 1e-4);
+        assert!((unit_mass_kg(crate::catalog::ITEM_BANDAGE) - 0.1).abs() < 1e-4);
+        assert!((unit_mass_kg(crate::catalog::ITEM_LEATHER_VEST) - 1.8).abs() < 1e-4);
+
+        assert!(is_bandage_item(crate::catalog::ITEM_BANDAGE));
+        assert!(!is_bandage_item(crate::catalog::ITEM_BERRY));
+        assert!(is_leather_vest_item(crate::catalog::ITEM_LEATHER_VEST));
+        assert!(!is_leather_vest_item(crate::catalog::ITEM_CHEST));
+
+        let mut inv = InventoryState::empty();
+        assert!(!inventory_has_item(&inv, crate::catalog::ITEM_BANDAGE));
+        inv.add_item(crate::catalog::ITEM_BANDAGE, 3);
+        assert!(inventory_has_item(&inv, crate::catalog::ITEM_BANDAGE));
+        assert_eq!(
+            format_stack_badge(ItemStack::new(crate::catalog::ITEM_BANDAGE, 3), 0),
+            "3"
+        );
+        assert_eq!(
+            format_stack_badge(ItemStack::new(crate::catalog::ITEM_LEATHER_VEST, 1), 0),
+            ""
+        );
+
+        assert_eq!(damage_reduction_ratio(false), 0.0);
+        assert!((damage_reduction_ratio(true) - LEATHER_VEST_DAMAGE_REDUCTION).abs() < 1e-6);
+        assert!((inv.effective_carry_limit_kg(false) - INV_SLOT_CAPACITY_KG).abs() < 1e-3);
+        assert!(
+            (inv.effective_carry_limit_kg(true) - INV_SLOT_CAPACITY_KG * LEATHER_VEST_CARRY_BONUS)
+                .abs()
+                < 1e-2
+        );
     }
 }

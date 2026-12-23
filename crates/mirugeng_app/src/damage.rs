@@ -502,6 +502,10 @@ impl MirugengApp {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
                     self.debris.write_flora_instances(&mut self.flora_lists);
+                    crate::build_mode::append_planted_crop_instances_to(
+                        &self.planted_crops,
+                        &mut self.flora_lists,
+                    );
                     state
                         .pipeline
                         .update_dynamic_flora_instances(&self.flora_lists);

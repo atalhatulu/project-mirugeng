@@ -59,6 +59,10 @@ pub struct SaveData {
     pub placed_beds: Vec<crate::build_mode::PlacedBed>,
     pub placed_doors: Vec<crate::build_mode::PlacedDoor>,
     pub placed_furnaces: Vec<crate::furnace::PlacedFurnace>,
+    pub placed_chests: Vec<crate::storage::PlacedChest>,
+    pub placed_workbenches: Vec<crate::storage::PlacedWorkbench>,
+    pub planted_crops: Vec<crate::storage::PlantedCrop>,
+    pub leather_vest_equipped: bool,
 }
 
 pub fn autosave_enabled() -> bool {
@@ -347,15 +351,25 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
             }
         }
     }
-    // İsteğe bağlı geriye uyumlu sığınak/yerleştirilmiş nesne kuyruğu (`b"SHL1"`, `b"SHL2"` veya `b"SHL3"`).
+    // İsteğe bağlı geriye uyumlu sığınak/yerleştirilmiş nesne kuyruğu (`b"SHL1"`, `b"SHL2"`, `b"SHL3"` veya `b"SHL4"`).
     let mut respawn_pos: Option<DVec3> = None;
     let mut placed_torches: Vec<crate::build_mode::PlacedTorch> = Vec::new();
     let mut placed_beds: Vec<crate::build_mode::PlacedBed> = Vec::new();
     let mut placed_doors: Vec<crate::build_mode::PlacedDoor> = Vec::new();
     let mut placed_furnaces: Vec<crate::furnace::PlacedFurnace> = Vec::new();
-    if r.len() >= 4 && (&r[..4] == b"SHL1" || &r[..4] == b"SHL2" || &r[..4] == b"SHL3") {
-        let is_shl2 = &r[..4] == b"SHL2" || &r[..4] == b"SHL3";
-        let is_shl3 = &r[..4] == b"SHL3";
+    let mut placed_chests: Vec<crate::storage::PlacedChest> = Vec::new();
+    let mut placed_workbenches: Vec<crate::storage::PlacedWorkbench> = Vec::new();
+    let mut planted_crops: Vec<crate::storage::PlantedCrop> = Vec::new();
+    let mut leather_vest_equipped = false;
+    if r.len() >= 4
+        && (&r[..4] == b"SHL1"
+            || &r[..4] == b"SHL2"
+            || &r[..4] == b"SHL3"
+            || &r[..4] == b"SHL4")
+    {
+        let is_shl2 = matches!(&r[..4], b"SHL2" | b"SHL3" | b"SHL4");
+        let is_shl3 = matches!(&r[..4], b"SHL3" | b"SHL4");
+        let is_shl4 = &r[..4] == b"SHL4";
         let _ = read_bytes(&mut r, 4)?;
         let has_respawn = read_u8(&mut r)? != 0;
         if has_respawn {
@@ -513,6 +527,101 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
                 });
             }
         }
+        if is_shl4 {
+            let chest_count = read_u32(&mut r)? as usize;
+            if chest_count > 1_000 {
+                return Err("kayit dosyasi cok buyuk sandik sayisi".into());
+            }
+            placed_chests.reserve(chest_count.min(256));
+            for _ in 0..chest_count {
+                let pos = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let aabb_min = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let aabb_max = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let yaw = read_u8(&mut r)?;
+                if !pos.is_finite() || !aabb_min.is_finite() || !aabb_max.is_finite() {
+                    return Err("kayit dosyasi gecersiz sandik koordinati (NaN/Inf)".into());
+                }
+                let undo_edits = read_undo_edits(&mut r)?;
+                let mut slots = [None; crate::storage::CHEST_SLOTS];
+                for slot in slots.iter_mut() {
+                    let has = read_u8(&mut r)? != 0;
+                    if has {
+                        let item = read_u32(&mut r)? as usize;
+                        let count = read_u32(&mut r)?;
+                        let dur = read_u16(&mut r)?;
+                        if item < CATALOG_ITEMS.len() && count > 0 {
+                            let max_s = crate::inventory::max_stack_for(item).max(1);
+                            let max_d = crate::catalog::max_durability_for(CATALOG_ITEMS[item].role);
+                            let durability = if max_d > 0 {
+                                if dur == 0 {
+                                    max_d
+                                } else {
+                                    dur.min(max_d)
+                                }
+                            } else {
+                                dur
+                            };
+                            *slot = Some(ItemStack {
+                                item,
+                                count: count.min(max_s),
+                                durability,
+                            });
+                        }
+                    }
+                }
+                placed_chests.push(crate::storage::PlacedChest {
+                    pos,
+                    aabb_min,
+                    aabb_max,
+                    yaw,
+                    undo_edits,
+                    slots,
+                });
+            }
+            let workbench_count = read_u32(&mut r)? as usize;
+            if workbench_count > 1_000 {
+                return Err("kayit dosyasi cok buyuk calisma masasi sayisi".into());
+            }
+            placed_workbenches.reserve(workbench_count.min(256));
+            for _ in 0..workbench_count {
+                let pos = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let aabb_min = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let aabb_max = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let yaw = read_u8(&mut r)?;
+                if !pos.is_finite() || !aabb_min.is_finite() || !aabb_max.is_finite() {
+                    return Err("kayit dosyasi gecersiz calisma masasi koordinati (NaN/Inf)".into());
+                }
+                let undo_edits = read_undo_edits(&mut r)?;
+                placed_workbenches.push(crate::storage::PlacedWorkbench {
+                    pos,
+                    aabb_min,
+                    aabb_max,
+                    yaw,
+                    undo_edits,
+                });
+            }
+            let crop_count = read_u32(&mut r)? as usize;
+            if crop_count > 4_000 {
+                return Err("kayit dosyasi cok buyuk ekin sayisi".into());
+            }
+            planted_crops.reserve(crop_count.min(256));
+            for _ in 0..crop_count {
+                let pos = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+                let stage = read_u8(&mut r)?;
+                let timer_s = read_f32(&mut r)?;
+                let kind = read_u8(&mut r)?;
+                if !pos.is_finite() || !timer_s.is_finite() {
+                    return Err("kayit dosyasi gecersiz ekin verisi (NaN/Inf)".into());
+                }
+                planted_crops.push(crate::storage::PlantedCrop {
+                    pos,
+                    stage: stage.min(crate::storage::CROP_MATURE_STAGE),
+                    timer_s: timer_s.max(0.0),
+                    kind: kind.min(1),
+                });
+            }
+            leather_vest_equipped = read_u8(&mut r)? != 0;
+        }
     }
     Ok(Some(SaveData {
         seed,
@@ -537,6 +646,10 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         placed_beds,
         placed_doors,
         placed_furnaces,
+        placed_chests,
+        placed_workbenches,
+        planted_crops,
+        leather_vest_equipped,
     }))
 }
 
@@ -587,7 +700,7 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
         let dur = slot.map(|s| s.durability).unwrap_or(0);
         write_u16(&mut out, dur);
     }
-    out.extend_from_slice(b"SHL3");
+    out.extend_from_slice(b"SHL4");
     match data.respawn_pos {
         Some(rp) => {
             out.push(1);
@@ -676,6 +789,58 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
         write_f32(&mut out, f.cook_progress);
         write_f32(&mut out, f.cook_duration);
     }
+    let chest_n = data.placed_chests.len().min(1_000);
+    write_u32(&mut out, chest_n as u32);
+    for c in &data.placed_chests[..chest_n] {
+        write_f64(&mut out, c.pos.x);
+        write_f64(&mut out, c.pos.y);
+        write_f64(&mut out, c.pos.z);
+        write_f64(&mut out, c.aabb_min.x);
+        write_f64(&mut out, c.aabb_min.y);
+        write_f64(&mut out, c.aabb_min.z);
+        write_f64(&mut out, c.aabb_max.x);
+        write_f64(&mut out, c.aabb_max.y);
+        write_f64(&mut out, c.aabb_max.z);
+        out.push(c.yaw);
+        write_undo_edits(&mut out, &c.undo_edits);
+        for slot in &c.slots {
+            match slot {
+                Some(st) if st.count > 0 && st.item < CATALOG_ITEMS.len() => {
+                    out.push(1);
+                    write_u32(&mut out, st.item as u32);
+                    write_u32(&mut out, st.count);
+                    write_u16(&mut out, st.durability);
+                }
+                _ => out.push(0),
+            }
+        }
+    }
+    let wb_n = data.placed_workbenches.len().min(1_000);
+    write_u32(&mut out, wb_n as u32);
+    for wb in &data.placed_workbenches[..wb_n] {
+        write_f64(&mut out, wb.pos.x);
+        write_f64(&mut out, wb.pos.y);
+        write_f64(&mut out, wb.pos.z);
+        write_f64(&mut out, wb.aabb_min.x);
+        write_f64(&mut out, wb.aabb_min.y);
+        write_f64(&mut out, wb.aabb_min.z);
+        write_f64(&mut out, wb.aabb_max.x);
+        write_f64(&mut out, wb.aabb_max.y);
+        write_f64(&mut out, wb.aabb_max.z);
+        out.push(wb.yaw);
+        write_undo_edits(&mut out, &wb.undo_edits);
+    }
+    let crop_n = data.planted_crops.len().min(4_000);
+    write_u32(&mut out, crop_n as u32);
+    for crop in &data.planted_crops[..crop_n] {
+        write_f64(&mut out, crop.pos.x);
+        write_f64(&mut out, crop.pos.y);
+        write_f64(&mut out, crop.pos.z);
+        out.push(crop.stage);
+        write_f32(&mut out, crop.timer_s);
+        out.push(crop.kind);
+    }
+    out.push(if data.leather_vest_equipped { 1 } else { 0 });
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
@@ -724,6 +889,10 @@ impl MirugengApp {
             placed_beds: self.placed_beds.clone(),
             placed_doors: self.placed_doors.clone(),
             placed_furnaces: self.placed_furnaces.clone(),
+            placed_chests: self.placed_chests.clone(),
+            placed_workbenches: self.placed_workbenches.clone(),
+            planted_crops: self.planted_crops.clone(),
+            leather_vest_equipped: self.leather_vest_equipped,
         }
     }
 
@@ -837,7 +1006,13 @@ impl MirugengApp {
         self.placed_beds = save.placed_beds;
         self.placed_doors = save.placed_doors;
         self.placed_furnaces = save.placed_furnaces;
+        self.placed_chests = save.placed_chests;
+        self.placed_workbenches = save.placed_workbenches;
+        self.planted_crops = save.planted_crops;
+        self.leather_vest_equipped = save.leather_vest_equipped;
+        self.close_station();
         self.sync_campfire_instances();
+        self.sync_planted_crop_instances();
         if self.game_mode == GameMode::Survival {
             self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
         }
@@ -931,6 +1106,10 @@ mod tests {
             placed_beds: Vec::new(),
             placed_doors: Vec::new(),
             placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: Vec::new(),
+            leather_vest_equipped: false,
         };
         let path = unique_temp_save_path("save_roundtrip");
         write_save_file_to(&path, &data).expect("save yazilmali");
@@ -1030,6 +1209,10 @@ mod tests {
             placed_beds: Vec::new(),
             placed_doors: Vec::new(),
             placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: Vec::new(),
+            leather_vest_equipped: false,
         };
 
         // 1. Out-of-bounds voxel delta index (>= 32_768)
@@ -1110,6 +1293,10 @@ mod tests {
                 undo_edits: vec![(48, 1152, -80, 0), (49, 1153, -80, 0)],
             }],
             placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: Vec::new(),
+            leather_vest_equipped: false,
         };
         let path = unique_temp_save_path("save_shl2_roundtrip");
         write_save_file_to(&path, &data).expect("SHL2 save yazilmali");
@@ -1161,6 +1348,10 @@ mod tests {
             placed_beds: Vec::new(),
             placed_doors: Vec::new(),
             placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: Vec::new(),
+            leather_vest_equipped: false,
         };
         let path_nan = unique_temp_save_path("save_shl2_nan");
         write_save_file_to(&path_nan, &data).unwrap();
@@ -1174,6 +1365,218 @@ mod tests {
         let mut raw = fs::read(&path_trunc).unwrap();
         let dur_pos = raw.windows(4).position(|w| w == b"DUR1").unwrap();
         raw.truncate(dur_pos + 6); // 4-byte tag + only 2 bytes of durability
+        fs::write(&path_trunc, &raw).unwrap();
+        assert!(load_save_file_from(&path_trunc).is_err());
+        let _ = fs::remove_file(&path_trunc);
+    }
+
+    #[test]
+    fn test_save_shl4_roundtrip_chests_workbenches_crops_and_vest() {
+        let mut chest = crate::storage::PlacedChest::new(
+            DVec3::new(2.0, 71.0, 4.0),
+            DVec3::new(1.5, 71.0, 3.5),
+            DVec3::new(2.5, 72.0, 4.5),
+            3,
+            vec![(32, 1136, 64, 0), (33, 1136, 64, 2)],
+        );
+        chest.slots[0] = Some(ItemStack {
+            item: crate::catalog::ITEM_STONE_PICKAXE,
+            count: 1,
+            durability: 29,
+        });
+        chest.slots[12] = Some(ItemStack {
+            item: crate::catalog::ITEM_FIBER,
+            count: 42,
+            durability: 0,
+        });
+
+        let wb = crate::storage::PlacedWorkbench::new(
+            DVec3::new(5.0, 71.0, -2.0),
+            DVec3::new(4.5, 71.0, -2.5),
+            DVec3::new(5.5, 72.0, -1.5),
+            1,
+            vec![(80, 1136, -32, 0)],
+        );
+
+        let crops = vec![
+            crate::storage::PlantedCrop {
+                pos: DVec3::new(7.0, 71.0, 1.0),
+                stage: 1,
+                timer_s: 12.5,
+                kind: crate::storage::CROP_KIND_FIBER,
+            },
+            crate::storage::PlantedCrop {
+                pos: DVec3::new(8.0, 71.0, 1.0),
+                stage: crate::storage::CROP_MATURE_STAGE,
+                timer_s: 0.0,
+                kind: crate::storage::CROP_KIND_PETAL,
+            },
+        ];
+
+        let data = SaveData {
+            seed: 444_555,
+            feet: DVec3::new(2.0, 71.0, 2.0),
+            yaw: 0.2,
+            pitch: -0.1,
+            game_mode: GameMode::Survival,
+            inventory: InventoryState::empty(),
+            sun_angle: 0.5,
+            auto_sun: true,
+            time_scale: 1.0,
+            world_time: 123.0,
+            health: 88.0,
+            energy: 77.0,
+            hunger: 66.0,
+            thirst: 55.0,
+            day_count: 4,
+            weather_mode: weather_mode_to_u8(crate::weather::WeatherMode::Clear),
+            deltas: Vec::new(),
+            respawn_pos: None,
+            placed_torches: Vec::new(),
+            placed_beds: Vec::new(),
+            placed_doors: Vec::new(),
+            placed_furnaces: Vec::new(),
+            placed_chests: vec![chest.clone()],
+            placed_workbenches: vec![wb.clone()],
+            planted_crops: crops.clone(),
+            leather_vest_equipped: true,
+        };
+
+        let path = unique_temp_save_path("save_shl4_roundtrip");
+        write_save_file_to(&path, &data).expect("SHL4 save yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL4 save okunmali")
+            .expect("SHL4 save bulunmali");
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(loaded.placed_chests.len(), 1);
+        let lc = &loaded.placed_chests[0];
+        assert_eq!(lc.pos, chest.pos);
+        assert_eq!(lc.aabb_min, chest.aabb_min);
+        assert_eq!(lc.aabb_max, chest.aabb_max);
+        assert_eq!(lc.yaw, 3);
+        assert_eq!(lc.undo_edits, chest.undo_edits);
+        assert_eq!(
+            lc.slots[0],
+            Some(ItemStack {
+                item: crate::catalog::ITEM_STONE_PICKAXE,
+                count: 1,
+                durability: 29,
+            })
+        );
+        assert_eq!(
+            lc.slots[12],
+            Some(ItemStack {
+                item: crate::catalog::ITEM_FIBER,
+                count: 42,
+                durability: 0,
+            })
+        );
+        assert!(lc.slots[1].is_none());
+
+        assert_eq!(loaded.placed_workbenches.len(), 1);
+        assert_eq!(loaded.placed_workbenches[0].pos, wb.pos);
+        assert_eq!(loaded.placed_workbenches[0].yaw, wb.yaw);
+        assert_eq!(loaded.placed_workbenches[0].undo_edits, wb.undo_edits);
+
+        assert_eq!(loaded.planted_crops, crops);
+        assert!(loaded.leather_vest_equipped);
+    }
+
+    #[test]
+    fn test_save_shl3_backward_compat_defaults_shl4_fields() {
+        let mut out = Vec::new();
+        out.extend_from_slice(SAVE_MAGIC);
+        write_u32(&mut out, SAVE_VERSION);
+        write_u64(&mut out, 3333);
+        write_f64(&mut out, 2.0);
+        write_f64(&mut out, 70.0);
+        write_f64(&mut out, -4.0);
+        write_f32(&mut out, 0.3);
+        write_f32(&mut out, -0.1);
+        out.push(0); // Survival
+        write_inv(&mut out, &InventoryState::empty());
+        write_f32(&mut out, 0.4);
+        out.push(1);
+        write_f32(&mut out, 1.0);
+        write_f32(&mut out, 25.0);
+        write_f32(&mut out, 90.0);
+        write_f32(&mut out, 85.0);
+        write_f32(&mut out, 80.0);
+        write_f32(&mut out, 75.0);
+        write_u32(&mut out, 2);
+        out.push(weather_mode_to_u8(crate::weather::WeatherMode::Clear));
+        write_u32(&mut out, 0); // 0 deltas
+        out.extend_from_slice(b"DUR1");
+        for _ in 0..INV_TOTAL_SLOTS {
+            write_u16(&mut out, 0);
+        }
+        out.extend_from_slice(b"SHL3");
+        out.push(0); // no respawn_pos
+        write_u32(&mut out, 0); // 0 torches
+        write_u32(&mut out, 0); // 0 beds
+        write_u32(&mut out, 0); // 0 doors
+        write_u32(&mut out, 0); // 0 furnaces
+
+        let path = unique_temp_save_path("save_shl3_compat");
+        fs::write(&path, &out).expect("SHL3 yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL3 okunmali")
+            .expect("SHL3 bulunmali");
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(loaded.seed, 3333);
+        assert!(loaded.placed_chests.is_empty());
+        assert!(loaded.placed_workbenches.is_empty());
+        assert!(loaded.planted_crops.is_empty());
+        assert!(!loaded.leather_vest_equipped);
+    }
+
+    #[test]
+    fn test_save_shl4_rejects_nan_crop_timer_and_truncation() {
+        let mut data = SaveData {
+            seed: 88,
+            feet: DVec3::new(0.0, 10.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            game_mode: GameMode::Survival,
+            inventory: InventoryState::empty(),
+            sun_angle: 0.26,
+            auto_sun: true,
+            time_scale: 1.0,
+            world_time: 1.0,
+            health: 100.0,
+            energy: 100.0,
+            hunger: 100.0,
+            thirst: 100.0,
+            day_count: 1,
+            weather_mode: weather_mode_to_u8(crate::weather::WeatherMode::Clear),
+            deltas: Vec::new(),
+            respawn_pos: None,
+            placed_torches: Vec::new(),
+            placed_beds: Vec::new(),
+            placed_doors: Vec::new(),
+            placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: vec![crate::storage::PlantedCrop {
+                pos: DVec3::new(1.0, 10.0, 1.0),
+                stage: 0,
+                timer_s: f32::NAN,
+                kind: 0,
+            }],
+            leather_vest_equipped: false,
+        };
+        let path_nan = unique_temp_save_path("save_shl4_crop_nan");
+        write_save_file_to(&path_nan, &data).unwrap();
+        assert!(load_save_file_from(&path_nan).is_err());
+        let _ = fs::remove_file(&path_nan);
+
+        data.planted_crops.clear();
+        let path_trunc = unique_temp_save_path("save_shl4_trunc");
+        write_save_file_to(&path_trunc, &data).unwrap();
+        let mut raw = fs::read(&path_trunc).unwrap();
+        raw.pop(); // drop leather_vest_equipped byte
         fs::write(&path_trunc, &raw).unwrap();
         assert!(load_save_file_from(&path_trunc).is_err());
         let _ = fs::remove_file(&path_trunc);

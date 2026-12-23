@@ -29,6 +29,7 @@ impl MirugengApp {
                         let ui_blocking = self.inventory.open
                             || self.menu_open
                             || self.chat.open
+                            || self.open_station.is_open()
                             || self.mode_wheel.open;
                         if !ui_blocking && charge > 0.1 {
                             let is_creative = self.game_mode == crate::chat::GameMode::Creative;
@@ -57,6 +58,17 @@ impl MirugengApp {
         }
         match button {
             MouseButton::Right => {
+                if self.open_station.is_open() {
+                    if state == ElementState::Pressed {
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                || self.pressed_keys.contains(&KeyCode::ShiftRight);
+                            self.handle_station_click(ext.width, ext.height, shift_held);
+                        }
+                    }
+                    return;
+                }
                 if self.inventory.open {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
@@ -140,6 +152,15 @@ impl MirugengApp {
                                     if self.try_consume_active_food() {
                                         return;
                                     }
+                                    if self.try_use_bandage() {
+                                        return;
+                                    }
+                                    if self.try_toggle_leather_vest() {
+                                        return;
+                                    }
+                                    if self.try_plant_seed_at_crosshair() {
+                                        return;
+                                    }
                                     if self.is_water_bucket_selected() {
                                         let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
                                             || self.pressed_keys.contains(&KeyCode::ShiftRight);
@@ -160,15 +181,10 @@ impl MirugengApp {
                                         self.perform_water_bucket_pour();
                                         return;
                                     }
-                                    if self.is_torch_selected()
-                                        || self.is_campfire_selected()
-                                        || self.is_bed_selected()
-                                        || self.is_door_selected()
-                                        || self.is_furnace_selected()
-                                    {
-                                    if self.build.paint_cooldown <= 0.0 {
-                                        self.perform_build_single_place();
-                                    }
+                                    if self.is_discrete_station_selected() {
+                                        if self.build.paint_cooldown <= 0.0 {
+                                            self.perform_build_single_place();
+                                        }
                                         return;
                                     }
                                 }
@@ -196,6 +212,17 @@ impl MirugengApp {
                 }
             }
             MouseButton::Left => {
+                if self.open_station.is_open() {
+                    if state == ElementState::Pressed {
+                        if let Some(st) = self.render.as_ref() {
+                            let ext = st.ctx.swapchain.extent;
+                            let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                || self.pressed_keys.contains(&KeyCode::ShiftRight);
+                            self.handle_station_click(ext.width, ext.height, shift_held);
+                        }
+                    }
+                    return;
+                }
                 if self.inventory.open {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
@@ -279,6 +306,9 @@ impl MirugengApp {
                                             || self.try_break_placed_bed_under_crosshair()
                                             || self.try_break_placed_door_under_crosshair()
                                             || self.try_break_placed_furnace_under_crosshair()
+                                            || self.try_break_placed_chest_under_crosshair()
+                                            || self.try_break_placed_workbench_under_crosshair()
+                                            || self.try_interact_crop_under_crosshair(false)
                                         {
                                             return;
                                         }
@@ -328,6 +358,7 @@ impl MirugengApp {
                     && self.cursor_locked
                     && !self.menu_open
                     && !self.inventory.open
+                    && !self.open_station.is_open()
                     && !self.chat.open
                     && !self.mode_wheel.open
                 {

@@ -97,6 +97,11 @@ impl MirugengApp {
                                 self.close_mode_wheel(false);
                                 return;
                             }
+                            if self.open_station.is_open() {
+                                self.close_station();
+                                self.set_cursor_lock(true);
+                                return;
+                            }
                             if self.inventory.open {
                                 if self.inventory.ui_tab == 2 && self.inventory.creative_search_focused {
                                     self.inventory.creative_search_focused = false;
@@ -128,7 +133,11 @@ impl MirugengApp {
                         return;
                     }
                     if !event.repeat {
-                        if code == KeyCode::KeyF && !self.menu_open && !self.inventory.open {
+                        if code == KeyCode::KeyF
+                            && !self.menu_open
+                            && !self.inventory.open
+                            && !self.open_station.is_open()
+                        {
                             self.bow_drawing = false;
                             self.bow_draw_secs = 0.0;
                             self.open_mode_wheel();
@@ -138,9 +147,20 @@ impl MirugengApp {
                             return;
                         }
                         if code == KeyCode::Tab && !self.menu_open {
+                            if self.open_station.is_open() {
+                                self.close_station();
+                                self.set_cursor_lock(true);
+                                return;
+                            }
                             self.bow_drawing = false;
                             self.bow_draw_secs = 0.0;
                             self.toggle_inventory();
+                            return;
+                        }
+                        if self.open_station.is_open() {
+                            if code == KeyCode::ShiftLeft || code == KeyCode::ShiftRight {
+                                self.pressed_keys.insert(code);
+                            }
                             return;
                         }
                         if self.inventory.open {
@@ -282,6 +302,10 @@ impl MirugengApp {
                                 } else if self.try_interact_door_under_crosshair() {
                                     self.menu_dirty = true;
                                 } else if self.try_interact_furnace_under_crosshair() {
+                                    self.menu_dirty = true;
+                                } else if self.try_interact_chest_under_crosshair() {
+                                    self.menu_dirty = true;
+                                } else if self.try_interact_crop_under_crosshair(true) {
                                     self.menu_dirty = true;
                                 } else {
                                     let ppos = self.player.feet_position_f32();
@@ -584,6 +608,7 @@ impl MirugengApp {
                         if self.tool_mode == crate::build_mode::ToolMode::Build
                             && !self.menu_open
                             && !self.inventory.open
+                            && !self.open_station.is_open()
                             && !self.mode_wheel.open
                             && !self.build.x_wheel_used
                         {

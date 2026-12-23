@@ -7,17 +7,18 @@
 use glam::Vec3;
 use mirugeng_render::flora::{FloraInstance, SPECIES_TREE_BASE, TREE_KIND_COUNT, TREE_LOD_COUNT};
 use mirugeng_render::hud::{
-    DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_CYAN, HUD_GAME_TOP_Y, HUD_GOLD, HUD_GREEN,
-    HUD_ICON_FLAME, HUD_ICON_YELLOW, HUD_INPUT_BG, HUD_MINIMAP_Y, HUD_MUTED, HUD_RED, HUD_SHADOW,
-    HUD_SURVIVAL_Y, HUD_TOTAL_HEIGHT, HUD_TRANSPARENT, HUD_WHITE, MAP_DEEP_OCEAN, MAP_DESERT,
-    MAP_MOUNTAIN, MAP_POLAR_SNOW, MAP_RAINFOREST, MAP_RED_CANYON, MAP_SAVANNA, MAP_SHALLOW_OCEAN,
-    MAP_TAIGA, MAP_TEMPERATE, MAP_TROPICAL_REEF, MAP_TUNDRA,
+    DebugHudCanvas, HUD_BG, HUD_BORDER, HUD_BTN_HOVER, HUD_CYAN, HUD_GAME_TOP_Y, HUD_GOLD,
+    HUD_GREEN, HUD_HEIGHT, HUD_ICON_FLAME, HUD_ICON_YELLOW, HUD_INPUT_BG, HUD_MINIMAP_Y, HUD_MUTED,
+    HUD_RED, HUD_SHADOW, HUD_SURVIVAL_Y, HUD_TOTAL_HEIGHT, HUD_TRANSPARENT, HUD_WHITE, HUD_WIDTH,
+    MAP_DEEP_OCEAN, MAP_DESERT, MAP_MOUNTAIN, MAP_POLAR_SNOW, MAP_RAINFOREST, MAP_RED_CANYON,
+    MAP_SAVANNA, MAP_SHALLOW_OCEAN, MAP_TAIGA, MAP_TEMPERATE, MAP_TROPICAL_REEF, MAP_TUNDRA,
 };
 use mirugeng_voxel::biome_gen::BiomeId;
 use mirugeng_voxel::terrain_noise::sample_biome_at;
 use mirugeng_voxel::{sample_landscape_height_m, LANDSCAPE_WATER_Y_M};
 
-use crate::inventory::{slot_mass_kg, InventoryState};
+use crate::catalog::{draw_item_icon, max_durability_for, CATALOG_ITEMS};
+use crate::inventory::{format_stack_badge, slot_mass_kg, InventoryState, ItemStack};
 use crate::weather::WeatherSystem;
 
 /// 1 mevsim = 10 oyun günü.
@@ -1429,6 +1430,697 @@ pub fn write_mining_progress_byte(canvas: &mut DebugHudCanvas, progress_01: f32)
     canvas.set_pixel(503, y, p_u8);
 }
 
+// ============================================================================
+// Faz 1 İstasyon Panelleri (Taş Ocak 3-slot, Sandık 27-slot) ve Durum Rozetleri
+// ============================================================================
+
+/// Açık dünya istasyonu paneli durumu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenStation {
+    #[default]
+    None,
+    Furnace(usize),
+    Chest(usize),
+}
+
+impl OpenStation {
+    #[inline]
+    pub fn is_open(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
+/// Açık istasyon panelindeki tıklanabilir yuva veya düğme hedefi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StationSlotHit {
+    FurnaceInput,
+    FurnaceFuel,
+    FurnaceOutput,
+    ChestSlot(usize),
+    InvSlot(usize),
+    CloseButton,
+}
+
+/// `storage.rs` bağımlılığı olmadan sandık yuvası görünümü.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChestSlotView {
+    pub item: usize,
+    pub count: u32,
+    pub durability: u16,
+}
+
+/// `furnace.rs` / `storage.rs` bağımlılığı olmadan Taş Ocak görünümü.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FurnaceView {
+    pub input: Option<(usize, u32)>,
+    pub fuel: Option<(usize, u32)>,
+    pub output: Option<(usize, u32)>,
+    pub burn_ratio: f32,
+    pub cook_ratio: f32,
+    pub is_burning: bool,
+}
+
+/// `512x480` panel yerel uzayında dikdörtgen (çizim ve hit-test tek kaynak).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HudRect {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+}
+
+impl HudRect {
+    #[inline]
+    pub const fn new(x: usize, y: usize, w: usize, h: usize) -> Self {
+        Self { x, y, w, h }
+    }
+
+    #[inline]
+    pub fn contains(&self, px: i32, py: i32) -> bool {
+        px >= self.x as i32
+            && px < (self.x + self.w) as i32
+            && py >= self.y as i32
+            && py < (self.y + self.h) as i32
+    }
+
+    #[allow(dead_code)]
+    #[inline]
+    pub fn center(&self) -> (f32, f32) {
+        (
+            self.x as f32 + self.w as f32 * 0.5,
+            self.y as f32 + self.h as f32 * 0.5,
+        )
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub fn intersects(&self, other: &Self) -> bool {
+        self.x < other.x + other.w
+            && self.x + self.w > other.x
+            && self.y < other.y + other.h
+            && self.y + self.h > other.y
+    }
+}
+
+/// Ekran veya tuval koordinatını ortalanmış `512x480` panel yerel koordinatına çevirir.
+#[inline]
+fn to_station_local(mx: f32, my: f32, canvas_w: f32, canvas_h: f32) -> Option<(i32, i32)> {
+    if !mx.is_finite() || !my.is_finite() || !canvas_w.is_finite() || !canvas_h.is_finite() {
+        return None;
+    }
+    let ox = (canvas_w - HUD_WIDTH as f32) * 0.5;
+    let oy = (canvas_h - HUD_HEIGHT as f32) * 0.5;
+    Some(((mx - ox).floor() as i32, (my - oy).floor() as i32))
+}
+
+/// 3-slot Taş Ocak + 36-slot envanter yerleşim geometrisi (çizim ve hit-test ortak).
+#[derive(Debug, Clone, Copy)]
+pub struct FurnaceLayout {
+    pub station_card: HudRect,
+    pub close_btn: HudRect,
+    pub input_slot: HudRect,
+    pub flame_bar: HudRect,
+    pub fuel_slot: HudRect,
+    pub cook_bar: HudRect,
+    pub output_slot: HudRect,
+    /// `0..9` hotbar, `9..36` çanta (envanter indeksleriyle birebir aynı).
+    pub inv_slots: [HudRect; 36],
+    pub divider_y: usize,
+    pub backpack_label_y: usize,
+    pub hotbar_label_y: usize,
+}
+
+impl FurnaceLayout {
+    pub fn compute() -> Self {
+        let station_card = HudRect::new(28, 54, 456, 174);
+        let close_btn = HudRect::new(HUD_WIDTH - 34, 10, 24, 22);
+        let input_slot = HudRect::new(118, 74, 52, 52);
+        let flame_bar = HudRect::new(128, 132, 32, 22);
+        let fuel_slot = HudRect::new(118, 160, 52, 52);
+        let cook_bar = HudRect::new(196, 128, 104, 24);
+        let output_slot = HudRect::new(326, 108, 64, 64);
+
+        let slot_sz = 42usize;
+        let gap = 4usize;
+        let stride = slot_sz + gap;
+        let grid_w = 9 * slot_sz + 8 * gap;
+        let grid_x = (HUD_WIDTH - grid_w) / 2;
+        let backpack_label_y = 235usize;
+        let backpack_y = 245usize;
+        let divider_y = 386usize;
+        let hotbar_label_y = 391usize;
+        let hotbar_y = 402usize;
+
+        let mut inv_slots = [HudRect::new(0, 0, slot_sz, slot_sz); 36];
+        for col in 0..9usize {
+            inv_slots[col] = HudRect::new(grid_x + col * stride, hotbar_y, slot_sz, slot_sz);
+        }
+        for row in 0..3usize {
+            for col in 0..9usize {
+                let idx = 9 + row * 9 + col;
+                inv_slots[idx] =
+                    HudRect::new(grid_x + col * stride, backpack_y + row * stride, slot_sz, slot_sz);
+            }
+        }
+
+        Self {
+            station_card,
+            close_btn,
+            input_slot,
+            flame_bar,
+            fuel_slot,
+            cook_bar,
+            output_slot,
+            inv_slots,
+            divider_y,
+            backpack_label_y,
+            hotbar_label_y,
+        }
+    }
+
+    pub fn hit_test(&self, lx: i32, ly: i32) -> Option<StationSlotHit> {
+        if self.close_btn.contains(lx, ly) {
+            return Some(StationSlotHit::CloseButton);
+        }
+        if self.input_slot.contains(lx, ly) {
+            return Some(StationSlotHit::FurnaceInput);
+        }
+        if self.fuel_slot.contains(lx, ly) {
+            return Some(StationSlotHit::FurnaceFuel);
+        }
+        if self.output_slot.contains(lx, ly) {
+            return Some(StationSlotHit::FurnaceOutput);
+        }
+        for (idx, rect) in self.inv_slots.iter().enumerate() {
+            if rect.contains(lx, ly) {
+                return Some(StationSlotHit::InvSlot(idx));
+            }
+        }
+        None
+    }
+}
+
+/// 27-slot Sandık + 36-slot envanter yerleşim geometrisi (çizim ve hit-test ortak).
+#[derive(Debug, Clone, Copy)]
+pub struct ChestLayout {
+    pub close_btn: HudRect,
+    pub chest_slots: [HudRect; 27],
+    /// `0..9` hotbar, `9..36` çanta (envanter indeksleriyle birebir aynı).
+    pub inv_slots: [HudRect; 36],
+    pub chest_label_y: usize,
+    pub chest_divider_y: usize,
+    pub backpack_label_y: usize,
+    pub hotbar_divider_y: usize,
+    pub hotbar_label_y: usize,
+}
+
+impl ChestLayout {
+    pub fn compute() -> Self {
+        let close_btn = HudRect::new(HUD_WIDTH - 34, 10, 24, 22);
+        let slot_sz = 44usize;
+        let gap = 4usize;
+        let stride = slot_sz + gap;
+        let grid_w = 9 * slot_sz + 8 * gap;
+        let grid_x = (HUD_WIDTH - grid_w) / 2;
+
+        let chest_label_y = 52usize;
+        let chest_y = 63usize;
+        let chest_divider_y = 212usize;
+        let backpack_label_y = 218usize;
+        let backpack_y = 229usize;
+        let hotbar_divider_y = 378usize;
+        let hotbar_label_y = 384usize;
+        let hotbar_y = 395usize;
+
+        let mut chest_slots = [HudRect::new(0, 0, slot_sz, slot_sz); 27];
+        for row in 0..3usize {
+            for col in 0..9usize {
+                let idx = row * 9 + col;
+                chest_slots[idx] =
+                    HudRect::new(grid_x + col * stride, chest_y + row * stride, slot_sz, slot_sz);
+            }
+        }
+
+        let mut inv_slots = [HudRect::new(0, 0, slot_sz, slot_sz); 36];
+        for col in 0..9usize {
+            inv_slots[col] = HudRect::new(grid_x + col * stride, hotbar_y, slot_sz, slot_sz);
+        }
+        for row in 0..3usize {
+            for col in 0..9usize {
+                let idx = 9 + row * 9 + col;
+                inv_slots[idx] =
+                    HudRect::new(grid_x + col * stride, backpack_y + row * stride, slot_sz, slot_sz);
+            }
+        }
+
+        Self {
+            close_btn,
+            chest_slots,
+            inv_slots,
+            chest_label_y,
+            chest_divider_y,
+            backpack_label_y,
+            hotbar_divider_y,
+            hotbar_label_y,
+        }
+    }
+
+    pub fn hit_test(&self, lx: i32, ly: i32) -> Option<StationSlotHit> {
+        if self.close_btn.contains(lx, ly) {
+            return Some(StationSlotHit::CloseButton);
+        }
+        for (idx, rect) in self.chest_slots.iter().enumerate() {
+            if rect.contains(lx, ly) {
+                return Some(StationSlotHit::ChestSlot(idx));
+            }
+        }
+        for (idx, rect) in self.inv_slots.iter().enumerate() {
+            if rect.contains(lx, ly) {
+                return Some(StationSlotHit::InvSlot(idx));
+            }
+        }
+        None
+    }
+}
+
+fn draw_station_close_btn(canvas: &mut DebugHudCanvas, rect: HudRect, hovered: bool) {
+    canvas.fill_rect(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        if hovered { HUD_BTN_HOVER } else { HUD_INPUT_BG },
+    );
+    canvas.draw_rect_border(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        1,
+        if hovered { HUD_RED } else { HUD_BORDER },
+    );
+    let tx = rect.x + rect.w.saturating_sub(6) / 2;
+    let ty = rect.y + rect.h.saturating_sub(7) / 2;
+    canvas.draw_text_at(tx, ty, "X", if hovered { HUD_RED } else { HUD_WHITE }, 1);
+}
+
+fn draw_station_slot_box(
+    canvas: &mut DebugHudCanvas,
+    rect: HudRect,
+    item_data: Option<(usize, u32, u16)>,
+    highlighted: bool,
+    hovered: bool,
+    number: Option<usize>,
+) {
+    canvas.fill_rect(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        if hovered { HUD_BTN_HOVER } else { HUD_INPUT_BG },
+    );
+    let border_col = if hovered || highlighted {
+        HUD_GOLD
+    } else {
+        HUD_BORDER
+    };
+    canvas.draw_rect_border(rect.x, rect.y, rect.w, rect.h, 1, border_col);
+    if highlighted {
+        canvas.fill_rect(rect.x + 1, rect.y + rect.h - 2, rect.w - 2, 2, HUD_GOLD);
+    }
+    if let Some(n) = number {
+        canvas.draw_text_at(rect.x + 3, rect.y + 3, &format!("{n}"), HUD_MUTED, 1);
+    }
+    let Some((item_idx, count, durability)) = item_data else {
+        return;
+    };
+    if count == 0 {
+        return;
+    }
+    let Some(entry) = CATALOG_ITEMS.get(item_idx) else {
+        return;
+    };
+    let icon_sz = if rect.w >= 60 {
+        28
+    } else if rect.w >= 50 {
+        24
+    } else {
+        22
+    };
+    let ix = rect.x + rect.w.saturating_sub(icon_sz) / 2;
+    let iy = rect.y + rect.h.saturating_sub(icon_sz + 8) / 2 + 1;
+    draw_item_icon(canvas, ix, iy, icon_sz, entry);
+
+    let st = ItemStack {
+        item: item_idx,
+        count,
+        durability,
+    };
+    let badge = format_stack_badge(st, 0);
+    if !badge.is_empty() {
+        let bw = badge.chars().count() * 6;
+        let bx = rect.x + rect.w.saturating_sub(bw + 3).max(2);
+        canvas.draw_text_at(bx, rect.y + rect.h - 10, &badge, HUD_WHITE, 1);
+    }
+
+    let max_dur = max_durability_for(entry.role);
+    if max_dur > 0 && durability > 0 && durability < max_dur {
+        let dfrac = (durability as f32 / max_dur as f32).clamp(0.0, 1.0);
+        let dw_total = rect.w.saturating_sub(8);
+        let dx = rect.x + 4;
+        let dy = rect.y + rect.h - 4;
+        canvas.fill_rect(dx, dy, dw_total, 2, HUD_BG);
+        let dw = ((dw_total as f32) * dfrac).round().clamp(1.0, dw_total as f32) as usize;
+        let dcol = if dfrac <= 0.25 {
+            HUD_RED
+        } else if dfrac <= 0.55 {
+            HUD_GOLD
+        } else {
+            HUD_GREEN
+        };
+        canvas.fill_rect(dx, dy, dw, 2, dcol);
+    }
+}
+
+fn draw_station_inventory_grid(
+    canvas: &mut DebugHudCanvas,
+    inv_rects: &[HudRect; 36],
+    inv: &InventoryState,
+    hover: Option<StationSlotHit>,
+) {
+    for row in 0..3usize {
+        for col in 0..9usize {
+            let idx = 9 + row * 9 + col;
+            let data = inv.slots[idx].map(|s| (s.item, s.count, s.durability));
+            draw_station_slot_box(
+                canvas,
+                inv_rects[idx],
+                data,
+                false,
+                hover == Some(StationSlotHit::InvSlot(idx)),
+                None,
+            );
+        }
+    }
+    for col in 0..9usize {
+        let data = inv.slots[col].map(|s| (s.item, s.count, s.durability));
+        draw_station_slot_box(
+            canvas,
+            inv_rects[col],
+            data,
+            col == inv.active_slot,
+            hover == Some(StationSlotHit::InvSlot(col)),
+            Some(col + 1),
+        );
+    }
+}
+
+/// 3-slot Taş Ocak modal panelini çizer (`512x480` Nordic Dark Glass).
+pub fn draw_furnace_panel(
+    canvas: &mut DebugHudCanvas,
+    view: &FurnaceView,
+    inv: &InventoryState,
+    hover: Option<StationSlotHit>,
+    near_workbench: bool,
+) {
+    let layout = FurnaceLayout::compute();
+    let sub = if near_workbench {
+        "TEZGAH AKTIF | SHIFT+TIK: HIZLI AKTAR | ESC: KAPAT"
+    } else {
+        "SHIFT+TIK: HIZLI AKTAR | ESC: KAPAT"
+    };
+    canvas.draw_panel_frame("TAS OCAK", Some(sub));
+    draw_station_close_btn(
+        canvas,
+        layout.close_btn,
+        hover == Some(StationSlotHit::CloseButton),
+    );
+
+    // Üst istasyon kartı
+    let card = layout.station_card;
+    canvas.fill_rect(card.x, card.y, card.w, card.h, HUD_INPUT_BG);
+    canvas.draw_rect_border(card.x, card.y, card.w, card.h, 1, HUD_BORDER);
+
+    // Sol sütun: GIRDI + alev yanma göstergesi + YAKIT
+    canvas.draw_text_at(layout.input_slot.x + 11, layout.input_slot.y - 10, "GIRDI", HUD_MUTED, 1);
+    draw_station_slot_box(
+        canvas,
+        layout.input_slot,
+        view.input.map(|(item, count)| (item, count, 0)),
+        false,
+        hover == Some(StationSlotHit::FurnaceInput),
+        None,
+    );
+
+    // Alev yanma çubuğu (dikey dolum, yanarken sıcak turuncu-sarı)
+    let fb = layout.flame_bar;
+    let burn_r = if view.burn_ratio.is_finite() {
+        view.burn_ratio.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    canvas.fill_rect(fb.x, fb.y, fb.w, fb.h, HUD_BG);
+    canvas.draw_rect_border(
+        fb.x,
+        fb.y,
+        fb.w,
+        fb.h,
+        1,
+        if view.is_burning { HUD_ICON_FLAME } else { HUD_BORDER },
+    );
+    let inner_h = fb.h.saturating_sub(4);
+    let fill_h = if view.is_burning && burn_r > 0.0 {
+        ((inner_h as f32) * burn_r).round().clamp(1.0, inner_h as f32) as usize
+    } else {
+        0
+    };
+    if fill_h > 0 {
+        let fy = fb.y + 2 + (inner_h - fill_h);
+        canvas.fill_rect(fb.x + 2, fy, fb.w - 4, fill_h, HUD_ICON_FLAME);
+        if fill_h >= 4 {
+            canvas.fill_rect(fb.x + 6, fy + 2, fb.w - 12, fill_h - 3, HUD_GOLD);
+        }
+        if fill_h >= 7 {
+            canvas.fill_rect(fb.x + 11, fy + 4, fb.w - 22, fill_h - 6, HUD_ICON_YELLOW);
+        }
+    }
+
+    draw_station_slot_box(
+        canvas,
+        layout.fuel_slot,
+        view.fuel.map(|(item, count)| (item, count, 0)),
+        view.is_burning,
+        hover == Some(StationSlotHit::FurnaceFuel),
+        None,
+    );
+    canvas.draw_text_at(layout.fuel_slot.x + 11, layout.fuel_slot.y + layout.fuel_slot.h + 3, "YAKIT", HUD_MUTED, 1);
+
+    // Orta: soldan sağa altın ilerleme çubuğu / ok (`cook_ratio`)
+    let cb = layout.cook_bar;
+    let cook_r = if view.cook_ratio.is_finite() {
+        view.cook_ratio.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let pct_str = format!("{}%", (cook_r * 100.0).round() as u32);
+    let pw = pct_str.len() * 6;
+    canvas.draw_text_at(
+        cb.x + cb.w.saturating_sub(pw) / 2,
+        cb.y - 12,
+        &pct_str,
+        if cook_r > 0.0 { HUD_GOLD } else { HUD_MUTED },
+        1,
+    );
+    canvas.fill_rect(cb.x, cb.y, cb.w, cb.h, HUD_BG);
+    canvas.draw_rect_border(
+        cb.x,
+        cb.y,
+        cb.w,
+        cb.h,
+        1,
+        if cook_r > 0.0 { HUD_GOLD } else { HUD_BORDER },
+    );
+    let bar_inner_w = cb.w.saturating_sub(4);
+    let bar_fill_w = ((bar_inner_w as f32) * cook_r).round().min(bar_inner_w as f32) as usize;
+    if bar_fill_w > 0 {
+        canvas.fill_rect(cb.x + 2, cb.y + 2, bar_fill_w, cb.h - 4, HUD_GOLD);
+        if cb.h > 8 {
+            canvas.fill_rect(cb.x + 2, cb.y + 4, bar_fill_w, 3, HUD_ICON_YELLOW);
+        }
+    }
+    // Çubuk ortasında sağa bakan küçük ok (`>`)
+    canvas.draw_text_at(
+        cb.x + cb.w / 2 - 3,
+        cb.y + cb.h.saturating_sub(7) / 2,
+        ">",
+        if cook_r > 0.45 { HUD_BG } else { HUD_WHITE },
+        1,
+    );
+
+    // Sağ sütun: büyük vurgulu CIKTI yuvası
+    let out_slot = layout.output_slot;
+    canvas.draw_text_at(out_slot.x + 17, out_slot.y - 12, "CIKTI", HUD_GOLD, 1);
+    let has_out = view.output.is_some_and(|(_, c)| c > 0);
+    draw_station_slot_box(
+        canvas,
+        out_slot,
+        view.output.map(|(item, count)| (item, count, 0)),
+        has_out,
+        hover == Some(StationSlotHit::FurnaceOutput),
+        None,
+    );
+    let st_lbl = if has_out {
+        ("HAZIR", HUD_GREEN)
+    } else if view.is_burning {
+        ("YANIYOR", HUD_ICON_FLAME)
+    } else {
+        ("SONUK", HUD_MUTED)
+    };
+    let sw = st_lbl.0.len() * 6;
+    canvas.draw_text_at(
+        out_slot.x + out_slot.w.saturating_sub(sw) / 2,
+        out_slot.y + out_slot.h + 10,
+        st_lbl.0,
+        st_lbl.1,
+        1,
+    );
+
+    // Alt yarı: 36-slot oyuncu envanteri
+    let grid_x = layout.inv_slots[0].x;
+    let grid_w = (layout.inv_slots[8].x + layout.inv_slots[8].w) - grid_x;
+    canvas.draw_text_at(grid_x, layout.backpack_label_y, "CANTA (27 SLOT)", HUD_MUTED, 1);
+    canvas.fill_rect(grid_x, layout.divider_y, grid_w, 1, HUD_BORDER);
+    canvas.draw_text_at(grid_x, layout.hotbar_label_y, "HOTBAR (1-9)", HUD_MUTED, 1);
+    draw_station_inventory_grid(canvas, &layout.inv_slots, inv, hover);
+
+    canvas.fill_rect(grid_x, 452, grid_w, 1, HUD_BORDER);
+    canvas.draw_text_at(
+        grid_x,
+        460,
+        "SOL: SEC/TASI | SHIFT+TIK: HIZLI AKTAR | ESC: KAPAT",
+        HUD_MUTED,
+        1,
+    );
+}
+
+/// 3-slot Taş Ocak paneli tıklama testi (`FurnaceLayout::compute` ile birebir senkron).
+pub fn hit_test_furnace_panel(
+    mx: f32,
+    my: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> Option<StationSlotHit> {
+    let (lx, ly) = to_station_local(mx, my, canvas_w, canvas_h)?;
+    FurnaceLayout::compute().hit_test(lx, ly)
+}
+
+/// 27-slot Sandık modal panelini çizer (`512x480` Nordic Dark Glass).
+pub fn draw_chest_panel(
+    canvas: &mut DebugHudCanvas,
+    slots: &[Option<ChestSlotView>; 27],
+    inv: &InventoryState,
+    hover: Option<StationSlotHit>,
+) {
+    let layout = ChestLayout::compute();
+    canvas.draw_panel_frame(
+        "SANDIK (27 SLOT)",
+        Some("SHIFT+TIK: HIZLI AKTAR | ESC: KAPAT"),
+    );
+    draw_station_close_btn(
+        canvas,
+        layout.close_btn,
+        hover == Some(StationSlotHit::CloseButton),
+    );
+
+    let grid_x = layout.chest_slots[0].x;
+    let grid_w = (layout.chest_slots[8].x + layout.chest_slots[8].w) - grid_x;
+
+    canvas.draw_text_at(grid_x, layout.chest_label_y, "SANDIK (27 SLOT)", HUD_GOLD, 1);
+    for (idx, rect) in layout.chest_slots.iter().enumerate() {
+        let data = slots[idx].map(|s| (s.item, s.count, s.durability));
+        draw_station_slot_box(
+            canvas,
+            *rect,
+            data,
+            false,
+            hover == Some(StationSlotHit::ChestSlot(idx)),
+            None,
+        );
+    }
+
+    canvas.fill_rect(grid_x, layout.chest_divider_y, grid_w, 1, HUD_BORDER);
+    canvas.draw_text_at(grid_x, layout.backpack_label_y, "CANTA (27 SLOT)", HUD_MUTED, 1);
+    canvas.fill_rect(grid_x, layout.hotbar_divider_y, grid_w, 1, HUD_BORDER);
+    canvas.draw_text_at(grid_x, layout.hotbar_label_y, "HOTBAR (1-9)", HUD_MUTED, 1);
+    draw_station_inventory_grid(canvas, &layout.inv_slots, inv, hover);
+
+    canvas.fill_rect(grid_x, 449, grid_w, 1, HUD_BORDER);
+    canvas.draw_text_at(
+        grid_x,
+        458,
+        "TIK / SHIFT+TIK: HIZLI AKTAR | ESC: KAPAT",
+        HUD_MUTED,
+        1,
+    );
+}
+
+/// 27-slot Sandık paneli tıklama testi (`ChestLayout::compute` ile birebir senkron).
+pub fn hit_test_chest_panel(
+    mx: f32,
+    my: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> Option<StationSlotHit> {
+    let (lx, ly) = to_station_local(mx, my, canvas_w, canvas_h)?;
+    ChestLayout::compute().hit_test(lx, ly)
+}
+
+/// Pusula altındaki boş şeritte aktif istasyon/ekipman rozetlerini (`TEZGAH`, `ATES`, `YELEK`) çizer.
+/// `draw_compass_hud` çağrısından sonra çağrılmalıdır.
+pub fn draw_station_badges(
+    canvas: &mut DebugHudCanvas,
+    near_workbench: bool,
+    near_campfire: bool,
+    vest_equipped: bool,
+) {
+    let mut badges: [(&str, u8, u8); 3] = [("", 0, 0); 3];
+    let mut count = 0usize;
+    if near_workbench {
+        badges[count] = ("TEZGAH", HUD_CYAN, HUD_CYAN);
+        count += 1;
+    }
+    if near_campfire {
+        badges[count] = ("ATES", HUD_ICON_FLAME, HUD_GOLD);
+        count += 1;
+    }
+    if vest_equipped {
+        badges[count] = ("YELEK", HUD_GREEN, HUD_GREEN);
+        count += 1;
+    }
+    if count == 0 {
+        return;
+    }
+    let gap = 6usize;
+    let total_w: usize = badges[..count]
+        .iter()
+        .map(|(lbl, _, _)| lbl.len() * 6 + 14)
+        .sum::<usize>()
+        + gap * count.saturating_sub(1);
+    let area_x0 = 224usize;
+    let area_w = 288usize;
+    let mut bx = area_x0 + area_w.saturating_sub(total_w) / 2;
+    let by = HUD_GAME_TOP_Y + 47;
+    let bh = 14usize;
+    for &(label, border_col, text_col) in &badges[..count] {
+        let bw = label.len() * 6 + 14;
+        canvas.fill_rect(bx, by, bw, bh, HUD_BG);
+        canvas.draw_rect_border(bx, by, bw, bh, 1, border_col);
+        canvas.fill_rect(bx + 3, by + 4, 3, 6, border_col);
+        canvas.draw_text_at(bx + 9, by + 4, label, text_col, 1);
+        bx += bw + gap;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1595,5 +2287,156 @@ mod tests {
         assert_eq!(canvas.as_bytes()[idx], 255);
         write_held_viewmodel_params(&mut canvas, Some(0), 0.0, -0.3, 1.0);
         assert_eq!(canvas.as_bytes()[idx], 0);
+    }
+
+    #[test]
+    fn test_furnace_layout_bounds_and_non_overlapping() {
+        let layout = FurnaceLayout::compute();
+        let mut rects = vec![
+            layout.close_btn,
+            layout.input_slot,
+            layout.flame_bar,
+            layout.fuel_slot,
+            layout.cook_bar,
+            layout.output_slot,
+        ];
+        rects.extend_from_slice(&layout.inv_slots);
+        for (i, a) in rects.iter().enumerate() {
+            assert!(a.w > 0 && a.h > 0);
+            assert!(a.x + a.w <= HUD_WIDTH, "rect {i} x out of bounds: {a:?}");
+            assert!(a.y + a.h <= HUD_HEIGHT, "rect {i} y out of bounds: {a:?}");
+            for (j, b) in rects.iter().enumerate().skip(i + 1) {
+                assert!(!a.intersects(b), "rects {i} ({a:?}) and {j} ({b:?}) overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn test_chest_layout_bounds_and_non_overlapping() {
+        let layout = ChestLayout::compute();
+        let mut rects = vec![layout.close_btn];
+        rects.extend_from_slice(&layout.chest_slots);
+        rects.extend_from_slice(&layout.inv_slots);
+        for (i, a) in rects.iter().enumerate() {
+            assert!(a.w > 0 && a.h > 0);
+            assert!(a.x + a.w <= HUD_WIDTH, "rect {i} x out of bounds: {a:?}");
+            assert!(a.y + a.h <= HUD_HEIGHT, "rect {i} y out of bounds: {a:?}");
+            for (j, b) in rects.iter().enumerate().skip(i + 1) {
+                assert!(!a.intersects(b), "rects {i} ({a:?}) and {j} ({b:?}) overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn test_hit_test_furnace_panel_all_slots_and_screen_offset() {
+        let layout = FurnaceLayout::compute();
+        let w = HUD_WIDTH as f32;
+        let h = HUD_HEIGHT as f32;
+        let cases = [
+            (layout.close_btn, StationSlotHit::CloseButton),
+            (layout.input_slot, StationSlotHit::FurnaceInput),
+            (layout.fuel_slot, StationSlotHit::FurnaceFuel),
+            (layout.output_slot, StationSlotHit::FurnaceOutput),
+        ];
+        for (rect, expected) in cases {
+            let (cx, cy) = rect.center();
+            assert_eq!(hit_test_furnace_panel(cx, cy, w, h), Some(expected));
+            assert_eq!(
+                hit_test_furnace_panel(cx + 384.0, cy + 120.0, 1280.0, 720.0),
+                Some(expected)
+            );
+        }
+        for (idx, rect) in layout.inv_slots.iter().enumerate() {
+            let (cx, cy) = rect.center();
+            assert_eq!(
+                hit_test_furnace_panel(cx, cy, w, h),
+                Some(StationSlotHit::InvSlot(idx))
+            );
+        }
+        assert_eq!(hit_test_furnace_panel(0.0, 0.0, w, h), None);
+        assert_eq!(hit_test_furnace_panel(f32::NAN, 100.0, w, h), None);
+    }
+
+    #[test]
+    fn test_hit_test_chest_panel_every_slot() {
+        let layout = ChestLayout::compute();
+        let w = 1280.0f32;
+        let h = 720.0f32;
+        let ox = (w - HUD_WIDTH as f32) * 0.5;
+        let oy = (h - HUD_HEIGHT as f32) * 0.5;
+        let (cbx, cby) = layout.close_btn.center();
+        assert_eq!(
+            hit_test_chest_panel(cbx + ox, cby + oy, w, h),
+            Some(StationSlotHit::CloseButton)
+        );
+        for (idx, rect) in layout.chest_slots.iter().enumerate() {
+            let (cx, cy) = rect.center();
+            assert_eq!(
+                hit_test_chest_panel(cx + ox, cy + oy, w, h),
+                Some(StationSlotHit::ChestSlot(idx))
+            );
+        }
+        for (idx, rect) in layout.inv_slots.iter().enumerate() {
+            let (cx, cy) = rect.center();
+            assert_eq!(
+                hit_test_chest_panel(cx + ox, cy + oy, w, h),
+                Some(StationSlotHit::InvSlot(idx))
+            );
+        }
+        assert_eq!(hit_test_chest_panel(5.0, 5.0, w, h), None);
+    }
+
+    #[test]
+    fn test_open_station_and_panel_draws_without_panic() {
+        assert!(!OpenStation::default().is_open());
+        assert!(OpenStation::Furnace(0).is_open());
+        assert!(OpenStation::Chest(2).is_open());
+
+        let mut canvas = DebugHudCanvas::new();
+        let mut inv = InventoryState::empty();
+        inv.add_item(1, 10);
+        inv.add_item(crate::catalog::ITEM_STONE_AXE, 1);
+        if let Some(st) = inv.slots[1].as_mut() {
+            st.durability = 20;
+        }
+
+        let fview = FurnaceView {
+            input: Some((crate::catalog::ITEM_RAW_MEAT, 4)),
+            fuel: Some((2, 8)),
+            output: Some((crate::catalog::ITEM_COOKED_FOOD, 2)),
+            burn_ratio: 0.65,
+            cook_ratio: 0.42,
+            is_burning: true,
+        };
+        draw_furnace_panel(
+            &mut canvas,
+            &fview,
+            &inv,
+            Some(StationSlotHit::FurnaceOutput),
+            true,
+        );
+
+        let mut chest: [Option<ChestSlotView>; 27] = [None; 27];
+        chest[0] = Some(ChestSlotView {
+            item: 2,
+            count: 64,
+            durability: 0,
+        });
+        chest[26] = Some(ChestSlotView {
+            item: crate::catalog::ITEM_IRON_PICKAXE,
+            count: 1,
+            durability: 50,
+        });
+        draw_chest_panel(
+            &mut canvas,
+            &chest,
+            &inv,
+            Some(StationSlotHit::ChestSlot(0)),
+        );
+
+        draw_compass_hud(&mut canvas, 0.5);
+        draw_station_badges(&mut canvas, true, true, true);
+        // Hiçbir rozet aktif değilken de panik olmadan dönmeli.
+        draw_station_badges(&mut canvas, false, false, false);
     }
 }

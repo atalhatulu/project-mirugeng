@@ -145,6 +145,12 @@ impl MirugengApp {
         self.placed_beds.clear();
         self.placed_doors.clear();
         self.placed_furnaces.clear();
+        self.placed_chests.clear();
+        self.placed_workbenches.clear();
+        self.planted_crops.clear();
+        self.leather_vest_equipped = false;
+        self.open_station = crate::gameplay_hud::OpenStation::None;
+        self.station_hover = None;
         self.projectiles.clear();
         self.area_demolish.cancel();
         self.area_demolish.active = false;
@@ -155,6 +161,7 @@ impl MirugengApp {
         self.respawn_pos = None;
         self.wildlife.clear();
         self.sync_campfire_instances();
+        self.sync_planted_crop_instances();
         self.minimap.invalidate();
         self.pending_voxel_damages.clear();
         self.standing_tree_bodies.clear();

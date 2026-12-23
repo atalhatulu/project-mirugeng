@@ -44,6 +44,13 @@ impl MirugengApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x as f32, position.y as f32);
+                if self.open_station.is_open() {
+                    if let Some(state) = self.render.as_ref() {
+                        let ext = state.ctx.swapchain.extent;
+                        self.update_station_hover(ext.width, ext.height);
+                    }
+                    return;
+                }
                 if self.inventory.open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
@@ -137,8 +144,37 @@ impl MirugengApp {
                 self.handle_mouse_input(event_loop, state, button);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.inventory.open
+                    && self.inventory.ui_tab == 2
+                    && self.game_mode == crate::chat::GameMode::Creative
+                {
+                    let dy = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => y,
+                        winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
+                    };
+                    if dy.abs() > 0.05 {
+                        let items = crate::inventory::creative_filtered_items(
+                            &self.inventory.creative_search,
+                        );
+                        let total_pages = items
+                            .len()
+                            .max(1)
+                            .div_ceil(crate::inventory::CREATIVE_PER_PAGE);
+                        let next_page = if dy < 0.0 {
+                            (self.inventory.creative_page + 1).min(total_pages - 1)
+                        } else {
+                            self.inventory.creative_page.saturating_sub(1)
+                        };
+                        if next_page != self.inventory.creative_page {
+                            self.inventory.creative_page = next_page;
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if !self.menu_open
                     && !self.inventory.open
+                    && !self.open_station.is_open()
                     && !self.chat.open
                     && !self.mode_wheel.open
                     && self.cursor_locked
@@ -219,6 +255,7 @@ impl MirugengApp {
             }
             if !self.menu_open
                 && !self.inventory.open
+                && !self.open_station.is_open()
                 && !self.chat.open
                 && (self.cursor_locked || self.right_mouse_looking)
             {

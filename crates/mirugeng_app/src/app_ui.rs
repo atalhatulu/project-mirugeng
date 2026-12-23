@@ -601,6 +601,13 @@ impl MirugengApp {
             starter_checklist,
         );
         crate::gameplay_hud::draw_compass_hud(&mut self.hud_canvas, self.player.yaw);
+        let near_workbench = self.is_near_workbench();
+        crate::gameplay_hud::draw_station_badges(
+            &mut self.hud_canvas,
+            near_workbench,
+            near_campfire,
+            self.leather_vest_equipped,
+        );
         crate::gameplay_hud::draw_survival_vitals_hud(
             &mut self.hud_canvas,
             &self.vitals,
@@ -633,7 +640,13 @@ impl MirugengApp {
         {
             let looking_at_bed = self.is_looking_at_bed();
             let looking_at_door = self.is_looking_at_door();
-            if let Some((hint, col)) = crate::gameplay_hud::compute_contextual_hint_ex(
+            let eye_h = self.player.eye_position_f64();
+            let (fwd_h, _, _) = self.player.basis();
+            if let Some((fi, _)) = self.raycast_placed_furnace(eye_h, fwd_h.as_dvec3(), 4.5) {
+                let hint = self.placed_furnaces[fi].smart_interact_hint(active_item);
+                self.hud_canvas
+                    .draw_crosshair_bar(hint, mirugeng_render::hud::HUD_GOLD);
+            } else if let Some((hint, col)) = crate::gameplay_hud::compute_contextual_hint_ex(
                 &self.inventory,
                 active_item,
                 near_campfire,
@@ -731,6 +744,58 @@ impl MirugengApp {
             self.seed,
             self.flora_lists.as_slice(),
         );
+        if let Some(state) = self.render.as_mut() {
+            state.pipeline.update_hud(self.hud_canvas.as_bytes());
+        }
+    }
+
+    pub(crate) fn refresh_station_panel(&mut self) {
+        self.hud_canvas.clear();
+        let near_workbench = self.is_near_workbench();
+        match self.open_station {
+            crate::gameplay_hud::OpenStation::None => return,
+            crate::gameplay_hud::OpenStation::Furnace(idx) => {
+                let Some(f) = self.placed_furnaces.get(idx) else {
+                    self.close_station();
+                    return;
+                };
+                let view = crate::gameplay_hud::FurnaceView {
+                    input: f.input_item.filter(|_| f.input_count > 0).map(|id| (id, f.input_count)),
+                    fuel: f.fuel_item.filter(|_| f.fuel_count > 0).map(|id| (id, f.fuel_count)),
+                    output: f.output_item.filter(|_| f.output_count > 0).map(|id| (id, f.output_count)),
+                    burn_ratio: f.burn_ratio(),
+                    cook_ratio: f.cook_ratio(),
+                    is_burning: f.is_burning(),
+                };
+                crate::gameplay_hud::draw_furnace_panel(
+                    &mut self.hud_canvas,
+                    &view,
+                    &self.inventory,
+                    self.station_hover,
+                    near_workbench,
+                );
+            }
+            crate::gameplay_hud::OpenStation::Chest(idx) => {
+                let Some(c) = self.placed_chests.get(idx) else {
+                    self.close_station();
+                    return;
+                };
+                let slots_view: [Option<crate::gameplay_hud::ChestSlotView>; crate::storage::CHEST_SLOTS] =
+                    std::array::from_fn(|i| {
+                        c.slots[i].map(|st| crate::gameplay_hud::ChestSlotView {
+                            item: st.item,
+                            count: st.count,
+                            durability: st.durability,
+                        })
+                    });
+                crate::gameplay_hud::draw_chest_panel(
+                    &mut self.hud_canvas,
+                    &slots_view,
+                    &self.inventory,
+                    self.station_hover,
+                );
+            }
+        }
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }

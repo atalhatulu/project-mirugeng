@@ -25,6 +25,58 @@ pub const BUILD_MATERIALS: [u8; 14] = [
     material::IRON_ORE,
 ];
 
+/// Ekili ekinlerin büyüme evrelerini `SPECIES_PARTICLE_CUBE` listesine ekler.
+pub(crate) fn append_planted_crop_instances_to(
+    crops: &[crate::storage::PlantedCrop],
+    flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>;
+             mirugeng_render::flora::FLORA_SPECIES_COUNT],
+) {
+    if crops.is_empty() {
+        return;
+    }
+    let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
+    for crop in crops {
+        let p = crop.pos.as_vec3();
+        let (stem_col, tip_col) = if crop.kind == crate::storage::CROP_KIND_PETAL {
+            ([0.18, 0.58, 0.22], [0.92, 0.36, 0.58])
+        } else {
+            ([0.24, 0.64, 0.20], [0.86, 0.78, 0.34])
+        };
+        match crop.stage {
+            0 => {
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x, p.y + 0.06, p.z, 0.75],
+                    rot_color: [0.0, 0.30, 0.74, 0.26],
+                });
+            }
+            1 => {
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x, p.y + 0.09, p.z, 0.90],
+                    rot_color: [0.0, stem_col[0], stem_col[1], stem_col[2]],
+                });
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x, p.y + 0.23, p.z, 0.72],
+                    rot_color: [0.4, stem_col[0] * 1.15, stem_col[1] * 1.10, stem_col[2]],
+                });
+            }
+            _ => {
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x, p.y + 0.11, p.z, 1.05],
+                    rot_color: [0.0, stem_col[0], stem_col[1], stem_col[2]],
+                });
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x, p.y + 0.28, p.z, 1.0],
+                    rot_color: [0.3, stem_col[0], stem_col[1], stem_col[2]],
+                });
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x, p.y + 0.44, p.z, 1.25],
+                    rot_color: [0.7, tip_col[0], tip_col[1], tip_col[2]],
+                });
+            }
+        }
+    }
+}
+
 /// Dünyaya dikilen tek bütün Minecraft tarzı Meşale (parça parça kırılamaz; tek vuruşta bütün olarak envantere döner).
 #[derive(Debug, Clone)]
 pub struct PlacedTorch {
@@ -242,6 +294,8 @@ pub enum DiscreteUndoEntity {
     Door { pos: DVec3 },
     Torch { flame_pos: Vec3 },
     Furnace { pos: DVec3 },
+    Chest { pos: DVec3 },
+    Workbench { pos: DVec3 },
 }
 
 #[derive(Debug, Clone)]
@@ -1049,6 +1103,35 @@ impl MirugengApp {
                 .is_some_and(|s| s.item == crate::catalog::ITEM_FURNACE)
     }
 
+    /// Seçili öğe Sandık (`ITEM_CHEST`) mı?
+    pub(crate) fn is_chest_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_CHEST)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_CHEST)
+    }
+
+    /// Seçili öğe Çalışma Masası (`ITEM_WORKBENCH`) mı?
+    pub(crate) fn is_workbench_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_WORKBENCH)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_WORKBENCH)
+    }
+
+    /// Seçili öğe voksel dışı tekil istasyon/eşya mı (sürükleme ve fırça boyaması engellenir).
+    pub(crate) fn is_discrete_station_selected(&self) -> bool {
+        self.is_bed_selected()
+            || self.is_door_selected()
+            || self.is_campfire_selected()
+            || self.is_torch_selected()
+            || self.is_furnace_selected()
+            || self.is_chest_selected()
+            || self.is_workbench_selected()
+    }
+
     /// Seçili öğe Su Kovası (`ITEM_WATER_BUCKET`) mı?
     pub(crate) fn is_water_bucket_selected(&self) -> bool {
         self.build.active_item == Some(crate::catalog::ITEM_WATER_BUCKET)
@@ -1184,6 +1267,42 @@ impl MirugengApp {
                 false,
             );
         }
+        if self.is_chest_selected() {
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let (cw, cd) = if self.build.ramp_yaw % 2 == 0 {
+                (1.0, 0.625) // 16 x 10 mikro-voksel
+            } else {
+                (0.625, 1.0)
+            };
+            let ch = 0.75; // 12 mikro-voksel
+            let base = hit_pos + hit_normal.as_dvec3() * (vox * 0.5);
+            let gx = (base.x / vox).floor() * vox - cw * 0.5;
+            let gz = (base.z / vox).floor() * vox - cd * 0.5;
+            let gy = (base.y / vox).floor() * vox;
+            return (
+                DVec3::new(gx, gy, gz),
+                DVec3::new(gx + cw, gy + ch, gz + cd),
+                false,
+            );
+        }
+        if self.is_workbench_selected() {
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let (ww, wd) = if self.build.ramp_yaw % 2 == 0 {
+                (1.0, 0.75) // 16 x 12 mikro-voksel
+            } else {
+                (0.75, 1.0)
+            };
+            let wh = 0.875; // 14 mikro-voksel
+            let base = hit_pos + hit_normal.as_dvec3() * (vox * 0.5);
+            let gx = (base.x / vox).floor() * vox - ww * 0.5;
+            let gz = (base.z / vox).floor() * vox - wd * 0.5;
+            let gy = (base.y / vox).floor() * vox;
+            return (
+                DVec3::new(gx, gy, gz),
+                DVec3::new(gx + ww, gy + wh, gz + wd),
+                false,
+            );
+        }
         let (bmin, bmax, snapped) = self.snap_single_box(hit_pos, hit_normal);
         let (bmin, bmax) = self.clamp_build_box_above_ground(bmin, bmax);
         (bmin, bmax, snapped)
@@ -1282,12 +1401,7 @@ impl MirugengApp {
     /// Sağ tık #1: inşa için başlangıç çapasını seçer. Fare serbestçe gezdirilerek bitiş
     /// hedefi canlı önizlenir; sağ tık #2 hacmi inşa eder, Esc/orta tık iptal eder.
     pub(crate) fn begin_build_selection(&mut self) -> bool {
-        if self.is_bed_selected()
-            || self.is_door_selected()
-            || self.is_campfire_selected()
-            || self.is_torch_selected()
-            || self.is_furnace_selected()
-        {
+        if self.is_discrete_station_selected() {
             self.build.drag_start = None;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
@@ -1340,6 +1454,30 @@ impl MirugengApp {
         }
         if self.is_torch_selected() {
             if self.inventory.count_item(10) >= 1 {
+                return true;
+            }
+            self.build.paint_held = false;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
+        }
+        if self.is_furnace_selected() {
+            if self.inventory.count_item(crate::catalog::ITEM_FURNACE) >= 1 {
+                return true;
+            }
+            self.build.paint_held = false;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
+        }
+        if self.is_chest_selected() {
+            if self.inventory.count_item(crate::catalog::ITEM_CHEST) >= 1 {
+                return true;
+            }
+            self.build.paint_held = false;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
+        }
+        if self.is_workbench_selected() {
+            if self.inventory.count_item(crate::catalog::ITEM_WORKBENCH) >= 1 {
                 return true;
             }
             self.build.paint_held = false;
@@ -1893,6 +2031,196 @@ impl MirugengApp {
             }
             return;
         }
+        // Sandık (`ITEM_CHEST`) yerleştirme: 1.0m x 0.75m x 0.625m demir şeritli ahşap sandık
+        if self.is_chest_selected() {
+            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
+            else {
+                return;
+            };
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative && self.inventory.count_item(crate::catalog::ITEM_CHEST) < 1 {
+                self.build.paint_held = false;
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
+            let (bmin, bmax, _) = self.resolve_single_build_box(hit_pos, hit_normal);
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let exclude = self.player_build_exclude_aabb();
+            let yaw = self.build.ramp_yaw % 4;
+            let mut all_undo = Vec::new();
+            let mut placed_any = 0usize;
+            let center = (bmin + bmax) * 0.5;
+            let mut pending = Vec::new();
+            let mut place_part = |world: &mut mirugeng_voxel::EditableMicroWorld,
+                                  pmin: DVec3,
+                                  pmax: DVec3,
+                                  mat: u8| {
+                let (res, undo) = world.place_box_extents_f64_ex(pmin, pmax, mat, exclude);
+                placed_any += res.carved_voxels;
+                all_undo.extend(undo);
+                res
+            };
+            // Ahşap gövde
+            pending.push(place_part(&mut self.world, bmin, bmax, material::WOOD));
+            // Kapak ayrım demir şeridi
+            pending.push(place_part(
+                &mut self.world,
+                DVec3::new(bmin.x, bmin.y + vox * 7.0, bmin.z),
+                DVec3::new(bmax.x, bmin.y + vox * 8.0, bmax.z),
+                material::BASALT,
+            ));
+            // Ön kilit tokası
+            let (lmin, lmax) = match yaw {
+                0 => (
+                    DVec3::new(center.x - vox, bmin.y + vox * 5.0, bmax.z - vox),
+                    DVec3::new(center.x + vox, bmin.y + vox * 8.0, bmax.z),
+                ),
+                2 => (
+                    DVec3::new(center.x - vox, bmin.y + vox * 5.0, bmin.z),
+                    DVec3::new(center.x + vox, bmin.y + vox * 8.0, bmin.z + vox),
+                ),
+                1 => (
+                    DVec3::new(bmax.x - vox, bmin.y + vox * 5.0, center.z - vox),
+                    DVec3::new(bmax.x, bmin.y + vox * 8.0, center.z + vox),
+                ),
+                _ => (
+                    DVec3::new(bmin.x, bmin.y + vox * 5.0, center.z - vox),
+                    DVec3::new(bmin.x + vox, bmin.y + vox * 8.0, center.z + vox),
+                ),
+            };
+            pending.push(place_part(&mut self.world, lmin, lmax, material::SAND));
+            for res in pending {
+                if res.carved_voxels > 0 {
+                    self.apply_carve_result(res, center.as_vec3());
+                }
+            }
+            if placed_any > 0 {
+                if !is_creative {
+                    let _ = self.inventory.remove_item(crate::catalog::ITEM_CHEST, 1);
+                }
+                self.placed_chests.push(crate::storage::PlacedChest::new(
+                    center,
+                    bmin,
+                    bmax,
+                    yaw,
+                    all_undo.clone(),
+                ));
+                self.menu_dirty = true;
+                self.build.last_placed_box = Some((bmin, bmax));
+                self.build.paint_cooldown = 0.25;
+                self.build.push_discrete_undo(
+                    all_undo,
+                    if is_creative { None } else { Some(crate::catalog::ITEM_CHEST) },
+                    DiscreteUndoEntity::Chest { pos: center },
+                    material::WOOD,
+                );
+                self.play_build_place_sfx(material::WOOD);
+                self.toasts.push(
+                    "SANDIK YERLESTIRILDI (E: AC)",
+                    mirugeng_render::hud::HUD_GOLD,
+                );
+                if !is_creative && self.inventory.active_stack().is_none() {
+                    self.apply_active_hotbar_item();
+                }
+            }
+            return;
+        }
+        // Çalışma Masası (`ITEM_WORKBENCH`) yerleştirme: 1.0m x 0.875m x 0.75m ayaklı ahşap tezgah
+        if self.is_workbench_selected() {
+            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
+            else {
+                return;
+            };
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative && self.inventory.count_item(crate::catalog::ITEM_WORKBENCH) < 1 {
+                self.build.paint_held = false;
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
+            let (bmin, bmax, _) = self.resolve_single_build_box(hit_pos, hit_normal);
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let exclude = self.player_build_exclude_aabb();
+            let yaw = self.build.ramp_yaw % 4;
+            let mut all_undo = Vec::new();
+            let mut placed_any = 0usize;
+            let center = (bmin + bmax) * 0.5;
+            let mut pending = Vec::new();
+            let mut place_part = |world: &mut mirugeng_voxel::EditableMicroWorld,
+                                  pmin: DVec3,
+                                  pmax: DVec3,
+                                  mat: u8| {
+                let (res, undo) = world.place_box_extents_f64_ex(pmin, pmax, mat, exclude);
+                placed_any += res.carved_voxels;
+                all_undo.extend(undo);
+                res
+            };
+            // 4 köşe ayak
+            let leg_w = vox * 2.0;
+            let leg_h = bmax.y - vox * 3.0;
+            for (lx, lz) in [
+                (bmin.x, bmin.z),
+                (bmax.x - leg_w, bmin.z),
+                (bmin.x, bmax.z - leg_w),
+                (bmax.x - leg_w, bmax.z - leg_w),
+            ] {
+                pending.push(place_part(
+                    &mut self.world,
+                    DVec3::new(lx, bmin.y, lz),
+                    DVec3::new(lx + leg_w, leg_h, lz + leg_w),
+                    material::BASALT,
+                ));
+            }
+            // Kalın ahşap masa tablası
+            pending.push(place_part(
+                &mut self.world,
+                DVec3::new(bmin.x, leg_h, bmin.z),
+                bmax,
+                material::WOOD,
+            ));
+            // Üst çalışma matı şeridi
+            pending.push(place_part(
+                &mut self.world,
+                DVec3::new(bmin.x + vox * 2.0, bmax.y - vox, bmin.z + vox * 2.0),
+                DVec3::new(bmax.x - vox * 2.0, bmax.y, bmax.z - vox * 2.0),
+                material::RED_SANDSTONE,
+            ));
+            for res in pending {
+                if res.carved_voxels > 0 {
+                    self.apply_carve_result(res, center.as_vec3());
+                }
+            }
+            if placed_any > 0 {
+                if !is_creative {
+                    let _ = self.inventory.remove_item(crate::catalog::ITEM_WORKBENCH, 1);
+                }
+                self.placed_workbenches
+                    .push(crate::storage::PlacedWorkbench::new(
+                        center,
+                        bmin,
+                        bmax,
+                        yaw,
+                        all_undo.clone(),
+                    ));
+                self.menu_dirty = true;
+                self.build.last_placed_box = Some((bmin, bmax));
+                self.build.paint_cooldown = 0.25;
+                self.build.push_discrete_undo(
+                    all_undo,
+                    if is_creative { None } else { Some(crate::catalog::ITEM_WORKBENCH) },
+                    DiscreteUndoEntity::Workbench { pos: center },
+                    material::WOOD,
+                );
+                self.play_build_place_sfx(material::WOOD);
+                self.toasts.push(
+                    "CALISMA MASASI KURULDU (TAB: ATOLYE)",
+                    mirugeng_render::hud::HUD_CYAN,
+                );
+                if !is_creative && self.inventory.active_stack().is_none() {
+                    self.apply_active_hotbar_item();
+                }
+            }
+            return;
+        }
         // Gerçek 3B açılı odun + 3B voksel alevli Kamp Ateşi (`SPECIES_CAMPFIRE`) yerleştirme
         if self.is_campfire_selected() {
             let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
@@ -2404,6 +2732,13 @@ impl MirugengApp {
         let Some((idx, _)) = self.raycast_placed_furnace(eye, fwd.as_dvec3(), 6.5) else {
             return false;
         };
+        if let crate::gameplay_hud::OpenStation::Furnace(open_idx) = self.open_station {
+            if open_idx == idx {
+                self.close_station();
+            } else if open_idx == self.placed_furnaces.len().saturating_sub(1) {
+                self.open_station = crate::gameplay_hud::OpenStation::Furnace(idx);
+            }
+        }
         let mut furnace = self.placed_furnaces.swap_remove(idx);
         let res = self.world.apply_undo_edits(&furnace.undo_edits);
         if res.carved_voxels > 0 {
@@ -2420,80 +2755,523 @@ impl MirugengApp {
         true
     }
 
-    /// `E` tuşu: Nişangah altındaki taş ocakla akıllı etkileşim (çıktı al -> yakıt ekle -> girdi ekle -> durum).
+    pub(crate) fn raycast_placed_chest(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        max_dist: f64,
+    ) -> Option<(usize, f64)> {
+        let pad = DVec3::splat(0.05);
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, c) in self.placed_chests.iter().enumerate() {
+            if let Some(t) = Self::raycast_aabb(origin, dir, c.aabb_min - pad, c.aabb_max + pad, max_dist) {
+                if best.is_none_or(|(_, bt)| t < bt) {
+                    best = Some((idx, t));
+                }
+            }
+        }
+        best
+    }
+
+    pub(crate) fn raycast_placed_workbench(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        max_dist: f64,
+    ) -> Option<(usize, f64)> {
+        let pad = DVec3::splat(0.05);
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, w) in self.placed_workbenches.iter().enumerate() {
+            if let Some(t) = Self::raycast_aabb(origin, dir, w.aabb_min - pad, w.aabb_max + pad, max_dist) {
+                if best.is_none_or(|(_, bt)| t < bt) {
+                    best = Some((idx, t));
+                }
+            }
+        }
+        best
+    }
+
+    /// Nişangah altındaki sandığı kırar; sandığı ve içindeki TÜM eşyaları kayıpsız envantere/yere verir.
+    pub fn try_break_placed_chest_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_chest(eye, fwd.as_dvec3(), 6.5) else {
+            return false;
+        };
+        if let crate::gameplay_hud::OpenStation::Chest(open_idx) = self.open_station {
+            if open_idx == idx {
+                self.close_station();
+            } else if open_idx == self.placed_chests.len().saturating_sub(1) {
+                self.open_station = crate::gameplay_hud::OpenStation::Chest(idx);
+            }
+        }
+        let mut chest = self.placed_chests.swap_remove(idx);
+        let res = self.world.apply_undo_edits(&chest.undo_edits);
+        if res.carved_voxels > 0 {
+            self.apply_carve_result(res, chest.pos.as_vec3());
+        }
+        let drop_pos = chest.pos.as_vec3();
+        let mut items = chest.drop_all_items();
+        items.push(crate::inventory::ItemStack::new(crate::catalog::ITEM_CHEST, 1));
+        for st in items {
+            if let Some(left) = self.inventory.add_stack(st) {
+                let mat = crate::inventory::material_for_item(left.item);
+                self.debris
+                    .spawn_item_drop(drop_pos, mat, left.item, left.count);
+            }
+        }
+        self.audio.play(crate::audio::SoundId::HitWood);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// Nişangah altındaki çalışma masasını kırar ve yere düşürür.
+    pub fn try_break_placed_workbench_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_workbench(eye, fwd.as_dvec3(), 6.5) else {
+            return false;
+        };
+        let wb = self.placed_workbenches.swap_remove(idx);
+        let res = self.world.apply_undo_edits(&wb.undo_edits);
+        if res.carved_voxels > 0 {
+            self.apply_carve_result(res, wb.pos.as_vec3());
+        }
+        self.debris.spawn_item_drop(
+            wb.pos.as_vec3(),
+            material::WOOD,
+            crate::catalog::ITEM_WORKBENCH,
+            1,
+        );
+        self.audio.play(crate::audio::SoundId::HitWood);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// `E` tuşu: Nişangah altındaki taş ocak panelini açar (3-slot modal UI).
     pub fn try_interact_furnace_under_crosshair(&mut self) -> bool {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         let Some((idx, _)) = self.raycast_placed_furnace(eye, fwd.as_dvec3(), 4.5) else {
             return false;
         };
-        let active_item = self.inventory.active_stack().map(|s| s.item);
-        let active_count = active_item
-            .map(|id| self.inventory.count_item(id))
-            .unwrap_or(0);
-        let f = &mut self.placed_furnaces[idx];
-        if let Some((out_id, out_cnt)) = f.take_output() {
-            let left = self.inventory.add_item(out_id, out_cnt);
-            let got = out_cnt.saturating_sub(left);
-            if left > 0 {
-                let mat = crate::inventory::material_for_item(out_id);
-                self.debris
-                    .spawn_item_drop(f.pos.as_vec3() + Vec3::Y * 0.5, mat, out_id, left);
+        self.open_station_panel(crate::gameplay_hud::OpenStation::Furnace(idx));
+        true
+    }
+
+    /// `E` tuşu: Nişangah altındaki sandık panelini açar (27-slot modal UI).
+    pub fn try_interact_chest_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_chest(eye, fwd.as_dvec3(), 4.5) else {
+            return false;
+        };
+        self.open_station_panel(crate::gameplay_hud::OpenStation::Chest(idx));
+        true
+    }
+
+    /// `E` veya sol tık: yakındaki ekini hasat eder (olgun: lif/taçyaprağı + 2 tohum; ham: 1 tohum).
+    pub fn try_interact_crop_under_crosshair(&mut self, require_mature: bool) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let target_pt = eye + fwd.as_dvec3() * 2.2;
+        let hit_idx = self
+            .raycast_break_target_with_reach(4.0)
+            .and_then(|(p, _, _)| crate::storage::find_nearest_crop(&self.planted_crops, p, 0.9))
+            .or_else(|| crate::storage::find_nearest_crop(&self.planted_crops, target_pt, 1.8))
+            .or_else(|| {
+                crate::storage::find_nearest_crop(&self.planted_crops, self.player.feet_pos, 2.2)
+            });
+        let Some(idx) = hit_idx else {
+            return false;
+        };
+        if require_mature && !self.planted_crops[idx].is_mature() {
+            return false;
+        }
+        let crop = self.planted_crops.swap_remove(idx);
+        let drops = crop.harvest_drops();
+        let drop_pos = crop.pos.as_vec3() + Vec3::Y * 0.25;
+        let mut msg_parts = Vec::new();
+        for (item_id, count) in drops {
+            let left = self.inventory.add_item(item_id, count);
+            let got = count.saturating_sub(left);
+            if got > 0 {
+                let nm = crate::catalog::CATALOG_ITEMS
+                    .get(item_id)
+                    .map(|e| e.short)
+                    .unwrap_or("ESYA");
+                msg_parts.push(format!("+{got} {nm}"));
             }
-            let nm = crate::catalog::CATALOG_ITEMS[out_id].short;
+            if left > 0 {
+                let mat = crate::inventory::material_for_item(item_id);
+                self.debris.spawn_item_drop(drop_pos, mat, item_id, left);
+            }
+        }
+        if !msg_parts.is_empty() {
+            self.toasts.push(
+                format!("HASAT: {}", msg_parts.join(" ")),
+                mirugeng_render::hud::HUD_GREEN,
+            );
+        }
+        self.sync_planted_crop_instances();
+        self.audio.play(crate::audio::SoundId::ItemPickup);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// Sağ tık (`ITEM_SEEDS`): toprak/çimen yüzeyine büyüyebilir ekin eker.
+    pub fn try_plant_seed_at_crosshair(&mut self) -> bool {
+        let Some(st) = self.inventory.active_stack() else {
+            return false;
+        };
+        if st.item != crate::catalog::ITEM_SEEDS {
+            return false;
+        }
+        let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
+            return true;
+        };
+        if hit_normal.y < 0.5 {
             self.toasts
-                .push(format!("OCAKTAN +{got} {nm}"), mirugeng_render::hud::HUD_GOLD);
-            self.audio.play(crate::audio::SoundId::ItemPickup);
-            self.menu_dirty = true;
+                .push("EKIN ICIN DUZ TOPRAK GEREK", mirugeng_render::hud::HUD_RED);
             return true;
         }
-        if let Some(id) = active_item {
-            if f.can_load_fuel(id) && active_count > 0 && id != crate::furnace::ITEM_WOOD_BLOCK {
-                let used = f.load_fuel(id, 1);
-                if used > 0 {
-                    let _ = self.inventory.remove_item(id, used);
-                    let nm = crate::catalog::CATALOG_ITEMS[id].short;
-                    self.toasts
-                        .push(format!("OCAGA YAKIT: +{used} {nm}"), mirugeng_render::hud::HUD_GOLD);
-                    self.audio.play(crate::audio::SoundId::UiClick);
-                    self.menu_dirty = true;
-                    return true;
+        let sample = hit_pos - hit_normal.as_dvec3() * 0.03;
+        let vx = (sample.x / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+        let vy = (sample.y / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+        let vz = (sample.z / mirugeng_voxel::MICRO_VOXEL_M as f64).floor() as i32;
+        let mat = self.world.get_voxel(vx, vy, vz);
+        if !matches!(mat, material::DIRT | material::GRASS) {
+            self.toasts
+                .push("SADECE TOPRAK/CIMENE EKILIR", mirugeng_render::hud::HUD_RED);
+            return true;
+        }
+        if crate::storage::find_nearest_crop(&self.planted_crops, hit_pos, 0.45).is_some() {
+            self.toasts
+                .push("BURADA ZATEN EKIN VAR", mirugeng_render::hud::HUD_GOLD);
+            return true;
+        }
+        if self.planted_crops.len() >= 4000 {
+            self.toasts
+                .push("EKIN SINIRI DOLDU", mirugeng_render::hud::HUD_RED);
+            return true;
+        }
+        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+        if !is_creative && !self.inventory.remove_item(crate::catalog::ITEM_SEEDS, 1) {
+            return true;
+        }
+        let h = ((vx.wrapping_mul(73856093)) ^ (vz.wrapping_mul(19349663))) as u32;
+        let kind = if (h & 1) == 0 {
+            crate::storage::CROP_KIND_FIBER
+        } else {
+            crate::storage::CROP_KIND_PETAL
+        };
+        self.planted_crops
+            .push(crate::storage::PlantedCrop::new(hit_pos, kind));
+        self.sync_planted_crop_instances();
+        let kind_lbl = if kind == crate::storage::CROP_KIND_PETAL {
+            "CICEK"
+        } else {
+            "LIF"
+        };
+        self.toasts.push(
+            format!("TOHUM EKILDI ({kind_lbl})"),
+            mirugeng_render::hud::HUD_GREEN,
+        );
+        self.audio.play(crate::audio::SoundId::HitDirt);
+        if !is_creative && self.inventory.active_stack().is_none() {
+            self.apply_active_hotbar_item();
+        }
+        self.menu_dirty = true;
+        true
+    }
+
+    /// Sağ tık (`ITEM_BANDAGE`): +25 HP yeniler ve 1 bandaj tüketir.
+    pub fn try_use_bandage(&mut self) -> bool {
+        let Some(st) = self.inventory.active_stack() else {
+            return false;
+        };
+        if !crate::inventory::is_bandage_item(st.item) {
+            return false;
+        }
+        if self.vitals.health >= 99.9 {
+            self.toasts
+                .push("CAN ZATEN DOLU", mirugeng_render::hud::HUD_GOLD);
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return true;
+        }
+        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+        if !is_creative && !self.inventory.remove_item(crate::catalog::ITEM_BANDAGE, 1) {
+            return true;
+        }
+        self.vitals.health =
+            (self.vitals.health + crate::inventory::BANDAGE_HEAL_HP).min(100.0);
+        self.toasts.push(
+            format!("+{} CAN (BANDAJ)", crate::inventory::BANDAGE_HEAL_HP.round() as i32),
+            mirugeng_render::hud::HUD_GREEN,
+        );
+        self.audio.play(crate::audio::SoundId::ItemPickup);
+        if !is_creative && self.inventory.active_stack().is_none() {
+            self.apply_active_hotbar_item();
+        }
+        self.menu_dirty = true;
+        true
+    }
+
+    /// Sağ tık (`ITEM_LEATHER_VEST`): deri yeleği giyer/çıkarır (-%30 hasar).
+    pub fn try_toggle_leather_vest(&mut self) -> bool {
+        let Some(st) = self.inventory.active_stack() else {
+            return false;
+        };
+        if !crate::inventory::is_leather_vest_item(st.item) {
+            return false;
+        }
+        self.leather_vest_equipped = !self.leather_vest_equipped;
+        let carry_kg = self
+            .inventory
+            .effective_carry_limit_kg(self.leather_vest_equipped);
+        let (msg, col) = if self.leather_vest_equipped {
+            (
+                format!("DERI YELEK: GIYILDI (-30% HASAR, {carry_kg:.0}KG)"),
+                mirugeng_render::hud::HUD_GREEN,
+            )
+        } else {
+            ("DERI YELEK: CIKARILDI".to_string(), mirugeng_render::hud::HUD_MUTED)
+        };
+        self.toasts.push(msg, col);
+        self.audio.play(crate::audio::SoundId::UiClick);
+        self.menu_dirty = true;
+        true
+    }
+
+    pub(crate) fn sync_planted_crop_instances(&mut self) {
+        self.debris.write_flora_instances(&mut self.flora_lists);
+        append_planted_crop_instances_to(&self.planted_crops, &mut self.flora_lists);
+        if let Some(state) = self.render.as_mut() {
+            state
+                .pipeline
+                .update_dynamic_flora_instances(&self.flora_lists);
+        }
+    }
+
+    pub(crate) fn open_station_panel(&mut self, station: crate::gameplay_hud::OpenStation) {
+        self.open_station = station;
+        self.station_hover = None;
+        self.pressed_keys.clear();
+        self.right_mouse_looking = false;
+        self.bow_drawing = false;
+        self.bow_draw_secs = 0.0;
+        self.stop_hold_mining();
+        self.build.paint_held = false;
+        self.build.last_paint_pos = None;
+        self.set_cursor_lock(false);
+        self.audio.play(crate::audio::SoundId::UiClick);
+        self.menu_dirty = true;
+    }
+
+    pub(crate) fn close_station(&mut self) {
+        if self.open_station.is_open() {
+            self.open_station = crate::gameplay_hud::OpenStation::None;
+            self.station_hover = None;
+            self.menu_dirty = true;
+        }
+    }
+
+    pub(crate) fn station_still_valid(&self) -> bool {
+        let feet = self.player.feet_pos;
+        match self.open_station {
+            crate::gameplay_hud::OpenStation::None => false,
+            crate::gameplay_hud::OpenStation::Furnace(idx) => self
+                .placed_furnaces
+                .get(idx)
+                .is_some_and(|f| f.pos.distance(feet) <= 6.0),
+            crate::gameplay_hud::OpenStation::Chest(idx) => self
+                .placed_chests
+                .get(idx)
+                .is_some_and(|c| c.pos.distance(feet) <= 6.0),
+        }
+    }
+
+    pub(crate) fn update_station_hover(&mut self, ext_w: u32, ext_h: u32) {
+        let hit = match self.open_station {
+            crate::gameplay_hud::OpenStation::None => None,
+            crate::gameplay_hud::OpenStation::Furnace(_) => {
+                crate::gameplay_hud::hit_test_furnace_panel(
+                    self.cursor_pos.0,
+                    self.cursor_pos.1,
+                    ext_w as f32,
+                    ext_h as f32,
+                )
+            }
+            crate::gameplay_hud::OpenStation::Chest(_) => {
+                crate::gameplay_hud::hit_test_chest_panel(
+                    self.cursor_pos.0,
+                    self.cursor_pos.1,
+                    ext_w as f32,
+                    ext_h as f32,
+                )
+            }
+        };
+        if hit != self.station_hover {
+            self.station_hover = hit;
+            self.menu_dirty = true;
+        }
+    }
+
+    pub(crate) fn handle_station_click(&mut self, ext_w: u32, ext_h: u32, _shift_held: bool) {
+        use crate::gameplay_hud::{OpenStation, StationSlotHit};
+        match self.open_station {
+            OpenStation::None => {}
+            OpenStation::Furnace(idx) => {
+                if idx >= self.placed_furnaces.len() {
+                    self.close_station();
+                    self.set_cursor_lock(true);
+                    return;
+                }
+                let Some(hit) = crate::gameplay_hud::hit_test_furnace_panel(
+                    self.cursor_pos.0,
+                    self.cursor_pos.1,
+                    ext_w as f32,
+                    ext_h as f32,
+                ) else {
+                    return;
+                };
+                match hit {
+                    StationSlotHit::CloseButton => {
+                        self.close_station();
+                        self.set_cursor_lock(true);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    }
+                    StationSlotHit::FurnaceOutput => {
+                        let f = &mut self.placed_furnaces[idx];
+                        if let Some((out_id, out_cnt)) = f.take_output() {
+                            let left = self.inventory.add_item(out_id, out_cnt);
+                            if left > 0 {
+                                // Geri koy ki sıfır eşya kaybı olsun.
+                                f.output_item = Some(out_id);
+                                f.output_count = left;
+                                self.toasts
+                                    .push("ENVANTER DOLU", mirugeng_render::hud::HUD_RED);
+                            } else {
+                                self.audio.play(crate::audio::SoundId::ItemPickup);
+                            }
+                            self.menu_dirty = true;
+                        }
+                    }
+                    StationSlotHit::FurnaceInput => {
+                        let f = &mut self.placed_furnaces[idx];
+                        if let Some(in_id) = f.input_item {
+                            if f.input_count > 0 {
+                                let cnt = f.input_count;
+                                let left = self.inventory.add_item(in_id, cnt);
+                                f.input_count = left;
+                                if left == 0 {
+                                    f.input_item = None;
+                                    f.cook_progress = 0.0;
+                                }
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                                self.menu_dirty = true;
+                            }
+                        }
+                    }
+                    StationSlotHit::FurnaceFuel => {
+                        let f = &mut self.placed_furnaces[idx];
+                        if let Some(fuel_id) = f.fuel_item {
+                            if f.fuel_count > 0 {
+                                let cnt = f.fuel_count;
+                                let left = self.inventory.add_item(fuel_id, cnt);
+                                f.fuel_count = left;
+                                if left == 0 {
+                                    f.fuel_item = None;
+                                }
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                                self.menu_dirty = true;
+                            }
+                        }
+                    }
+                    StationSlotHit::InvSlot(i) => {
+                        let Some(st) = self.inventory.slots.get(i).copied().flatten() else {
+                            return;
+                        };
+                        let f = &mut self.placed_furnaces[idx];
+                        let mut loaded = if f.can_load_input(st.item)
+                            && st.item != crate::furnace::ITEM_WOOD_BLOCK
+                        {
+                            f.load_input(st.item, st.count)
+                        } else if f.can_load_fuel(st.item) {
+                            f.load_fuel(st.item, st.count)
+                        } else {
+                            0
+                        };
+                        if loaded == 0 && f.can_load_input(st.item) {
+                            loaded = f.load_input(st.item, st.count);
+                        }
+                        if loaded == 0 && f.can_load_fuel(st.item) {
+                            loaded = f.load_fuel(st.item, st.count);
+                        }
+                        if loaded > 0 {
+                            let rem = st.count.saturating_sub(loaded);
+                            self.inventory.slots[i] = (rem > 0).then_some(
+                                crate::inventory::ItemStack {
+                                    item: st.item,
+                                    count: rem,
+                                    durability: st.durability,
+                                },
+                            );
+                            if i == self.inventory.active_slot && rem == 0 {
+                                self.apply_active_hotbar_item();
+                            }
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                            self.menu_dirty = true;
+                        }
+                    }
+                    StationSlotHit::ChestSlot(_) => {}
                 }
             }
-            if f.can_load_input(id) && active_count > 0 {
-                let used = f.load_input(id, 1);
-                if used > 0 {
-                    let _ = self.inventory.remove_item(id, used);
-                    let nm = crate::catalog::CATALOG_ITEMS[id].short;
-                    self.toasts
-                        .push(format!("OCAGA KONDU: +{used} {nm}"), mirugeng_render::hud::HUD_CYAN);
-                    self.audio.play(crate::audio::SoundId::UiClick);
-                    self.menu_dirty = true;
-                    return true;
+            OpenStation::Chest(idx) => {
+                if idx >= self.placed_chests.len() {
+                    self.close_station();
+                    self.set_cursor_lock(true);
+                    return;
                 }
-            }
-            if f.can_load_fuel(id) && active_count > 0 {
-                let used = f.load_fuel(id, 1);
-                if used > 0 {
-                    let _ = self.inventory.remove_item(id, used);
-                    let nm = crate::catalog::CATALOG_ITEMS[id].short;
-                    self.toasts
-                        .push(format!("OCAGA YAKIT: +{used} {nm}"), mirugeng_render::hud::HUD_GOLD);
-                    self.audio.play(crate::audio::SoundId::UiClick);
-                    self.menu_dirty = true;
-                    return true;
+                let Some(hit) = crate::gameplay_hud::hit_test_chest_panel(
+                    self.cursor_pos.0,
+                    self.cursor_pos.1,
+                    ext_w as f32,
+                    ext_h as f32,
+                ) else {
+                    return;
+                };
+                match hit {
+                    StationSlotHit::CloseButton => {
+                        self.close_station();
+                        self.set_cursor_lock(true);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    }
+                    StationSlotHit::ChestSlot(c) => {
+                        if self.placed_chests[idx]
+                            .shift_transfer_from_chest(c, &mut self.inventory)
+                        {
+                            self.audio.play(crate::audio::SoundId::ItemPickup);
+                            self.menu_dirty = true;
+                        }
+                    }
+                    StationSlotHit::InvSlot(i) => {
+                        if self.placed_chests[idx]
+                            .shift_transfer_to_chest(&mut self.inventory, i)
+                        {
+                            if i == self.inventory.active_slot
+                                && self.inventory.slots[i].is_none()
+                            {
+                                self.apply_active_hotbar_item();
+                            }
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                            self.menu_dirty = true;
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
-        let hint = f.smart_interact_hint(active_item);
-        let pct = (f.cook_ratio() * 100.0).round() as u32;
-        let burn_pct = (f.burn_ratio() * 100.0).round() as u32;
-        self.toasts.push(
-            format!("{hint} (IS:{pct}% YAKIT:{burn_pct}%)"),
-            mirugeng_render::hud::HUD_CYAN,
-        );
-        self.audio.play(crate::audio::SoundId::UiClick);
-        true
     }
 
     /// `E` tuşu: Nişangah altındaki yatakla etkileşir (doğma noktası ayarlar, geceyse sabaha atlar, can/enerji yeniler).
@@ -2599,12 +3377,7 @@ impl MirugengApp {
         if self.build.drag_start.is_none() {
             return;
         }
-        if self.is_bed_selected()
-            || self.is_door_selected()
-            || self.is_campfire_selected()
-            || self.is_torch_selected()
-            || self.is_furnace_selected()
-        {
+        if self.is_discrete_station_selected() {
             self.build.drag_start = None;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
@@ -2811,6 +3584,13 @@ impl MirugengApp {
                     else {
                         return;
                     };
+                    if let crate::gameplay_hud::OpenStation::Furnace(open_idx) = self.open_station {
+                        if open_idx == idx {
+                            self.close_station();
+                        } else if open_idx == self.placed_furnaces.len().saturating_sub(1) {
+                            self.open_station = crate::gameplay_hud::OpenStation::Furnace(idx);
+                        }
+                    }
                     let mut furnace = self.placed_furnaces.swap_remove(idx);
                     let res = self.world.apply_undo_edits(&furnace.undo_edits);
                     if res.carved_voxels > 0 {
@@ -2825,6 +3605,72 @@ impl MirugengApp {
                             let mat = crate::inventory::material_for_item(item_id);
                             self.debris
                                 .spawn_item_drop(furnace.pos.as_vec3(), mat, item_id, left);
+                        }
+                    }
+                    self.menu_dirty = true;
+                    self.apply_active_hotbar_item();
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return;
+                }
+                DiscreteUndoEntity::Chest { pos } => {
+                    let Some(idx) = self
+                        .placed_chests
+                        .iter()
+                        .position(|c| c.pos.distance_squared(pos) < 0.01)
+                    else {
+                        return;
+                    };
+                    if let crate::gameplay_hud::OpenStation::Chest(open_idx) = self.open_station {
+                        if open_idx == idx {
+                            self.close_station();
+                        } else if open_idx == self.placed_chests.len().saturating_sub(1) {
+                            self.open_station = crate::gameplay_hud::OpenStation::Chest(idx);
+                        }
+                    }
+                    let mut chest = self.placed_chests.swap_remove(idx);
+                    let res = self.world.apply_undo_edits(&chest.undo_edits);
+                    if res.carved_voxels > 0 {
+                        self.apply_carve_result(res, chest.pos.as_vec3());
+                    }
+                    let mut items = chest.drop_all_items();
+                    if let Some(item_idx) = entry.item_idx {
+                        items.push(crate::inventory::ItemStack::new(item_idx, 1));
+                    }
+                    for st in items {
+                        if let Some(left) = self.inventory.add_stack(st) {
+                            let mat = crate::inventory::material_for_item(left.item);
+                            self.debris.spawn_item_drop(
+                                chest.pos.as_vec3(),
+                                mat,
+                                left.item,
+                                left.count,
+                            );
+                        }
+                    }
+                    self.menu_dirty = true;
+                    self.apply_active_hotbar_item();
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return;
+                }
+                DiscreteUndoEntity::Workbench { pos } => {
+                    let Some(idx) = self
+                        .placed_workbenches
+                        .iter()
+                        .position(|w| w.pos.distance_squared(pos) < 0.01)
+                    else {
+                        return;
+                    };
+                    let wb = self.placed_workbenches.swap_remove(idx);
+                    let res = self.world.apply_undo_edits(&wb.undo_edits);
+                    if res.carved_voxels > 0 {
+                        self.apply_carve_result(res, wb.pos.as_vec3());
+                    }
+                    if let Some(item_idx) = entry.item_idx {
+                        let left = self.inventory.add_item(item_idx, 1);
+                        if left > 0 {
+                            let mat = crate::inventory::material_for_item(item_idx);
+                            self.debris
+                                .spawn_item_drop(wb.pos.as_vec3(), mat, item_idx, left);
                         }
                     }
                     self.menu_dirty = true;
