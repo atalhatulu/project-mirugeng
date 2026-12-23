@@ -614,7 +614,7 @@ impl MirugengApp {
                 let updated = (self.trees_enabled || self.plants_enabled || self.props_enabled)
                     && self
                         .flora_streamer
-                        .update(self.player.feet_position_f32(), &mut self.flora_lists);
+                        .update_async(self.player.feet_position_f32(), &mut self.flora_lists);
                 if updated {
                     self.flora_stream_flash = 1.0;
                     self.static_flora_colliders
@@ -1463,6 +1463,7 @@ impl MirugengApp {
             || self.open_station.is_open()
             || self.chat.show_timer > 0.0;
 
+        let t_hud = Instant::now();
         if self.worlds_panel_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.25 {
                 self.refresh_worlds_panel();
@@ -1502,6 +1503,7 @@ impl MirugengApp {
                 self.hud_timer = Instant::now();
             }
         }
+        let hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
 
         let sun_dir = self.sun_direction();
         let eye_f64 = self.player.eye_position_f64();
@@ -2343,7 +2345,7 @@ impl MirugengApp {
                     if frame_cpu_ms > 22.0 {
                         let _ = writeln!(
                             f,
-                            "[SPIKE] frame={frame_cpu_ms:.1}ms beg={begin_frame_ms:.1} stream={stream_ms:.1} async={async_poll_ms:.1} coarse={coarse_remesh_ms:.1} flora_s={flora_stream_ms:.1} gi={gi_sync_ms:.1} upd={update_scene_ms:.1} rec={record_ms:.1} end={end_frame_ms:.1} chunks={} tris={}K",
+                            "[SPIKE] frame={frame_cpu_ms:.1}ms beg={begin_frame_ms:.1} hud={hud_ms:.1} stream={stream_ms:.1} async={async_poll_ms:.1} coarse={coarse_remesh_ms:.1} flora_s={flora_stream_ms:.1} gi={gi_sync_ms:.1} upd={update_scene_ms:.1} rec={record_ms:.1} end={end_frame_ms:.1} chunks={} tris={}K",
                             s.rendered_chunks,
                             s.rendered_triangles / 1000,
                         );
@@ -2351,7 +2353,7 @@ impl MirugengApp {
                     if last_t.elapsed().as_secs_f32() >= 1.0 {
                         let _ = writeln!(
                             f,
-                            "[PERF-1S] res={}x{} fps={:.1} frame={:.2}ms max_cpu={:.2}ms cpu={:.2} beg={:.2} stream={:.2} flora_s={:.2} gi={:.2} upd={:.2} rec={:.2} end={:.2} gpu_ter={:.2} gpu_fl={:.2} gpu_wat={:.2} chunks={} tris={}K",
+                            "[PERF-1S] res={}x{} fps={:.1} frame={:.2}ms max_cpu={:.2}ms cpu={:.2} beg={:.2} hud={:.2} stream={:.2} flora_s={:.2} gi={:.2} upd={:.2} rec={:.2} end={:.2} gpu_ter={:.2} gpu_fl={:.2} gpu_wat={:.2} chunks={} tris={}K",
                             size.width,
                             size.height,
                             self.current_fps,
@@ -2359,6 +2361,7 @@ impl MirugengApp {
                             *max_ms,
                             frame_cpu_ms,
                             begin_frame_ms,
+                            hud_ms,
                             stream_ms,
                             flora_stream_ms,
                             gi_sync_ms,

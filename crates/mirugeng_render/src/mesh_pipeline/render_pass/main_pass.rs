@@ -787,9 +787,12 @@ impl VoxelMeshPipeline {
                         let sp_max_d = match sp {
                             crate::flora::SPECIES_GRASS
                             | crate::flora::SPECIES_PINE
-                            | crate::flora::SPECIES_BOULDER => 52.0,
-                            crate::flora::SPECIES_FLOWER => 64.0,
-                            crate::flora::SPECIES_BUSH | crate::flora::SPECIES_OAK => 72.0,
+                            | crate::flora::SPECIES_BOULDER => 42.0,
+                            crate::flora::SPECIES_FLOWER
+                            | crate::flora::SPECIES_TULIP_CLUSTER => 52.0,
+                            crate::flora::SPECIES_BUSH
+                            | crate::flora::SPECIES_OAK
+                            | crate::flora::SPECIES_LILYPAD => 68.0,
                             s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                 ..crate::flora::SPECIES_PROP_LOG_BASE)
                                 .contains(&s) =>

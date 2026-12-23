@@ -856,6 +856,10 @@ pub fn draw_survival_vitals_hud(
 pub struct MinimapCache {
     size: usize,
     pixels: Vec<u8>,
+    cached_heights: Vec<f32>,
+    cached_biomes: Vec<u8>,
+    last_grid_origin: Option<(i32, i32)>,
+    last_rebuild_time: Option<std::time::Instant>,
     last_pos: Option<Vec3>,
     last_seed: u64,
     last_zoom_idx: usize,
@@ -882,6 +886,10 @@ impl MinimapCache {
         Self {
             size: Self::MAP_SIZE,
             pixels: vec![MAP_DEEP_OCEAN; Self::MAP_SIZE * Self::MAP_SIZE],
+            cached_heights: Vec::new(),
+            cached_biomes: Vec::new(),
+            last_grid_origin: None,
+            last_rebuild_time: None,
             last_pos: None,
             last_seed: 0,
             last_zoom_idx: usize::MAX,
@@ -891,6 +899,8 @@ impl MinimapCache {
 
     pub fn invalidate(&mut self) {
         self.last_pos = None;
+        self.last_grid_origin = None;
+        self.last_rebuild_time = None;
     }
 
     /// Haritayı 1 kademe yakınlaştırır (`+`).
@@ -898,6 +908,8 @@ impl MinimapCache {
         if self.zoom_idx > 0 {
             self.zoom_idx -= 1;
             self.last_pos = None;
+            self.last_grid_origin = None;
+            self.last_rebuild_time = None;
             true
         } else {
             false
@@ -909,6 +921,8 @@ impl MinimapCache {
         if self.zoom_idx + 1 < Self::ZOOM_METERS_PER_CELL.len() {
             self.zoom_idx += 1;
             self.last_pos = None;
+            self.last_grid_origin = None;
+            self.last_rebuild_time = None;
             true
         } else {
             false
@@ -947,20 +961,34 @@ impl MinimapCache {
         flora_lists: &[Vec<FloraInstance>],
     ) {
         let cell_m = Self::ZOOM_METERS_PER_CELL[self.zoom_idx.min(Self::ZOOM_METERS_PER_CELL.len() - 1)];
-        let move_thresh = (cell_m * 0.75).clamp(0.4, 3.0);
-        let need_rebuild = self.last_seed != seed
+        let cur_origin = (
+            (player_pos.x / cell_m).floor() as i32,
+            (player_pos.z / cell_m).floor() as i32,
+        );
+        let move_thresh = (cell_m * 2.0).clamp(1.5, 6.0);
+        let force_rebuild = self.last_seed != seed
             || self.last_zoom_idx != self.zoom_idx
-            || match self.last_pos {
-                None => true,
-                Some(p) => {
-                    let dx = p.x - player_pos.x;
-                    let dz = p.z - player_pos.z;
-                    dx * dx + dz * dz >= move_thresh * move_thresh
-                }
-            };
+            || self.last_grid_origin.is_none();
+        let moved_enough = match self.last_pos {
+            None => true,
+            Some(p) => {
+                let dx = p.x - player_pos.x;
+                let dz = p.z - player_pos.z;
+                dx * dx + dz * dz >= move_thresh * move_thresh
+            }
+        };
+        let throttle_ok = self
+            .last_rebuild_time
+            .is_none_or(|t| t.elapsed().as_secs_f32() >= 0.25);
+        let need_rebuild = force_rebuild || (moved_enough && throttle_ok);
 
         if need_rebuild {
-            self.rebuild_terrain(player_pos, seed, flora_lists);
+            let snapped_center = Vec3::new(
+                (cur_origin.0 as f32 + 0.5) * cell_m,
+                player_pos.y,
+                (cur_origin.1 as f32 + 0.5) * cell_m,
+            );
+            self.rebuild_terrain(snapped_center, cur_origin, seed, flora_lists);
             self.last_pos = Some(player_pos);
             self.last_seed = seed;
             self.last_zoom_idx = self.zoom_idx;
@@ -1027,69 +1055,98 @@ impl MinimapCache {
     fn rebuild_terrain(
         &mut self,
         center: Vec3,
+        cur_origin: (i32, i32),
         seed: u64,
         flora_lists: &[Vec<FloraInstance>],
     ) {
         let s = self.size;
         let cp = Self::CELL_PX;
-        let grid = s / cp; // 34x34 voksel karosu
+        let grid = s / cp; // 68x68 voksel karosu
         let half_g = (grid as f32) * 0.5;
         let cell_m = Self::ZOOM_METERS_PER_CELL[self.zoom_idx.min(Self::ZOOM_METERS_PER_CELL.len() - 1)];
         let step_h_m = (cell_m * 0.9).clamp(1.0, 4.5);
 
-        let mut heights = vec![0.0f32; grid * grid];
-        let mut cell_col = vec![MAP_DEEP_OCEAN; grid * grid];
+        let total = grid * grid;
+        let mut heights = vec![0.0f32; total];
+        let mut cell_col = vec![MAP_DEEP_OCEAN; total];
 
-        for gy in 0..grid {
-            let wz = center.z + (gy as f32 + 0.5 - half_g) * cell_m;
-            for gx in 0..grid {
-                let wx = center.x + (gx as f32 + 0.5 - half_g) * cell_m;
-                heights[gy * grid + gx] = sample_landscape_height_m(wx, wz, seed);
-            }
-        }
+        let can_shift = self.last_seed == seed
+            && self.last_zoom_idx == self.zoom_idx
+            && self.cached_heights.len() == total
+            && self.cached_biomes.len() == total
+            && self.last_grid_origin.is_some();
 
-        for gy in 0..grid {
-            let wz = center.z + (gy as f32 + 0.5 - half_g) * cell_m;
-            for gx in 0..grid {
-                let wx = center.x + (gx as f32 + 0.5 - half_g) * cell_m;
-                let h = heights[gy * grid + gx];
-                let code = if h < LANDSCAPE_WATER_Y_M - 6.0 {
-                    MAP_DEEP_OCEAN
-                } else if h < LANDSCAPE_WATER_Y_M - 1.5 {
-                    MAP_SHALLOW_OCEAN
-                } else if h < LANDSCAPE_WATER_Y_M + 0.3 {
-                    MAP_TROPICAL_REEF
-                } else if h < LANDSCAPE_WATER_Y_M + 2.0 {
-                    MAP_DESERT // kıyı kumsalı
-                } else if h > 158.0 {
-                    MAP_POLAR_SNOW
-                } else if h > 124.0 {
-                    MAP_MOUNTAIN
-                } else {
-                    match sample_biome_at(wx, wz, seed) {
-                        BiomeId::Desert => MAP_DESERT,
-                        BiomeId::Badlands => MAP_RED_CANYON,
-                        BiomeId::Savanna => MAP_SAVANNA,
-                        BiomeId::Tundra => MAP_TUNDRA,
-                        BiomeId::Taiga | BiomeId::Swamp => MAP_TAIGA,
-                        BiomeId::Jungle => MAP_RAINFOREST,
-                        BiomeId::Volcanic => MAP_MOUNTAIN,
-                        BiomeId::Plains | BiomeId::TemperateForest => {
-                            // Yükseklik basamağına göre canlı voksel çayır/tepe tonları
-                            let band = ((h - LANDSCAPE_WATER_Y_M) / 14.0).floor() as i32;
-                            if band <= 1 {
-                                MAP_TEMPERATE
-                            } else if band == 2 {
-                                MAP_RAINFOREST
-                            } else {
-                                MAP_TAIGA
-                            }
+        let (dx_cells, dz_cells) = if let (true, Some((prev_ox, prev_oz))) = (can_shift, self.last_grid_origin) {
+            (cur_origin.0 - prev_ox, cur_origin.1 - prev_oz)
+        } else {
+            (i32::MAX, i32::MAX)
+        };
+        let use_shift = dx_cells.abs() < grid as i32 && dz_cells.abs() < grid as i32;
+
+        let sample_cell_biome = |wx: f32, wz: f32, h: f32| -> u8 {
+            if h < LANDSCAPE_WATER_Y_M - 6.0 {
+                MAP_DEEP_OCEAN
+            } else if h < LANDSCAPE_WATER_Y_M - 1.5 {
+                MAP_SHALLOW_OCEAN
+            } else if h < LANDSCAPE_WATER_Y_M + 0.3 {
+                MAP_TROPICAL_REEF
+            } else if h < LANDSCAPE_WATER_Y_M + 2.0 {
+                MAP_DESERT // kıyı kumsalı
+            } else if h > 158.0 {
+                MAP_POLAR_SNOW
+            } else if h > 124.0 {
+                MAP_MOUNTAIN
+            } else {
+                match sample_biome_at(wx, wz, seed) {
+                    BiomeId::Desert => MAP_DESERT,
+                    BiomeId::Badlands => MAP_RED_CANYON,
+                    BiomeId::Savanna => MAP_SAVANNA,
+                    BiomeId::Tundra => MAP_TUNDRA,
+                    BiomeId::Taiga | BiomeId::Swamp => MAP_TAIGA,
+                    BiomeId::Jungle => MAP_RAINFOREST,
+                    BiomeId::Volcanic => MAP_MOUNTAIN,
+                    BiomeId::Plains | BiomeId::TemperateForest => {
+                        let band = ((h - LANDSCAPE_WATER_Y_M) / 14.0).floor() as i32;
+                        if band <= 1 {
+                            MAP_TEMPERATE
+                        } else if band == 2 {
+                            MAP_RAINFOREST
+                        } else {
+                            MAP_TAIGA
                         }
                     }
-                };
-                cell_col[gy * grid + gx] = code;
+                }
+            }
+        };
+
+        for gy in 0..grid {
+            let wz = center.z + (gy as f32 + 0.5 - half_g) * cell_m;
+            for gx in 0..grid {
+                let dst = gy * grid + gx;
+                if use_shift {
+                    let src_x = gx as i32 + dx_cells;
+                    let src_y = gy as i32 + dz_cells;
+                    if src_x >= 0 && src_x < grid as i32 && src_y >= 0 && src_y < grid as i32 {
+                        let src = src_y as usize * grid + src_x as usize;
+                        heights[dst] = self.cached_heights[src];
+                        cell_col[dst] = self.cached_biomes[src];
+                        continue;
+                    }
+                }
+                let wx = center.x + (gx as f32 + 0.5 - half_g) * cell_m;
+                let h = sample_landscape_height_m(wx, wz, seed);
+                heights[dst] = h;
+                cell_col[dst] = sample_cell_biome(wx, wz, h);
             }
         }
+
+        self.cached_heights = heights;
+        self.cached_biomes = cell_col;
+        self.last_grid_origin = Some(cur_origin);
+        self.last_rebuild_time = Some(std::time::Instant::now());
+
+        let heights = &self.cached_heights;
+        let cell_col = &self.cached_biomes;
 
         // Her 2×2 mikro-voksel karosunu gerçek kuzeybatı güneş eğimi (hillshade) + basamak konturuyla çiz
         for gy in 0..grid {
@@ -2341,6 +2398,24 @@ mod tests {
         draw_compass_hud(&mut canvas, 1.2);
         draw_survival_vitals_hud(&mut canvas, &vitals, &inv, false);
         minimap.draw(&mut canvas, Vec3::new(0.0, 80.0, 0.0), 1.2, 42, &empty_flora);
+    }
+
+    #[test]
+    fn test_minimap_sliding_shift_matches_full_rebuild() {
+        let mut canvas = DebugHudCanvas::new();
+        let empty_flora: Vec<Vec<FloraInstance>> = Vec::new();
+        let mut shifted = MinimapCache::new();
+        shifted.draw(&mut canvas, Vec3::new(0.5, 80.0, 0.5), 0.0, 42, &empty_flora);
+        // Bypass throttle so shifted rebuild runs immediately.
+        shifted.last_rebuild_time = None;
+        shifted.draw(&mut canvas, Vec3::new(4.5, 80.0, 2.5), 0.0, 42, &empty_flora);
+
+        let mut fresh = MinimapCache::new();
+        fresh.draw(&mut canvas, Vec3::new(4.5, 80.0, 2.5), 0.0, 42, &empty_flora);
+        assert_eq!(
+            shifted.pixels, fresh.pixels,
+            "kayan pencere guncellemesi tam yeniden uretimle ayni olmalidir"
+        );
     }
 
     #[test]

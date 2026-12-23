@@ -27,8 +27,10 @@ pub const FLORA_CELL_RADIUS: i32 = 6;
 /// 5×5 = 25 detay hücre (çimen, eğrelti, sazlık, çiçek).
 pub const DETAIL_CELL_RADIUS: i32 = 2;
 /// Kare başına üretilecek maksimum makro hücre sayısı (sıfır-takılma bütçesi).
+#[cfg(test)]
 pub const MAX_MACRO_CELLS_PER_FRAME: usize = 2;
 /// Kare başına üretilecek maksimum detay hücre sayısı (sıfır-takılma bütçesi).
+#[cfg(test)]
 pub const MAX_DETAIL_CELLS_PER_FRAME: usize = 2;
 
 const TREE_STRIDE_M: f32 = 9.2;
@@ -812,6 +814,20 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
     out
 }
 
+struct FloraGenJob {
+    gen_id: u64,
+    seed: u64,
+    spawn_pos: Vec3,
+    macro_coords: Vec<(i32, i32)>,
+    detail_coords: Vec<(i32, i32)>,
+}
+
+struct FloraGenResult {
+    gen_id: u64,
+    macro_cells: Vec<((i32, i32), CellMacroFlora)>,
+    detail_cells: Vec<((i32, i32), CellDetailFlora)>,
+}
+
 pub struct FloraCellStreamer {
     seed: u64,
     spawn_pos: Vec3,
@@ -822,6 +838,11 @@ pub struct FloraCellStreamer {
     pending_macro: Vec<(i32, i32)>,
     pending_detail: Vec<(i32, i32)>,
     removed_keys: HashSet<(i32, i32)>,
+    gen_id: u64,
+    worker_tx: Option<std::sync::mpsc::Sender<FloraGenJob>>,
+    worker_rx: Option<std::sync::mpsc::Receiver<FloraGenResult>>,
+    in_flight: usize,
+    pending_evict_rebuild: bool,
 }
 
 impl Default for FloraCellStreamer {
@@ -842,7 +863,49 @@ impl FloraCellStreamer {
             pending_macro: Vec::new(),
             pending_detail: Vec::new(),
             removed_keys: HashSet::new(),
+            gen_id: 0,
+            worker_tx: None,
+            worker_rx: None,
+            in_flight: 0,
+            pending_evict_rebuild: false,
         }
+    }
+
+    fn ensure_worker(&mut self) {
+        if self.worker_tx.is_some() {
+            return;
+        }
+        let (job_tx, job_rx) = std::sync::mpsc::channel::<FloraGenJob>();
+        let (res_tx, res_rx) = std::sync::mpsc::channel::<FloraGenResult>();
+        let _ = std::thread::Builder::new()
+            .name("mirugeng-flora".to_string())
+            .spawn(move || {
+                while let Ok(job) = job_rx.recv() {
+                    let mut macro_cells = Vec::with_capacity(job.macro_coords.len());
+                    for (cx, cz) in job.macro_coords {
+                        macro_cells.push((
+                            (cx, cz),
+                            generate_macro_cell(cx, cz, job.seed, job.spawn_pos),
+                        ));
+                    }
+                    let mut detail_cells = Vec::with_capacity(job.detail_coords.len());
+                    for (cx, cz) in job.detail_coords {
+                        detail_cells.push(((cx, cz), generate_detail_cell(cx, cz, job.seed)));
+                    }
+                    if res_tx
+                        .send(FloraGenResult {
+                            gen_id: job.gen_id,
+                            macro_cells,
+                            detail_cells,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        self.worker_tx = Some(job_tx);
+        self.worker_rx = Some(res_rx);
     }
 
     /// Kuyrukta henüz üretilmemiş makro veya detay hücresi varsa `true` döner.
@@ -866,6 +929,12 @@ impl FloraCellStreamer {
         self.pending_macro.clear();
         self.pending_detail.clear();
         self.removed_keys.clear();
+        self.gen_id = self.gen_id.wrapping_add(1);
+        self.in_flight = 0;
+        self.pending_evict_rebuild = false;
+        if let Some(rx) = &self.worker_rx {
+            while rx.try_recv().is_ok() {}
+        }
 
         let center = world_to_cell(spawn_pos);
         self.center_cell = Some(center);
@@ -945,6 +1014,7 @@ impl FloraCellStreamer {
     /// mesafeye göre sıralayarak kuyruğa alır. Her çağrıda en fazla
     /// `MAX_MACRO_CELLS_PER_FRAME` + `MAX_DETAIL_CELLS_PER_FRAME` hücre üretir.
     /// Kuyruk boş ve oyuncu aynı hücrede ise 0 maliyetle hemen `false` döner.
+    #[cfg(test)]
     pub fn update(
         &mut self,
         player_pos: Vec3,
@@ -1028,6 +1098,103 @@ impl FloraCellStreamer {
         }
     }
 
+    /// Arka plan thread'i ile bloklamayan flora hücre streaming güncellemesi.
+    /// Ana thread üzerinde asla hücre üretmez; tüm yeni hücreler tamamlandığında
+    /// `rebuild_static_lists` yalnızca 1 kez çağrılır.
+    pub fn update_async(
+        &mut self,
+        player_pos: Vec3,
+        flora_lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT],
+    ) -> bool {
+        self.ensure_worker();
+        let mut completed_any = false;
+        if let Some(rx) = &self.worker_rx {
+            while let Ok(res) = rx.try_recv() {
+                if res.gen_id != self.gen_id {
+                    continue;
+                }
+                self.in_flight = self.in_flight.saturating_sub(1);
+                for (coord, cell) in res.macro_cells {
+                    self.macro_cells.entry(coord).or_insert(cell);
+                    completed_any = true;
+                }
+                for (coord, cell) in res.detail_cells {
+                    self.detail_cells.entry(coord).or_insert(cell);
+                    completed_any = true;
+                }
+            }
+        }
+
+        let cur = world_to_cell(player_pos);
+        if self.center_cell != Some(cur) || self.detail_center != Some(cur) {
+            self.center_cell = Some(cur);
+            self.detail_center = Some(cur);
+
+            let prev_macro = self.macro_cells.len();
+            self.macro_cells
+                .retain(|&coord, _| chebyshev_dist(coord, cur) <= FLORA_CELL_RADIUS);
+            let prev_detail = self.detail_cells.len();
+            self.detail_cells
+                .retain(|&coord, _| chebyshev_dist(coord, cur) <= DETAIL_CELL_RADIUS);
+            if self.macro_cells.len() != prev_macro || self.detail_cells.len() != prev_detail {
+                self.pending_evict_rebuild = true;
+            }
+
+            let mut missing_macro = Vec::new();
+            for dz in -FLORA_CELL_RADIUS..=FLORA_CELL_RADIUS {
+                for dx in -FLORA_CELL_RADIUS..=FLORA_CELL_RADIUS {
+                    let coord = (cur.0 + dx, cur.1 + dz);
+                    if !self.macro_cells.contains_key(&coord) {
+                        missing_macro.push(coord);
+                    }
+                }
+            }
+            missing_macro.sort_by_key(|&c| {
+                let d0 = c.0 - cur.0;
+                let d1 = c.1 - cur.1;
+                d0 * d0 + d1 * d1
+            });
+
+            let mut missing_detail = Vec::new();
+            for dz in -DETAIL_CELL_RADIUS..=DETAIL_CELL_RADIUS {
+                for dx in -DETAIL_CELL_RADIUS..=DETAIL_CELL_RADIUS {
+                    let coord = (cur.0 + dx, cur.1 + dz);
+                    if !self.detail_cells.contains_key(&coord) {
+                        missing_detail.push(coord);
+                    }
+                }
+            }
+            missing_detail.sort_by_key(|&c| {
+                let d0 = c.0 - cur.0;
+                let d1 = c.1 - cur.1;
+                d0 * d0 + d1 * d1
+            });
+
+            if !missing_macro.is_empty() || !missing_detail.is_empty() {
+                if let Some(tx) = &self.worker_tx {
+                    let job = FloraGenJob {
+                        gen_id: self.gen_id,
+                        seed: self.seed,
+                        spawn_pos: self.spawn_pos,
+                        macro_coords: missing_macro,
+                        detail_coords: missing_detail,
+                    };
+                    if tx.send(job).is_ok() {
+                        self.in_flight += 1;
+                    }
+                }
+            }
+        }
+
+        if (completed_any || self.pending_evict_rebuild) && self.in_flight == 0 {
+            self.pending_evict_rebuild = false;
+            self.rebuild_static_lists(flora_lists);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Kesilen ağaç veya kırılan prop konumunu kalıcı olarak işaretler.
     pub fn mark_removed(&mut self, world_pos: Vec3) {
         self.removed_keys.insert(flora_remove_key(world_pos));
@@ -1042,18 +1209,23 @@ impl FloraCellStreamer {
         }
         flora_lists[SPECIES_LILYPAD].clear();
         flora_lists[SPECIES_TULIP_CLUSTER].clear();
+        let no_removed = self.removed_keys.is_empty();
         for cell in self.macro_cells.values() {
             for &(sp, inst) in &cell.entries {
                 if sp >= SPECIES_OBJ_BASE && sp != SPECIES_LILYPAD && sp != SPECIES_TULIP_CLUSTER {
                     continue;
                 }
-                let key = flora_remove_key(Vec3::new(
-                    inst.pos_scale[0],
-                    inst.pos_scale[1],
-                    inst.pos_scale[2],
-                ));
-                if !self.removed_keys.contains(&key) {
+                if no_removed {
                     flora_lists[sp].push(inst);
+                } else {
+                    let key = flora_remove_key(Vec3::new(
+                        inst.pos_scale[0],
+                        inst.pos_scale[1],
+                        inst.pos_scale[2],
+                    ));
+                    if !self.removed_keys.contains(&key) {
+                        flora_lists[sp].push(inst);
+                    }
                 }
             }
         }
@@ -1062,13 +1234,17 @@ impl FloraCellStreamer {
                 if sp >= SPECIES_OBJ_BASE && sp != SPECIES_LILYPAD && sp != SPECIES_TULIP_CLUSTER {
                     continue;
                 }
-                let key = flora_remove_key(Vec3::new(
-                    inst.pos_scale[0],
-                    inst.pos_scale[1],
-                    inst.pos_scale[2],
-                ));
-                if !self.removed_keys.contains(&key) {
+                if no_removed {
                     flora_lists[sp].push(inst);
+                } else {
+                    let key = flora_remove_key(Vec3::new(
+                        inst.pos_scale[0],
+                        inst.pos_scale[1],
+                        inst.pos_scale[2],
+                    ));
+                    if !self.removed_keys.contains(&key) {
+                        flora_lists[sp].push(inst);
+                    }
                 }
             }
         }
@@ -1160,5 +1336,28 @@ mod tests {
                 == target_key
         });
         assert!(!still_exists, "mark_removed yapilan agac geri dogmamali");
+    }
+
+    #[test]
+    fn test_flora_cell_streamer_async_generates_without_blocking() {
+        let mut lists: [Vec<FloraInstance>; FLORA_SPECIES_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        let mut streamer = FloraCellStreamer::new();
+        streamer.reset(DEFAULT_WORLD_SEED, Vec3::ZERO, &mut lists);
+
+        let far = Vec3::new(5000.0, 80.0, 5000.0);
+        assert!(!streamer.update_async(far, &mut lists));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut done = false;
+        while std::time::Instant::now() < deadline {
+            if streamer.update_async(far, &mut lists) {
+                done = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(done, "arka plan flora uretimi zamaninda tamamlanmali");
+        let static_total: usize = lists[..SPECIES_OBJ_BASE].iter().map(|v| v.len()).sum();
+        assert!(static_total > 0, "async uretim sonrasi flora dolu olmali");
     }
 }
