@@ -17,6 +17,7 @@ impl PostProcessResources {
         full_ext: vk::Extent2D,
         color_sub: vk::ImageSubresourceRange,
         below_clouds: bool,
+        use_depth: bool,
     ) {
         let to_read = vk::ImageMemoryBarrier2::default()
             .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
@@ -53,7 +54,12 @@ impl PostProcessResources {
         };
         let c_ext = self.cloud_target.extent;
         let push = PostPushConstants {
-            params: [4.0, if below_clouds { 1.0 } else { 0.0 }, 0.0, 0.0],
+            params: [
+                4.0,
+                if below_clouds { 1.0 } else { 0.0 },
+                if use_depth { 1.0 } else { 0.0 },
+                0.0,
+            ],
             texel_fxaa: [
                 1.0 / c_ext.width.max(1) as f32,
                 1.0 / c_ext.height.max(1) as f32,

@@ -14,6 +14,7 @@ pub mod terrain_noise;
 pub use editable_world::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, ChunkVoxelDelta,
     EditableMicroWorld, FluidSweGrid, FoamCube, InfiniteChunkStreamer, QuantizedWaterColumn,
+    SparseSweGrid, SparseSweSource, SWE_TILE_DIM,
     StreamTick, StreamedChunkResult, SweCell, SweConfig, SweSource, SweStepStats,
     SweVisualSnapshot, WaterFlowTick, WaterfallParticle, LOD_COUNT, LOD_VOXEL_M,
 };
@@ -292,8 +293,13 @@ pub mod material {
             WET_GRAVEL => "CAKIL",
             SNOW => "KAR",
             ICE_CORE | PACKED_ICE => "BUZ",
-            WOOD | BIRCH_WOOD | PINE_WOOD => "ODUN",
-            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES => "YAPRAK",
+            WOOD | BIRCH_WOOD | PINE_WOOD | TREE_WILLOW_WOOD | TREE_OAK_BRANCH
+            | TREE_PINE_BRANCH | TREE_BIRCH_BRANCH | TREE_WILLOW_BRANCH => "ODUN",
+            LEAVES | BIRCH_LEAVES | AUTUMN_LEAVES | CHERRY_LEAVES | PINE_LEAVES
+            | TREE_OAK_LEAF_A | TREE_OAK_LEAF_B | TREE_PINE_LEAF_A | TREE_PINE_LEAF_B
+            | TREE_BIRCH_LEAF_A | TREE_BIRCH_LEAF_B | TREE_WILLOW_LEAF_A | TREE_WILLOW_LEAF_B => {
+                "YAPRAK"
+            }
             CRYSTAL => "AYNA",
             PRISM => "PRIZMA",
             CAMPFIRE_EMBER => "ISIK",
@@ -341,6 +347,19 @@ pub mod material {
             PRISM => "PRISM",
             PINE_WOOD => "PINE_WOOD",
             PINE_LEAVES => "PINE_LEAVES",
+            TREE_OAK_LEAF_A => "TREE_OAK_LEAF_A",
+            TREE_OAK_LEAF_B => "TREE_OAK_LEAF_B",
+            TREE_PINE_LEAF_A => "TREE_PINE_LEAF_A",
+            TREE_PINE_LEAF_B => "TREE_PINE_LEAF_B",
+            TREE_BIRCH_LEAF_A => "TREE_BIRCH_LEAF_A",
+            TREE_BIRCH_LEAF_B => "TREE_BIRCH_LEAF_B",
+            TREE_WILLOW_LEAF_A => "TREE_WILLOW_LEAF_A",
+            TREE_WILLOW_LEAF_B => "TREE_WILLOW_LEAF_B",
+            TREE_WILLOW_WOOD => "TREE_WILLOW_WOOD",
+            TREE_OAK_BRANCH => "TREE_OAK_BRANCH",
+            TREE_PINE_BRANCH => "TREE_PINE_BRANCH",
+            TREE_BIRCH_BRANCH => "TREE_BIRCH_BRANCH",
+            TREE_WILLOW_BRANCH => "TREE_WILLOW_BRANCH",
             COAL_ORE => "COAL_ORE",
             IRON_ORE => "IRON_ORE",
             _ => "UNKNOWN",

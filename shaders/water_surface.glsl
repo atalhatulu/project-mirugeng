@@ -78,9 +78,9 @@
                                   + noise2(vec2(wf_u * 5.2 - time * 0.8, wf_y * 2.8 + time * 6.0)) * 0.35;
                 float plunge_mist = clamp(max(ao_plunge * 0.92, sea_plunge * 0.88) * (0.65 + 0.65 * plunge_turb), 0.0, 1.0);
                 float lip_froth = smoothstep(0.56, 0.88, st2 * 0.55 + st3 * 0.45) * 0.55 * wf_drop_mask;
-                float wf_foam = clamp((cascade_foam * 0.72 + plunge_mist * 0.85 + lip_froth * 0.35) * smoothstep(SEA_LEVEL_Y + 0.08, SEA_LEVEL_Y + 0.40, wf_y), 0.0, 1.0);
+                float wf_foam = clamp((cascade_foam * 0.36 + plunge_mist * 0.50 + lip_froth * 0.25) * smoothstep(SEA_LEVEL_Y + 0.08, SEA_LEVEL_Y + 0.40, wf_y), 0.0, 0.72);
                 if (in_swe_box) {
-                    wf_foam *= 0.22;
+                    wf_foam *= 0.30;
                 }
 
                 // Akan su yüzeyi için dinamik normal dalgalanması (güneş pırıltısı + Fresnel)
@@ -93,23 +93,25 @@
                 float fresnel_wf = 0.04 + 0.96 * pow(1.0 - ndotv_wf, 4.5);
                 vec3 refl_wf = sky_gradient(reflect(-view_dir, wn_wf), light_dir) * mix(0.45, 0.88, day_t);
 
-                vec3 wf_core = mix(vec3(0.012, 0.055, 0.075), vec3(0.065, 0.46, 0.49), day_t);
-                vec3 wf_foam_col = mix(vec3(0.16, 0.22, 0.34), vec3(0.98, 0.99, 1.00), day_t);
+                vec3 wf_core = mix(vec3(0.008, 0.040, 0.060), vec3(0.032, 0.310, 0.445), day_t);
+                vec3 wf_foam_col = mix(vec3(0.16, 0.22, 0.34), vec3(0.92, 0.97, 0.99), day_t);
                 float wf_light = 0.46 + 0.54 * shadow * (0.45 + 0.55 * max(dot(wn_wf, light_dir), 0.0));
 
                 // Arkadan güneş alan şelale sis/köpük parıltısı (SSS)
                 float wf_sss = pow(max(dot(-view_dir, light_dir), 0.0), 3.0) * shadow * active_int;
-                vec3 wf_glow = mix(vec3(0.04, 0.14, 0.18), vec3(0.55, 0.92, 0.96), day_t) * wf_sss * (0.28 + 0.45 * plunge_mist);
+                vec3 wf_glow = mix(vec3(0.03, 0.11, 0.16), vec3(0.40, 0.82, 0.90), day_t) * wf_sss * (0.20 + 0.35 * plunge_mist);
 
-                vec3 half_wf = normalize(light_dir + view_dir);
-                float wf_spec = pow(max(dot(wn_wf, half_wf), 0.0), 140.0) * active_int * shadow * 1.15;
+                vec3 h_wf_raw = light_dir + view_dir;
+                float h_wf_len = length(h_wf_raw);
+                vec3 half_wf = (h_wf_len > 1e-5) ? (h_wf_raw / h_wf_len) : wn_wf;
+                float wf_spec = pow(max(dot(wn_wf, half_wf), 0.0), 140.0) * active_int * shadow * 0.95;
 
-                vec3 wf_lit = mix(wf_core, refl_wf, fresnel_wf * 0.42) * wf_light;
-                wf_lit = mix(wf_lit, wf_foam_col * (0.58 + 0.42 * shadow), wf_foam * 0.88);
+                vec3 wf_lit = mix(wf_core, refl_wf, fresnel_wf * 0.38) * wf_light;
+                wf_lit = mix(wf_lit, wf_foam_col * (0.58 + 0.42 * shadow), wf_foam * 0.58);
                 wf_lit += light_col * wf_spec * (1.0 - wf_foam * 0.55) + wf_glow;
 
                 lit = wf_lit;
-                out_alpha = clamp(0.74 + wf_foam * 0.24, 0.74, 0.98);
+                out_alpha = clamp(0.54 + wf_foam * 0.28, 0.54, 0.86);
             } else {
                 // Yatay su yüzeyi: okyanus / göl + yükseltilmiş akan nehirler (> SEA_LEVEL_Y + 0.5 m)
                 float river_t = smoothstep(SEA_LEVEL_Y + 0.5, SEA_LEVEL_Y + 1.5, v_world_pos.y);
@@ -219,7 +221,7 @@
                 // 1) Düzlemsel Y = SEA_LEVEL_Y su yansıması (zoom ve aşağı bakışta bile ekran dışındaki tüm ağaç/dağları yansıtır!)
                 if (cam_pos.y > SEA_LEVEL_Y + 0.02 && planar_plane_w > 0.01) {
                     vec2 p_uv = clamp(
-                        (gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0))) + wn.xz * (0.022 / (1.0 + dist * 0.012)),
+                        (gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0))) + wn.xz * (0.022 / (1.0 + dist * 0.012)),
                         vec2(0.002),
                         vec2(0.998)
                     );
@@ -294,7 +296,9 @@
     #endif
 
                 // Keskin güneş parıltıları (sparkle glint + dar + geniş güneş yolu)
-                vec3 half_v = normalize(light_dir + view_dir);
+                vec3 h_v_raw = light_dir + view_dir;
+                float h_v_len = length(h_v_raw);
+                vec3 half_v = (h_v_len > 1e-5) ? (h_v_raw / h_v_len) : wn;
                 float ndoth = max(dot(wn, half_v), 0.0);
                 float glint_n = noise2(wp * 9.5 - w_drift * 1.45 + vec2(time * 0.9, -time * 0.7));
                 float spec_sparkle = pow(ndoth, 768.0) * (0.65 + 1.35 * smoothstep(0.48, 0.86, glint_n)) * active_int * shadow;
@@ -306,7 +310,7 @@
                 float vert_depth = 18.0;
                 vec3 underwater_bg = vec3(0.0);
     #if WATER_PASS == 1
-                vec2 screen_uv = clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999));
+                vec2 screen_uv = clamp(gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0)), vec2(0.001), vec2(0.999));
                 float raw_scene_z = texture(depth_tex, screen_uv).r;
                 // D32_SFLOAT normal-Z'de z_near=0.1m iken 500m'de z=0.9998 olur; 0.9999995 ile 1km+ boyunca sıfır kesilme!
                 if (raw_scene_z < 0.9999995) {

@@ -156,7 +156,7 @@ vec3 uw_god_rays(vec2 uv, float aspect, float depth_m, float t, float sub_t) {
     vec2 to_sun = uv - sun_uv;
     vec2 to_sun_a = vec2(to_sun.x * aspect, to_sun.y);
     float dist = length(to_sun_a);
-    float ang = atan(to_sun_a.y, to_sun_a.x);
+    float ang = (dist > 1e-5) ? atan(to_sun_a.y, to_sun_a.x) : 0.0;
 
     // Yüzey dalgalarıyla titreşen çoklu hacimsel güneş huzmeleri (crepuscular shafts)
     float s1 = sin(ang * 9.0 + t * 0.55) * 0.5 + 0.5;
@@ -359,17 +359,15 @@ void main() {
     }
 
     if (mode == 4) {
-        // Derinlik-duyarlı (bilateral) 5-örnekli yarım-çözünürlüklü bulut harmanlama:
-        // Ağaç, kuş ve arazi kenarlarına bulutun veya gökyüzüne boşluğun sızmasını (mavimsi halo) engeller.
-        float d0 = texture(aux_tex, v_uv).r;
-        bool sky0 = (d0 >= 0.9999995);
+        // Derinlik-duyarlı (bilateral) 3x3 Gauss yarım-çözünürlüklü bulut harmanlama.
+        // Yansıma / env_cube geçişlerinde (pc.params.z < 0.5) ana sahne derinlik tamponu okunmaz!
+        bool use_depth = (pc.params.z > 0.5);
+        float d0 = use_depth ? texture(aux_tex, v_uv).r : 1.0;
+        bool sky0 = !use_depth || (d0 >= 0.9999995);
         // Kamera bulut tabanının altında ve su üstündeyken yakın ağaç/kuş/arazi üzerine yarım-çözünürlük bulut sızmasın
-        if (!sky0 && pc.params.y > 0.5 && d0 < 0.99995) {
+        if (use_depth && !sky0 && pc.params.y > 0.5 && d0 < 0.99995) {
             discard;
         }
-        // Derinlik-duyarlı (bilateral) 3x3 Gauss yarım-çözünürlüklü bulut harmanlama:
-        // Gökyüzünde IGN titreşimini tamamen ipeksi eritir (0 kumlanma, 0 dilim),
-        // ağaç/dağ kenarlarında ise tam-çözünürlük derinlik maskesiyle sıfır hare bırakır.
         vec2 off = ts * 1.15;
         vec2 uvs[9] = vec2[9](
             v_uv,
@@ -391,14 +389,17 @@ void main() {
         float w_sum = 0.0;
         for (int i = 0; i < 9; ++i) {
             vec2 u = clamp(uvs[i], vec2(0.0), vec2(1.0));
-            float di = texture(aux_tex, u).r;
-            bool skyi = (di >= 0.9999995);
-            // Gökyüzü ile ön-plan (ağaç/kuş/arazi) pikselleri asla birbirine karışmasın
-            float wd = (sky0 == skyi) ? (sky0 ? 1.0 : exp(-abs(d0 - di) * 4000.0)) : 0.0;
+            float wd = 1.0;
+            if (use_depth) {
+                float di = texture(aux_tex, u).r;
+                bool skyi = (di >= 0.9999995);
+                // Gökyüzü ile ön-plan (ağaç/kuş/arazi) pikselleri asla birbirine karışmasın
+                wd = (sky0 == skyi) ? (sky0 ? 1.0 : exp(-abs(d0 - di) * 4000.0)) : 0.0;
+            }
             // Gökyüzü pikselinde yarım-çözünürlüklü örnek kuş/ağaç tarafından sıfırlandıysa ağırlığını bastır
             vec4 ci = texture(src_tex, u);
             float w = base_w[i] * wd;
-            if (sky0 && ci.a < 0.002) {
+            if (use_depth && sky0 && ci.a < 0.002) {
                 w *= 0.02;
             }
             sum += ci * w;

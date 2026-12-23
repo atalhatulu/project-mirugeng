@@ -127,7 +127,8 @@ pub(super) struct VoxelGiVolume {
     occ_tex: Image3DRes,
     rad_a: Image3DRes,
     rad_b: Image3DRes,
-    staging_occ: GpuBuf,
+    staging_occ: [GpuBuf; 2],
+    staging_slot: usize,
     sampler: vk::Sampler,
     dsl: vk::DescriptorSetLayout,
     pipeline_layout: vk::PipelineLayout,
@@ -164,13 +165,27 @@ impl VoxelGiVolume {
             "gi_rad_b_3d",
         )?;
 
-        let staging_occ = GpuBuf::create(
-            ctx,
-            GI_VOXEL_COUNT as u64,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-            "gi_occ_staging",
-        )?;
+        let mut staging_occ = [
+            GpuBuf::create(
+                ctx,
+                GI_VOXEL_COUNT as u64,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "gi_occ_staging_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                GI_VOXEL_COUNT as u64,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "gi_occ_staging_1",
+            )?,
+        ];
+        for s in &mut staging_occ {
+            if let Some(dst) = s.allocation.as_mut().and_then(|a| a.mapped_slice_mut()) {
+                dst[..GI_VOXEL_COUNT].fill(0);
+            }
+        }
 
         let sampler_info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
@@ -324,6 +339,7 @@ impl VoxelGiVolume {
             rad_a,
             rad_b,
             staging_occ,
+            staging_slot: 0,
             sampler,
             dsl,
             pipeline_layout,
@@ -356,8 +372,7 @@ impl VoxelGiVolume {
         if occ_bytes.len() != GI_VOXEL_COUNT {
             return;
         }
-        if let Some(dst) = self
-            .staging_occ
+        if let Some(dst) = self.staging_occ[self.staging_slot]
             .allocation
             .as_mut()
             .and_then(|a| a.mapped_slice_mut())
@@ -367,16 +382,16 @@ impl VoxelGiVolume {
         self.origin_m = origin_m;
         self.pending_upload = true;
         self.pending_inject = true;
-        self.remaining_steps = total_steps.max(2);
-        self.initial_steps = initial_steps.max(2);
+        self.remaining_steps = (total_steps.max(2) + 1) & !1;
+        self.initial_steps = (initial_steps.max(2) + 1) & !1;
         self.initialized = true;
     }
 
     pub(super) fn mark_sun_dirty(&mut self, total_steps: u32, initial_steps: u32) {
         if self.initialized {
             self.pending_inject = true;
-            self.remaining_steps = total_steps.max(2);
-            self.initial_steps = initial_steps.max(2);
+            self.remaining_steps = (total_steps.max(2) + 1) & !1;
+            self.initial_steps = (initial_steps.max(2) + 1) & !1;
         }
     }
 
@@ -451,12 +466,13 @@ impl VoxelGiVolume {
             unsafe {
                 ctx.device.cmd_copy_buffer_to_image(
                     cmd,
-                    self.staging_occ.buffer,
+                    self.staging_occ[self.staging_slot].buffer,
                     self.occ_tex.image,
                     vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                     std::slice::from_ref(&region),
                 );
             }
+            self.staging_slot ^= 1;
             let to_gen = [vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                 .src_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
@@ -598,7 +614,11 @@ impl VoxelGiVolume {
                 ctx.device.cmd_dispatch(cmd, gx, gy, gz);
             }
         }
-        self.remaining_steps = self.remaining_steps.saturating_sub(steps_even);
+        if steps_even == 0 {
+            self.remaining_steps = 0;
+        } else {
+            self.remaining_steps = self.remaining_steps.saturating_sub(steps_even);
+        }
 
         // 5) rad_a -> SHADER_READ_ONLY_OPTIMAL (fragment shader trilinear okuma için)
         let to_read = [vk::ImageMemoryBarrier2::default()
@@ -623,7 +643,9 @@ impl VoxelGiVolume {
         self.occ_tex.destroy(ctx);
         self.rad_a.destroy(ctx);
         self.rad_b.destroy(ctx);
-        self.staging_occ.destroy(ctx);
+        for s in &mut self.staging_occ {
+            s.destroy(ctx);
+        }
         unsafe {
             ctx.device.destroy_sampler(self.sampler, None);
             ctx.device.destroy_descriptor_pool(self.pool, None);

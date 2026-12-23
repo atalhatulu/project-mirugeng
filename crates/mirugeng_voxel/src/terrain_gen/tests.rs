@@ -196,3 +196,88 @@
             "Atlanan yeralti ustundeki chunk alt yuzeyi (-Y) tek tarafli saydam kalmamak icin kapatmali"
         );
     }
+
+    #[test]
+    fn test_lod5_and_lod6_high_mountain_altitude_cooling_consistent() {
+        let _guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_cfg = crate::terrain_noise::active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig::default());
+        let seed = 421337u64;
+
+        // Sonsuz modda y > 155 m yuksek bir dag bulup LOD 5 (2 m, corner climate) ile
+        // LOD 6 (4 m, direct sample_planet_climate) arasinda SNOW/Tundra tutarliligini dogrula.
+        let mut peak = None;
+        'find_peak: for zi in (-6000..=6000).step_by(128) {
+            for xi in (-6000..=6000).step_by(128) {
+                let wx = xi as f32;
+                let wz = zi as f32;
+                if wx.hypot(wz) < 1000.0 {
+                    continue;
+                }
+                let h = sample_landscape_height_m(wx, wz, seed);
+                if h > 155.0 {
+                    let (_, t_hi, _, _) = crate::terrain_noise::sample_planet_climate(wx, wz, h, seed);
+                    let (_, t_lo, _, _) =
+                        crate::terrain_noise::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
+                    if t_hi < 0.11 && t_lo > 0.20 {
+                        peak = Some((wx, wz, h));
+                        break 'find_peak;
+                    }
+                }
+            }
+        }
+        let (wx, wz, h) = peak.expect("Yukseklik sogutmasiyla kar alan sonsuz mod dagi bulunmali");
+
+        let count_snow = |vox_m: f32| -> usize {
+            let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+            let cx = (wx / span).floor() as i32;
+            let cz = (wz / span).floor() as i32;
+            let cy = (h / span).floor() as i32;
+            let chunk = generate_landscape_chunk_ex(cx, cy, cz, vox_m, seed, false, false, false);
+            chunk.voxels.iter().filter(|&&m| m == material::SNOW).count()
+        };
+        let snow_lod5 = count_snow(2.0);
+        let snow_lod6 = count_snow(4.0);
+        crate::terrain_noise::set_active_world_gen_config(prev_cfg);
+
+        assert!(
+            snow_lod6 > 0 && snow_lod5 > 0,
+            "Yuksek dagda hem LOD 6 (snow={snow_lod6}) hem LOD 5 (snow={snow_lod5}) kar uretmeli"
+        );
+    }
+
+    #[test]
+    fn test_corner_climate_padding_border_matches_neighbor_material() {
+        let _guard = crate::terrain_noise::TEST_CFG_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev_cfg = crate::terrain_noise::active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig::default());
+        let seed = 421337u64;
+        let vox_m = 2.0f32;
+        let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
+        let cx = 24;
+        let cz = -18;
+        let cy = (LANDSCAPE_WATER_Y_M / span).floor() as i32;
+
+        let left = generate_landscape_chunk_ex(cx, cy, cz, vox_m, seed, false, false, false);
+        let right = generate_landscape_chunk_ex(cx + 1, cy, cz, vox_m, seed, false, false, false);
+        crate::terrain_noise::set_active_world_gen_config(prev_cfg);
+
+        for lz in 1..=GREEDY_CHUNK_SIZE {
+            for ly in 1..=GREEDY_CHUNK_SIZE {
+                assert_eq!(
+                    left.get(32, ly, lz),
+                    right.get(0, ly, lz),
+                    "X sinir (32 vs 0) malzeme birebir eslesmeli (ekstrapolasyon yok): ly={ly}, lz={lz}"
+                );
+                assert_eq!(
+                    left.get(33, ly, lz),
+                    right.get(1, ly, lz),
+                    "X sinir (33 vs 1) malzeme birebir eslesmeli: ly={ly}, lz={lz}"
+                );
+            }
+        }
+    }

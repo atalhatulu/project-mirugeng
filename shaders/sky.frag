@@ -435,7 +435,9 @@ void main() {
 
             vec3 sea_col = mix(sea_body, refl_sky, clamp(fresnel * 0.84, 0.0, 0.88));
             if (sun_dir.y > -0.04) {
-                vec3 half_v = normalize(sun_dir + view_dir);
+                vec3 hv_raw = sun_dir + view_dir;
+                float hv_len = length(hv_raw);
+                vec3 half_v = (hv_len > 1e-5) ? (hv_raw / hv_len) : wn_sea;
                 float ndoth = max(dot(wn_sea, half_v), 0.0);
                 vec3 sun_c = mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.56, 0.28), sunset_t);
                 float spec = pow(ndoth, 180.0) * 1.15 + pow(ndoth, 28.0) * 0.16;

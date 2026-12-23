@@ -3,7 +3,8 @@
 use bytemuck::{Pod, Zeroable};
 
 /// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (131,072 × 32 B = 4.0 MB).
-pub const MAX_FLORA_INSTANCES: usize = 131_072;
+/// Tek karede çizilebilecek maksimum flora + doğa objesi + dinamik örnek sayısı (~8.4 MB VRAM).
+pub const MAX_FLORA_INSTANCES: usize = 262_144;
 /// Eşzamanlı dinamik nokta ışık (Point Light) kapasitesi (`SceneUBO` içinde kamera-göreli).
 pub const MAX_POINT_LIGHTS: usize = 32;
 

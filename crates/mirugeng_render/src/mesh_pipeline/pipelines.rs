@@ -400,6 +400,29 @@ pub(super) fn build_flora_pipeline(
     depth_format: vk::Format,
     cull_mode: vk::CullModeFlags,
 ) -> Result<vk::Pipeline, String> {
+    build_flora_pipeline_ext(
+        ctx,
+        layout,
+        vs,
+        fs,
+        color_format,
+        depth_format,
+        cull_mode,
+        vk::PolygonMode::FILL,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_flora_pipeline_ext(
+    ctx: &VulkanContext,
+    layout: vk::PipelineLayout,
+    vs: vk::ShaderModule,
+    fs: vk::ShaderModule,
+    color_format: vk::Format,
+    depth_format: vk::Format,
+    cull_mode: vk::CullModeFlags,
+    polygon_mode: vk::PolygonMode,
+) -> Result<vk::Pipeline, String> {
     let stages = [
         vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::VERTEX)
@@ -420,7 +443,7 @@ pub(super) fn build_flora_pipeline(
         .viewport_count(1)
         .scissor_count(1);
     let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(vk::PolygonMode::FILL)
+        .polygon_mode(polygon_mode)
         .cull_mode(cull_mode)
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
         .line_width(1.0);

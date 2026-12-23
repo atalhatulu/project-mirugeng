@@ -6,6 +6,7 @@ mod carve_ops;
 mod cluster_physics;
 mod fluid;
 mod fluid_swe;
+pub mod fluid_swe_sparse;
 mod gi_grid;
 
 pub use brickmap::{
@@ -45,6 +46,7 @@ pub use fluid_swe::{
     FluidSweGrid, FoamCube, QuantizedWaterColumn, SweCell, SweConfig, SweSource, SweStepStats,
     SweVisualSnapshot, WaterfallParticle,
 };
+pub use fluid_swe_sparse::{SparseSweGrid, SparseSweSource, SWE_TILE_DIM};
 
 /// `EditableMicroWorld::carve_sphere` çıktısı: oyulan voksel sayısı, baskın malzeme,
 /// kırma parçacığı örnekleri, havada kalıp kopan küçük/büyük voksel kümeleri ve yeniden örülen chunk'lar.
@@ -82,12 +84,17 @@ impl Default for ChunkDeltaGrid {
 impl ChunkDeltaGrid {
     #[inline]
     pub(super) fn get(&self, idx: u16) -> u8 {
-        self.voxels[idx as usize]
+        self.voxels.get(idx as usize).copied().unwrap_or(u8::MAX)
     }
 
     #[inline]
     pub(super) fn set(&mut self, idx: u16, mat: u8) {
-        let slot = &mut self.voxels[idx as usize];
+        if mat == u8::MAX {
+            return;
+        }
+        let Some(slot) = self.voxels.get_mut(idx as usize) else {
+            return;
+        };
         if *slot == u8::MAX {
             self.count = self.count.saturating_add(1);
         }
@@ -118,15 +125,23 @@ pub enum WorldJobResult {
     },
 }
 
+struct WorkerPacket {
+    key: Option<ChunkKey>,
+    gen: u64,
+    result: WorldJobResult,
+}
+
 enum WorldJob {
     Lod0Mesh {
         key: ChunkKey,
+        gen: u64,
         origin: [f32; 3],
         chunk: PaddedChunk,
     },
     CoarseLod {
         seed: u64,
         key: ChunkKey,
+        gen: u64,
         touched_deltas: Vec<((i32, i32, i32), Arc<ChunkDeltaGrid>)>,
     },
     ClusterSubMesh {
@@ -151,7 +166,7 @@ struct JobQueue {
 
 struct WorldWorkerPool {
     jobs: Arc<JobQueue>,
-    rx: Mutex<mpsc::Receiver<WorldJobResult>>,
+    rx: Mutex<mpsc::Receiver<WorkerPacket>>,
     _threads: Vec<std::thread::JoinHandle<()>>,
 }
 
@@ -179,7 +194,7 @@ impl Drop for WorldWorkerPool {
 
 impl WorldWorkerPool {
     fn new() -> Self {
-        let (res_tx, res_rx) = mpsc::channel::<WorldJobResult>();
+        let (res_tx, res_rx) = mpsc::channel::<WorkerPacket>();
         let jobs = Arc::new(JobQueue {
             q: Mutex::new(JobQueues::default()),
             cv: std::sync::Condvar::new(),
@@ -212,25 +227,35 @@ impl WorldWorkerPool {
                 };
                 let Some(job) = job else { break };
                 match job {
-                    WorldJob::Lod0Mesh { key, origin, chunk } => {
+                    WorldJob::Lod0Mesh {
+                        key,
+                        gen,
+                        origin,
+                        chunk,
+                    } => {
                         let mesh = greedy_mesh_chunk(&chunk, origin[1], MICRO_VOXEL_M);
-                        let _ = tx_c.send(WorldJobResult::Lod0Mesh((key, origin, mesh)));
+                        let _ = tx_c.send(WorkerPacket {
+                            key: Some(key),
+                            gen,
+                            result: WorldJobResult::Lod0Mesh((key, origin, mesh)),
+                        });
                     }
                     WorldJob::CoarseLod {
                         seed,
                         key: (lod, cx, cy, cz),
+                        gen,
                         touched_deltas,
                     } => {
                         if let Some((origin, mesh)) =
                             remesh_coarse_task_pure(seed, &touched_deltas, lod, cx, cy, cz)
                         {
                             let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
-                            let _ = tx_c.send(WorldJobResult::CoarseLod((
-                                (lod, cx, cy, cz),
-                                origin,
-                                vox_m,
-                                mesh,
-                            )));
+                            let key = (lod, cx, cy, cz);
+                            let _ = tx_c.send(WorkerPacket {
+                                key: Some(key),
+                                gen,
+                                result: WorldJobResult::CoarseLod((key, origin, vox_m, mesh)),
+                            });
                         }
                     }
                     WorldJob::ClusterSubMesh {
@@ -239,10 +264,14 @@ impl WorldWorkerPool {
                         voxels,
                     } => {
                         let sub_chunks = build_cluster_sub_meshes(&voxels, origin[1]);
-                        let _ = tx_c.send(WorldJobResult::ClusterSubMesh {
-                            job_id,
-                            origin,
-                            sub_chunks,
+                        let _ = tx_c.send(WorkerPacket {
+                            key: None,
+                            gen: 0,
+                            result: WorldJobResult::ClusterSubMesh {
+                                job_id,
+                                origin,
+                                sub_chunks,
+                            },
                         });
                     }
                 }
@@ -272,8 +301,8 @@ fn remesh_coarse_task_pure(
     let cs = GREEDY_CHUNK_SIZE as i32;
     let pdim = GREEDY_CHUNK_SIZE + 2;
     let cell_count = pdim * pdim * pdim;
-    let mut air_votes = vec![0u16; cell_count];
-    let mut solid_votes = vec![0u16; cell_count];
+    let mut air_votes = vec![0u32; cell_count];
+    let mut solid_votes = vec![0u32; cell_count];
     let mut solid_mat = vec![0u8; cell_count];
     let mut touched_cells: Vec<u32> = Vec::new();
 
@@ -310,8 +339,10 @@ fn remesh_coarse_task_pure(
         return None;
     }
 
-    let vox_per_cell = (ratio * ratio * ratio) as u16;
-    let thresh = (vox_per_cell / 5).max(1);
+    let vox_per_cell = (ratio as u64)
+        .saturating_mul(ratio as u64)
+        .saturating_mul(ratio as u64);
+    let thresh = ((vox_per_cell / 5).max(1)).min(u32::MAX as u64) as u32;
     let any_meets_thresh = touched_cells
         .iter()
         .any(|&ci| air_votes[ci as usize] >= thresh || solid_votes[ci as usize] >= thresh);
@@ -353,6 +384,8 @@ pub struct EditableMicroWorld {
     water_levels: HashMap<(i32, i32, i32), u16>,
     water_tick_counter: u32,
     worker_pool: Option<WorldWorkerPool>,
+    chunk_job_gens: HashMap<ChunkKey, u64>,
+    next_job_gen: u64,
 }
 
 impl EditableMicroWorld {
@@ -369,6 +402,8 @@ impl EditableMicroWorld {
             water_levels: HashMap::new(),
             water_tick_counter: 0,
             worker_pool: None,
+            chunk_job_gens: HashMap::new(),
+            next_job_gen: 0,
         }
     }
 
@@ -385,6 +420,8 @@ impl EditableMicroWorld {
             water_levels: HashMap::new(),
             water_tick_counter: 0,
             worker_pool: None,
+            chunk_job_gens: HashMap::new(),
+            next_job_gen: 0,
         }
     }
 
@@ -392,12 +429,25 @@ impl EditableMicroWorld {
         self.worker_pool.get_or_insert_with(WorldWorkerPool::new)
     }
 
+    fn alloc_chunk_job_gen(&mut self, key: ChunkKey) -> u64 {
+        self.next_job_gen = self.next_job_gen.wrapping_add(1);
+        if self.next_job_gen == 0 {
+            self.next_job_gen = 1;
+        }
+        let gen = self.next_job_gen;
+        self.chunk_job_gens.insert(key, gen);
+        gen
+    }
+
     pub fn enqueue_lod0_mesh(&mut self, ckey: (i32, i32, i32), chunk: PaddedChunk) {
         let span = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
         let origin = [ckey.0 as f32 * span, ckey.1 as f32 * span, ckey.2 as f32 * span];
+        let key = (0u8, ckey.0, ckey.1, ckey.2);
+        let gen = self.alloc_chunk_job_gen(key);
         let pool = self.ensure_worker_pool();
         pool.submit(WorldJob::Lod0Mesh {
-            key: (0u8, ckey.0, ckey.1, ckey.2),
+            key,
+            gen,
             origin,
             chunk,
         });
@@ -429,18 +479,21 @@ impl EditableMicroWorld {
             }
             let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
             let ratio = (vox_m / MICRO_VOXEL_M).round().max(1.0) as i32;
+            let cs = GREEDY_CHUNK_SIZE as i32;
+            let halo = (ratio + cs - 1) / cs;
             let x0 = cx * ratio;
             let y0 = cy * ratio;
             let z0 = cz * ratio;
-            let x1 = x0 + ratio;
-            let y1 = y0 + ratio;
-            let z1 = z0 + ratio;
+            let x1 = x0 + ratio - 1;
+            let y1 = y0 + ratio - 1;
+            let z1 = z0 + ratio - 1;
             let mut touched_deltas = Vec::new();
-            let box_vol = ((x1 - x0 + 2) * (y1 - y0 + 2) * (z1 - z0 + 2)).max(0) as usize;
+            let side = (ratio + 2 * halo).max(0) as usize;
+            let box_vol = side.saturating_mul(side).saturating_mul(side);
             if box_vol <= self.voxel_deltas.len() {
-                for dz in (z0 - 1)..=z1 {
-                    for dy in (y0 - 1)..=y1 {
-                        for dx in (x0 - 1)..=x1 {
+                for dz in (z0 - halo)..=(z1 + halo) {
+                    for dy in (y0 - halo)..=(y1 + halo) {
+                        for dx in (x0 - halo)..=(x1 + halo) {
                             if let Some(d) = self.voxel_deltas.get(&(dx, dy, dz)) {
                                 touched_deltas.push(((dx, dy, dz), Arc::clone(d)));
                             }
@@ -449,21 +502,24 @@ impl EditableMicroWorld {
                 }
             } else {
                 for (&(dx, dy, dz), d) in &self.voxel_deltas {
-                    if dx >= x0 - 1
-                        && dx <= x1
-                        && dy >= y0 - 1
-                        && dy <= y1
-                        && dz >= z0 - 1
-                        && dz <= z1
+                    if dx >= x0 - halo
+                        && dx <= x1 + halo
+                        && dy >= y0 - halo
+                        && dy <= y1 + halo
+                        && dz >= z0 - halo
+                        && dz <= z1 + halo
                     {
                         touched_deltas.push(((dx, dy, dz), Arc::clone(d)));
                     }
                 }
             }
             if !touched_deltas.is_empty() {
+                let key = (lod, cx, cy, cz);
+                let gen = self.alloc_chunk_job_gen(key);
                 jobs.push(WorldJob::CoarseLod {
                     seed,
-                    key: (lod, cx, cy, cz),
+                    key,
+                    gen,
                     touched_deltas,
                 });
             }
@@ -485,13 +541,16 @@ impl EditableMicroWorld {
         }
         let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
         let ratio = (vox_m / MICRO_VOXEL_M).round().max(1.0) as i32;
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let halo = (ratio + cs - 1) / cs;
         let (x0, y0, z0) = (cx * ratio, cy * ratio, cz * ratio);
-        let (x1, y1, z1) = (x0 + ratio, y0 + ratio, z0 + ratio);
-        let box_vol = ((ratio + 2) * (ratio + 2) * (ratio + 2)).max(0) as usize;
+        let (x1, y1, z1) = (x0 + ratio - 1, y0 + ratio - 1, z0 + ratio - 1);
+        let side = (ratio + 2 * halo).max(0) as usize;
+        let box_vol = side.saturating_mul(side).saturating_mul(side);
         if box_vol <= self.voxel_deltas.len() {
-            for dz in (z0 - 1)..=z1 {
-                for dy in (y0 - 1)..=y1 {
-                    for dx in (x0 - 1)..=x1 {
+            for dz in (z0 - halo)..=(z1 + halo) {
+                for dy in (y0 - halo)..=(y1 + halo) {
+                    for dx in (x0 - halo)..=(x1 + halo) {
                         if self.voxel_deltas.get(&(dx, dy, dz)).is_some_and(|d| !d.is_empty()) {
                             return true;
                         }
@@ -501,12 +560,12 @@ impl EditableMicroWorld {
             false
         } else {
             self.voxel_deltas.iter().any(|(&(dx, dy, dz), d)| {
-                dx >= x0 - 1
-                    && dx <= x1
-                    && dy >= y0 - 1
-                    && dy <= y1
-                    && dz >= z0 - 1
-                    && dz <= z1
+                dx >= x0 - halo
+                    && dx <= x1 + halo
+                    && dy >= y0 - halo
+                    && dy <= y1 + halo
+                    && dz >= z0 - halo
+                    && dz <= z1 + halo
                     && !d.is_empty()
             })
         }
@@ -522,7 +581,14 @@ impl EditableMicroWorld {
         let mut out = Vec::new();
         while out.len() < max_items {
             match rx.try_recv() {
-                Ok(res) => out.push(res),
+                Ok(pkt) => {
+                    if let Some(k) = pkt.key {
+                        if self.chunk_job_gens.get(&k).copied() != Some(pkt.gen) {
+                            continue;
+                        }
+                    }
+                    out.push(pkt.result);
+                }
                 Err(_) => break,
             }
         }
@@ -570,17 +636,21 @@ impl EditableMicroWorld {
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut own_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         for (ckey, entries) in deltas {
-            if entries.is_empty() {
+            let valid_entries: Vec<(u16, u8)> = entries
+                .into_iter()
+                .filter(|&(idx, mat)| (idx as usize) < 32_768 && mat != u8::MAX)
+                .collect();
+            if valid_entries.is_empty() {
                 continue;
             }
             own_keys.insert(ckey);
             let arc = self.voxel_deltas.entry(ckey).or_default();
             let grid = Arc::make_mut(arc);
-            for &(idx, mat) in &entries {
+            for &(idx, mat) in &valid_entries {
                 grid.set(idx, mat);
             }
             if self.chunks.contains_key(&ckey) {
-                self.apply_delta_entries_to_loaded(ckey, &entries, &mut dirty_keys);
+                self.apply_delta_entries_to_loaded(ckey, &valid_entries, &mut dirty_keys);
             }
         }
         let chunk_m = GREEDY_CHUNK_SIZE as f32 * MICRO_VOXEL_M;
@@ -700,21 +770,24 @@ impl EditableMicroWorld {
         }
         let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
         let ratio = (vox_m / MICRO_VOXEL_M).round().max(1.0) as i32;
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let halo = (ratio + cs - 1) / cs;
         let x0 = cx * ratio;
         let y0 = cy * ratio;
         let z0 = cz * ratio;
-        let x1 = x0 + ratio;
-        let y1 = y0 + ratio;
-        let z1 = z0 + ratio;
+        let x1 = x0 + ratio - 1;
+        let y1 = y0 + ratio - 1;
+        let z1 = z0 + ratio - 1;
 
         // Bu kaba chunk'ı (ve 1-hücrelik dolgu kabuğunu) etkileyen en az 1 delta var mı hızlı kontrol.
-        // ratio <= 16 <= GREEDY_CHUNK_SIZE (32) olduğu için 1 kaba halo hücresi en fazla ±1 LOD0 chunk taşar.
+        // 1 kaba halo hücresi `ratio` mikro-voksel olduğundan `ceil(ratio / GREEDY_CHUNK_SIZE)` LOD 0 chunk taşar.
         let mut touched_deltas: Vec<((i32, i32, i32), Arc<ChunkDeltaGrid>)> = Vec::new();
-        let box_vol = ((x1 - x0 + 2) * (y1 - y0 + 2) * (z1 - z0 + 2)).max(0) as usize;
+        let side = (ratio + 2 * halo).max(0) as usize;
+        let box_vol = side.saturating_mul(side).saturating_mul(side);
         if box_vol <= self.voxel_deltas.len() {
-            for dz in (z0 - 1)..=z1 {
-                for dy in (y0 - 1)..=y1 {
-                    for dx in (x0 - 1)..=x1 {
+            for dz in (z0 - halo)..=(z1 + halo) {
+                for dy in (y0 - halo)..=(y1 + halo) {
+                    for dx in (x0 - halo)..=(x1 + halo) {
                         if let Some(d) = self.voxel_deltas.get(&(dx, dy, dz)) {
                             touched_deltas.push(((dx, dy, dz), Arc::clone(d)));
                         }
@@ -723,7 +796,13 @@ impl EditableMicroWorld {
             }
         } else {
             for (&(dx, dy, dz), d) in &self.voxel_deltas {
-                if dx >= x0 - 1 && dx <= x1 && dy >= y0 - 1 && dy <= y1 && dz >= z0 - 1 && dz <= z1 {
+                if dx >= x0 - halo
+                    && dx <= x1 + halo
+                    && dy >= y0 - halo
+                    && dy <= y1 + halo
+                    && dz >= z0 - halo
+                    && dz <= z1 + halo
+                {
                     touched_deltas.push(((dx, dy, dz), Arc::clone(d)));
                 }
             }
@@ -758,6 +837,8 @@ impl EditableMicroWorld {
         for lod in 1..(crate::chunk_streamer::LOD_COUNT as u8) {
             let vox_m = crate::chunk_streamer::LOD_VOXEL_M[lod as usize];
             let ratio = (vox_m / MICRO_VOXEL_M).round().max(1.0) as i32;
+            let cs = GREEDY_CHUNK_SIZE as i32;
+            let halo = (ratio + cs - 1) / cs;
             let mut parents: HashSet<(i32, i32, i32)> = HashSet::new();
             for &(x, y, z) in dirty_lod0 {
                 let px = x.div_euclid(ratio);
@@ -768,19 +849,22 @@ impl EditableMicroWorld {
                 let rx = x.rem_euclid(ratio);
                 let ry = y.rem_euclid(ratio);
                 let rz = z.rem_euclid(ratio);
-                if rx == 0 {
+                if rx < halo {
                     parents.insert((px - 1, py, pz));
-                } else if rx == ratio - 1 {
+                }
+                if rx >= ratio - halo {
                     parents.insert((px + 1, py, pz));
                 }
-                if ry == 0 {
+                if ry < halo {
                     parents.insert((px, py - 1, pz));
-                } else if ry == ratio - 1 {
+                }
+                if ry >= ratio - halo {
                     parents.insert((px, py + 1, pz));
                 }
-                if rz == 0 {
+                if rz < halo {
                     parents.insert((px, py, pz - 1));
-                } else if rz == ratio - 1 {
+                }
+                if rz >= ratio - halo {
                     parents.insert((px, py, pz + 1));
                 }
             }
@@ -926,10 +1010,38 @@ impl EditableMicroWorld {
                 let mut dirty = HashSet::new();
                 self.apply_delta_entries_to_loaded(key, &entries, &mut dirty);
                 self.edited_chunks.insert(key);
+                dirty.remove(&key);
+                if !dirty.is_empty() && self.worker_pool.is_some() {
+                    for nkey in dirty {
+                        if let Some(nch) = self.chunks.get(&nkey).cloned() {
+                            self.enqueue_lod0_mesh(nkey, nch);
+                        }
+                    }
+                }
                 return true;
             }
         }
         halo_patched
+    }
+
+    /// Bellek dışı bir LOD 0 chunk'ı prosedürel tabandan üretir ve varsa kayıtlı
+    /// `voxel_deltas` ile 26 komşu sınır deltalarını anında uygular.
+    pub(super) fn ensure_lod0_chunk_loaded(&mut self, ckey: (i32, i32, i32)) {
+        if self.chunks.contains_key(&ckey) {
+            return;
+        }
+        self.edited_chunks.remove(&ckey);
+        let padded = crate::greedy_mesher::generate_landscape_chunk_ex(
+            ckey.0,
+            ckey.1,
+            ckey.2,
+            MICRO_VOXEL_M,
+            self.seed,
+            false,
+            true,
+            false,
+        );
+        let _ = self.insert_streamed_lod0(ckey, padded);
     }
 
     /// Kayıtlı toplam düzenlenmiş (delta içeren) chunk sayısı (tanı HUD'u için).
@@ -990,6 +1102,7 @@ impl EditableMicroWorld {
             }
         }
         self.chunks.remove(&key);
+        self.chunk_job_gens.remove(&(0u8, key.0, key.1, key.2));
     }
 
     /// Yüzey akışında `seal_bottom = true` ile üretilen chunk'ların alt halosu (`ly = 0`) yapay `AIR`
@@ -1061,6 +1174,12 @@ impl EditableMicroWorld {
         let (ckey, (lx, ly, lz)) = Self::voxel_to_chunk_local(vx, vy, vz);
         if let Some(ch) = self.chunks.get(&ckey) {
             return ch.get(lx + 1, ly + 1, lz + 1);
+        }
+        if let Some(delta) = self.voxel_deltas.get(&ckey) {
+            let m = delta.get(Self::pack_local_idx(lx, ly, lz));
+            if m != u8::MAX {
+                return m;
+            }
         }
         let wx = (vx as f32 + 0.5) * MICRO_VOXEL_M;
         let wy = (vy as f32 + 0.5) * MICRO_VOXEL_M;
@@ -1211,19 +1330,7 @@ impl EditableMicroWorld {
         let ly = vy.rem_euclid(cs) as usize;
         let lz = vz.rem_euclid(cs) as usize;
         if create_missing {
-            let seed = self.seed;
-            self.chunks.entry((cx, cy, cz)).or_insert_with(|| {
-                crate::greedy_mesher::generate_landscape_chunk_ex(
-                    cx,
-                    cy,
-                    cz,
-                    MICRO_VOXEL_M,
-                    seed,
-                    false,
-                    true,
-                    false,
-                )
-            });
+            self.ensure_lod0_chunk_loaded((cx, cy, cz));
         }
         let Some(ch) = self.chunks.get_mut(&(cx, cy, cz)) else {
             return false;
@@ -1257,7 +1364,6 @@ impl EditableMicroWorld {
         } else {
             0..=0
         };
-        let seed = self.seed;
         for ncz in oz_range {
             for ncy in oy_range.clone() {
                 for ncx in ox_range.clone() {
@@ -1268,17 +1374,7 @@ impl EditableMicroWorld {
                     // Hava açılarak bir komşu chunk yüzeyi ortaya çıktıysa ve henüz bellekte yoksa
                     // yeraltı taşı dolu olarak üret (alt chunk eksik kalıp mavi boşluk açmaz!)
                     if mat == material::AIR && !create_missing && !self.chunks.contains_key(&nkey) {
-                        let gen = crate::greedy_mesher::generate_landscape_chunk_ex(
-                            nkey.0,
-                            nkey.1,
-                            nkey.2,
-                            MICRO_VOXEL_M,
-                            seed,
-                            false,
-                            true,
-                            false,
-                        );
-                        self.chunks.insert(nkey, gen);
+                        self.ensure_lod0_chunk_loaded(nkey);
                     }
                     if let Some(nch) = self.chunks.get_mut(&nkey) {
                         let nlx = (lx as i32 + 1 - ncx * cs) as usize;
@@ -1360,8 +1456,9 @@ mod lod_sync_tests {
         assert!(!dirty_lod0.is_empty());
 
         let coarse_updates = world.remesh_coarse_parents_for_lod0(&dirty_lod0);
-        // Tüm üst LOD seviyelerinin (LOD 1, LOD 2, LOD 3 ve varsa LOD 4) güncellendiğini doğrula.
-        for lod in 1..(LOD_COUNT as u8) {
+        // LOD 1..=4 (12.5 cm .. 1.0 m) seviyelerinde 2.2 m oyuk hücre eşiğinin (%20) üzerindedir;
+        // LOD 5+ (2 m / 4 m+) kaba hücrelerde küçük oyuklar bilerek gürültü filtresine takılır.
+        for lod in 1..=(4u8.min(LOD_COUNT as u8 - 1)) {
             let lod_entries: Vec<_> = coarse_updates
                 .iter()
                 .filter(|((l, _, _, _), _, _, _)| *l == lod)

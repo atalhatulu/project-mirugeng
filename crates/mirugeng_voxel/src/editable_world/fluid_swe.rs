@@ -74,7 +74,7 @@ impl Default for SweConfig {
             max_pipe_depth_m: 0.25,
             cfl_limit: 0.42,
             max_substeps: 4,
-            flux_drag: 1.1,
+            flux_drag: 1.18,
             waterfall_drop_threshold_m: 3.0 * MICRO_VOXEL_M,
             waterfall_submerge_margin_m: 0.5 * MICRO_VOXEL_M,
             min_particle_volume_m3: 0.00005,
@@ -89,7 +89,7 @@ impl Default for SweConfig {
             foam_impact_gain: 1800.0,
             foam_decay_rate: 2.8,
             quantize_step_m: MICRO_VOXEL_M,
-            min_visible_depth_m: 0.0015,
+            min_visible_depth_m: 0.016,
             open_boundary: true,
         }
     }
@@ -106,10 +106,10 @@ pub struct SweCell {
     pub foam: f32,
     pub active_flow: bool,
     /// Small volume waiting on a cliff edge until it meets `min_particle_volume_m3`.
-    drop_accum: f32,
-    drop_dir: u8,
-    drop_launch_speed: f32,
-    drop_height: f32,
+    pub(super) drop_accum: f32,
+    pub(super) drop_dir: u8,
+    pub(super) drop_launch_speed: f32,
+    pub(super) drop_height: f32,
 }
 
 /// Airborne volume packet spawned when water pours over a steep edge.
@@ -197,6 +197,7 @@ pub struct FluidSweGrid {
     mesh_bounds_buf: Vec<Option<(i32, i32)>>,
     mesh_buckets_buf: std::collections::HashMap<(i32, i32, i32), GreedyChunkMesh>,
     mesh_has_emitted_once: bool,
+    last_waterfall_sig: u64,
 }
 
 impl FluidSweGrid {
@@ -235,6 +236,7 @@ impl FluidSweGrid {
             mesh_bounds_buf: vec![None; len],
             mesh_buckets_buf: std::collections::HashMap::new(),
             mesh_has_emitted_once: false,
+            last_waterfall_sig: 0,
         }
     }
 
@@ -618,7 +620,8 @@ impl FluidSweGrid {
     }
 
     fn step_internal(&mut self, dt_s: f32, world: Option<&EditableMicroWorld>) -> SweStepStats {
-        if !self.is_active || dt_s <= 0.0 || self.width == 0 || self.depth == 0 {
+        if !self.is_active || !dt_s.is_finite() || dt_s <= 0.0 || self.width == 0 || self.depth == 0
+        {
             return SweStepStats {
                 substeps: 0,
                 active_particles: self.particles.len(),
@@ -1131,7 +1134,7 @@ impl FluidSweGrid {
 
         let mut p_idx = 0usize;
         while p_idx < particles.len() {
-            particles[p_idx].vel.y -= g * dt;
+            particles[p_idx].vel.y = (particles[p_idx].vel.y - g * 0.25 * dt).max(-1.8);
             let p_vel = particles[p_idx].vel;
             particles[p_idx].pos += p_vel * dt;
             particles[p_idx].age += dt;
@@ -1157,8 +1160,15 @@ impl FluidSweGrid {
             let gx_u = gx.clamp(0, w as i32 - 1) as usize;
             let gz_u = gz.clamp(0, d as i32 - 1) as usize;
             let ci = gz_u * w + gx_u;
+            if !self.terrain_synced[ci] {
+                if let Some(wld) = world {
+                    let y0 = ((p.pos.y - 4.0) / MICRO_VOXEL_M).floor().max(1.0) as i32;
+                    let y1 = ((p.pos.y + 2.5) / MICRO_VOXEL_M).ceil().max(y0 as f32) as i32;
+                    self.sync_terrain_from_world(wld, gx_u, gx_u, gz_u, gz_u, y0, y1);
+                }
+            }
 
-            let (hit_voxel_solid, solid_below) = if p.age > 0.04 {
+            let (hit_voxel_solid, solid_below) = if p.age > 0.015 {
                 world
                     .map(|wld| {
                         let vx = (p.pos.x / MICRO_VOXEL_M).floor() as i32;
@@ -1177,7 +1187,7 @@ impl FluidSweGrid {
             };
 
             let surface_y = self.cells[ci].terrain_h + self.cells[ci].water_depth;
-            if p.age > 0.04 && hit_voxel_solid && p.pos.y > surface_y + l * 0.5 {
+            if p.age > 0.015 && hit_voxel_solid && p.pos.y > surface_y + l * 0.5 {
                 // Slide down staircase/pit walls instead of depositing volume mid-wall.
                 particles[p_idx].vel.x = 0.0;
                 particles[p_idx].vel.z = 0.0;
@@ -1251,7 +1261,7 @@ impl FluidSweGrid {
                             || (cell.flux[0] + cell.flux[1] + cell.flux[2] + cell.flux[3]) > 0.08)
                     {
                         let base_y = cell.terrain_h;
-                        let top_y = base_y + 0.015_f32.max(step_m);
+                        let top_y = ((base_y / step_m).floor() + 1.0) * step_m;
                         let (cx, cz) = self.cell_center_xz(gx, gz);
                         snap.water_columns.push(QuantizedWaterColumn {
                             gx,
@@ -1286,7 +1296,7 @@ impl FluidSweGrid {
                 });
 
                 if cell.foam >= foam_threshold {
-                    let base_sz = l * (0.45 + 0.55 * cell.foam);
+                    let base_sz = l * (0.24 + 0.32 * cell.foam);
                     let mut h = (gx as u32)
                         .wrapping_mul(374_761_393)
                         .wrapping_add((gz as u32).wrapping_mul(668_265_263));
@@ -1329,6 +1339,9 @@ impl FluidSweGrid {
     /// without allocating a water column vector.
     pub fn fill_foam_cubes(&self, foam_threshold: f32, out: &mut Vec<FoamCube>) {
         out.clear();
+        if self.width == 0 || self.depth == 0 {
+            return;
+        }
         let step_m = self.config.quantize_step_m.max(0.01);
         let min_d = self.config.min_visible_depth_m;
         let l = self.cell_size_m;
@@ -1352,7 +1365,7 @@ impl FluidSweGrid {
                     quant_top.max(min_top)
                 };
                 let (cx, cz) = self.cell_center_xz(gx, gz);
-                let base_sz = l * (0.45 + 0.55 * cell.foam);
+                let base_sz = l * (0.24 + 0.32 * cell.foam);
                 let h = (gx as u32)
                     .wrapping_mul(374761393)
                     .wrapping_add((gz as u32).wrapping_mul(668265263))
@@ -1419,6 +1432,7 @@ impl FluidSweGrid {
         let l = self.cell_size_m;
         let cs = GREEDY_CHUNK_SIZE as i32;
         let min_d = self.config.min_visible_depth_m;
+        let hide_d = min_d * 0.80;
         let rgba = [60u8, 140u8, 210u8, 1u8];
 
         if self.mesh_bounds_buf.len() != w * d {
@@ -1435,11 +1449,11 @@ impl FluidSweGrid {
             for gx in scan_x0..=scan_x1 {
                 let i = gz * w + gx;
                 let c = self.cells[i];
-                let bridge = c.active_flow
-                    && (c.water_depth >= min_d * 0.25
-                        || (c.flux[0] + c.flux[1] + c.flux[2] + c.flux[3]) > 0.08);
-                if c.water_depth < min_d && !bridge {
-                    if self.last_mesh_top_vy[i] != i32::MIN {
+                let prev_top = self.last_mesh_top_vy[i];
+                // Tek ve öngörülebilir görünürlük kuralı: açılışta min_d, kapanışta %80 histerezis.
+                let vis_thresh = if prev_top != i32::MIN { hide_d } else { min_d };
+                if c.water_depth < vis_thresh {
+                    if prev_top != i32::MIN {
                         self.last_mesh_top_vy[i] = i32::MIN;
                         mesh_changed = true;
                     }
@@ -1447,15 +1461,10 @@ impl FluidSweGrid {
                     continue;
                 }
                 let base_vy = (c.terrain_h / l + 1e-4).floor() as i32;
-                let raw_top_m = if c.water_depth >= min_d {
-                    c.terrain_h + c.water_depth
-                } else {
-                    c.terrain_h + l
-                };
-                let prev_top = self.last_mesh_top_vy[i];
+                let raw_top_m = c.terrain_h + c.water_depth;
                 let min_top_vy = base_vy + 1;
                 let top_vy = if prev_top >= min_top_vy
-                    && (raw_top_m - prev_top as f32 * l).abs() <= 0.60 * l
+                    && (raw_top_m - prev_top as f32 * l).abs() <= 0.55 * l
                 {
                     prev_top
                 } else {
@@ -1467,6 +1476,12 @@ impl FluidSweGrid {
                 }
                 self.mesh_bounds_buf[i] = Some((base_vy, top_vy));
             }
+        }
+        // Aktif partikül sayısı değiştiğinde (son damla yere indiğinde dahil) mesh'i yeniden üret.
+        let p_sig = self.particles.len() as u64;
+        if p_sig != self.last_waterfall_sig || !self.particles.is_empty() {
+            self.last_waterfall_sig = p_sig;
+            mesh_changed = true;
         }
         if !mesh_changed {
             return false;
@@ -1491,7 +1506,7 @@ impl FluidSweGrid {
                          p3: (u32, u32, u32),
                          face_dir: u32| {
             let base = mesh.water_vertices.len() as u32;
-            let first = base == 0 && mesh.vertices.is_empty();
+            let first = base == 0;
             for (pi, p) in [p0, p1, p2, p3].into_iter().enumerate() {
                 mesh.water_vertices.push(VoxelVertex::pack(
                     p.0,
@@ -1641,6 +1656,34 @@ impl FluidSweGrid {
             }
         }
 
+        // Aktif `WaterfallParticle` damlalarını doğrudan `water_pipeline` mesh'ine
+        // 6 yüzlü 6.25 cm su küpleri olarak ekle (gerçek yerçekimli parabolik düşüş animasyonu).
+        if !self.particles.is_empty() {
+            let mut seen_p: std::collections::HashSet<(i32, i32, i32)> =
+                std::collections::HashSet::with_capacity(self.particles.len());
+            for p in &self.particles {
+                let vx = (p.pos.x / l).floor() as i32;
+                let vy = (p.pos.y / l).floor() as i32;
+                let vz = (p.pos.z / l).floor() as i32;
+                if !seen_p.insert((vx, vy, vz)) {
+                    continue;
+                }
+                let cx = vx.div_euclid(cs);
+                let cy = vy.div_euclid(cs);
+                let cz = vz.div_euclid(cs);
+                let lx = vx.rem_euclid(cs) as u32;
+                let ly = vy.rem_euclid(cs) as u32;
+                let lz = vz.rem_euclid(cs) as u32;
+                let pm = buckets.entry((cx, cy, cz)).or_default();
+                push_quad(pm, (lx + 1, ly, lz), (lx + 1, ly + 1, lz), (lx + 1, ly + 1, lz + 1), (lx + 1, ly, lz + 1), 0);
+                push_quad(pm, (lx, ly, lz), (lx, ly, lz + 1), (lx, ly + 1, lz + 1), (lx, ly + 1, lz), 1);
+                push_quad(pm, (lx, ly + 1, lz), (lx, ly + 1, lz + 1), (lx + 1, ly + 1, lz + 1), (lx + 1, ly + 1, lz), 2);
+                push_quad(pm, (lx, ly, lz), (lx + 1, ly, lz), (lx + 1, ly, lz + 1), (lx, ly, lz + 1), 3);
+                push_quad(pm, (lx, ly, lz + 1), (lx + 1, ly, lz + 1), (lx + 1, ly + 1, lz + 1), (lx, ly + 1, lz + 1), 4);
+                push_quad(pm, (lx, ly, lz), (lx, ly + 1, lz), (lx + 1, ly + 1, lz), (lx + 1, ly, lz), 5);
+            }
+        }
+
         let span_m = cs as f32 * l;
         for (&(cx, cy, cz), mesh) in buckets.iter() {
             if !mesh.water_indices.is_empty() {
@@ -1651,6 +1694,8 @@ impl FluidSweGrid {
                 ));
             }
         }
+        self.mesh_buckets_buf
+            .retain(|_, m| !m.water_indices.is_empty());
         true
     }
 
@@ -2276,7 +2321,8 @@ mod tests {
         grid.wake();
         let initial_vol = grid.total_water_volume();
 
-        // One small substep lands the particle directly into the flat pool.
+        // With slower readable waterfall terminal velocity, two ticks land the particle into the pool.
+        grid.step(1.0 / 60.0);
         grid.step(1.0 / 60.0);
 
         let after_vol = grid.total_water_volume();
@@ -2421,13 +2467,23 @@ mod tests {
         let floor_m = floor_vy as f32 * l;
         grid.set_terrain_height(2, 2, floor_m);
 
-        // Shallow water must render as at least 1 full 6.25 cm block resting flush on `floor_vy`.
+        // Shallow water (>= min_visible_depth_m = 0.016) must render as at least 1 full 6.25 cm block.
         let i = grid.idx(2, 2);
-        grid.cells[i].water_depth = 0.01;
+        grid.cells[i].water_depth = 0.02;
         let mut chunks = Vec::new();
         grid.build_culled_water_mesh_chunks(&mut chunks);
         assert_eq!(grid.last_mesh_top_vy[i], floor_vy + 1);
         assert!(!chunks.is_empty());
+        // Visibility hysteresis: once drawn, 0.014 (> 0.80 * 0.016 = 0.0128) stays visible; 0.011 hides.
+        grid.cells[i].water_depth = 0.014;
+        grid.build_culled_water_mesh_chunks(&mut chunks);
+        assert_eq!(grid.last_mesh_top_vy[i], floor_vy + 1);
+        grid.cells[i].water_depth = 0.011;
+        grid.build_culled_water_mesh_chunks(&mut chunks);
+        assert_eq!(grid.last_mesh_top_vy[i], i32::MIN);
+        grid.cells[i].water_depth = 0.02;
+        grid.build_culled_water_mesh_chunks(&mut chunks);
+        assert_eq!(grid.last_mesh_top_vy[i], floor_vy + 1);
         // Verify non-zero local AABB so GPU frustum/Hi-Z culling never drops the dynamic water chunk.
         let m0 = &chunks[0].2;
         assert!(m0.local_aabb_max[0] > m0.local_aabb_min[0]);

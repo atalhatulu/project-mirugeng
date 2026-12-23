@@ -111,26 +111,19 @@ pub(super) fn aabb_in_frustum(planes: &[Vec4; 6], min: [f32; 3], max: [f32; 3]) 
     true
 }
 
-/// Kamera-merkezli (RTE) AABB'yi gezegen eğriliğine (`R = 1,737.4 km`) göre daraltıp aşağı büker.
-/// Hem en uzak köşe düşüşünü (`min_b[1]`) hem en yakın XZ köşe düşüşünü (`max_b[1]`) uygulayarak
-/// uzak chunk'ların dikey dev kutulara şişmesini önler.
+/// Kamera-merkezli (RTE) AABB için güvenli frustum/Hi-Z eleme sınırlarını üretir.
+/// Vertex shader'lar (`voxel_mesh.vert`, `flora.vert`) geometriyi düz (eğrilik düşüşsüz) çizdiğinden
+/// `max_b[1]` kesinlikle aşağı çekilmez; böylece uzak zirvelerin yanlış elenmesi önlenir.
 #[inline]
 pub(super) fn curved_cull_aabb(min_b: [f32; 3], max_b: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let dx_max = min_b[0].abs().max(max_b[0].abs());
     let dz_max = min_b[2].abs().max(max_b[2].abs());
     let d_max_sq = dx_max * dx_max + dz_max * dz_max;
 
-    let dx_min = 0.0f32.clamp(min_b[0], max_b[0]);
-    let dz_min = 0.0f32.clamp(min_b[2], max_b[2]);
-    let d_min_sq = dx_min * dx_min + dz_min * dz_min;
-
-    const INV_2R: f32 = 1.0 / (2.0 * 1_737_400.0);
-    let drop_max = d_max_sq * INV_2R * 1.15 + 4.0;
-    let drop_min = (d_min_sq * INV_2R * 0.95 - 2.0).max(0.0);
     let xz_pad = d_max_sq.sqrt() * 0.003;
     (
-        [min_b[0] - xz_pad, min_b[1] - drop_max, min_b[2] - xz_pad],
-        [max_b[0] + xz_pad, max_b[1] - drop_min, max_b[2] + xz_pad],
+        [min_b[0] - xz_pad, min_b[1] - 2.0, min_b[2] - xz_pad],
+        [max_b[0] + xz_pad, max_b[1] + 2.0, max_b[2] + xz_pad],
     )
 }
 
@@ -149,19 +142,12 @@ pub(super) fn visible_face_dir_mask(
         .max(((aabb_max[2] as f64) - cam_pos.z).abs());
     let d_sq = dx * dx + dz * dz;
     let drop_margin = d_sq / (2.0 * 1_737_400.0) * 1.15 + 4.0;
-    let nx = (aabb_min[0] as f64 - cam_pos.x)
-        .max(cam_pos.x - aabb_max[0] as f64)
-        .max(0.0);
-    let nz = (aabb_min[2] as f64 - cam_pos.z)
-        .max(cam_pos.z - aabb_max[2] as f64)
-        .max(0.0);
-    let drop_min = (nx * nx + nz * nz) / (2.0 * 1_737_400.0) * 1.15;
     const MARGIN: f64 = 0.5;
     [
         cam_pos.x >= aabb_min[0] as f64 - MARGIN,               // +X
         cam_pos.x <= aabb_max[0] as f64 + MARGIN,               // -X
         cam_pos.y >= aabb_min[1] as f64 - drop_margin - MARGIN, // +Y
-        cam_pos.y <= aabb_max[1] as f64 - drop_min + MARGIN,      // -Y
+        cam_pos.y <= aabb_max[1] as f64 + MARGIN,               // -Y
         cam_pos.z >= aabb_min[2] as f64 - MARGIN,               // +Z
         cam_pos.z <= aabb_max[2] as f64 + MARGIN,               // -Z
     ]
@@ -341,21 +327,20 @@ mod tests {
 
     #[test]
     fn test_curved_cull_aabb_tight_vertical_bounds() {
-        // Distant chunk (20 km away): both min_b[1] and max_b[1] drop instead of vertical slab inflation
+        // Distant chunk (20 km away): flat shaders do not drop Y, so max_b[1] must NOT be pushed down
         let (cmin, cmax) = curved_cull_aabb([20_000.0, 100.0, 0.0], [22_048.0, 200.0, 2_048.0]);
-        assert!(cmin[1] < cmax[1]);
+        assert!(cmin[1] <= 100.0);
         assert!(
-            cmax[1] < 100.0,
-            "max_b[1]=200 at 20 km should curve down well below 100 (got {})",
+            cmax[1] >= 200.0,
+            "max_b[1]=200 must stay >= 200 to match flat vertex shaders (got {})",
             cmax[1]
         );
-        // Vertical thickness remains reasonable (< 200 m instead of > 260 m slab)
-        assert!(cmax[1] - cmin[1] < 200.0);
+        assert!(cmax[1] - cmin[1] < 110.0);
 
-        // Chunk straddling camera XZ origin: d_min_sq == 0 -> cmax[1] stays at max_b[1]
+        // Chunk straddling camera XZ origin: conservative bounds enclose original AABB
         let (smin, smax) = curved_cull_aabb([-500.0, 10.0, -500.0], [500.0, 80.0, 500.0]);
-        assert_eq!(smax[1], 80.0);
-        assert!(smin[1] < 10.0);
+        assert!(smax[1] >= 80.0);
+        assert!(smin[1] <= 10.0);
     }
 
     #[test]

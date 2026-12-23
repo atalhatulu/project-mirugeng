@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{DVec3, Vec3};
 
-use crate::greedy_mesher::{generate_landscape_chunk_ex, GREEDY_CHUNK_SIZE};
+use crate::greedy_mesher::GREEDY_CHUNK_SIZE;
 use crate::material;
 
 use super::{CarveResult, EditableMicroWorld, MICRO_VOXEL_M};
@@ -240,6 +240,9 @@ impl EditableMicroWorld {
         mat: u8,
         exclude_aabb: Option<(DVec3, DVec3)>,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_box_voxels(bmin, bmax) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
         let vox = MICRO_VOXEL_M as f64;
         let cx = (bmin.x + bmax.x) * 0.5;
         let cz = (bmin.z + bmax.z) * 0.5;
@@ -263,6 +266,9 @@ impl EditableMicroWorld {
         mat: u8,
         exclude_aabb: Option<(DVec3, DVec3)>,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_hollow_box_voxels(bmin, bmax) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
         let vox = MICRO_VOXEL_M as f64;
         let cx = (bmin.x + bmax.x) * 0.5;
         let cz = (bmin.z + bmax.z) * 0.5;
@@ -296,6 +302,9 @@ impl EditableMicroWorld {
         mat: u8,
         exclude_aabb: Option<(DVec3, DVec3)>,
     ) -> (CarveResult, Vec<(i32, i32, i32, u8)>) {
+        if Self::estimate_box_voxels(bmin, bmax) > Self::MAX_BUILD_VOXELS {
+            return (self.finalize_build_result(0, mat, HashSet::new()), Vec::new());
+        }
         let vox = MICRO_VOXEL_M as f64;
         let cx = (bmin.x + bmax.x) * 0.5;
         let cz = (bmin.z + bmax.z) * 0.5;
@@ -345,9 +354,15 @@ impl EditableMicroWorld {
         let mut max_y = i32::MIN;
         let mut max_z = i32::MIN;
 
+        let max_scan = max_voxels.saturating_mul(16).clamp(262_144, 4_000_000);
+        let mut scanned = 0usize;
         'outer: for vy in y0..=y1 {
             for vz in z0..=z1 {
                 for vx in x0..=x1 {
+                    scanned += 1;
+                    if scanned > max_scan {
+                        break 'outer;
+                    }
                     let mat = self.get_voxel(vx, vy, vz);
                     if mat == material::AIR || mat == material::WATER {
                         continue;
@@ -413,7 +428,6 @@ impl EditableMicroWorld {
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
         let mut dom_mat = material::STONE;
-        let seed = self.seed;
 
         for &([lx, ly, lz], mat) in voxels {
             if mat == material::AIR || mat == material::WATER {
@@ -436,18 +450,7 @@ impl EditableMicroWorld {
                 continue;
             }
             let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
-            self.chunks.entry(ckey).or_insert_with(|| {
-                crate::greedy_mesher::generate_landscape_chunk_ex(
-                    ckey.0,
-                    ckey.1,
-                    ckey.2,
-                    MICRO_VOXEL_M,
-                    seed,
-                    false,
-                    true,
-                    false,
-                )
-            });
+            self.ensure_lod0_chunk_loaded(ckey);
             let prev = self.get_voxel(vx, vy, vz);
             if prev == mat {
                 continue;
@@ -483,9 +486,9 @@ impl EditableMicroWorld {
         let max_undo = Self::MAX_BUILD_VOXELS;
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut halo_updates: HashMap<(i32, i32, i32), Vec<(u8, u8, u8)>> = HashMap::new();
+        let mut overwritten_water: Vec<(i32, i32, i32)> = Vec::new();
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
-        let seed = self.seed;
         let cs = GREEDY_CHUNK_SIZE as i32;
         let y0_c = y0.max(1);
         if y0_c <= y1 {
@@ -496,7 +499,7 @@ impl EditableMicroWorld {
             let cz0 = z0.div_euclid(cs);
             let cz1 = z1.div_euclid(cs);
 
-            for cy in cy0..=cy1 {
+            'chunks: for cy in cy0..=cy1 {
                 let base_y = cy * cs;
                 let vy_min = base_y.max(y0_c);
                 let vy_max = ((cy + 1) * cs - 1).min(y1);
@@ -505,29 +508,24 @@ impl EditableMicroWorld {
                     let vz_min = base_z.max(z0);
                     let vz_max = ((cz + 1) * cs - 1).min(z1);
                     for cx in cx0..=cx1 {
+                        if placed >= max_undo {
+                            break 'chunks;
+                        }
                         let base_x = cx * cs;
                         let vx_min = base_x.max(x0);
                         let vx_max = ((cx + 1) * cs - 1).min(x1);
                         let ckey = (cx, cy, cz);
                         let mut local_deltas: Vec<(u16, u8)> = Vec::new();
-                        {
-                            let ch = self.chunks.entry(ckey).or_insert_with(|| {
-                                generate_landscape_chunk_ex(
-                                    cx,
-                                    cy,
-                                    cz,
-                                    MICRO_VOXEL_M,
-                                    seed,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                            });
-                            for vy in vy_min..=vy_max {
+                        self.ensure_lod0_chunk_loaded(ckey);
+                        if let Some(ch) = self.chunks.get_mut(&ckey) {
+                            'vox: for vy in vy_min..=vy_max {
                                 let ly = (vy - base_y) as usize;
                                 for vz in vz_min..=vz_max {
                                     let lz = (vz - base_z) as usize;
                                     for vx in vx_min..=vx_max {
+                                        if placed >= max_undo {
+                                            break 'vox;
+                                        }
                                         if !pred(vx, vy, vz) {
                                             continue;
                                         }
@@ -543,6 +541,9 @@ impl EditableMicroWorld {
                                             continue;
                                         }
                                         ch.set(lx + 1, ly + 1, lz + 1, mat);
+                                        if old == material::WATER {
+                                            overwritten_water.push((vx, vy, vz));
+                                        }
                                         local_deltas.push((Self::pack_local_idx(lx, ly, lz), mat));
                                         Self::queue_boundary_halo_updates(
                                             &mut halo_updates,
@@ -551,9 +552,7 @@ impl EditableMicroWorld {
                                             ly,
                                             lz,
                                         );
-                                        if undo.len() < max_undo {
-                                            undo.push((vx, vy, vz, old));
-                                        }
+                                        undo.push((vx, vy, vz, old));
                                         placed += 1;
                                     }
                                 }
@@ -567,6 +566,9 @@ impl EditableMicroWorld {
                 }
             }
             self.flush_halo_updates(halo_updates, mat, true, &mut dirty_keys);
+            for (vx, vy, vz) in overwritten_water {
+                self.notify_water_overwritten(vx, vy, vz);
+            }
         }
         (self.finalize_build_result(placed, mat, dirty_keys), undo)
     }
@@ -600,9 +602,9 @@ impl EditableMicroWorld {
         let z1 = ((center.z + r) * inv).ceil() as i32;
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut halo_updates: HashMap<(i32, i32, i32), Vec<(u8, u8, u8)>> = HashMap::new();
+        let mut overwritten_water: Vec<(i32, i32, i32)> = Vec::new();
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
-        let seed = self.seed;
         let cs = GREEDY_CHUNK_SIZE as i32;
         let vox_d = MICRO_VOXEL_M as f64;
         let y0_c = y0.max(1);
@@ -645,19 +647,8 @@ impl EditableMicroWorld {
 
                         let ckey = (cx, cy, cz);
                         let mut local_deltas: Vec<(u16, u8)> = Vec::new();
-                        {
-                            let ch = self.chunks.entry(ckey).or_insert_with(|| {
-                                generate_landscape_chunk_ex(
-                                    cx,
-                                    cy,
-                                    cz,
-                                    MICRO_VOXEL_M,
-                                    seed,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                            });
+                        self.ensure_lod0_chunk_loaded(ckey);
+                        if let Some(ch) = self.chunks.get_mut(&ckey) {
                             for ly in ly0..=ly1 {
                                 let vy = base_y + ly as i32;
                                 let wy = (vy as f64 + 0.5) * vox_d - center.y;
@@ -694,6 +685,9 @@ impl EditableMicroWorld {
                                             continue;
                                         }
                                         ch.set(lx + 1, ly + 1, lz + 1, mat);
+                                        if old == material::WATER {
+                                            overwritten_water.push((vx, vy, vz));
+                                        }
                                         local_deltas.push((Self::pack_local_idx(lx, ly, lz), mat));
                                         Self::queue_boundary_halo_updates(
                                             &mut halo_updates,
@@ -716,6 +710,9 @@ impl EditableMicroWorld {
                 }
             }
             self.flush_halo_updates(halo_updates, mat, true, &mut dirty_keys);
+            for (vx, vy, vz) in overwritten_water {
+                self.notify_water_overwritten(vx, vy, vz);
+            }
         }
         (self.finalize_build_result(placed, mat, dirty_keys), undo)
     }
@@ -724,24 +721,12 @@ impl EditableMicroWorld {
     pub fn apply_undo_edits(&mut self, edits: &[(i32, i32, i32, u8)]) -> CarveResult {
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut count = 0usize;
-        let seed = self.seed;
         for &(vx, vy, vz, old_mat) in edits {
             if vy <= 0 {
                 continue;
             }
             let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
-            self.chunks.entry(ckey).or_insert_with(|| {
-                crate::greedy_mesher::generate_landscape_chunk_ex(
-                    ckey.0,
-                    ckey.1,
-                    ckey.2,
-                    MICRO_VOXEL_M,
-                    seed,
-                    false,
-                    true,
-                    false,
-                )
-            });
+            self.ensure_lod0_chunk_loaded(ckey);
             if self.set_voxel_and_padding(vx, vy, vz, old_mat, false, &mut dirty_keys) {
                 count += 1;
             }
@@ -758,24 +743,12 @@ impl EditableMicroWorld {
         let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut count = 0usize;
-        let seed = self.seed;
         for &(vx, vy, vz, _) in edits {
             if vy <= 0 {
                 continue;
             }
             let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
-            self.chunks.entry(ckey).or_insert_with(|| {
-                crate::greedy_mesher::generate_landscape_chunk_ex(
-                    ckey.0,
-                    ckey.1,
-                    ckey.2,
-                    MICRO_VOXEL_M,
-                    seed,
-                    false,
-                    true,
-                    false,
-                )
-            });
+            self.ensure_lod0_chunk_loaded(ckey);
             let prev = self.get_voxel(vx, vy, vz);
             if prev == mat {
                 continue;
@@ -815,7 +788,6 @@ impl EditableMicroWorld {
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
         let mut dom_mat = material::STONE;
-        let seed = self.seed;
 
         for &([lx, ly, lz], mat) in voxels {
             let lp = Vec3::new(
@@ -834,18 +806,7 @@ impl EditableMicroWorld {
                 continue;
             }
             let (ckey, _) = Self::voxel_to_chunk_local(vx, vy, vz);
-            self.chunks.entry(ckey).or_insert_with(|| {
-                crate::greedy_mesher::generate_landscape_chunk_ex(
-                    ckey.0,
-                    ckey.1,
-                    ckey.2,
-                    MICRO_VOXEL_M,
-                    seed,
-                    false,
-                    true,
-                    false,
-                )
-            });
+            self.ensure_lod0_chunk_loaded(ckey);
             let prev = self.get_voxel(vx, vy, vz);
             if self.set_voxel_and_padding(vx, vy, vz, mat, false, &mut dirty_keys) {
                 if recorded_undo.insert((vx, vy, vz)) {

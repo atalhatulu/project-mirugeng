@@ -524,8 +524,8 @@ impl VulkanContext {
             self.device.device_wait_idle().map_err(|e| e.to_string())?;
         }
 
-        // Eski view'ları temizle
-        for &view in &self.swapchain.image_views {
+        // Eski view'ları temizle ve vektörü boşalt (hata durumunda Drop'ta double-destroy önlenir)
+        for view in self.swapchain.image_views.drain(..) {
             unsafe {
                 self.device.destroy_image_view(view, None);
             }
@@ -544,27 +544,38 @@ impl VulkanContext {
             old_handle,
         )?;
 
-        // Eski swapchain'i serbest bırak
-        unsafe {
-            self.swapchain.loader.destroy_swapchain(old_handle, None);
+        // Yeni semaforları eski swapchain'i yok etmeden önce oluştur; hata olursa yeni kaynakları temizle
+        let semaphore_info = vk::SemaphoreCreateInfo::default();
+        let mut new_semaphores = Vec::with_capacity(new_swapchain.images.len());
+        for _ in 0..new_swapchain.images.len() {
+            match unsafe { self.device.create_semaphore(&semaphore_info, None) } {
+                Ok(sem) => new_semaphores.push(sem),
+                Err(e) => {
+                    unsafe {
+                        for sem in new_semaphores {
+                            self.device.destroy_semaphore(sem, None);
+                        }
+                        for view in new_swapchain.image_views {
+                            self.device.destroy_image_view(view, None);
+                        }
+                        self.swapchain
+                            .loader
+                            .destroy_swapchain(new_swapchain.handle, None);
+                    }
+                    return Err(e.to_string());
+                }
+            }
         }
 
-        for &sem in &self.render_finished_semaphores {
-            unsafe {
+        // Eski swapchain ve eski semaforları güvenle serbest bırak
+        unsafe {
+            self.swapchain.loader.destroy_swapchain(old_handle, None);
+            for sem in self.render_finished_semaphores.drain(..) {
                 self.device.destroy_semaphore(sem, None);
             }
         }
-        self.render_finished_semaphores.clear();
-        let semaphore_info = vk::SemaphoreCreateInfo::default();
-        for _ in 0..new_swapchain.images.len() {
-            let sem = unsafe {
-                self.device
-                    .create_semaphore(&semaphore_info, None)
-                    .map_err(|e| e.to_string())?
-            };
-            self.render_finished_semaphores.push(sem);
-        }
 
+        self.render_finished_semaphores = new_semaphores;
         self.swapchain = new_swapchain;
         self.resized = false;
         Ok(())

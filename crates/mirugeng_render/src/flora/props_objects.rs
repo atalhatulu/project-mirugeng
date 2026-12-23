@@ -845,21 +845,18 @@ fn append_campfire_mesh(
         );
     }
 
-    // Merkezde sıcak kor yatağı + 3B katmanlı voksel alev heykeli (tint_mask = 3.0 -> emissive)
-    let fv = 0.042f32;
+    // Merkezde sıcak kor yatağı + 3B katmanlı voksel alev heykeli (tint_mask = 3.0 -> emissive, birebir 6.25 cm)
+    let fv = 0.0625f32;
     let mut g = VoxelPropGrid::new();
     let charcoal = [0.10, 0.08, 0.07];
     let ember_hot = [1.00, 0.36, 0.04];
-    for z in -5..=5i32 {
-        for x in -5..=5i32 {
+    for z in -3..=3i32 {
+        for x in -3..=3i32 {
             let d2 = x * x + z * z;
-            if d2 <= 22 {
-                let is_ember = d2 <= 12 && ((x * 5 + z * 7).abs() % 3 != 0);
+            if d2 <= 9 {
+                let is_ember = d2 <= 5 && ((x * 5 + z * 7).abs() % 3 != 0);
                 if is_ember {
                     g.set(x, 0, z, ember_hot, 3.0, 0.0);
-                    if d2 <= 6 {
-                        g.set(x, 1, z, ember_hot, 3.0, 0.05);
-                    }
                 } else {
                     g.set(x, 0, z, charcoal, 0.0, 0.0);
                 }
@@ -869,22 +866,22 @@ fn append_campfire_mesh(
     let outer = [1.00, 0.34, 0.04];
     let mid = [1.00, 0.72, 0.08];
     let core = [1.00, 0.96, 0.62];
-    for y in 0..13i32 {
-        let h_f = y as f32 / 12.0;
-        let max_r = (3.6 * (1.0 - h_f * 0.78)).max(0.6);
-        for z in -4..=4i32 {
-            for x in -4..=4i32 {
+    for y in 0..7i32 {
+        let h_f = y as f32 / 6.0;
+        let max_r = (2.1 * (1.0 - h_f * 0.78)).max(0.5);
+        for z in -2..=2i32 {
+            for x in -2..=2i32 {
                 let d = ((x * x + z * z) as f32).sqrt();
-                let tongue = ((x * 3 + y * 5 + z * 7).abs() % 3) as f32 * 0.35;
+                let tongue = ((x * 3 + y * 5 + z * 7).abs() % 3) as f32 * 0.25;
                 if d <= max_r - tongue * h_f * 0.65 {
-                    let col = if d < max_r * 0.38 && y <= 7 {
+                    let col = if d < max_r * 0.42 && y <= 3 {
                         core
-                    } else if d < max_r * 0.72 && y <= 10 {
+                    } else if d < max_r * 0.74 && y <= 5 {
                         mid
                     } else {
                         outer
                     };
-                    g.set(x, y + 2, z, col, 3.0, ((y as f32 * fv) / 0.55).clamp(0.0, 1.0));
+                    g.set(x, y + 1, z, col, 3.0, ((y as f32 * fv) / 0.45).clamp(0.0, 1.0));
                 }
             }
         }

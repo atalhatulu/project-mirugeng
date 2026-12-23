@@ -221,16 +221,20 @@ impl VoxelMeshPipeline {
                 );
             }
 
-            // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek & Çakıl (0-50m tam, 50-160m seyreltme)
-            if cam_pos.y <= 1650.0 && !wireframe {
+            // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek, Ağaç, Hayvan & Eşyalar (F2 telkafes modunda da çizilir!)
+            if cam_pos.y <= 1650.0 {
                 const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
-                    40.0, 95.0, 175.0, 40.0, 58.0, 140.0, 140.0, 40.0, 280.0, 120.0, 120.0,
+                    52.0, 64.0, 72.0, 52.0, 72.0, 140.0, 140.0, 52.0, 280.0, 120.0, 120.0,
                     120.0, 120.0, 820.0, 820.0,
                 ];
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
-                    self.flora_pipeline,
+                    if wireframe {
+                        self.flora_wireframe_pipeline
+                    } else {
+                        self.flora_pipeline
+                    },
                 );
                 ctx.device.cmd_bind_vertex_buffers(
                     cmd,
@@ -269,10 +273,14 @@ impl VoxelMeshPipeline {
                         1200.0
                     } else if is_vm {
                         120.0
+                    } else if sp == crate::flora::SPECIES_TULIP_CLUSTER {
+                        64.0
+                    } else if sp == crate::flora::SPECIES_LILYPAD {
+                        72.0
                     } else if is_creature_extra {
                         180.0
                     } else if is_prop {
-                        220.0
+                        135.0
                     } else if is_tree {
                         520.0
                     } else {
@@ -284,12 +292,13 @@ impl VoxelMeshPipeline {
                         0u32
                     };
                     let is_particle = sp == crate::flora::SPECIES_PARTICLE_CUBE;
-                    let is_drop = sp >= crate::flora::SPECIES_DROP_BASE;
+                    let is_drop = (crate::flora::SPECIES_DROP_BASE..crate::flora::SPECIES_ANIMAL_BASE).contains(&sp);
+                    let is_animal = sp >= crate::flora::SPECIES_ANIMAL_BASE;
                     let kind_flag = if is_obj || is_particle {
                         2u32
                     } else if is_tree {
                         1u32
-                    } else if is_prop || is_drop {
+                    } else if (is_prop || is_drop) && !is_animal {
                         3u32
                     } else {
                         0u32
@@ -604,6 +613,7 @@ impl VoxelMeshPipeline {
                     scene_ext,
                     color_sub,
                     below_clouds,
+                    true,
                 );
 
                 let ug_ray_fade = if !self.debug_cfg.god_rays_enabled {
@@ -670,8 +680,14 @@ impl VoxelMeshPipeline {
             // Gökyüzü + Bulutlar + Arazi + Ağaçlar çizildikten SONRA kırılma hedefini (`water_refract_target`) kopyala
             let refract_pre = [
                 vk::ImageMemoryBarrier2::default()
-                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
-                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
+                    .src_access_mask(
+                        vk::AccessFlags2::COLOR_ATTACHMENT_WRITE
+                            | vk::AccessFlags2::SHADER_STORAGE_WRITE,
+                    )
                     .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
                     .dst_access_mask(vk::AccessFlags2::TRANSFER_READ)
                     .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
@@ -779,11 +795,15 @@ impl VoxelMeshPipeline {
             );
 
             // C) Yansımalı + gerçek derinlikli kırılmalı tropik su yüzeyi geçişi — TEK Multi-Draw Indirect çağrısı!
-            if water_count > 0 && !wireframe && self.debug_cfg.water_enabled {
+            if water_count > 0 && self.debug_cfg.water_enabled {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
-                    self.water_pipeline,
+                    if wireframe {
+                        self.wireframe_pipeline
+                    } else {
+                        self.water_pipeline
+                    },
                 );
                 ctx.device
                     .cmd_bind_vertex_buffers(cmd, 0, &[self.arena_vb.buffer], &[0]);

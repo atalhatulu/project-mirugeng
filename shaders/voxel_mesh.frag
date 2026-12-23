@@ -1039,7 +1039,9 @@ void main() {
                     : max(dot(pl_n, ldir), 0.14));
             pl_acc += albedo * ci.rgb * (ci.w * att * ndl);
             if (is_water) {
-                vec3 h_pl = normalize(ldir + view_dir);
+                vec3 h_pl_raw = ldir + view_dir;
+                float h_pl_len = length(h_pl_raw);
+                vec3 h_pl = (h_pl_len > 1e-5) ? (h_pl_raw / h_pl_len) : n;
                 float sp_pl = pow(max(dot(n, h_pl), 0.0), 48.0);
                 pl_acc += ci.rgb * (ci.w * att * sp_pl * 1.45);
             } else if (mat_spec > 0.05 || wet_spec > 0.05) {
@@ -1060,10 +1062,11 @@ void main() {
         if (rd_sea.y < -0.0004) {
             float seam_dist_t = smoothstep(380.0, 620.0, horiz_d);
             // Kıyı sığ sularını (vert_depth < 6m) koru, sadece derin açık denizde sonsuz okyanusa harmanla
-            float raw_z_s = texture(depth_tex, clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999))).r;
+            vec2 sea_uv = clamp(gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0)), vec2(0.001), vec2(0.999));
+            float raw_z_s = texture(depth_tex, sea_uv).r;
             float open_sea_m = 1.0;
             if (raw_z_s < 0.9999995) {
-                vec2 suv = clamp(gl_FragCoord.xy / max(scene.screen_hud_params.xy, vec2(1.0)), vec2(0.001), vec2(0.999));
+                vec2 suv = sea_uv;
                 vec4 ws = scene.inv_view_proj * vec4(suv * 2.0 - 1.0, raw_z_s, 1.0);
                 vec3 srel = ws.xyz / max(abs(ws.w), 1e-5) * sign(ws.w);
                 float vd = clamp(v_rel_pos.y - srel.y, 0.0, 36.0);
@@ -1122,7 +1125,9 @@ void main() {
                 vec3 sea_body = mix(deep_sea, mid_sea, clamp(0.21 + sh_mac * 0.14, 0.0, 1.0));
                 vec3 inf_col = mix(sea_body, refl_sky, clamp(fr_s * 0.84, 0.0, 0.88));
                 if (sun_dir.y > -0.04) {
-                    vec3 hv_s = normalize(sun_dir + view_dir);
+                    vec3 hv_s_raw = sun_dir + view_dir;
+                    float hv_s_len = length(hv_s_raw);
+                    vec3 hv_s = (hv_s_len > 1e-5) ? (hv_s_raw / hv_s_len) : wn_s;
                     float ndh_s = max(dot(wn_s, hv_s), 0.0);
                     vec3 sun_cs = mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.56, 0.28), s_sunset_t);
                     float sp_s = pow(ndh_s, 180.0) * 1.15 + pow(ndh_s, 28.0) * 0.16;

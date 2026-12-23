@@ -127,6 +127,19 @@ impl VoxelMeshPipeline {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.sky_pipeline,
                 );
+                let mut sky_push = crate::mesh_pipeline::MeshPushConstants::default();
+                sky_push.origin_scale[1] = if cloud_mode > 0 && self.debug_cfg.cirrus_enabled {
+                    1.0
+                } else {
+                    0.0
+                };
+                ctx.device.cmd_push_constants(
+                    cmd,
+                    self.pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    bytemuck::bytes_of(&sky_push),
+                );
                 ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
             }
             ctx.device.cmd_end_rendering(cmd);
@@ -228,6 +241,7 @@ impl VoxelMeshPipeline {
                     r_ext,
                     color_sub,
                     below_clouds,
+                    false,
                 );
             }
 
@@ -240,8 +254,14 @@ impl VoxelMeshPipeline {
             let depth_att_2 = vk::RenderingAttachmentInfo::default()
                 .image_view(self.planar_refl_depth.view)
                 .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::DONT_CARE);
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .clear_value(vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 1.0,
+                        stencil: 0,
+                    },
+                });
             let ri_2 = vk::RenderingInfo::default()
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
@@ -343,6 +363,23 @@ impl VoxelMeshPipeline {
                             let is_obj = (obj_base..crate::flora::SPECIES_CREATURE_BASE).contains(&sp);
                             let is_prop = (prop_base..obj_base).contains(&sp);
                             let is_tree = (tree_base..prop_base).contains(&sp);
+                            // Çeyrek çözünürlüklü düzlemsel yansımada küçük yer örtüsü (çimen, çiçek, eğrelti, lale, nilüfer)
+                            // alt-piksel gürültü ve milyonlarca gereksiz üçgen üretir — yalnızca ağaç, büyük prop ve canlılar yansır.
+                            if !is_tree
+                                && !is_obj
+                                && !is_prop
+                                && sp != crate::flora::SPECIES_PARTICLE_CUBE
+                                && sp < crate::flora::SPECIES_ANIMAL_BASE
+                            {
+                                continue;
+                            }
+                            if sp == crate::flora::SPECIES_PROP_CACTUS_BASE + 3
+                                || (crate::flora::SPECIES_PROP_MUSHROOM_BASE
+                                    ..crate::flora::SPECIES_PROP_LOG_BASE)
+                                    .contains(&sp)
+                            {
+                                continue;
+                            }
                             let lod_i = if is_tree { (sp - tree_base) % lod_cnt } else { 0 };
                             let fade_dist = if is_obj {
                                 1200.0
@@ -355,14 +392,19 @@ impl VoxelMeshPipeline {
                             } else {
                                 BASE_FADE_MIRROR[sp]
                             };
-                            let tree_lod_tag = if is_tree { (lod_i + 1) as u32 } else { 0u32 };
+                            let tree_lod_tag = if is_tree {
+                                (lod_i + 1) as u32
+                            } else {
+                                0u32
+                            };
                             let is_particle = sp == crate::flora::SPECIES_PARTICLE_CUBE;
-                            let is_drop = sp >= crate::flora::SPECIES_DROP_BASE;
+                            let is_drop = (crate::flora::SPECIES_DROP_BASE..crate::flora::SPECIES_ANIMAL_BASE).contains(&sp);
+                            let is_animal = sp >= crate::flora::SPECIES_ANIMAL_BASE;
                             let kind_flag = if is_obj || is_particle {
                                 2u32
                             } else if is_tree {
                                 1u32
-                            } else if is_prop || is_drop {
+                            } else if (is_prop || is_drop) && !is_animal {
                                 3u32
                             } else {
                                 0u32
@@ -449,7 +491,7 @@ impl VoxelMeshPipeline {
                                 rel_anc.z as f32,
                                 200.0,
                             ],
-                            cascade_pad: [0, 1, 0, 0],
+                            cascade_pad: [0, 1, 3, 0],
                         };
                         ctx.device.cmd_push_constants(
                             cmd,

@@ -144,3 +144,46 @@ fn test_infinite_world_has_diverse_biomes_far_from_spawn() {
         );
     });
 }
+
+#[test]
+fn test_island_seafloor_continuous_across_r1220_for_all_sea_presets() {
+    let seed = 421337u64;
+    for sea_idx in 0..WorldGenConfig::SEA_COUNT {
+        with_cfg(
+            WorldGenConfig {
+                size_idx: 0,
+                sea_idx,
+                biome_idx: 1,
+                mountain_idx: 1,
+            },
+            || {
+                for &(dx, dz) in &[(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.70710677, 0.70710677)] {
+                    let h_in = sample_landscape_height_m(dx * 1219.9, dz * 1219.9, seed);
+                    let h_out = sample_landscape_height_m(dx * 1220.1, dz * 1220.1, seed);
+                    assert!(
+                        (h_in - h_out).abs() < 1e-3,
+                        "sea_idx={sea_idx} r=1220 gecisinde deniz tabani surekli olmali: h_in={h_in}, h_out={h_out}"
+                    );
+                }
+            },
+        );
+    }
+}
+
+#[test]
+fn test_sample_biome_at_matches_elevation_climate() {
+    with_cfg(WorldGenConfig::default(), || {
+        let seed = 421337u64;
+        for &(wx, wz) in &[(0.0f32, 0.0f32), (1800.0, -2400.0), (-4200.0, 3100.0)] {
+            let h_m = sample_landscape_height_m(wx, wz, seed);
+            let (abs_lat, temp, moisture, _) = sample_planet_climate(wx, wz, h_m, seed);
+            let expected =
+                crate::biome_gen::classify_biome_dithered(abs_lat, temp, moisture, wx, wz, seed);
+            assert_eq!(
+                sample_biome_at(wx, wz, seed),
+                expected,
+                "sample_biome_at yukseklik sogutmasini hesaba katmali ({wx},{wz}, h={h_m})"
+            );
+        }
+    });
+}

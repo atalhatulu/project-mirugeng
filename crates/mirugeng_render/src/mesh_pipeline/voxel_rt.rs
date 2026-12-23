@@ -12,22 +12,32 @@ pub const RT_GRID_BYTES: u64 = (64 * 64 * 64 * std::mem::size_of::<u32>()) as u6
 pub const RT_POOL_MAX_BYTES: u64 = (16_384 * 128 * std::mem::size_of::<u32>()) as u64;
 
 pub(super) struct VoxelRtBrickmap {
-    grid_staging: GpuBuf,
+    grid_staging: [GpuBuf; 2],
     grid_gpu: GpuBuf,
-    pool_staging: GpuBuf,
+    pool_staging: [GpuBuf; 2],
     pool_gpu: GpuBuf,
+    staging_slot: usize,
     pending_copy_bytes: Option<u64>,
 }
 
 impl VoxelRtBrickmap {
     pub(super) fn new(ctx: &VulkanContext) -> Result<Self, String> {
-        let grid_staging = GpuBuf::create(
-            ctx,
-            RT_GRID_BYTES,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-            "rt_brick_grid_staging",
-        )?;
+        let grid_staging = [
+            GpuBuf::create(
+                ctx,
+                RT_GRID_BYTES,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "rt_brick_grid_staging_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                RT_GRID_BYTES,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "rt_brick_grid_staging_1",
+            )?,
+        ];
         let grid_gpu = GpuBuf::create(
             ctx,
             RT_GRID_BYTES,
@@ -35,13 +45,22 @@ impl VoxelRtBrickmap {
             MemoryLocation::GpuOnly,
             "rt_brick_grid_gpu",
         )?;
-        let pool_staging = GpuBuf::create(
-            ctx,
-            RT_POOL_MAX_BYTES,
-            vk::BufferUsageFlags::TRANSFER_SRC,
-            MemoryLocation::CpuToGpu,
-            "rt_brick_pool_staging",
-        )?;
+        let pool_staging = [
+            GpuBuf::create(
+                ctx,
+                RT_POOL_MAX_BYTES,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "rt_brick_pool_staging_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                RT_POOL_MAX_BYTES,
+                vk::BufferUsageFlags::TRANSFER_SRC,
+                MemoryLocation::CpuToGpu,
+                "rt_brick_pool_staging_1",
+            )?,
+        ];
         let pool_gpu = GpuBuf::create(
             ctx,
             RT_POOL_MAX_BYTES,
@@ -55,6 +74,7 @@ impl VoxelRtBrickmap {
             grid_gpu,
             pool_staging,
             pool_gpu,
+            staging_slot: 0,
             pending_copy_bytes: None,
         })
     }
@@ -78,8 +98,7 @@ impl VoxelRtBrickmap {
         if g_bytes.len() as u64 != RT_GRID_BYTES {
             return;
         }
-        if let Some(dst) = self
-            .grid_staging
+        if let Some(dst) = self.grid_staging[self.staging_slot]
             .allocation
             .as_mut()
             .and_then(|a| a.mapped_slice_mut())
@@ -88,8 +107,7 @@ impl VoxelRtBrickmap {
         }
         let p_bytes = bytemuck::cast_slice::<u32, u8>(pool);
         let copy_len = (p_bytes.len() as u64).min(RT_POOL_MAX_BYTES).max(4);
-        if let Some(dst) = self
-            .pool_staging
+        if let Some(dst) = self.pool_staging[self.staging_slot]
             .allocation
             .as_mut()
             .and_then(|a| a.mapped_slice_mut())
@@ -108,18 +126,46 @@ impl VoxelRtBrickmap {
         let Some(pool_bytes) = self.pending_copy_bytes.take() else {
             return;
         };
+        let slot = self.staging_slot;
+        self.staging_slot ^= 1;
         let grid_reg = vk::BufferCopy::default().size(RT_GRID_BYTES);
         let pool_reg = vk::BufferCopy::default().size(pool_bytes);
         unsafe {
+            let pre_barriers = [
+                vk::BufferMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
+                    .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .buffer(self.grid_gpu.buffer)
+                    .size(RT_GRID_BYTES),
+                vk::BufferMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                    )
+                    .src_access_mask(vk::AccessFlags2::SHADER_STORAGE_READ)
+                    .dst_stage_mask(vk::PipelineStageFlags2::TRANSFER)
+                    .dst_access_mask(vk::AccessFlags2::TRANSFER_WRITE)
+                    .buffer(self.pool_gpu.buffer)
+                    .size(pool_bytes),
+            ];
+            ctx.device.cmd_pipeline_barrier2(
+                cmd,
+                &vk::DependencyInfo::default().buffer_memory_barriers(&pre_barriers),
+            );
             ctx.device.cmd_copy_buffer(
                 cmd,
-                self.grid_staging.buffer,
+                self.grid_staging[slot].buffer,
                 self.grid_gpu.buffer,
                 std::slice::from_ref(&grid_reg),
             );
             ctx.device.cmd_copy_buffer(
                 cmd,
-                self.pool_staging.buffer,
+                self.pool_staging[slot].buffer,
                 self.pool_gpu.buffer,
                 std::slice::from_ref(&pool_reg),
             );
@@ -153,9 +199,13 @@ impl VoxelRtBrickmap {
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
-        self.grid_staging.destroy(ctx);
+        for b in &mut self.grid_staging {
+            b.destroy(ctx);
+        }
         self.grid_gpu.destroy(ctx);
-        self.pool_staging.destroy(ctx);
+        for b in &mut self.pool_staging {
+            b.destroy(ctx);
+        }
         self.pool_gpu.destroy(ctx);
     }
 }

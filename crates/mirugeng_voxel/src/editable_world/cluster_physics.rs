@@ -651,13 +651,29 @@ impl EditableMicroWorld {
             col_cache: [(i32::MAX, i32::MAX, 0.0, 0.0); 256],
         };
 
-        let scan_step: usize = if (sx1 - sx0) > 24 || (sz1 - sz0) > 24 { 2 } else { 1 };
+        let box_vol = (sx1 - sx0 + 1).max(1) as usize
+            * (sy1 - sy0 + 1).max(1) as usize
+            * (sz1 - sz0 + 1).max(1) as usize;
+        let xz_step: usize = if box_vol > 65_536 { 2 } else { 1 };
 
         // Kazılan hacmin tüm 6 yüzündeki hava-komşulu katı vokselleri YUKARIDAN AŞAĞIYA tara:
         // böylece taban ankrajları kotayı doldurmadan kesilen dağ tavanı her zaman yakalanır!
-        'scan: for vy in (sy0..=sy1).rev().step_by(scan_step) {
-            for vz in (sz0..=sz1).step_by(scan_step) {
-                for vx in (sx0..=sx1).step_by(scan_step) {
+        // `vy` her zaman 1 adım ilerler; büyük kutularda bile dış sınır kabuğu atlanmaz.
+        'scan: for vy in (sy0..=sy1).rev() {
+            for vz in sz0..=sz1 {
+                if xz_step > 1 && vz != sz0 && vz != sz1 && ((vz - sz0) as usize) % xz_step != 0 {
+                    continue;
+                }
+                for vx in sx0..=sx1 {
+                    if xz_step > 1
+                        && vx != sx0
+                        && vx != sx1
+                        && vz != sz0
+                        && vz != sz1
+                        && ((vx - sx0) as usize) % xz_step != 0
+                    {
+                        continue;
+                    }
                     if total_visits >= max_total_visits {
                         break 'scan;
                     }
@@ -809,7 +825,7 @@ impl EditableMicroWorld {
                             let bz = cz * COARSE_S;
                             if cy <= 0
                                 || sc.1 - cy >= MAX_COARSE_DROP
-                                || reader.is_unedited_ground(bx + 2, by, bz + 2)
+                                || (cy < cut_cy0 && reader.is_unedited_ground(bx + 2, by, bz + 2))
                             {
                                 coarse_anchored = true;
                                 break;
@@ -840,25 +856,49 @@ impl EditableMicroWorld {
                                     continue;
                                 }
                                 // İnce 1-voksel yatay kesiklerde kaba hücrenin kesiğin üstünden altına
-                                // köprü kurmasını engelle: kesik kutusuyla çakışan hücrede aşağı geçiş
-                                // için en az bir (x, z) sütununun 4 Y katmanı birden dolu olmalı.
-                                if dy == -1 && overlaps_cut {
-                                    let mut has_full_col = false;
-                                    'col_chk: for oz in 0..COARSE_S {
-                                        for ox in 0..COARSE_S {
-                                            if is_solid_mat(reader.get(bx + ox, by, bz + oz))
-                                                && is_solid_mat(reader.get(bx + ox, by + 1, bz + oz))
-                                                && is_solid_mat(reader.get(bx + ox, by + 2, bz + oz))
-                                                && is_solid_mat(reader.get(bx + ox, by + 3, bz + oz))
-                                                && is_solid_mat(reader.get(bx + ox, by - 1, bz + oz))
-                                            {
-                                                has_full_col = true;
-                                                break 'col_chk;
+                                // köprü kurmasını engelle:
+                                // 1) `overlaps_cut` içindeyse en az bir (x,z) sütununun 5 Y katmanı birden dolu olmalı.
+                                // 2) `overlaps_cut` dışındaysa bile hücre içinde tamamen boş (16/16 hava) bir Y dilimi
+                                //    varsa önceki kazılardan kalma yatay kesik üzerinden aşağı geçme!
+                                if dy == -1 {
+                                    if overlaps_cut {
+                                        let mut has_full_col = false;
+                                        'col_chk: for oz in 0..COARSE_S {
+                                            for ox in 0..COARSE_S {
+                                                if is_solid_mat(reader.get(bx + ox, by, bz + oz))
+                                                    && is_solid_mat(reader.get(bx + ox, by + 1, bz + oz))
+                                                    && is_solid_mat(reader.get(bx + ox, by + 2, bz + oz))
+                                                    && is_solid_mat(reader.get(bx + ox, by + 3, bz + oz))
+                                                    && is_solid_mat(reader.get(bx + ox, by - 1, bz + oz))
+                                                {
+                                                    has_full_col = true;
+                                                    break 'col_chk;
+                                                }
                                             }
                                         }
-                                    }
-                                    if !has_full_col {
-                                        continue;
+                                        if !has_full_col {
+                                            continue;
+                                        }
+                                    } else {
+                                        let mut all_layers_nonempty = true;
+                                        for oy in 0..COARSE_S {
+                                            let mut layer_solid = false;
+                                            'layer_chk: for oz in 0..COARSE_S {
+                                                for ox in 0..COARSE_S {
+                                                    if is_solid_mat(reader.get(bx + ox, by + oy, bz + oz)) {
+                                                        layer_solid = true;
+                                                        break 'layer_chk;
+                                                    }
+                                                }
+                                            }
+                                            if !layer_solid {
+                                                all_layers_nonempty = false;
+                                                break;
+                                            }
+                                        }
+                                        if !all_layers_nonempty {
+                                            continue;
+                                        }
                                     }
                                 }
                                 // İki kaba hücre arasında yalnızca ortak yüzde karşılıklı dolu voksel çifti varsa geç.
@@ -926,35 +966,59 @@ impl EditableMicroWorld {
                         }
                     } else if let Some(ref cells) = whole_floating_cells {
                         // <= 64 m³ havada kalan bütün yapı (örn. inşa edilmiş duvar/kule):
-                        // 15 küçük küpe parçalamak yerine tek bir ağır bütün `DetachedCluster` olarak düşür!
+                        // 4×4×4 kaba hücrelerin içindeki kesik ötesi zemini koparmamak için
+                        // yalnızca `cells` ile sınırlı ince 6-komşulu BFS ile gerçekten bağlı vokselleri topla!
+                        let mut coarse_allowed = FastCoordSet::new(
+                            [
+                                seed_v.0.div_euclid(4),
+                                seed_v.1.div_euclid(4),
+                                seed_v.2.div_euclid(4),
+                            ],
+                            cells.len().max(64) * 2,
+                        );
+                        for &c in cells {
+                            coarse_allowed.insert(c);
+                        }
                         let mut whole_vox: Vec<(i32, i32, i32, u8)> =
                             Vec::with_capacity((cells.len() * 32).min(262_144));
                         let mut overflowed = false;
-                        'collect_whole: for &(cx, cy, cz) in cells {
-                            let bx = cx * 4;
-                            let by = cy * 4;
-                            let bz = cz * 4;
-                            for oy in 0..4 {
-                                let vy = by + oy;
-                                if vy <= 0 {
+                        collapse_q.clear();
+                        collapse_vis.clear();
+                        collapse_q.push_back(seed_v);
+                        collapse_vis.insert(seed_v);
+                        while let Some((vx, vy, vz)) = collapse_q.pop_front() {
+                            if vy <= 0 || detached_set.contains(&(vx, vy, vz)) {
+                                continue;
+                            }
+                            let m = reader.get(vx, vy, vz);
+                            if !is_solid_mat(m) {
+                                continue;
+                            }
+                            whole_vox.push((vx, vy, vz, m));
+                            if whole_vox.len() > 260_000 {
+                                overflowed = true;
+                                break;
+                            }
+                            for &(dx, dy, dz) in &DIRS {
+                                let nb = (vx + dx, vy + dy, vz + dz);
+                                if nb.1 <= 0
+                                    || collapse_vis.contains(&nb)
+                                    || detached_set.contains(&nb)
+                                    || anchored.contains(&nb)
+                                {
                                     continue;
                                 }
-                                for oz in 0..4 {
-                                    let vz = bz + oz;
-                                    for ox in 0..4 {
-                                        let vx = bx + ox;
-                                        if detached_set.contains(&(vx, vy, vz)) {
-                                            continue;
-                                        }
-                                        let m = reader.get(vx, vy, vz);
-                                        if is_solid_mat(m) {
-                                            whole_vox.push((vx, vy, vz, m));
-                                            if whole_vox.len() > 260_000 {
-                                                overflowed = true;
-                                                break 'collect_whole;
-                                            }
-                                        }
-                                    }
+                                let ncc = (
+                                    nb.0.div_euclid(4),
+                                    nb.1.div_euclid(4),
+                                    nb.2.div_euclid(4),
+                                );
+                                if !coarse_allowed.contains(&ncc) {
+                                    continue;
+                                }
+                                if is_solid_mat(reader.get(nb.0, nb.1, nb.2)) {
+                                    collapse_vis.insert(nb);
+                                    collapse_q.push_back(nb);
                                 }
                             }
                         }
@@ -2280,14 +2344,17 @@ impl EditableMicroWorld {
                     let nx = gx + ox;
                     let nz = gz + oz;
                     let mut ny = gy;
+                    let mut found_floor = false;
                     while ny > min_y {
                         let m = self.get_voxel(nx, ny - 1, nz);
                         if m != material::AIR && m != material::WATER {
+                            found_floor = true;
                             break;
                         }
                         ny -= 1;
                     }
-                    if ny < best_y
+                    if found_floor
+                        && ny < best_y
                         && matches!(self.get_voxel(nx, ny, nz), material::AIR | material::WATER)
                     {
                         best_y = ny;
@@ -2604,5 +2671,83 @@ mod tests {
             material::AIR,
             "Sarkan sağ kanat havada kalmamalı"
         );
+    }
+
+    #[test]
+    fn test_coarse_whole_body_detach_does_not_bleed_across_1_voxel_cut() {
+        let mut world = make_empty_test_world(0..=2, 0..=2, 0..=2);
+        // Grounded base from y=0..=12 (note y=12 shares 4x4x4 coarse cell y=12..=15 with y=14..=15!)
+        fill_box(&mut world, 8, 31, 0, 12, 8, 23, material::STONE);
+        // 1-voxel air gap at y=13 across the whole wall (non-4-aligned cut).
+        // Floating upper wall from y=14..=33 (24x20x16 = 7_680 voxels > 4_000 fine budget -> coarse path).
+        fill_box(&mut world, 8, 31, 14, 33, 8, 23, material::WOOD);
+        // Single bridge voxel at (16, 13, 16) to sever.
+        fill_box(&mut world, 16, 16, 13, 13, 16, 16, material::WOOD);
+
+        let cut = DVec3::new(
+            16.5 * MICRO_VOXEL_M as f64,
+            13.5 * MICRO_VOXEL_M as f64,
+            16.5 * MICRO_VOXEL_M as f64,
+        );
+        let res = world.carve_box_async_f64(cut, MICRO_VOXEL_M, true);
+        assert_eq!(res.carved_voxels, 1);
+
+        let mut total_detached = 0usize;
+        for _ in 0..16 {
+            if let Some(step) = world.step_pending_collapse() {
+                total_detached += step.detached_voxels.len();
+                total_detached += step
+                    .detached_clusters
+                    .iter()
+                    .map(|c| c.voxel_count)
+                    .sum::<usize>();
+            } else {
+                break;
+            }
+        }
+        assert_eq!(
+            total_detached,
+            24 * 20 * 16,
+            "Only the floating upper wall must detach, not grounded y=12 voxels"
+        );
+        assert_eq!(
+            world.get_voxel(16, 12, 16),
+            material::STONE,
+            "Grounded stub below 1-voxel cut must remain intact"
+        );
+        assert_eq!(
+            world.get_voxel(16, 20, 16),
+            material::AIR,
+            "Floating upper wall must be removed from world"
+        );
+    }
+
+    #[test]
+    fn test_deposit_granular_pile_does_not_stamp_floating_voxels_over_cliff() {
+        let mut world = make_empty_test_world(0..=1, 0..=1, 0..=1);
+        // Ledge at x<=15, y=20..=24; sheer cliff drop to empty air for x>=16 (deeper than min_y = 24 - 14 = 10).
+        fill_box(&mut world, 4, 15, 20, 24, 4, 24, material::STONE);
+        let voxels: Vec<([u16; 3], u8)> = (0..64)
+            .map(|i| ([i % 4, (i / 4) % 4, i / 16], material::DIRT))
+            .collect();
+        let impact = Vec3::new(
+            15.2 * MICRO_VOXEL_M,
+            24.5 * MICRO_VOXEL_M,
+            14.5 * MICRO_VOXEL_M,
+        );
+        let _ = world.deposit_granular_pile_f64(impact, Vec3::new(4.0, 0.0, 0.0), &voxels);
+
+        // No dirt voxel should be stamped floating in mid-air over the cliff (x>=16, y=10..=24).
+        for vz in 0..32 {
+            for vy in 8..=26 {
+                for vx in 16..32 {
+                    assert_eq!(
+                        world.get_voxel(vx, vy, vz),
+                        material::AIR,
+                        "Granular pile must not stamp floating dirt over cliff at ({vx}, {vy}, {vz})"
+                    );
+                }
+            }
+        }
     }
 }

@@ -10,64 +10,115 @@ pub(super) fn append_plants_and_trees(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // 0: TİP 1 — PROSEDÜREL UZUN DİK 6.25 cm ALP ÇAYIR OTU (`44..75 cm`, 26 dik sap, 0 kopuk küp)
+    // 0: TİP 1 — PROSEDÜREL GÜR ALP ÇAYIR OTU ÖBEKLERİ (birebir 6.25 cm voksel gridi, yelpaze yapraklı demetler)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.10, 0.17, 0.10];
-        let col_mid = [0.16, 0.25, 0.14];
-        let col_tip = [0.24, 0.34, 0.18];
-        let col_dry_beige = [0.34, 0.38, 0.22]; // Doğal zeytin-saman Alp otu ucu (soluk nane yeşili yok!)
-        let col_dry_amber = [0.28, 0.34, 0.19]; // Zengin kuzey orman yeşili ucu
+        let col_root = [0.10, 0.20, 0.09];
+        let col_mid = [0.18, 0.33, 0.14];
+        let col_tip = [0.27, 0.44, 0.18];
+        let col_dry_beige = [0.44, 0.47, 0.24];
+        let col_clover = [0.14, 0.28, 0.12];
 
         let mut st = 0x5EED_6AA5_0001u64;
         let mut next_u = || -> u64 {
             st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             st >> 32
         };
-        for blade_i in 0..26 {
-            let x0 = (next_u() % 25) as i32 - 12;
-            let z0 = (next_u() % 25) as i32 - 12;
-            let h_vox = 7 + (next_u() % 6) as i32; // 7..12 küp = 44..75 cm dik uzun ot!
-            let lean_dir = (next_u() % 4) as i32;
-            let dry_kind = blade_i % 5;
-            let (dx, dz) = match lean_dir {
-                0 => (1, 0),
-                1 => (-1, 0),
-                2 => (0, 1),
-                _ => (0, -1),
-            };
-            let mut cx = x0;
-            let mut cz = z0;
-            for iy in 0..h_vox {
-                let t = (iy as f32 + 0.5) / h_vox as f32;
-                let (col, tint_mask) = if iy < 2 {
-                    (col_root, 1.0)
-                } else if iy + 2 < h_vox {
-                    (col_mid, 1.0)
-                } else if iy + 1 == h_vox {
-                    if dry_kind == 0 || dry_kind == 2 {
-                        (col_dry_beige, 0.15)
-                    } else if dry_kind == 1 || (h_vox >= 10 && dry_kind == 3) {
-                        (col_dry_amber, 0.15)
+
+        // 8 geniş köklü, çok yapraklı, dışa yayılan yelpaze çimen demeti (çubuk yerine dolgun doğal form!)
+        let tuft_centers: [(i32, i32); 8] = [
+            (0, 0),
+            (-11, -7),
+            (10, -9),
+            (-13, 9),
+            (12, 8),
+            (-2, -14),
+            (3, 14),
+            (-16, 0),
+        ];
+        const DIRS8: [(i32, i32); 8] = [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ];
+
+        for (ti, &(bx0, bz0)) in tuft_centers.iter().enumerate() {
+            let cx0 = (bx0 + (next_u() % 5) as i32 - 2).clamp(-20, 20);
+            let cz0 = (bz0 + (next_u() % 5) as i32 - 2).clamp(-20, 20);
+
+            // Geniş taban rozeti (demeti zemine organik biçimde bağlar, kopuk çubuk görüntüsünü yok eder)
+            g.set(cx0, 0, cz0, col_root, 1.0, 0.0);
+            for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                g.set(cx0 + rx, 0, cz0 + rz, col_root, 1.0, 0.02);
+            }
+            if ti % 2 == 0 {
+                g.set(cx0 + 1, 0, cz0 + 1, col_clover, 1.0, 0.02);
+                g.set(cx0 - 1, 0, cz0 - 1, col_clover, 1.0, 0.02);
+            }
+
+            // Her demetten dışa kavisle açılan 5-6 kademeli yaprak bıçağı
+            let blade_count = 5 + (next_u() % 2) as usize;
+            let base_dir = (next_u() % 8) as usize;
+            for bi in 0..blade_count {
+                let d_idx = (base_dir + (bi * 8) / blade_count) % 8;
+                let (dx, dz) = DIRS8[d_idx];
+                let h_vox = 4 + (next_u() % 6) as i32; // 25..56.25 cm
+                let is_dry_tip = (ti + bi) % 4 == 0;
+                let mut cx = cx0 + dx;
+                let mut cz = cz0 + dz;
+
+                // Yaprak kökü kalın (2 küplük etli taban)
+                if h_vox >= 6 {
+                    g.set(cx0, 1, cz0, col_root, 1.0, 0.08);
+                }
+                for iy in 0..h_vox {
+                    let t = (iy as f32 + 0.5) / h_vox as f32;
+                    let w = (t * t).clamp(0.0, 1.0);
+                    let (col, tint_mask) = if iy == 0 {
+                        (col_root, 1.0)
+                    } else if iy + 1 == h_vox && is_dry_tip {
+                        (col_dry_beige, 0.18)
+                    } else if iy + 2 >= h_vox {
+                        (col_tip, 1.0)
                     } else {
-                        (col_tip, 0.75)
-                    }
-                } else if h_vox >= 10 && dry_kind == 0 {
-                    (col_dry_beige, 0.25)
-                } else {
-                    (col_tip, 0.85)
-                };
-                let w = (t * t).clamp(0.0, 1.0);
-                g.set(cx, iy, cz, col, tint_mask, w);
-                // Sadece tepeden 2 küp aşağıda 1 küp zarif eğim (dik silüet korunur, 0 kopuk küp)
-                if h_vox >= 9 && iy == h_vox - 2 {
-                    cx += dx;
-                    cz += dz;
+                        (col_mid, 1.0)
+                    };
                     g.set(cx, iy, cz, col, tint_mask, w);
+                    // Orta yükseklikte yanlara kalınlık ve doğal eğim
+                    if h_vox >= 6 && iy == h_vox / 2 {
+                        cx += dx;
+                        cz += dz;
+                        g.set(cx, iy, cz, col_mid, 1.0, w);
+                    }
+                    // Üstte zarif dışa kıvrılan uç
+                    if h_vox >= 5 && iy + 1 == h_vox {
+                        cx += dx;
+                        cz += dz;
+                        g.set(cx, iy, cz, col, tint_mask, w);
+                    }
+                }
+            }
+
+            // Demet çevresinde alçak yonca/yavru çimen yastığı (boşlukları organik bir halı gibi doldurur)
+            for _ci in 0..5 {
+                let ox = (next_u() % 9) as i32 - 4;
+                let oz = (next_u() % 9) as i32 - 4;
+                let px = (cx0 + ox).clamp(-22, 22);
+                let pz = (cz0 + oz).clamp(-22, 22);
+                let ch = 1 + (next_u() % 2) as i32;
+                g.set(px, 0, pz, col_clover, 1.0, 0.04);
+                if ch >= 2 {
+                    let (ldx, ldz) = DIRS8[(next_u() % 8) as usize];
+                    g.set(px + ldx, 1, pz + ldz, col_mid, 1.0, 0.22);
                 }
             }
         }
@@ -75,83 +126,140 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_GRASS, vs, is, idxs);
     }
 
-    // 1: 1.2m × 1.2m DOĞAL 6.25 cm ALP KIR ÇİÇEĞİ + ÇİMEN ÖBEĞİ (5 çiçek + çevre kısa otlar)
+    // 1: PROSEDÜREL BÜYÜK KIR ÇİÇEĞİ YATAĞI (birebir 6.25 cm voksel gridi, yaprak rozetli + eğimli saplı)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let leaf_lo = [0.11, 0.19, 0.11];
-        let leaf_hi = [0.18, 0.28, 0.15];
-        let leaf_dry = [0.30, 0.35, 0.20];
-        let petal_col = [0.94, 0.92, 0.86];
-        let center_col = [0.88, 0.72, 0.28];
+        let leaf_lo = [0.12, 0.24, 0.11];
+        let leaf_hi = [0.21, 0.38, 0.16];
+        let leaf_dry = [0.35, 0.42, 0.21];
+        let petal_col = [0.98, 0.97, 0.94];
+        let center_col = [0.96, 0.78, 0.18];
 
-        // Çevrede kısa 6.25 cm çimen yaprakları (çiçekler çıplak sap gibi durmaz!)
-        for &(gx, gz, gh) in &[
-            (-5, -4, 3), (-2, -6, 2), (4, -5, 3), (6, 1, 2),
-            (-6, 3, 3), (-1, 5, 2), (5, 5, 3), (2, -1, 2),
-        ] {
-            for iy in 0..gh {
-                let (col, tint_mask) = if iy == 0 {
-                    (leaf_lo, 1.0)
-                } else if iy + 1 == gh && gh >= 3 && (gx + gz) % 2 == 0 {
-                    (leaf_dry, 0.20)
-                } else {
-                    (leaf_hi, 1.0)
+        let mut st = 0xF10E_5EED_0001u64;
+        let mut next_u = || -> u64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            st >> 32
+        };
+
+        // 8 geniş köklü 2 yapraklı kompakt çimen öbeği (tint_mask = 0.0 -> çiçek rengine ASLA boyanmaz!)
+        for gi in 0..8 {
+            let gx = (next_u() % 31) as i32 - 15;
+            let gz = (next_u() % 31) as i32 - 15;
+            g.set(gx, 0, gz, leaf_lo, 0.0, 0.02);
+            for b in 0..2 {
+                let (lx, lz) = match (gi + b * 2) % 4 {
+                    0 => (1, 0),
+                    1 => (-1, 0),
+                    2 => (0, 1),
+                    _ => (0, -1),
                 };
-                g.set(gx, iy, gz, col, tint_mask, (iy as f32 / gh as f32) * 0.55);
+                let gh = 2 + (next_u() % 4) as i32; // 12.5..31.25 cm
+                let mut cx = gx + lx;
+                let mut cz = gz + lz;
+                for iy in 0..gh {
+                    let (col, tint_mask) = if iy == 0 {
+                        (leaf_lo, 0.0)
+                    } else if iy + 1 == gh && gi % 3 == 0 {
+                        (leaf_dry, 0.0)
+                    } else {
+                        (leaf_hi, 0.0)
+                    };
+                    let t = (iy + 1) as f32 / gh as f32;
+                    if iy == gh / 2 && gh >= 4 {
+                        cx += lx;
+                        cz += lz;
+                    }
+                    g.set(cx, iy, cz, col, tint_mask, t * 0.56);
+                }
             }
         }
 
-        // 5 doğal Alp kır çiçeği (3..5 küp boyunda, üstte kompakt 3B çiçek başı)
-        for &(ox, oz, h_vox) in &[
-            (0i32, 0i32, 4i32),
-            (4, -3, 3),
-            (-4, 2, 4),
-            (2, 4, 3),
-            (-3, -4, 3),
-        ] {
+        // Minimum mesafeli prosedürel 7 kır çiçeği (papatya/karahindiba/gelincik)
+        let mut placed: Vec<(i32, i32)> = Vec::with_capacity(7);
+        for _attempt in 0..120 {
+            if placed.len() >= 7 {
+                break;
+            }
+            let ox = (next_u() % 31) as i32 - 15;
+            let oz = (next_u() % 31) as i32 - 15;
+            if placed.iter().any(|&(px, pz)| (px - ox) * (px - ox) + (pz - oz) * (pz - oz) < 64) {
+                continue;
+            }
+            let fi = placed.len();
+            placed.push((ox, oz));
+            let h_vox = 5 + (next_u() % 4) as i32; // 5..8 * 6.25 cm = 31.25..50 cm boy
+            let (ldx, ldz) = match fi % 4 {
+                0 => (1, 0),
+                1 => (0, 1),
+                2 => (-1, 0),
+                _ => (0, -1),
+            };
             for iy in 0..h_vox {
                 let t = iy as f32 / h_vox as f32;
-                g.set(ox, iy, oz, leaf_hi, 0.0, t * 0.60);
+                let lean = if iy >= h_vox - 2 && fi % 2 == 0 { 1 } else { 0 };
+                g.set(ox + ldx * lean, iy, oz + ldz * lean, leaf_hi, 0.0, t * 0.62);
             }
-            g.set(ox, h_vox, oz, center_col, 0.0, 0.72);
+            // Geniş 6.25 cm taban yaprak rozeti (çiçek düz çubuk gibi durmaz!)
+            for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                g.set(ox + rx, 0, oz + rz, leaf_lo, 0.0, 0.04);
+                g.set(ox + rx * 2, 0, oz + rz * 2, leaf_hi, 0.0, 0.08);
+            }
+            g.set(ox + ldx, 1, oz + ldz, leaf_hi, 0.0, 0.14);
+            g.set(ox - ldx, 2, oz - ldz, leaf_hi, 0.0, 0.22);
+
+            let top_lean = if fi % 2 == 0 { 1 } else { 0 };
+            let hx = ox + ldx * top_lean;
+            let hz = oz + ldz * top_lean;
+
+            // Temiz 6.25 cm çiçek başı (`tint_mask = 2.0` -> saf canlı renk)
+            g.set(hx, h_vox, hz, center_col, 0.0, 0.76);
             for &(px, pz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                g.set(ox + px, h_vox, oz + pz, petal_col, 2.0, 0.76);
+                g.set(hx + px, h_vox, hz + pz, petal_col, 2.0, 0.78);
+            }
+            if fi % 3 == 0 {
+                // Daha dolgun 8 yapraklı papatya başı
+                for &(px, pz) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+                    g.set(hx + px, h_vox, hz + pz, petal_col, 2.0, 0.79);
+                }
             }
         }
         g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_FLOWER, vs, is, idxs);
     }
 
-    // 2: ZARİF 6.25 cm ALP ORMAN EĞRELTİSİ (`SPECIES_BUSH`: kaba göbek yok, yere yakın geniş 6 kavisli yaprak!)
+    // 2: PROSEDÜREL GÜR ALP ORMAN EĞRELTİSİ (`SPECIES_BUSH`: birebir 6.25 cm voksel gridi, ~2.2 m yayılım)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let fern_core = [0.10, 0.18, 0.11];
-        let fern_mid = [0.15, 0.26, 0.15];
-        let fern_tip = [0.23, 0.34, 0.19];
-        let fern_dry = [0.34, 0.38, 0.22]; // Doğal koyu eğrelti ucu
+        let fern_core = [0.11, 0.22, 0.12];
+        let fern_mid = [0.17, 0.32, 0.16];
+        let fern_tip = [0.26, 0.42, 0.20];
+        let fern_dry = [0.38, 0.43, 0.23];
 
-        // İnce merkez kök (1x2x1 — kaba blok topağı yok!)
+        let mut st = 0xFE41_5EED_0002u64;
+        let mut next_u = || -> u64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            st >> 32
+        };
+
         g.set(0, 0, 0, fern_core, 1.0, 0.0);
         g.set(0, 1, 0, fern_core, 1.0, 0.08);
+        g.set(0, 2, 0, fern_mid, 1.0, 0.14);
 
-        // 6 zarif eğrelti yaprağı (alçak, geniş, uçta yumuşak kıvrılan 6.25 cm küp kanatları)
-        let fronds: &[(f32, i32, f32)] = &[
-            (0.05, 7, 3.6),
-            (1.10, 6, 3.0),
-            (2.14, 7, 3.8),
-            (3.18, 6, 3.2),
-            (4.22, 7, 3.5),
-            (5.26, 6, 3.1),
-        ];
-        for (frond_i, &(ang, segs, max_h_v)) in fronds.iter().enumerate() {
+        let frond_count = 7 + (next_u() % 2) as usize;
+        for frond_i in 0..frond_count {
+            let base_ang = (frond_i as f32) * std::f32::consts::TAU / (frond_count as f32);
+            let jitter = ((next_u() % 100) as f32 / 100.0 - 0.5) * 0.28;
+            let ang = base_ang + jitter;
+            let segs = 10 + (next_u() % 3) as i32;
+            let max_h_v = 5.4 + (next_u() % 22) as f32 * 0.1;
             let ca = ang.cos();
             let sa = ang.sin();
             let px = -sa;
@@ -159,8 +267,8 @@ pub(super) fn append_plants_and_trees(
             let mut prev: Option<(i32, i32, i32)> = Some((0, 1, 0));
             for s in 0..segs {
                 let t = (s as f32 + 0.5) / segs as f32;
-                let r = 1.0 + s as f32 * 1.05;
-                let arch = (4.0 * t * (1.0 - t * 0.68)).clamp(0.20, 1.0);
+                let r = 1.0 + s as f32 * 1.25;
+                let arch = (4.0 * t * (1.0 - t * 0.64)).clamp(0.22, 1.0);
                 let ix = (ca * r).round() as i32;
                 let iy = (arch * max_h_v).round() as i32;
                 let iz = (sa * r).round() as i32;
@@ -173,7 +281,6 @@ pub(super) fn append_plants_and_trees(
                 } else {
                     (fern_tip, 0.85)
                 };
-                // Önceki küple kopukluk olmasın diye ara bağlantı küpü
                 if let Some((bx, by, bz)) = prev {
                     if (ix - bx).abs() + (iy - by).abs() + (iz - bz).abs() > 1 {
                         g.set(ix, by, iz, col, tint_mask, t * 0.75);
@@ -181,11 +288,11 @@ pub(super) fn append_plants_and_trees(
                 }
                 g.set(ix, iy, iz, col, tint_mask, t * 0.80);
                 prev = Some((ix, iy, iz));
-                // Orta segmentlerde ince yan yaprakçıklar
                 if s >= 2 && s + 1 < segs {
+                    let spread = if s >= 4 && s + 3 < segs { 1.6 } else { 1.15 };
                     for &side in &[-1.0f32, 1.0f32] {
-                        let wx = (ca * r + px * side * 1.1).round() as i32;
-                        let wz = (sa * r + pz * side * 1.1).round() as i32;
+                        let wx = (ca * r + px * side * spread).round() as i32;
+                        let wz = (sa * r + pz * side * spread).round() as i32;
                         g.set(wx, iy, wz, fern_tip, 0.85, t * 0.84);
                     }
                 }
@@ -195,58 +302,79 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_BUSH, vs, is, idxs);
     }
 
-    // 3: TİP 2 — PROSEDÜREL YÜKSEK BAŞAKLI 6.25 cm ALP ÇAYIRI (`SPECIES_PINE` slotu: 56..94 cm dik çayır + altın başaklar!)
+    // 3: TİP 2 — PROSEDÜREL YÜKSEK BAŞAKLI ALP ÇAYIRI (`SPECIES_PINE`: birebir 6.25 cm, yelpaze demetler + başak uçlar)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.10, 0.17, 0.10];
-        let col_mid = [0.16, 0.26, 0.14];
-        let col_tip = [0.24, 0.35, 0.19];
-        let col_wheat = [0.42, 0.44, 0.26]; // Doğal zeytin-altın Alp çayır başağı (soluk nane yok!)
-        let col_cinnamon = [0.32, 0.37, 0.21]; // Doğal koyu çayır ucu
+        let col_root = [0.10, 0.19, 0.09];
+        let col_mid = [0.18, 0.31, 0.15];
+        let col_tip = [0.28, 0.43, 0.19];
+        let col_wheat = [0.60, 0.55, 0.26];
+        let col_cinnamon = [0.46, 0.47, 0.22];
 
         let mut st = 0x5EED_6AA5_0002u64;
         let mut next_u = || -> u64 {
             st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             st >> 32
         };
-        for i in 0..22 {
-            let x0 = (next_u() % 27) as i32 - 13;
-            let z0 = (next_u() % 27) as i32 - 13;
-            let h_vox = 9 + (next_u() % 7) as i32; // 9..15 küp = 56..94 cm bel hizası çayır!
-            let has_seed_head = i % 3 == 0 && h_vox >= 11;
-            let lean_dir = (next_u() % 4) as i32;
-            let (dx, dz) = match lean_dir {
-                0 => (1, 0),
-                1 => (-1, 0),
-                2 => (0, 1),
-                _ => (0, -1),
-            };
-            let mut cx = x0;
-            let mut cz = z0;
-            for iy in 0..h_vox {
-                let t = (iy as f32 + 0.5) / h_vox as f32;
-                let is_head = has_seed_head && iy >= h_vox - 2;
-                let (col, tint_mask) = if is_head {
-                    (if i % 2 == 0 { col_wheat } else { col_cinnamon }, 0.0)
-                } else if iy < 2 {
-                    (col_root, 1.0)
-                } else if iy + 3 < h_vox {
-                    (col_mid, 1.0)
-                } else if iy + 1 == h_vox && i % 2 == 1 {
-                    (if i % 4 == 1 { col_wheat } else { col_cinnamon }, 0.18)
-                } else {
-                    (col_tip, 0.85)
-                };
-                let w = (t * t).clamp(0.0, 1.0);
-                g.set(cx, iy, cz, col, tint_mask, w);
-                if iy == h_vox - 3 {
-                    cx += dx;
-                    cz += dz;
+        const DIRS8: [(i32, i32); 8] = [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ];
+        let tuft_centers: [(i32, i32); 6] = [
+            (0, 0),
+            (-12, -8),
+            (11, -10),
+            (-10, 11),
+            (12, 9),
+            (0, 14),
+        ];
+        for (ti, &(bx0, bz0)) in tuft_centers.iter().enumerate() {
+            let cx0 = (bx0 + (next_u() % 5) as i32 - 2).clamp(-20, 20);
+            let cz0 = (bz0 + (next_u() % 5) as i32 - 2).clamp(-20, 20);
+            g.set(cx0, 0, cz0, col_root, 1.0, 0.0);
+            for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                g.set(cx0 + rx, 0, cz0 + rz, col_root, 1.0, 0.02);
+                g.set(cx0 + rx, 1, cz0 + rz, col_mid, 1.0, 0.08);
+            }
+            let base_dir = (next_u() % 8) as usize;
+            for bi in 0..4usize {
+                let (dx, dz) = DIRS8[(base_dir + bi * 2) % 8];
+                let h_vox = 9 + (next_u() % 8) as i32; // 56.25..100 cm
+                let has_seed_head = h_vox >= 11 && (ti + bi) % 3 != 1;
+                let mut cx = cx0 + dx;
+                let mut cz = cz0 + dz;
+                for iy in 0..h_vox {
+                    let t = (iy as f32 + 0.5) / h_vox as f32;
+                    let is_head = has_seed_head && iy >= h_vox - 3;
+                    let (col, tint_mask) = if is_head {
+                        (if (ti + bi) % 2 == 0 { col_wheat } else { col_cinnamon }, 0.0)
+                    } else if iy == 0 {
+                        (col_root, 1.0)
+                    } else if iy + 3 >= h_vox {
+                        (col_tip, 1.0)
+                    } else {
+                        (col_mid, 1.0)
+                    };
+                    let w = (t * t).clamp(0.0, 1.0);
                     g.set(cx, iy, cz, col, tint_mask, w);
+                    if iy == h_vox / 2 || iy == h_vox - 3 {
+                        cx += dx;
+                        cz += dz;
+                        g.set(cx, iy, cz, col, tint_mask, w);
+                    }
+                    if is_head && iy == h_vox - 2 {
+                        g.set(cx + dx, iy, cz + dz, col, tint_mask, w);
+                    }
                 }
             }
         }
@@ -336,60 +464,74 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_CACTUS, vs, is, idxs);
     }
 
-    // 7: TİP 3 — PROSEDÜREL GÜR DİK DEMETLİ 6.25 cm YABANİ ÇAYIR (`SPECIES_BOULDER` slotu: 4 sıkı demet, 38..69 cm!)
+    // 7: TİP 3 — PROSEDÜREL GÜR ZEMİN OTU HALISI (`SPECIES_BOULDER`: birebir 6.25 cm, alçak dolgun yelpaze öbekler)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
         const V: f32 = 0.0625;
         let mut g = VoxelPropGrid::new();
-        let col_root = [0.10, 0.17, 0.10];
-        let col_mid = [0.15, 0.24, 0.13];
-        let col_tip = [0.23, 0.33, 0.18];
-        let col_dry_beige = [0.33, 0.37, 0.22];
-        let col_dry_cinnamon = [0.26, 0.32, 0.18];
+        let col_root = [0.09, 0.17, 0.09];
+        let col_mid = [0.15, 0.26, 0.13];
+        let col_tip = [0.23, 0.35, 0.17];
+        let col_dry_beige = [0.35, 0.39, 0.22];
 
         let mut st = 0x5EED_6AA5_0003u64;
         let mut next_u = || -> u64 {
             st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             st >> 32
         };
-        // Mikro 2: Kısa koyu yeşil Alp zemin otu öbeği (4 alt demet, 3..6 küp = 19..38 cm -> basamaklı zemini doldurur!)
-        let clumps: &[(i32, i32)] = &[(-7, -6), (7, -5), (-5, 7), (6, 6)];
-        for (clump_i, &(bx, bz)) in clumps.iter().enumerate() {
-            for blade_j in 0..6 {
-                let ox = (next_u() % 5) as i32 - 2;
-                let oz = (next_u() % 5) as i32 - 2;
-                let h_vox = 3 + (next_u() % 4) as i32; // 3..6 küp = 19..38 cm kısa koyu zemin otu
-                let dx = ox.signum();
-                let dz = oz.signum();
-                let dry_kind = (clump_i * 6 + blade_j) % 4;
-                let mut cx = bx + ox;
-                let mut cz = bz + oz;
+        const DIRS8: [(i32, i32); 8] = [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ];
+        let tuft_centers: [(i32, i32); 10] = [
+            (0, 0),
+            (-8, -6),
+            (8, -7),
+            (-10, 7),
+            (9, 8),
+            (0, -13),
+            (-14, 1),
+            (14, 0),
+            (-3, 13),
+            (13, -12),
+        ];
+        for (ti, &(bx0, bz0)) in tuft_centers.iter().enumerate() {
+            let cx0 = (bx0 + (next_u() % 5) as i32 - 2).clamp(-20, 20);
+            let cz0 = (bz0 + (next_u() % 5) as i32 - 2).clamp(-20, 20);
+            g.set(cx0, 0, cz0, col_root, 1.0, 0.0);
+            for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                g.set(cx0 + rx, 0, cz0 + rz, col_root, 1.0, 0.02);
+            }
+            let base_dir = (next_u() % 8) as usize;
+            for bi in 0..4usize {
+                let (dx, dz) = DIRS8[(base_dir + bi * 2) % 8];
+                let h_vox = 2 + (next_u() % 4) as i32; // 12.5..31.25 cm alçak gür öbek
+                let mut cx = cx0 + dx;
+                let mut cz = cz0 + dz;
                 for iy in 0..h_vox {
                     let t = (iy as f32 + 0.5) / h_vox as f32;
-                    let (col, tint_mask) = if iy < 2 {
+                    let (col, tint_mask) = if iy == 0 {
                         (col_root, 1.0)
-                    } else if iy + 2 < h_vox {
-                        (col_mid, 1.0)
-                    } else if iy + 1 == h_vox && dry_kind == 0 {
-                        (col_dry_beige, 0.15)
-                    } else if iy + 1 == h_vox && dry_kind == 2 {
-                        (col_dry_cinnamon, 0.15)
-                    } else if iy + 2 == h_vox && h_vox >= 9 && dry_kind == 0 {
-                        (col_dry_beige, 0.25)
+                    } else if iy + 1 == h_vox && (ti + bi) % 5 == 0 {
+                        (col_dry_beige, 0.16)
+                    } else if iy + 1 == h_vox {
+                        (col_tip, 1.0)
                     } else {
-                        (col_tip, 0.85)
+                        (col_mid, 1.0)
                     };
-                    let w = (t * t).clamp(0.0, 1.0);
-                    g.set(cx, iy, cz, col, tint_mask, w);
-                    if h_vox >= 8 && iy == h_vox - 2 && (dx != 0 || dz != 0) {
-                        if dx != 0 {
-                            cx += dx;
-                        } else {
-                            cz += dz;
-                        }
-                        g.set(cx, iy, cz, col, tint_mask, w);
+                    g.set(cx, iy, cz, col, tint_mask, (t * t).clamp(0.0, 1.0));
+                    if h_vox >= 4 && iy + 1 == h_vox {
+                        cx += dx;
+                        cz += dz;
+                        g.set(cx, iy, cz, col, tint_mask, (t * t).clamp(0.0, 1.0));
                     }
                 }
             }
@@ -398,31 +540,62 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_BOULDER, vs, is, idxs);
     }
 
-    // 11: SU ALTI YOSUN ŞERİDİ (`SPECIES_KELP`, rüzgar/akıntıyla dalgalanan çok boğumlu sap)
+    // 11: SU ALTI YOSUN ŞERİDİ (`SPECIES_KELP`: birebir 6.25 cm voksel gridi)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let col_lo = [0.18, 0.38, 0.24];
+        const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
+        let col_lo = [0.16, 0.36, 0.22];
         let col_hi = [0.26, 0.50, 0.32];
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.048, 0.048, 0.0, 0.36, 0.0, 0.22, 0.55, 0.72, col_lo, 2.0);
-        add_voxel_box(verts, idxs, base_v, 0.03, 0.02, 0.056, 0.036, 0.34, 0.74, 0.22, 0.52, 0.72, 0.86, col_hi, 2.0);
-        add_voxel_box(verts, idxs, base_v, -0.03, -0.02, 0.054, 0.034, 0.72, 1.14, 0.52, 0.86, 0.84, 0.96, col_hi, 2.0);
-        add_voxel_box(verts, idxs, base_v, 0.02, -0.03, 0.042, 0.028, 1.12, 1.46, 0.86, 1.12, 0.92, 1.0, col_hi, 2.0);
+        let col_tip = [0.34, 0.58, 0.36];
+        for iy in 0..22i32 {
+            let t = iy as f32 / 22.0;
+            let ox = ((iy as f32 * 0.42).sin() * 1.1).round() as i32;
+            let oz = ((iy as f32 * 0.31).cos() * 0.9).round() as i32;
+            let col = if iy < 6 {
+                col_lo
+            } else if iy < 17 {
+                col_hi
+            } else {
+                col_tip
+            };
+            g.set(ox, iy, oz, col, 2.0, t * t);
+            if iy >= 4 && iy <= 18 && iy % 4 == 0 {
+                let side = if (iy / 4) % 2 == 0 { 1 } else { -1 };
+                g.set(ox + side, iy, oz, col_hi, 2.0, t * t);
+            }
+        }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_KELP, vs, is, idxs);
     }
 
-    // 12: SU ALTI DALLANAN MERCAN KÜMESİ (`SPECIES_CORAL`, sabit deniz tabanı mercanı)
+    // 12: SU ALTI DALLANAN MERCAN KÜMESİ (`SPECIES_CORAL`: birebir 6.25 cm voksel gridi)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
+        const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
         let base_col = [0.76, 0.44, 0.52];
-        let tip_col = [0.96, 0.58, 0.48];
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.075, 0.075, 0.0, 0.14, 0.0, 0.0, 0.56, 0.80, base_col, 2.0);
-        add_voxel_box(verts, idxs, base_v, 0.08, 0.05, 0.045, 0.045, 0.10, 0.30, 0.0, 0.0, 0.78, 0.96, tip_col, 2.0);
-        add_voxel_box(verts, idxs, base_v, -0.08, 0.04, 0.045, 0.045, 0.09, 0.26, 0.0, 0.0, 0.76, 0.95, tip_col, 2.0);
-        add_voxel_box(verts, idxs, base_v, 0.01, -0.09, 0.042, 0.042, 0.11, 0.33, 0.0, 0.0, 0.80, 1.0, tip_col, 2.0);
+        let mid_col = [0.88, 0.50, 0.50];
+        let tip_col = [0.96, 0.60, 0.46];
+        for z in -1..=1i32 {
+            for x in -1..=1i32 {
+                if x.abs() + z.abs() <= 1 {
+                    g.set(x, 0, z, base_col, 2.0, 0.0);
+                }
+            }
+        }
+        g.set(0, 1, 0, base_col, 2.0, 0.0);
+        for &(dx, dz, h) in &[(1i32, 1i32, 4i32), (-2, 0, 3), (0, -2, 5), (2, -1, 3)] {
+            g.set(dx.signum(), 1, dz.signum(), mid_col, 2.0, 0.0);
+            for iy in 2..=h {
+                g.set(dx, iy, dz, if iy == h { tip_col } else { mid_col }, 2.0, 0.0);
+            }
+        }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_CORAL, vs, is, idxs);
     }
 

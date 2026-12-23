@@ -556,7 +556,7 @@ vec4 sample_held_hires_voxel(ivec3 p, uint item_id, float t) {
 
 // 12x12x12 yerel voksel uzayında eşya geometrisi ve malzemesi:
 // out.rgb = albedo/emissive renk, out.a = 0 (boş), 1 (mat voksel), 2 (emissive ateş/kristal), 3 (parlak ayna/buz)
-vec4 sample_held_voxel(ivec3 p, uint item_id, float t) {
+vec4 sample_held_voxel(ivec3 p, uint item_id, float t, float bow_pull) {
     if (any(lessThan(p, ivec3(0))) || any(greaterThanEqual(p, ivec3(12)))) {
         return vec4(0.0);
     }
@@ -781,6 +781,53 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t) {
         return vec4(0.0);
     }
 
+    // 32: 3B Çiğ Et (kırmızımsı biftek + mermerimsi yağ damarı + kemik ucu)
+    if (item_id == 32u) {
+        if (p.x >= 8 && p.x <= 10 && p.y >= 4 && p.y <= 6 && p.z >= 5 && p.z <= 6) {
+            if (p.x == 10 && p.y == 5) {
+                return vec4(0.0);
+            }
+            return vec4(mix(vec3(0.92, 0.89, 0.80), vec3(0.78, 0.74, 0.64), n * 0.5), 1.0);
+        }
+        vec3 q = (vec3(p) - vec3(4.8, 5.2, 5.5)) / vec3(3.4, 2.1, 2.7);
+        if (dot(q, q) <= 1.0) {
+            bool marbling = ((p.x * 2 + p.y * 3 + p.z) % 5 == 0) && (n > 0.48);
+            if (marbling) {
+                return vec4(mix(vec3(0.92, 0.84, 0.80), vec3(0.84, 0.70, 0.66), n), 1.0);
+            }
+            return vec4(mix(vec3(0.76, 0.18, 0.18), vec3(0.54, 0.09, 0.11), n * 0.75), 1.0);
+        }
+        return vec4(0.0);
+    }
+
+    // 42: 3B Ahşap Yay (kavisli gövde + deri kabza + gerilmeye göre geri çekilen kiriş)
+    if (item_id == 42u) {
+        if (p.z >= 5 && p.z <= 6 && p.y >= 1 && p.y <= 10) {
+            float dy = abs(float(p.y) - 5.5);
+            int bow_x = 4 + int(round(pow(dy / 4.5, 1.8) * 4.0));
+            if (p.x == bow_x || (dy < 2.2 && p.x == bow_x + 1)) {
+                if (p.y >= 4 && p.y <= 7) {
+                    return vec4(mix(vec3(0.32, 0.18, 0.09), vec3(0.22, 0.12, 0.06), n), 1.0);
+                }
+                return vec4(mix(vec3(0.56, 0.36, 0.18), vec3(0.40, 0.24, 0.12), n * 0.7), 1.0);
+            }
+            if (p.z == 5) {
+                float pull_curve = max(0.0, 1.0 - dy / 4.8);
+                int str_x = clamp(8 + int(round(bow_pull * 2.5 * pull_curve)), 8, 11);
+                if (p.x == str_x && p.y >= 1 && p.y <= 10) {
+                    return vec4(vec3(0.86, 0.84, 0.78), 1.0);
+                }
+                if (bow_pull > 0.08 && p.y == 5 && p.x >= 3 && p.x <= str_x) {
+                    if (p.x == 3) {
+                        return vec4(vec3(0.76, 0.80, 0.86), 3.0);
+                    }
+                    return vec4(vec3(0.54, 0.36, 0.20), 1.0);
+                }
+            }
+        }
+        return vec4(0.0);
+    }
+
     // Tüm 3B Voksel Blokları (8x8x8 mikro-voksel küp: p in [2..9])
     if (all(greaterThanEqual(p, ivec3(2))) && all(lessThanEqual(p, ivec3(9)))) {
         vec3 col = vec3(0.54, 0.56, 0.58);
@@ -977,34 +1024,74 @@ void main() {
         return;
     }
 
-    // 1. Minimalist 12x12 px, 1px inceliğinde nişangah + aktif kırma/kesme ilerleme halkası
+    // 1. Etkileşimli Crosshair (bayt 498 = mod, 499 = yay gerilme, 503 = kırma ilerleme halkası)
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
-    bool ch_dot = (d.x == 0 && d.y == 0);
-    bool ch_arm = ((d.x >= 3 && d.x <= 6) && d.y == 0) || ((d.y >= 3 && d.y <= 6) && d.x == 0);
-    if (ch_dot || ch_arm) {
-        out_color = vec4(1.00, 1.00, 1.00, 0.88);
-        return;
-    }
-    if (d.x <= 18 && d.y <= 18) {
-        uint prog_u8 = read_hud_byte(503, 951);
-        if (prog_u8 > 2u) {
-            float prog = float(prog_u8) / 255.0;
-            vec2 rel = vec2(pixel - center);
-            float rad = length(rel);
-            if (rad >= 11.0 && rad <= 15.5) {
-                // Saat 12'den (yukarı) saat yönünde [0..1] açı
-                float ang = atan(rel.x, -rel.y);
-                float frac = fract((ang < 0.0 ? ang + 6.2831853 : ang) / 6.2831853);
-                float ring_alpha = smoothstep(11.0, 11.9, rad) * (1.0 - smoothstep(14.5, 15.5, rad));
-                if (frac <= prog) {
-                    vec3 fill_c = mix(vec3(0.98, 0.78, 0.24), vec3(0.36, 0.94, 0.46), prog);
-                    out_color = vec4(fill_c, 0.92 * ring_alpha);
-                } else {
-                    out_color = vec4(0.08, 0.10, 0.13, 0.48 * ring_alpha);
-                }
+    if (d.x <= 22 && d.y <= 22) {
+        uint ch_mode = read_hud_byte(498, 951);
+        float bow_t = float(read_hud_byte(499, 951)) / 255.0;
+        vec2 rel = vec2(pixel - center);
+        float rad = length(rel);
+        bool dot_c = (d.x == 0 && d.y == 0);
+        if (ch_mode == 5u) {
+            // Yay germe: içe doğru daralan çapraz braketler + tam gerilmede altın/yeşil renk
+            int gap = int(mix(12.0, 3.0, bow_t));
+            bool diag = (abs(d.x - d.y) <= 0) && (d.x >= gap && d.x <= gap + 4);
+            vec3 bcol = mix(vec3(1.0, 0.96, 0.85), vec3(0.42, 0.96, 0.52), smoothstep(0.75, 1.0, bow_t));
+            if (dot_c || diag) {
+                out_color = vec4(bcol, 0.95);
                 return;
             }
+        } else if (ch_mode == 2u) {
+            // Yaban hayatı hedefi: kırmızı/mercan çapraz vuruş tırnakları
+            bool tick = (abs(d.x - d.y) == 0) && (d.x >= 4 && d.x <= 8);
+            if (dot_c || tick) {
+                out_color = vec4(0.98, 0.30, 0.26, 0.95);
+                return;
+            }
+        } else if (ch_mode == 3u) {
+            // Etkileşim (yatak/kapı/ateş/ocak): camgöbeği ince halka + merkez nokta
+            bool ring = (rad >= 6.8 && rad <= 8.1);
+            if (dot_c || ring) {
+                out_color = vec4(0.32, 0.88, 1.00, 0.94);
+                return;
+            }
+        } else if (ch_mode == 4u) {
+            // İnşa / Alan Yıkım: hassas kare köşe çerçevesi
+            bool corner = (d.x == 8 && d.y >= 5 && d.y <= 8) || (d.y == 8 && d.x >= 5 && d.x <= 8);
+            if (dot_c || corner) {
+                out_color = vec4(0.36, 0.90, 1.00, 0.92);
+                return;
+            }
+        } else if (ch_mode == 1u) {
+            // Kırılabilir blok / bitki: keskin altın-beyaz köşe işaretçileri + ince kollar
+            bool ch_arm = ((d.x >= 3 && d.x <= 6) && d.y == 0) || ((d.y >= 3 && d.y <= 6) && d.x == 0);
+            bool tip = (d.x == 8 && d.y >= 7 && d.y <= 8) || (d.y == 8 && d.x >= 7 && d.x <= 8);
+            if (dot_c || ch_arm || tip) {
+                out_color = vec4(tip ? vec3(1.00, 0.86, 0.36) : vec3(1.00, 1.00, 1.00), 0.92);
+                return;
+            }
+        } else {
+            // Nötr: sade ince nokta ve mikro artı
+            bool ch_arm = ((d.x >= 3 && d.x <= 5) && d.y == 0) || ((d.y >= 3 && d.y <= 5) && d.x == 0);
+            if (dot_c || ch_arm) {
+                out_color = vec4(1.00, 1.00, 1.00, 0.78);
+                return;
+            }
+        }
+        uint prog_u8 = read_hud_byte(503, 951);
+        if (prog_u8 > 2u && rad >= 11.0 && rad <= 15.5) {
+            float prog = float(prog_u8) / 255.0;
+            float ang = atan(rel.x, -rel.y);
+            float frac = fract((ang < 0.0 ? ang + 6.2831853 : ang) / 6.2831853);
+            float ring_alpha = smoothstep(11.0, 11.9, rad) * (1.0 - smoothstep(14.5, 15.5, rad));
+            if (frac <= prog) {
+                vec3 fill_c = mix(vec3(0.98, 0.78, 0.24), vec3(0.36, 0.94, 0.46), prog);
+                out_color = vec4(fill_c, 0.92 * ring_alpha);
+            } else {
+                out_color = vec4(0.08, 0.10, 0.13, 0.48 * ring_alpha);
+            }
+            return;
         }
     }
 
@@ -1247,6 +1334,7 @@ void main() {
                 ivec2 hp = pixel - held_orig;
                 if (hp.x >= 0 && hp.x < vm_size.x && hp.y >= 0 && hp.y < vm_size.y) {
                     uint item_id = held_code - 1u;
+                    float bow_draw = float(read_hud_byte(499, 951)) / 255.0;
                     float bob_amp = float(read_hud_byte(501, 951)) / 255.0;
                     float swing_ph = float(read_hud_byte(502, 951)) / 255.0;
                     float mine_prog = float(read_hud_byte(503, 951)) / 255.0;
@@ -1257,6 +1345,8 @@ void main() {
                     float combo_sign = ((combo_bits & 1u) != 0u) ? -1.0 : 1.0;
                     float mine_held = ((combo_bits & 2u) != 0u) ? 1.0 : 0.0;
                     float hit_flash = float(read_hud_byte(508, 951)) / 255.0;
+                    float eat_ph = float(read_hud_byte(509, 951)) / 255.0;
+                    float throw_ph = float(read_hud_byte(510, 951)) / 255.0;
                     float t_now = scene.cam_pos_time.w;
 
                     float aspect = float(vm_size.x) / float(vm_size.y);
@@ -1266,26 +1356,26 @@ void main() {
                     float idle_y = sin(t_now * 2.25) * 0.018;
                     float bob_x = cos(t_now * 7.8) * 0.075 * bob_amp + idle_x + sway_x * 0.14;
                     float bob_y = abs(sin(t_now * 7.8)) * 0.085 * bob_amp + idle_y + sway_y * 0.10;
-                    float equip_drop = pow(clamp(1.0 - equip_t, 0.0, 1.0), 2.0) * 0.78;
-                    // Gerçek tıklama-senkronlu 3 aşamalı geniş hedefe-doğru vuruş yayı + darbe sekmesi
+                    // Yumuşak kübik dip-and-rise değiştirme eğrisi (pop-in yok, hafif yaylanma)
+                    float eq = clamp(equip_t, 0.0, 1.0);
+                    float inv_eq = 1.0 - eq;
+                    float equip_drop = (inv_eq * inv_eq * inv_eq) * 0.86;
+                    float equip_overshoot = sin(eq * 3.1415926) * (1.0 - eq) * 0.06;
+                    equip_drop -= equip_overshoot;
+                    // Atma/fırlatma geri tepme itkisi (0..1 -> yumuşak öne itiş ve dönüş)
+                    float th = clamp(throw_ph, 0.0, 1.0);
+                    float throw_arc = sin(th * 3.1415926) * (1.0 - th * 0.35);
+                    // C1-sürekli yumuşak 3 aşamalı vuruş yayı (sert türev kırılması olmadan)
                     float swing_strike = 0.0;
                     float swing_windup = 0.0;
                     float swing_recoil = 0.0;
-                    if (swing_ph > 0.002) {
-                        if (swing_ph < 0.18) {
-                            swing_windup = smoothstep(0.0, 0.18, swing_ph);
-                        } else if (swing_ph < 0.50) {
-                            float s = (swing_ph - 0.18) / 0.32;
-                            swing_windup = 1.0 - s;
-                            swing_strike = sin(s * 1.5707963);
-                        } else if (swing_ph < 0.62) {
-                            float b = (swing_ph - 0.50) / 0.12;
-                            swing_strike = 1.0 - b * 0.18;
-                            swing_recoil = sin(b * 3.1415926);
-                        } else {
-                            float r = (swing_ph - 0.62) / 0.38;
-                            swing_strike = 0.82 * pow(1.0 - r, 2.0);
-                        }
+                    if (swing_ph > 0.001) {
+                        float sp = clamp(swing_ph, 0.0, 1.0);
+                        swing_windup = sin(smoothstep(0.0, 0.24, sp) * 3.1415926) * (1.0 - smoothstep(0.20, 0.36, sp));
+                        float strike_in = smoothstep(0.14, 0.46, sp);
+                        float strike_out = 1.0 - smoothstep(0.56, 1.0, sp);
+                        swing_strike = sin(strike_in * 1.5707963) * (strike_out * strike_out);
+                        swing_recoil = sin(smoothstep(0.46, 0.64, sp) * 3.1415926) * 0.65;
                     }
                     // Basılı kazma sırasında kademeli gerilme (mining.timer / mining.interval)
                     float tension = mine_held * mine_prog * 0.14;
@@ -1295,7 +1385,26 @@ void main() {
                     bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u);
                     bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u);
                     bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u);
+                    bool is_food = (item_id == 15u || item_id == 30u || item_id == 32u);
+                    bool is_bow = (item_id == 42u);
                     bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
+
+                    // Yiyecek yeme animasyonu: ağza doğru yumuşak yükselme + ritmik çiğneme salınımı
+                    float eat_lift = 0.0;
+                    float eat_chew = 0.0;
+                    float eat_wobble = 0.0;
+                    if (is_food && eat_ph > 0.002) {
+                        float ep = clamp(eat_ph, 0.0, 1.0);
+                        float up_k = smoothstep(0.0, 0.22, ep);
+                        float down_k = 1.0 - smoothstep(0.86, 1.0, ep);
+                        eat_lift = up_k * down_k;
+                        float chew_env = smoothstep(0.18, 0.28, ep) * (1.0 - smoothstep(0.82, 0.92, ep));
+                        eat_chew = abs(sin(ep * 21.9911486)) * chew_env;
+                        eat_wobble = sin(ep * 43.9822972) * chew_env;
+                    }
+                    // Yay germe animasyonu (byte 499): merkeze çekilme ve tam gerilimde hafif titreme
+                    float bow_pull = is_bow ? smoothstep(0.0, 1.0, bow_draw) : 0.0;
+                    float bow_tremor = is_bow && bow_draw > 0.85 ? sin(t_now * 46.0) * (bow_draw - 0.85) * 0.06 : 0.0;
 
                     // 3B kamera ışını (ro.x(+) objeyi sola/nişangaha, ro.y(-) yukarı, ro.z(-) ileri taşır)
                     float x_arc = is_axe
@@ -1310,14 +1419,23 @@ void main() {
                                 - swing_windup * (is_pick ? 0.22 : 0.14)
                                 - swing_recoil * 0.08
                                 + shovel_lift
-                                - tension * 0.35;
+                                - tension * 0.35
+                                + throw_arc * 0.24;
                     float z_arc = is_shovel ? (swing_strike * 0.64 - swing_windup * 0.20)
-                                            : (is_hires ? (swing_strike * 0.54 - swing_windup * 0.18 - swing_recoil * 0.12 - hit_flash * 0.06)
+                                            : (is_hires ? (swing_strike * 0.54 - swing_windup * 0.18 - swing_recoil * 0.12 - hit_flash * 0.05)
                                                         : (swing_strike * 0.34 - swing_windup * 0.10));
+                    z_arc += throw_arc * 0.48;
                     float base_x = is_hires ? -0.82 : -0.96;
                     float base_y = is_hires ? 0.62 : 0.66;
                     float base_z = is_hires ? 3.80 : 4.20;
-                    vec3 ro = vec3(base_x - bob_x + x_arc, base_y + bob_y - y_arc + equip_drop, base_z - z_arc);
+                    float eat_x = eat_lift * 0.74 + eat_wobble * 0.03;
+                    float eat_y = eat_lift * 0.48 - eat_chew * 0.16;
+                    float eat_z = eat_lift * 1.12 + eat_chew * 0.08;
+                    vec3 ro = vec3(
+                        base_x - bob_x + x_arc + eat_x + bow_pull * 0.48 + bow_tremor,
+                        base_y + bob_y - y_arc + equip_drop - eat_y - bow_pull * 0.14,
+                        base_z - z_arc - eat_z + bow_pull * 0.32
+                    );
                     vec3 rd = normalize(vec3(uv_h.x * 0.72, -uv_h.y * 0.72, -1.42));
 
                     // Eşya türüne göre doğal birinci şahıs tutuş açısı:
@@ -1327,14 +1445,14 @@ void main() {
                                 : (is_pick ? 1.05
                                 : (is_shovel ? 0.92
                                 : (is_sword ? 1.18
-                                : ((item_id == 0u) ? 0.85 : 0.72)))))) + sway_x * 0.09;
+                                : ((item_id == 0u) ? 0.85 : 0.72)))))) + sway_x * 0.09 + eat_lift * 0.28 + eat_wobble * 0.06;
                     float pitch_a = (is_torch ? -0.14
                                   : (is_shovel ? -0.22
                                   : (is_axe ? -0.16
                                   : (is_sword ? -0.18
                                   : (is_hires ? -0.14
-                                  : ((item_id == 0u) ? -0.18 : 0.38)))))) + equip_drop * 0.45 + sway_y * 0.08;
-                    float roll_a = (is_axe ? 0.08 : (is_sword ? 0.12 : (is_pick ? 0.06 : (is_shovel ? 0.04 : 0.0)))) + sway_x * 0.07;
+                                  : ((item_id == 0u) ? -0.18 : 0.38)))))) + equip_drop * 0.45 + sway_y * 0.08 - throw_arc * 0.38 - eat_lift * 0.46 + eat_chew * 0.22 - bow_pull * 0.16;
+                    float roll_a = (is_axe ? 0.08 : (is_sword ? 0.12 : (is_pick ? 0.06 : (is_shovel ? 0.04 : 0.0)))) + sway_x * 0.07 + eat_wobble * 0.08;
                     if (is_axe) {
                         // Balta: sağ-alttan nişangaha geniş çapraz kesme
                         yaw_a += swing_strike * 0.76 - swing_windup * 0.30 - tension * 0.45;
@@ -1399,7 +1517,7 @@ void main() {
                             }
                             vec4 vox = is_hires
                                 ? sample_held_hires_voxel(cell, item_id, t_now)
-                                : sample_held_voxel(cell, item_id, t_now);
+                                : sample_held_voxel(cell, item_id, t_now, bow_pull);
                             if (vox.a > 0.5) {
                                 // Gerçek 3B dünya ışıklandırması (güneş yönü + gece/gündüz + meşale alevi)
                                 vec3 col = vox.rgb;
@@ -1424,10 +1542,10 @@ void main() {
                                         occ += (sample_held_hires_voxel(front + t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
                                         occ += (sample_held_hires_voxel(front - t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
                                     } else {
-                                        occ += (sample_held_voxel(front + t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
-                                        occ += (sample_held_voxel(front - t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
-                                        occ += (sample_held_voxel(front + t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
-                                        occ += (sample_held_voxel(front - t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front + t1, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front - t1, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front + t2, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_voxel(front - t2, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
                                     }
                                     float vox_ao = 1.0 - occ * 0.085;
                                     // Sıcak güneş + serin gökyüzü dolgu ışığı
@@ -1970,7 +2088,8 @@ void main() {
                     float h_frac = clamp((he.y - pf.y) / h, 0.0, 1.0);
                     float g_v = (1.0 - smoothstep(0.035, 0.085, g2.x)) * smoothstep(0.06, 0.24, h_frac);
                     cone_grid = max(g_h, g_v * 0.85);
-                    vec3 nc = normalize(vec3(pf.x / (rx * rx), (he.y - pf.y) / (h * h), pf.z / (rz * rz)));
+                    vec3 raw_nc = vec3(pf.x / (rx * rx), (he.y - pf.y) / (h * h), pf.z / (rz * rz));
+                    vec3 nc = (length(raw_nc) > 1e-5) ? normalize(raw_nc) : vec3(0.0, 1.0, 0.0);
                     fresnel = pow(1.0 - clamp(abs(dot(nc, -rd)), 0.0, 1.0), 1.8);
                 }
 

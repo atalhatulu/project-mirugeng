@@ -240,7 +240,9 @@ vec3 sky_gradient(vec3 rd, vec3 light_dir) {
 }
 
 float ggx_spec(vec3 N, vec3 V, vec3 L, float rough, float F0) {
-    vec3 H = normalize(L + V);
+    vec3 h_raw = L + V;
+    float h_len = length(h_raw);
+    vec3 H = (h_len > 1e-5) ? (h_raw / h_len) : N;
     float ndh = max(dot(N, H), 0.0);
     float ndv = max(dot(N, V), 1e-4);
     float ndl = max(dot(N, L), 0.0);

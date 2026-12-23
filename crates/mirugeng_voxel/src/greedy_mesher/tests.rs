@@ -52,7 +52,7 @@
     fn test_lod_skirt_no_fake_top_edge_walls_on_solid_chunk() {
         // ly = 0..=33 tamamen katı chunk: üstte (34+) bitler 0 olsa bile sahte is_lod_skirt duvarı üretmemeli
         let solid = PaddedChunk::new_filled(material::STONE);
-        for &vox_m in &[0.25f32, 0.5, 2.0, 8.0, 16.0, 64.0] {
+        for &vox_m in &[MICRO_VOXEL_M, 0.25f32, 0.5, 2.0, 8.0, 16.0, 64.0] {
             let mesh = greedy_mesh_chunk(&solid, 0.0, vox_m);
             assert!(
                 mesh.is_empty(),
@@ -431,4 +431,69 @@
         assert_eq!(merged.greedy_quad_count, 6);
         assert_eq!(unmerged.greedy_quad_count, unmerged.culled_quad_count);
         assert!(unmerged.greedy_quad_count > merged.greedy_quad_count * 100);
+    }
+
+    #[test]
+    fn test_lod0_micro_voxel_skirts_enabled_and_nbr_steep_top_skirt() {
+        // 1. LOD 0 (`MICRO_VOXEL_M = 0.0625 m`) yüzey kenarında etek yüzü üretmeli (LOD 0 <-> LOD 1 dikişi)
+        let mut flat = PaddedChunk::new_empty();
+        for z in 0..PADDED_SIZE {
+            for y in 0..=20 {
+                for x in 0..PADDED_SIZE {
+                    flat.set(x, y, z, material::STONE);
+                }
+            }
+        }
+        let mesh_l0 = greedy_mesh_chunk(&flat, 0.0, MICRO_VOXEL_M);
+        assert!(
+            mesh_l0.dir_index_counts[0] > 0 && mesh_l0.dir_index_counts[1] > 0,
+            "LOD 0 (MICRO_VOXEL_M) ±X etek yuzleri uretmeli: {:?}",
+            mesh_l0.dir_index_counts
+        );
+        assert!(
+            mesh_l0.dir_index_counts[4] > 0 && mesh_l0.dir_index_counts[5] > 0,
+            "LOD 0 (MICRO_VOXEL_M) ±Z etek yuzleri uretmeli: {:?}",
+            mesh_l0.dir_index_counts
+        );
+
+        // 2. Kendi sınır sütunu tam dolu (y=0..=33), komşu x=33 yalnızca y=33'te hava iken
+        //    `slice_active_mask` dilimi atlamamalı ve `nbr_steep_near_top` +X eteği üretmeli.
+        let mut steep_top = PaddedChunk::new_filled(material::STONE);
+        for z in 0..PADDED_SIZE {
+            steep_top.set(GREEDY_CHUNK_SIZE + 1, PADDED_SIZE - 1, z, material::AIR);
+        }
+        let mesh_steep = greedy_mesh_chunk(&steep_top, 0.0, 0.5);
+        assert!(
+            mesh_steep.dir_index_counts[0] > 0,
+            "Komsu y=33 bosken +X nbr_steep_near_top etegi uretilmeli"
+        );
+    }
+
+    #[test]
+    fn test_tree_material_labels_and_names() {
+        let wood_mats = [
+            material::TREE_WILLOW_WOOD,
+            material::TREE_OAK_BRANCH,
+            material::TREE_PINE_BRANCH,
+            material::TREE_BIRCH_BRANCH,
+            material::TREE_WILLOW_BRANCH,
+        ];
+        for m in wood_mats {
+            assert_eq!(material::tr_label(m), "ODUN", "mat={m} tr_label ODUN olmali");
+            assert_ne!(material::name(m), "UNKNOWN", "mat={m} name UNKNOWN olmamali");
+        }
+        let leaf_mats = [
+            material::TREE_OAK_LEAF_A,
+            material::TREE_OAK_LEAF_B,
+            material::TREE_PINE_LEAF_A,
+            material::TREE_PINE_LEAF_B,
+            material::TREE_BIRCH_LEAF_A,
+            material::TREE_BIRCH_LEAF_B,
+            material::TREE_WILLOW_LEAF_A,
+            material::TREE_WILLOW_LEAF_B,
+        ];
+        for m in leaf_mats {
+            assert_eq!(material::tr_label(m), "YAPRAK", "mat={m} tr_label YAPRAK olmali");
+            assert_ne!(material::name(m), "UNKNOWN", "mat={m} name UNKNOWN olmamali");
+        }
     }

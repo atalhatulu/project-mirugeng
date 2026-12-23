@@ -21,8 +21,9 @@ use super::env_cube;
 use super::gpu_resources::{GpuBuf, RenderTargetImage, ShadowMapArray};
 use super::path_tracer;
 use super::pipelines::{
-    build_flora_pipeline, build_flora_shadow_pipeline, build_graphics_pipeline,
-    build_graphics_pipeline_ext, build_shadow_pipeline, build_weather_pipeline, create_shader_module,
+    build_flora_pipeline, build_flora_pipeline_ext, build_flora_shadow_pipeline,
+    build_graphics_pipeline, build_graphics_pipeline_ext, build_shadow_pipeline,
+    build_weather_pipeline, create_shader_module,
 };
 use super::post_process::PostProcessResources;
 use super::volumetric_fog;
@@ -159,11 +160,20 @@ impl VoxelMeshPipeline {
             HUD_BYTES as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER,
             MemoryLocation::CpuToGpu,
-            "mesh_hud_overlay",
+            "mesh_hud_overlay_0",
         )?;
-        if let Some(alloc) = hud_buffer.allocation.as_mut() {
-            if let Some(mapped) = alloc.mapped_slice_mut() {
-                mapped[..HUD_BYTES].fill(0);
+        let mut hud_buffer_alt = GpuBuf::create(
+            ctx,
+            HUD_BYTES as u64,
+            vk::BufferUsageFlags::STORAGE_BUFFER,
+            MemoryLocation::CpuToGpu,
+            "mesh_hud_overlay_1",
+        )?;
+        for hb in [&mut hud_buffer, &mut hud_buffer_alt] {
+            if let Some(alloc) = hb.allocation.as_mut() {
+                if let Some(mapped) = alloc.mapped_slice_mut() {
+                    mapped[..HUD_BYTES].fill(0);
+                }
             }
         }
         // Tek büyük saf VRAM (`GpuOnly`) Mega-Buffer Arena (128 MB VB + 96 MB IB)
@@ -188,7 +198,11 @@ impl VoxelMeshPipeline {
         let init_v_count = (vertex_bytes.len() / 8) as u32;
         let init_i_count = (index_bytes.len() / 4) as u32;
         if init_v_count > 0 {
-            let _ = vb_arena.alloc(init_v_count);
+            vb_arena.alloc(init_v_count).ok_or_else(|| {
+                format!(
+                    "vb_arena: baslangic dunya tamponu icin yer ayrilamadi ({init_v_count} / {ARENA_VERTEX_CAP})"
+                )
+            })?;
             let mut stg = GpuBuf::create(
                 ctx,
                 vertex_bytes.len() as u64,
@@ -206,14 +220,19 @@ impl VoxelMeshPipeline {
                 dst_offset: 0,
                 size: vertex_bytes.len() as u64,
             };
-            ctx.execute_immediate(|cmd| unsafe {
+            let copy_res = ctx.execute_immediate(|cmd| unsafe {
                 ctx.device
                     .cmd_copy_buffer(cmd, stg.buffer, arena_vb.buffer, &[copy]);
-            })?;
+            });
             stg.destroy(ctx);
+            copy_res?;
         }
         if init_i_count > 0 {
-            let _ = ib_arena.alloc(init_i_count);
+            ib_arena.alloc(init_i_count).ok_or_else(|| {
+                format!(
+                    "ib_arena: baslangic dunya tamponu icin yer ayrilamadi ({init_i_count} / {ARENA_INDEX_CAP})"
+                )
+            })?;
             let mut stg = GpuBuf::create(
                 ctx,
                 index_bytes.len() as u64,
@@ -231,11 +250,12 @@ impl VoxelMeshPipeline {
                 dst_offset: 0,
                 size: index_bytes.len() as u64,
             };
-            ctx.execute_immediate(|cmd| unsafe {
+            let copy_res = ctx.execute_immediate(|cmd| unsafe {
                 ctx.device
                     .cmd_copy_buffer(cmd, stg.buffer, arena_ib.buffer, &[copy]);
-            })?;
+            });
             stg.destroy(ctx);
+            copy_res?;
         }
 
         // Kare-başı Ring Staging Buffer (16 MB × 2), ChunkMeta SSBO (binding=5) ve Multi-Draw Indirect tamponları
@@ -395,10 +415,6 @@ impl VoxelMeshPipeline {
         let env_cube_desc_sets = [alloc_sets[4], alloc_sets[5]];
         let set_layouts = [descriptor_set_layout];
 
-        let hud_info = vk::DescriptorBufferInfo::default()
-            .buffer(hud_buffer.buffer)
-            .offset(0)
-            .range(hud_buffer.size);
         let shadow_img_info = vk::DescriptorImageInfo::default()
             .sampler(shadow_map.sampler)
             .image_view(shadow_map.array_view)
@@ -476,6 +492,15 @@ impl VoxelMeshPipeline {
             } else {
                 &env_cube.ubos[slot]
             };
+            let hud_buf = if slot == 0 {
+                &hud_buffer
+            } else {
+                &hud_buffer_alt
+            };
+            let hud_info = vk::DescriptorBufferInfo::default()
+                .buffer(hud_buf.buffer)
+                .offset(0)
+                .range(hud_buf.size);
             let ubo_info = vk::DescriptorBufferInfo::default()
                 .buffer(ubo_buf.buffer)
                 .offset(0)
@@ -661,6 +686,16 @@ impl VoxelMeshPipeline {
             color_format,
             depth_format,
             vk::CullModeFlags::BACK,
+        )?;
+        let flora_wireframe_pipeline = build_flora_pipeline_ext(
+            ctx,
+            pipeline_layout,
+            flora_vs,
+            flora_fs,
+            color_format,
+            depth_format,
+            vk::CullModeFlags::BACK,
+            vk::PolygonMode::LINE,
         )?;
         let mirror_flora_pipeline = build_flora_pipeline(
             ctx,
@@ -969,6 +1004,9 @@ impl VoxelMeshPipeline {
             scene_ubos,
             mirror_ubos,
             hud_buffer,
+            hud_buffer_alt,
+            hud_cpu_shadow: vec![0u8; HUD_BYTES],
+            hud_dirty: [false; FRAMES_IN_FLIGHT],
             arena_vb,
             arena_ib,
             vb_arena,
@@ -998,6 +1036,7 @@ impl VoxelMeshPipeline {
             active_chunk_keys: HashSet::new(),
             dynamic_tex_shifts: HashMap::new(),
             dynamic_rotations: HashMap::new(),
+            retire_epoch: 0,
             retired_vb_slices: std::array::from_fn(|_| Vec::new()),
             retired_ib_slices: std::array::from_fn(|_| Vec::new()),
             last_fade_instant: Instant::now(),
@@ -1031,6 +1070,7 @@ impl VoxelMeshPipeline {
             mirror_solid_pipeline,
             depth_prepass_pipeline,
             flora_pipeline,
+            flora_wireframe_pipeline,
             mirror_flora_pipeline,
             weather_pipeline,
             wireframe_pipeline,

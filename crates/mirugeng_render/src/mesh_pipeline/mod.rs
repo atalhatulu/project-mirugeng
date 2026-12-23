@@ -62,6 +62,9 @@ pub struct VoxelMeshPipeline {
     scene_ubos: [GpuBuf; FRAMES_IN_FLIGHT],
     mirror_ubos: [GpuBuf; FRAMES_IN_FLIGHT],
     hud_buffer: GpuBuf,
+    hud_buffer_alt: GpuBuf,
+    hud_cpu_shadow: Vec<u8>,
+    hud_dirty: [bool; FRAMES_IN_FLIGHT],
     /// Tek büyük saf VRAM (`GpuOnly`) Mega Vertex Buffer (128 MB) + Free-List Arena.
     arena_vb: GpuBuf,
     /// Tek büyük saf VRAM (`GpuOnly`) Mega Index Buffer (96 MB) + Free-List Arena.
@@ -101,8 +104,9 @@ pub struct VoxelMeshPipeline {
     dynamic_tex_shifts: HashMap<(u8, i32, i32, i32), [u16; 3]>,
     /// Dinamik fiziksel blokların 3B dönüş quaternion'ı ve ağırlık merkezi pivotu (`rot_quat`, `pivot_local`).
     dynamic_rotations: HashMap<(u8, i32, i32, i32), ([f32; 4], [f32; 3])>,
-    retired_vb_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
-    retired_ib_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT],
+    retire_epoch: u64,
+    retired_vb_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT + 1],
+    retired_ib_slices: [Vec<ArenaSlice>; FRAMES_IN_FLIGHT + 1],
     last_fade_instant: Instant,
     chunk_flash: HashMap<(u8, i32, i32, i32), f32>,
     /// Tanı katmanında (F10) farklı çerçeveyle işaretlenecek düzenlenmiş chunk anahtarları.
@@ -135,6 +139,7 @@ pub struct VoxelMeshPipeline {
     mirror_solid_pipeline: vk::Pipeline,
     depth_prepass_pipeline: vk::Pipeline,
     flora_pipeline: vk::Pipeline,
+    flora_wireframe_pipeline: vk::Pipeline,
     mirror_flora_pipeline: vk::Pipeline,
     weather_pipeline: vk::Pipeline,
     wireframe_pipeline: vk::Pipeline,
@@ -227,7 +232,7 @@ impl VoxelMeshPipeline {
                 height,
                 depth: 1,
             });
-        ctx.execute_immediate(|cmd| unsafe {
+        let copy_res = ctx.execute_immediate(|cmd| unsafe {
             ctx.device.cmd_copy_image_to_buffer(
                 cmd,
                 self.post_process.post_target.image,
@@ -235,13 +240,22 @@ impl VoxelMeshPipeline {
                 staging.buffer,
                 &[copy],
             );
-        })?;
-        let pixels = staging
+        });
+        if let Err(e) = copy_res {
+            staging.destroy(ctx);
+            return Err(e);
+        }
+        let pixels = match staging
             .allocation
             .as_ref()
             .and_then(|a| a.mapped_slice())
-            .ok_or_else(|| "Readback tamponu eslenemedi".to_string())?[..byte_len as usize]
-            .to_vec();
+        {
+            Some(m) => m[..byte_len as usize].to_vec(),
+            None => {
+                staging.destroy(ctx);
+                return Err("Readback tamponu eslenemedi".to_string());
+            }
+        };
         staging.destroy(ctx);
         Ok((width, height, pixels))
     }
@@ -262,6 +276,8 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_pipeline(self.mirror_solid_pipeline, None);
             ctx.device.destroy_pipeline(self.depth_prepass_pipeline, None);
             ctx.device.destroy_pipeline(self.flora_pipeline, None);
+            ctx.device
+                .destroy_pipeline(self.flora_wireframe_pipeline, None);
             ctx.device
                 .destroy_pipeline(self.mirror_flora_pipeline, None);
             ctx.device.destroy_pipeline(self.weather_pipeline, None);
@@ -309,6 +325,7 @@ impl VoxelMeshPipeline {
             ubo.destroy(ctx);
         }
         self.hud_buffer.destroy(ctx);
+        self.hud_buffer_alt.destroy(ctx);
         self.arena_vb.destroy(ctx);
         self.arena_ib.destroy(ctx);
         for b in &mut self.staging_buffers {

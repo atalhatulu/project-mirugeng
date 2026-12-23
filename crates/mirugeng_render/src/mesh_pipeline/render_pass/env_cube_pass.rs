@@ -38,7 +38,10 @@ impl VoxelMeshPipeline {
 
         let to_att = [
             vk::ImageMemoryBarrier2::default()
-                .src_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .src_stage_mask(
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                )
                 .src_access_mask(vk::AccessFlags2::empty())
                 .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
@@ -123,6 +126,19 @@ impl VoxelMeshPipeline {
             // 1) Gökyüzü + Güneş
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.sky_pipeline);
+            let mut sky_push = crate::mesh_pipeline::MeshPushConstants::default();
+            sky_push.origin_scale[1] = if cloud_mode > 0 && self.debug_cfg.cirrus_enabled {
+                1.0
+            } else {
+                0.0
+            };
+            ctx.device.cmd_push_constants(
+                cmd,
+                self.pipeline_layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                bytemuck::bytes_of(&sky_push),
+            );
             ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
             ctx.device.cmd_end_rendering(cmd);
 
@@ -223,6 +239,7 @@ impl VoxelMeshPipeline {
                     c_ext,
                     color_sub,
                     below_clouds,
+                    false,
                 );
             }
 
@@ -235,8 +252,14 @@ impl VoxelMeshPipeline {
             let depth_att_2 = vk::RenderingAttachmentInfo::default()
                 .image_view(self.env_cube.depth.view)
                 .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
-                .load_op(vk::AttachmentLoadOp::LOAD)
-                .store_op(vk::AttachmentStoreOp::DONT_CARE);
+                .load_op(vk::AttachmentLoadOp::CLEAR)
+                .store_op(vk::AttachmentStoreOp::DONT_CARE)
+                .clear_value(vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 1.0,
+                        stencil: 0,
+                    },
+                });
             let ri_2 = vk::RenderingInfo::default()
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
@@ -388,7 +411,10 @@ impl VoxelMeshPipeline {
             let to_read = vk::ImageMemoryBarrier2::default()
                 .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
                 .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
-                .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                .dst_stage_mask(
+                    vk::PipelineStageFlags2::FRAGMENT_SHADER
+                        | vk::PipelineStageFlags2::COMPUTE_SHADER,
+                )
                 .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
                 .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
                 .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)

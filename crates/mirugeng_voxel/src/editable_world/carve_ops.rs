@@ -4,9 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use glam::{DVec3, Vec3};
 
-use crate::greedy_mesher::{
-    generate_landscape_chunk_ex, greedy_mesh_chunk, PaddedChunk, GREEDY_CHUNK_SIZE, MICRO_VOXEL_M,
-};
+use crate::greedy_mesher::{greedy_mesh_chunk, PaddedChunk, GREEDY_CHUNK_SIZE, MICRO_VOXEL_M};
 use crate::material;
 
 use super::{CarveResult, ChunkKey, EditableMicroWorld, GreedyChunkMesh};
@@ -84,25 +82,15 @@ impl EditableMicroWorld {
         create_missing_air: bool,
         dirty_keys: &mut HashSet<(i32, i32, i32)>,
     ) {
-        let seed = self.seed;
         for (nkey, coords) in halo_updates {
             if create_missing_air && mat == material::AIR {
-                let nch = self.chunks.entry(nkey).or_insert_with(|| {
-                    generate_landscape_chunk_ex(
-                        nkey.0,
-                        nkey.1,
-                        nkey.2,
-                        MICRO_VOXEL_M,
-                        seed,
-                        false,
-                        true,
-                        false,
-                    )
-                });
-                for (nlx, nly, nlz) in coords {
-                    nch.set(nlx as usize, nly as usize, nlz as usize, mat);
+                self.ensure_lod0_chunk_loaded(nkey);
+                if let Some(nch) = self.chunks.get_mut(&nkey) {
+                    for (nlx, nly, nlz) in coords {
+                        nch.set(nlx as usize, nly as usize, nlz as usize, mat);
+                    }
+                    dirty_keys.insert(nkey);
                 }
-                dirty_keys.insert(nkey);
             } else if let Some(nch) = self.chunks.get_mut(&nkey) {
                 for (nlx, nly, nlz) in coords {
                     nch.set(nlx as usize, nly as usize, nlz as usize, mat);
@@ -234,6 +222,197 @@ impl EditableMicroWorld {
         self.carve_sphere_impl(center, radius_m, can_carve_stone, true)
     }
 
+    #[inline]
+    pub fn is_hard_rock_material(m: u8) -> bool {
+        matches!(
+            m,
+            material::STONE
+                | material::MOSS_STONE
+                | material::BASALT
+                | material::RED_SANDSTONE
+                | material::PACKED_ICE
+                | material::ICE_CORE
+                | material::CRYSTAL
+                | material::PRISM
+                | material::COAL_ORE
+                | material::IRON_ORE
+        )
+    }
+
+    /// Ana thread'i bloklamadan bütçeli AABB kazma (2-nokta Alan Yıkma modu için).
+    /// `cursor_vz` kaldığı Z kesitinden devam eder, `max_voxels` bütçesine ulaşınca durur.
+    /// `(carve_result, finished)` döndürür.
+    pub fn carve_aabb_filtered_step(
+        &mut self,
+        min_v: [i32; 3],
+        max_v: [i32; 3],
+        cursor_vz: &mut i32,
+        max_voxels: usize,
+        soft_only: bool,
+        async_mode: bool,
+    ) -> (CarveResult, bool) {
+        let max_vox = max_voxels.max(1);
+        let max_scanned = max_vox.saturating_mul(4).max(64);
+        let mut scanned_voxels = 0usize;
+        let vox_d = MICRO_VOXEL_M as f64;
+        let cs = GREEDY_CHUNK_SIZE as i32;
+        let min_vx = min_v[0].min(max_v[0]);
+        let max_vx = min_v[0].max(max_v[0]);
+        // Y <= 0.0 m ana kaya (bedrock) tabanı korunur.
+        let min_vy = min_v[1].min(max_v[1]).max(1);
+        let max_vy = min_v[1].max(max_v[1]);
+        let min_vz = min_v[2].min(max_v[2]);
+        let max_vz = min_v[2].max(max_v[2]);
+
+        let mut start_vz = (*cursor_vz).max(min_vz);
+        if min_vy > max_vy || start_vz > max_vz {
+            return (
+                CarveResult {
+                    carved_voxels: 0,
+                    dominant_material: material::AIR,
+                    hit_hard_rock: false,
+                    dirty_chunks: Vec::new(),
+                    debris_samples: Vec::new(),
+                    detached_voxels: Vec::new(),
+                    detached_clusters: Vec::new(),
+                },
+                true,
+            );
+        }
+
+        const MAX_AREA_DEBRIS_SAMPLES: usize = 24;
+        let mut dirty_keys: HashSet<(i32, i32, i32)> = HashSet::new();
+        let mut halo_updates: HashMap<(i32, i32, i32), Vec<(u8, u8, u8)>> = HashMap::new();
+        let mut mat_counts = [0usize; 64];
+        let mut carved_voxels = 0usize;
+        let mut carved_min = [i32::MAX; 3];
+        let mut carved_max = [i32::MIN; 3];
+        let mut hit_hard_rock = false;
+        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(MAX_AREA_DEBRIS_SAMPLES);
+        let mut finished = true;
+
+        'z_loop: for vz in start_vz..=max_vz {
+            let cz = vz.div_euclid(cs);
+            let lz = (vz - cz * cs) as usize;
+            let wz = (vz as f64 + 0.5) * vox_d;
+            let cx0 = min_vx.div_euclid(cs);
+            let cx1 = max_vx.div_euclid(cs);
+            let cy0 = min_vy.div_euclid(cs);
+            let cy1 = max_vy.div_euclid(cs);
+
+            for cy in cy0..=cy1 {
+                let base_y = cy * cs;
+                let ly0 = (min_vy - base_y).clamp(0, cs - 1) as usize;
+                let ly1 = (max_vy - base_y).clamp(0, cs - 1) as usize;
+                for cx in cx0..=cx1 {
+                    let base_x = cx * cs;
+                    let lx0 = (min_vx - base_x).clamp(0, cs - 1) as usize;
+                    let lx1 = (max_vx - base_x).clamp(0, cs - 1) as usize;
+                    if lx0 > lx1 || ly0 > ly1 {
+                        continue;
+                    }
+                    let ckey = (cx, cy, cz);
+                    let mut local_deltas: Vec<(u16, u8)> = Vec::new();
+                    self.ensure_lod0_chunk_loaded(ckey);
+                    if let Some(ch) = self.chunks.get_mut(&ckey) {
+                        for ly in ly0..=ly1 {
+                            let vy = base_y + ly as i32;
+                            let wy = (vy as f64 + 0.5) * vox_d;
+                            for lx in lx0..=lx1 {
+                                scanned_voxels += 1;
+                                let vx = base_x + lx as i32;
+                                let m = ch.get(lx + 1, ly + 1, lz + 1);
+                                if m == material::AIR || m == material::WATER {
+                                    continue;
+                                }
+                                if soft_only && Self::is_hard_rock_material(m) {
+                                    hit_hard_rock = true;
+                                    continue;
+                                }
+                                ch.set(lx + 1, ly + 1, lz + 1, material::AIR);
+                                local_deltas.push((Self::pack_local_idx(lx, ly, lz), material::AIR));
+                                let wx = (vx as f64 + 0.5) * vox_d;
+                                if debris_samples.len() < MAX_AREA_DEBRIS_SAMPLES {
+                                    debris_samples.push(([wx as f32, wy as f32, wz as f32], m));
+                                } else {
+                                    let h = ((vx as u64).wrapping_mul(73856093)
+                                        ^ (vy as u64).wrapping_mul(19349663)
+                                        ^ (vz as u64).wrapping_mul(83492791))
+                                        % (carved_voxels as u64 + 1);
+                                    if (h as usize) < MAX_AREA_DEBRIS_SAMPLES {
+                                        debris_samples[h as usize] =
+                                            ([wx as f32, wy as f32, wz as f32], m);
+                                    }
+                                }
+                                carved_voxels += 1;
+                                carved_min[0] = carved_min[0].min(vx);
+                                carved_min[1] = carved_min[1].min(vy);
+                                carved_min[2] = carved_min[2].min(vz);
+                                carved_max[0] = carved_max[0].max(vx);
+                                carved_max[1] = carved_max[1].max(vy);
+                                carved_max[2] = carved_max[2].max(vz);
+                                if (m as usize) < mat_counts.len() {
+                                    mat_counts[m as usize] += 1;
+                                }
+                                Self::queue_boundary_halo_updates(&mut halo_updates, ckey, lx, ly, lz);
+                            }
+                        }
+                    }
+                    if !local_deltas.is_empty() {
+                        dirty_keys.insert(ckey);
+                        self.flush_chunk_deltas(ckey, local_deltas);
+                    }
+                }
+            }
+            start_vz = vz + 1;
+            if (carved_voxels >= max_vox || scanned_voxels >= max_scanned) && start_vz <= max_vz {
+                finished = false;
+                break 'z_loop;
+            }
+        }
+        *cursor_vz = start_vz;
+
+        self.flush_halo_updates(halo_updates, material::AIR, true, &mut dirty_keys);
+
+        let mut dominant_material = material::DIRT;
+        let mut best_cnt = 0usize;
+        for (m, &cnt) in mat_counts.iter().enumerate() {
+            if m != material::AIR as usize && cnt > best_cnt {
+                best_cnt = cnt;
+                dominant_material = m as u8;
+            }
+        }
+
+        let (detached_voxels, detached_clusters, dirty_chunks) = if async_mode {
+            if carved_voxels > 0 {
+                self.pending_detach_boxes.push_back((carved_min, carved_max));
+            }
+            self.enqueue_dirty_chunks_async(&dirty_keys);
+            (Vec::new(), Vec::new(), Vec::new())
+        } else {
+            let (dv, dc) = if carved_voxels > 0 {
+                self.detach_floating_clusters(carved_min, carved_max, &mut dirty_keys)
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            let dchunks = self.mesh_dirty_chunks_parallel(&dirty_keys);
+            (dv, dc, dchunks)
+        };
+
+        (
+            CarveResult {
+                carved_voxels,
+                dominant_material,
+                hit_hard_rock,
+                dirty_chunks,
+                debris_samples,
+                detached_voxels,
+                detached_clusters,
+            },
+            finished,
+        )
+    }
+
     fn carve_sphere_impl(
         &mut self,
         center: DVec3,
@@ -259,19 +438,10 @@ impl EditableMicroWorld {
         let mut carved_min = [i32::MAX; 3];
         let mut carved_max = [i32::MIN; 3];
         let mut hit_hard_rock = false;
-        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(72);
+        const MAX_DEBRIS_SAMPLES: usize = 28;
+        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(MAX_DEBRIS_SAMPLES);
 
-        let is_hard_rock = |m: u8| {
-            matches!(
-                m,
-                material::STONE
-                    | material::MOSS_STONE
-                    | material::WET_GRAVEL
-                    | material::BASALT
-                    | material::VOLCANIC_SAND
-                    | material::CRYSTAL
-            )
-        };
+        let is_hard_rock = Self::is_hard_rock_material;
 
         let min_vx = cvx - r_vox;
         let max_vx = cvx + r_vox;
@@ -288,7 +458,6 @@ impl EditableMicroWorld {
             let cy1 = max_vy.div_euclid(cs);
             let cz0 = min_vz.div_euclid(cs);
             let cz1 = max_vz.div_euclid(cs);
-            let seed = self.seed;
 
             for cz in cz0..=cz1 {
                 for cy in cy0..=cy1 {
@@ -322,19 +491,8 @@ impl EditableMicroWorld {
 
                         let ckey = (cx, cy, cz);
                         let mut local_deltas: Vec<(u16, u8)> = Vec::new();
-                        {
-                            let ch = self.chunks.entry(ckey).or_insert_with(|| {
-                                generate_landscape_chunk_ex(
-                                    cx,
-                                    cy,
-                                    cz,
-                                    MICRO_VOXEL_M,
-                                    seed,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                            });
+                        self.ensure_lod0_chunk_loaded(ckey);
+                        if let Some(ch) = self.chunks.get_mut(&ckey) {
                             for lz in lz0..=lz1 {
                                 let vz = base_z + lz as i32;
                                 let wz = (vz as f64 + 0.5) * vox_d;
@@ -370,7 +528,7 @@ impl EditableMicroWorld {
                                             material::AIR,
                                         ));
                                         // Orantılı rezervuar örnekleme: kırılan hacmin gerçek malzeme dağılımını birebir yansıtır
-                                        if debris_samples.len() < 72 {
+                                        if debris_samples.len() < MAX_DEBRIS_SAMPLES {
                                             debris_samples
                                                 .push(([wx as f32, wy as f32, wz as f32], m));
                                         } else {
@@ -378,7 +536,7 @@ impl EditableMicroWorld {
                                                 ^ (vy as u64).wrapping_mul(19349663)
                                                 ^ (vz as u64).wrapping_mul(83492791))
                                                 % (carved_voxels as u64 + 1);
-                                            if (h as usize) < 72 {
+                                            if (h as usize) < MAX_DEBRIS_SAMPLES {
                                                 debris_samples[h as usize] =
                                                     ([wx as f32, wy as f32, wz as f32], m);
                                             }
@@ -508,19 +666,10 @@ impl EditableMicroWorld {
         let mut carved_min = [i32::MAX; 3];
         let mut carved_max = [i32::MIN; 3];
         let mut hit_hard_rock = false;
-        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(72);
+        const MAX_DEBRIS_SAMPLES: usize = 28;
+        let mut debris_samples: Vec<([f32; 3], u8)> = Vec::with_capacity(MAX_DEBRIS_SAMPLES);
 
-        let is_hard_rock = |m: u8| {
-            matches!(
-                m,
-                material::STONE
-                    | material::MOSS_STONE
-                    | material::WET_GRAVEL
-                    | material::BASALT
-                    | material::VOLCANIC_SAND
-                    | material::CRYSTAL
-            )
-        };
+        let is_hard_rock = Self::is_hard_rock_material;
 
         let min_vy_c = min_vy.max(1);
         if min_vy_c <= max_vy {
@@ -530,7 +679,6 @@ impl EditableMicroWorld {
             let cy1 = max_vy.div_euclid(cs);
             let cz0 = min_vz.div_euclid(cs);
             let cz1 = max_vz.div_euclid(cs);
-            let seed = self.seed;
 
             for cz in cz0..=cz1 {
                 for cy in cy0..=cy1 {
@@ -550,19 +698,8 @@ impl EditableMicroWorld {
 
                         let ckey = (cx, cy, cz);
                         let mut local_deltas: Vec<(u16, u8)> = Vec::new();
-                        {
-                            let ch = self.chunks.entry(ckey).or_insert_with(|| {
-                                generate_landscape_chunk_ex(
-                                    cx,
-                                    cy,
-                                    cz,
-                                    MICRO_VOXEL_M,
-                                    seed,
-                                    false,
-                                    true,
-                                    false,
-                                )
-                            });
+                        self.ensure_lod0_chunk_loaded(ckey);
+                        if let Some(ch) = self.chunks.get_mut(&ckey) {
                             for lz in lz0..=lz1 {
                                 let vz = base_z + lz as i32;
                                 let wz = (vz as f64 + 0.5) * vox_d;
@@ -595,7 +732,7 @@ impl EditableMicroWorld {
                                             material::AIR,
                                         ));
                                         // Orantılı rezervuar örnekleme: kırılan hacmin gerçek malzeme dağılımını birebir yansıtır
-                                        if debris_samples.len() < 72 {
+                                        if debris_samples.len() < MAX_DEBRIS_SAMPLES {
                                             debris_samples
                                                 .push(([wx as f32, wy as f32, wz as f32], m));
                                         } else {
@@ -603,7 +740,7 @@ impl EditableMicroWorld {
                                                 ^ (vy as u64).wrapping_mul(19349663)
                                                 ^ (vz as u64).wrapping_mul(83492791))
                                                 % (carved_voxels as u64 + 1);
-                                            if (h as usize) < 72 {
+                                            if (h as usize) < MAX_DEBRIS_SAMPLES {
                                                 debris_samples[h as usize] =
                                                     ([wx as f32, wy as f32, wz as f32], m);
                                             }
@@ -761,4 +898,77 @@ impl EditableMicroWorld {
         }
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_hard_rock_alignment_with_shovel_materials() {
+        assert!(EditableMicroWorld::is_hard_rock_material(material::STONE));
+        assert!(EditableMicroWorld::is_hard_rock_material(material::BASALT));
+        assert!(EditableMicroWorld::is_hard_rock_material(material::IRON_ORE));
+        assert!(EditableMicroWorld::is_hard_rock_material(material::COAL_ORE));
+        assert!(EditableMicroWorld::is_hard_rock_material(material::RED_SANDSTONE));
+        // Kürek yumuşak zemin malzemeleri sert kaya sayılmamalı (#16).
+        assert!(!EditableMicroWorld::is_hard_rock_material(material::DIRT));
+        assert!(!EditableMicroWorld::is_hard_rock_material(material::GRASS));
+        assert!(!EditableMicroWorld::is_hard_rock_material(material::SAND));
+        assert!(!EditableMicroWorld::is_hard_rock_material(material::WET_GRAVEL));
+        assert!(!EditableMicroWorld::is_hard_rock_material(material::VOLCANIC_SAND));
+        assert!(!EditableMicroWorld::is_hard_rock_material(material::SNOW));
+    }
+
+    #[test]
+    fn test_carve_aabb_filtered_step_soft_only_and_budget() {
+        let mut world = EditableMicroWorld::new_from_chunks(12345, HashMap::new());
+        // 4x2x4 mixed slab: Y=2 is STONE, Y=3 is DIRT
+        for vz in 0..4 {
+            for vx in 0..4 {
+                let mut dk = HashSet::new();
+                world.set_voxel_and_padding(vx, 2, vz, material::STONE, true, &mut dk);
+                world.set_voxel_and_padding(vx, 3, vz, material::DIRT, true, &mut dk);
+            }
+        }
+        let mut cursor_vz = 0;
+        let (r1, done1) = world.carve_aabb_filtered_step(
+            [0, 2, 0],
+            [3, 3, 3],
+            &mut cursor_vz,
+            4,
+            true,
+            false,
+        );
+        assert!(!done1);
+        assert!(r1.hit_hard_rock);
+        assert_eq!(r1.carved_voxels, 4);
+        assert_eq!(world.get_voxel(0, 2, 0), material::STONE);
+        assert_eq!(world.get_voxel(0, 3, 0), material::AIR);
+
+        let mut total = r1.carved_voxels;
+        let mut steps = 0;
+        while steps < 10 {
+            let (r, done) = world.carve_aabb_filtered_step(
+                [0, 2, 0],
+                [3, 3, 3],
+                &mut cursor_vz,
+                4,
+                true,
+                false,
+            );
+            total += r.carved_voxels;
+            steps += 1;
+            if done {
+                break;
+            }
+        }
+        assert_eq!(total, 16);
+        for vz in 0..4 {
+            for vx in 0..4 {
+                assert_eq!(world.get_voxel(vx, 2, vz), material::STONE);
+                assert_eq!(world.get_voxel(vx, 3, vz), material::AIR);
+            }
+        }
+    }
 }

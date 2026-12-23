@@ -712,3 +712,103 @@ fn test_blueprint_copy_rotate_stamp_roundtrip() {
     assert_eq!(world.get_voxel(11, 10, 11), material::AIR);
     assert_eq!(world.get_voxel(10, 10, 10), material::AIR);
 }
+
+#[test]
+fn test_import_deltas_rejects_out_of_bounds_and_sentinel() {
+    let mut world = EditableMicroWorld::new_from_chunks(123, HashMap::new());
+    let valid_idx = 1u16 | (2u16 << 5) | (3u16 << 10);
+    let dirty = world.import_deltas(vec![(
+        (0, 0, 0),
+        vec![
+            (32_768u16, material::STONE),
+            (u16::MAX, material::WOOD),
+            (valid_idx, u8::MAX),
+            (valid_idx, material::STONE),
+        ],
+    )]);
+    assert!(dirty.is_empty());
+    assert_eq!(world.get_voxel(1, 2, 3), material::STONE);
+    let exported = world.export_deltas();
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported[0].1, vec![(valid_idx, material::STONE)]);
+}
+
+#[test]
+fn test_ondemand_materialization_preserves_existing_deltas() {
+    let mut world = EditableMicroWorld::new_from_chunks(777, HashMap::new());
+    let idx_a = 4u16 | (5u16 << 5) | (6u16 << 10);
+    let _ = world.import_deltas(vec![((0, 0, 0), vec![(idx_a, material::WOOD)])]);
+    assert!(!world.chunks.contains_key(&(0, 0, 0)));
+    assert_eq!(world.get_voxel(4, 5, 6), material::WOOD);
+
+    // Edit a different voxel in the same unloaded chunk via build op -> must preserve WOOD at (4,5,6).
+    let vox = MICRO_VOXEL_M as f64;
+    let bmin = DVec3::new(10.0 * vox, 10.0 * vox, 10.0 * vox);
+    let bmax = DVec3::new(11.0 * vox, 11.0 * vox, 11.0 * vox);
+    let _ = world.place_box_extents_f64(bmin, bmax, material::STONE);
+    assert_eq!(world.get_voxel(4, 5, 6), material::WOOD);
+    assert_eq!(world.get_voxel(10, 10, 10), material::STONE);
+}
+
+#[test]
+fn test_coarse_lod6_lod7_single_voxel_does_not_overflow_threshold() {
+    let mut world = EditableMicroWorld::new_from_chunks(421_337, HashMap::new());
+    let mut ch = PaddedChunk::new_filled(material::STONE);
+    ch.set(17, 17, 17, material::STONE);
+    world.insert_streamed_lod0((0, 0, 0), ch);
+    let mut dirty = HashSet::new();
+    assert!(world.set_voxel_and_padding(16, 16, 16, material::AIR, false, &mut dirty));
+    assert!(
+        world.remesh_coarse_if_edited(6, 0, 0, 0).is_none(),
+        "Tek mikro-voksel LOD 6 esigini asmamali (u16 tasma regresyonu)"
+    );
+    assert!(
+        world.remesh_coarse_if_edited(7, 0, 0, 0).is_none(),
+        "Tek mikro-voksel LOD 7 esigini asmamali (u16 tasma regresyonu)"
+    );
+}
+
+#[test]
+fn test_cylinder_and_cone_enforce_max_build_voxels() {
+    let mut world = EditableMicroWorld::new_from_chunks(99, HashMap::new());
+    let bmin = DVec3::new(0.0, 1.0, 0.0);
+    let bmax = DVec3::new(100.0, 101.0, 100.0); // >> MAX_BUILD_VOXELS
+    let (res_c, undo_c) = world.place_cylinder_f64_ex(bmin, bmax, material::STONE, None);
+    assert_eq!(res_c.carved_voxels, 0);
+    assert!(undo_c.is_empty());
+    let (res_hc, undo_hc) = world.place_hollow_cylinder_f64_ex(bmin, bmax, material::STONE, None);
+    assert_eq!(res_hc.carved_voxels, 0);
+    assert!(undo_hc.is_empty());
+    let (res_cone, undo_cone) = world.place_cone_f64_ex(bmin, bmax, material::STONE, None);
+    assert_eq!(res_cone.carved_voxels, 0);
+    assert!(undo_cone.is_empty());
+}
+
+#[test]
+fn test_worker_pool_drops_stale_chunk_generations() {
+    let mut world = EditableMicroWorld::new_from_chunks(1234, HashMap::new());
+    let empty_chunk = PaddedChunk::new_empty();
+    let mut solid_chunk = PaddedChunk::new_empty();
+    solid_chunk.set(5, 5, 5, material::STONE);
+
+    // Enqueue older empty job then newer solid job for the same key.
+    world.enqueue_lod0_mesh((0, 0, 0), empty_chunk);
+    world.enqueue_lod0_mesh((0, 0, 0), solid_chunk);
+
+    let mut received = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while received.is_empty() && std::time::Instant::now() < deadline {
+        received.extend(world.poll_worker_results(16));
+        if received.is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    assert_eq!(received.len(), 1, "Eski jenerasyon mesh sonucu atilmali");
+    match &received[0] {
+        WorldJobResult::Lod0Mesh((key, _, mesh)) => {
+            assert_eq!(*key, (0, 0, 0, 0));
+            assert!(!mesh.is_empty(), "Yalnizca guncel (dolu) mesh donmeli");
+        }
+        _ => panic!("Lod0Mesh bekleniyordu"),
+    }
+}

@@ -220,6 +220,11 @@ void main() {
 
     float inst_rnd = hash_inst(uint(gl_InstanceIndex) ^ 0x9E37u);
     float eff_scale = abs(inst_pos_scale.w);
+    // Smooth scale-down over the last 12m before ground-cover cutoff so shorter draw distances have zero pop-in.
+    if (!is_placed_obj && !is_atomic_tree && !is_billboard && !is_solid_prop && !is_creature) {
+        float scale_fade_start = max(0.0, max_d - 12.0);
+        eff_scale *= (1.0 - smoothstep(scale_fade_start, max_d, dist));
+    }
     float is_moving = (inst_pos_scale.w >= 0.0) ? 1.0 : 0.0;
     vec3 local = in_pos_wind.xyz * eff_scale;
 
@@ -465,8 +470,10 @@ void main() {
             : ((pc.cascade_pad.z == 2u) ? vec3(0.12, 0.86, 0.96) : vec3(0.98, 0.88, 0.16));
         v_color = mix(lod_dbg, v_color, 0.16);
     }
-    // Yerel (dönmemiş/ölçeklenmemiş) voksel koordinatı: her 6.25/25/62.5 cm küpün rengi ve V-ızgarası küp kenarına tam oturur!
-    float tree_vox_m = (pc.cascade_pad.z == 2u) ? 0.25 : ((pc.cascade_pad.z >= 3u) ? 0.625 : 0.0625);
+    // Yerel (dönmemiş/ölçeklenmemiş) voksel koordinatı: her 6.25/12.5/25/62.5 cm küpün rengi ve V-ızgarası küp kenarına tam oturur!
+    float tree_vox_m = (pc.cascade_pad.z == 1u) ? 0.125
+        : ((pc.cascade_pad.z == 2u) ? 0.25
+        : ((pc.cascade_pad.z >= 3u) ? 0.625 : 0.0625));
     v_local_vox = is_item_drop
         ? vec4((in_pos_wind.xyz + 0.07) / 0.14 * 4.0, 0.0)
         : vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));

@@ -76,25 +76,37 @@ impl GpuBuf {
                 }
             }
         }
-        let gpu_buf = Self::create(
+        let mut gpu_buf = match Self::create(
             ctx,
             size,
             usage | vk::BufferUsageFlags::TRANSFER_DST,
             MemoryLocation::GpuOnly,
             name,
-        )?;
+        ) {
+            Ok(b) => b,
+            Err(e) => {
+                staging.destroy(ctx);
+                return Err(e);
+            }
+        };
         if !bytes.is_empty() {
             let copy = vk::BufferCopy {
                 src_offset: 0,
                 dst_offset: 0,
                 size: bytes.len() as u64,
             };
-            ctx.execute_immediate(|cmd| unsafe {
+            let copy_res = ctx.execute_immediate(|cmd| unsafe {
                 ctx.device
                     .cmd_copy_buffer(cmd, staging.buffer, gpu_buf.buffer, &[copy]);
-            })?;
+            });
+            staging.destroy(ctx);
+            if let Err(e) = copy_res {
+                gpu_buf.destroy(ctx);
+                return Err(e);
+            }
+        } else {
+            staging.destroy(ctx);
         }
-        staging.destroy(ctx);
         Ok(gpu_buf)
     }
 

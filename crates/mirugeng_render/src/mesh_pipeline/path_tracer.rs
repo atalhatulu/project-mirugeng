@@ -488,6 +488,16 @@ impl PathTracerResources {
         color_view: vk::ImageView,
     ) -> Result<(), String> {
         if self.extent == new_extent {
+            self.update_descriptors(
+                ctx,
+                scene_ubos,
+                depth_sampler,
+                depth_view,
+                env_cube_info,
+                rt_grid_info,
+                rt_pool_info,
+                color_view,
+            );
             return Ok(());
         }
         self.pt_raw.destroy(ctx);

@@ -161,7 +161,8 @@ pub fn sample_local_water_y_m(wx: f32, wz: f32, seed: u64) -> f32 {
 
 /// Verilen `(wx, wz)` konumundaki biyom kimliğini döndürür.
 pub fn sample_biome_at(wx: f32, wz: f32, seed: u64) -> crate::biome_gen::BiomeId {
-    let (abs_lat, temp, moisture, _) = sample_planet_climate(wx, wz, 0.0, seed);
+    let h_m = sample_landscape_height_m(wx, wz, seed);
+    let (abs_lat, temp, moisture, _) = sample_planet_climate(wx, wz, h_m, seed);
     crate::biome_gen::classify_biome_dithered(abs_lat, temp, moisture, wx, wz, seed)
 }
 

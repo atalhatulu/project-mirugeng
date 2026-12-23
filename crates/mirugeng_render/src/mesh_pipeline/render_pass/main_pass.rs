@@ -106,27 +106,27 @@ impl VoxelMeshPipeline {
                 }
                 self.flora_dirty_ranges[frame_slot].clear();
             }
-            if self.flora_dyn_dirty[frame_slot] {
-                if self.flora_packed_cpu.len() > self.flora_static_len {
-                    let dyn_slice = &self.flora_packed_cpu[self.flora_static_len..];
-                    let bytes = bytemuck::cast_slice(dyn_slice);
-                    let byte_off = self.flora_static_len
-                        * std::mem::size_of::<crate::flora::FloraInstance>();
-                    if let Some(alloc) = self.flora_instance_buffers[frame_slot].allocation.as_mut()
-                    {
-                        if let Some(mapped) = alloc.mapped_slice_mut() {
-                            if byte_off + bytes.len() <= mapped.len() {
-                                mapped[byte_off..byte_off + bytes.len()].copy_from_slice(bytes);
-                            }
+        if self.flora_dyn_dirty[frame_slot] {
+            let dyn_len = self.flora_packed_cpu.len().saturating_sub(self.flora_static_len);
+            if dyn_len > 0 {
+                let dyn_slice = &self.flora_packed_cpu[self.flora_static_len..];
+                let bytes = bytemuck::cast_slice(dyn_slice);
+                let byte_off = self.flora_static_len
+                    * std::mem::size_of::<crate::flora::FloraInstance>();
+                if let Some(alloc) = self.flora_instance_buffers[frame_slot].allocation.as_mut() {
+                    if let Some(mapped) = alloc.mapped_slice_mut() {
+                        if byte_off + bytes.len() <= mapped.len() {
+                            mapped[byte_off..byte_off + bytes.len()].copy_from_slice(bytes);
                         }
                     }
                 }
-                self.flora_dyn_dirty[frame_slot] = false;
             }
+            self.flora_dyn_dirty[frame_slot] = false;
+        }
         }
         let frame_desc_set = self.descriptor_sets[frame_slot];
         let swapchain_image = ctx.swapchain.images[image_index as usize];
-        let ext = self.color_target.extent;
+        let ext = self.post_process.post_target.extent;
         let color_sub = vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,
             base_mip_level: 0,
@@ -490,7 +490,7 @@ impl VoxelMeshPipeline {
                     ch.dir_index_counts,
                     dir_mask,
                 );
-                let has_water = ch.water_index_count > 0 && !wireframe;
+                let has_water = ch.water_index_count > 0;
                 if range_cnt == 0 && !has_water {
                     stats.culled_chunks += 1;
                     continue;
@@ -713,7 +713,7 @@ impl VoxelMeshPipeline {
         let flora_meta_base = chunk_metas.len() as u32;
         let mut flora_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::new();
         let mut flora_sp_ranges = [(0u32, 0u32); crate::flora::SPECIES_OBJ_BASE];
-        if !wireframe && cam_pos.y <= 1650.0 {
+        if cam_pos.y <= 1650.0 {
             let rel_cam = (self.flora_anchor - cam_pos).as_vec3();
             for sp in 0..crate::flora::SPECIES_OBJ_BASE {
                 if !self.debug_cfg.species_visible(sp) || self.flora_counts[sp] == 0 {
@@ -775,20 +775,20 @@ impl VoxelMeshPipeline {
                         let sp_max_d = match sp {
                             crate::flora::SPECIES_GRASS
                             | crate::flora::SPECIES_PINE
-                            | crate::flora::SPECIES_BOULDER
-                            | crate::flora::SPECIES_FLOWER => 40.0,
-                            crate::flora::SPECIES_BUSH | crate::flora::SPECIES_OAK => 58.0,
+                            | crate::flora::SPECIES_BOULDER => 52.0,
+                            crate::flora::SPECIES_FLOWER => 64.0,
+                            crate::flora::SPECIES_BUSH | crate::flora::SPECIES_OAK => 72.0,
                             s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                 ..crate::flora::SPECIES_PROP_LOG_BASE)
                                 .contains(&s) =>
                             {
-                                68.0
+                                56.0
                             }
                             s if (crate::flora::SPECIES_PROP_BASE
                                 ..crate::flora::SPECIES_OBJ_BASE)
                                 .contains(&s) =>
                             {
-                                145.0
+                                135.0
                             }
                             _ => 180.0,
                         };

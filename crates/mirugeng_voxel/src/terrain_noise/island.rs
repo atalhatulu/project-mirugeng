@@ -201,9 +201,11 @@ pub(super) fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32
     let cfg = active_world_gen_config();
     let r = (wx * wx + wz * wz).sqrt();
 
-    // Hızlı çıkış: adanın dışındaki açık okyanus (tamamen düz 36 m derin taban -> Greedy Mesher chunk başına 2 üçgen!)
+    // Hızlı çıkış: adanın dışındaki açık okyanus (iç deniz tabanı `WATER_Y - 46 + sea_off` ile birebir sürekli -> dikiş/duvar yok!)
     if r > 1220.0 {
-        return (LANDSCAPE_WATER_Y_M - 36.0, 0.0, LANDSCAPE_WATER_Y_M);
+        let deep_floor = ((LANDSCAPE_WATER_Y_M - 46.0) + cfg.terrain_sea_offset_m())
+            .clamp(4.0, LANDSCAPE_WATER_Y_M + 220.0);
+        return (deep_floor, 0.0, LANDSCAPE_WATER_Y_M);
     }
 
     let bp = cached_island_blueprint(seed);

@@ -486,7 +486,7 @@ fn greedy_mesh_chunk_with_scratch(
     let mut mask = [0u32; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
     let mut strata_colors = [[0u8; 4]; GREEDY_CHUNK_SIZE * GREEDY_CHUNK_SIZE];
 
-    let allow_skirts = voxel_m > MICRO_VOXEL_M && voxel_m <= 32.0;
+    let allow_skirts = voxel_m >= MICRO_VOXEL_M && voxel_m <= 32.0;
     let skirt_depth: usize = if voxel_m >= 4.0 { 1 } else { 2 };
 
     // 6 yön: 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
@@ -521,12 +521,18 @@ fn greedy_mesh_chunk_with_scratch(
                 vis_cols[u + v * GREEDY_CHUNK_SIZE] = vis_bits;
                 slice_active_mask |= vis_bits;
                 if skirt_axis && (col & skirt_bit) != 0 {
-                    let (bx, bz) = if axis == 0 {
-                        (if is_pos { GREEDY_CHUNK_SIZE } else { 1 }, pv)
+                    let (bx, bz, nx, nz) = if axis == 0 {
+                        let bx = if is_pos { GREEDY_CHUNK_SIZE } else { 1 };
+                        let nx = if is_pos { GREEDY_CHUNK_SIZE + 1 } else { 0 };
+                        (bx, pv, nx, pv)
                     } else {
-                        (pu, if is_pos { GREEDY_CHUNK_SIZE } else { 1 })
+                        let bz = if is_pos { GREEDY_CHUNK_SIZE } else { 1 };
+                        let nz = if is_pos { GREEDY_CHUNK_SIZE + 1 } else { 0 };
+                        (pu, bz, pu, nz)
                     };
-                    if (cols_y[bx][bz] & PADDED_MASK) != PADDED_MASK {
+                    if (cols_y[bx][bz] & PADDED_MASK) != PADDED_MASK
+                        || (cols_y[nx][nz] & PADDED_MASK) != PADDED_MASK
+                    {
                         slice_active_mask |= skirt_bit;
                     }
                 }

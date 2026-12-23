@@ -257,19 +257,26 @@ void main() {
             vec3 prop_shift = mix(vec3(0.93, 0.96, 1.03), vec3(1.06, 1.01, 0.93), g_hue);
             base_col = clamp(base_col * (1.0 + gh * 0.14) * prop_shift, 0.01, 1.0);
         } else {
-            // Çimen, eğrelti, çiçek, sazlık: 6.25 cm yaprak ton & hafif soğuk/sıcak yeşil kırılımı.
-            // Yumuşak modda voksel-başı hash benekleri dünya-uzayı yumuşak ton dalgasına dönüşür.
-            float gh_eff = gh;
-            float g_hue_eff = g_hue;
-            if (fol_soft > 0.001) {
-                float soft_n = noise2(v_world_pos.xz * 2.8 + vec2(v_world_pos.y * 1.6, -v_world_pos.y * 2.2));
-                float soft_h = noise2(v_world_pos.xz * 1.2 + vec2(3.7, 9.4) + v_world_pos.y * 1.8);
-                gh_eff = mix(gh, (soft_n - 0.5) * 2.0, fol_soft);
-                g_hue_eff = mix(g_hue, soft_h, fol_soft);
+            // Çimen, eğrelti, çiçek, sazlık: tam voksel (6.25 cm / 3.125 cm) hizalı ton kırılımı.
+            bool is_petal_vox = (v_uv_kind.z > 1.5 && v_uv_kind.z < 2.5);
+            if (is_petal_vox) {
+                // Çiçek taç yaprakları/nilüfer/mercan: yeşil renk kayması olmadan temiz, canlı mikro-voksel ton kırılımı
+                float p_var = 1.0 + gh * mix(0.08, 0.03, fol_soft);
+                base_col = clamp(base_col * p_var, 0.01, 1.0);
+            } else {
+                // Yumuşak modda voksel-başı hash benekleri dünya-uzayı yumuşak ton dalgasına dönüşür.
+                float gh_eff = gh;
+                float g_hue_eff = g_hue;
+                if (fol_soft > 0.001) {
+                    float soft_n = noise2(v_world_pos.xz * 2.8 + vec2(v_world_pos.y * 1.6, -v_world_pos.y * 2.2));
+                    float soft_h = noise2(v_world_pos.xz * 1.2 + vec2(3.7, 9.4) + v_world_pos.y * 1.8);
+                    gh_eff = mix(gh, (soft_n - 0.5) * 2.0, fol_soft);
+                    g_hue_eff = mix(g_hue, soft_h, fol_soft);
+                }
+                vec3 foliage_shift = mix(vec3(0.92, 0.97, 1.02), vec3(1.08, 1.02, 0.90), g_hue_eff);
+                foliage_shift = mix(vec3(1.0), foliage_shift, mix(1.0, 0.40, fol_soft));
+                base_col = clamp(base_col * (1.0 + gh_eff * mix(0.12, 0.030, fol_soft)) * foliage_shift, 0.01, 1.0);
             }
-            vec3 foliage_shift = mix(vec3(0.92, 0.97, 1.02), vec3(1.08, 1.02, 0.90), g_hue_eff);
-            foliage_shift = mix(vec3(1.0), foliage_shift, mix(1.0, 0.40, fol_soft));
-            base_col = clamp(base_col * (1.0 + gh_eff * mix(0.12, 0.030, fol_soft)) * foliage_shift, 0.01, 1.0);
         }
     }
 
@@ -282,7 +289,8 @@ void main() {
     }
     bool is_ground_foliage = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 0.5 && v_uv_kind.z < 1.5);
     bool is_atomic_tree_leaf = is_atomic_tree_f && v_translucency > 0.20;
-    bool is_foliage_surface = is_ground_foliage || is_atomic_tree_leaf || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5);
+    bool is_petal_surface = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 1.5 && v_uv_kind.z < 2.5);
+    bool is_foliage_surface = is_ground_foliage || is_atomic_tree_leaf || (!is_petal_surface && v_uv_kind.z >= -0.05 && v_uv_kind.z < 1.5);
     float fol_soft_mask = fol_soft * (is_foliage_surface ? 1.0 : 0.0);
     bool static_voxel_geo = is_atomic_tree_f || is_solid_prop_f || (v_uv_kind.z >= -0.05 && v_uv_kind.z < 2.5);
     if (fol_soft > 0.001 && static_voxel_geo && dist_pre < 35.0) {
@@ -378,7 +386,9 @@ void main() {
         vec3 env_c = max(texture(env_cube_tex, refl_d).rgb, vec3(0.0));
         float fres_c = mix(0.68, 1.0, pow(1.0 - max(dot(n, -rd), 0.0), 4.0));
         vec3 chrome_col = env_c * fres_c * vec3(0.95, 0.97, 1.00);
-        vec3 h_sun = normalize(light_dir - rd);
+        vec3 h_sun_raw = light_dir - rd;
+        float h_sun_len = length(h_sun_raw);
+        vec3 h_sun = (h_sun_len > 1e-5) ? (h_sun_raw / h_sun_len) : n;
         float sp_sun = pow(max(dot(n, h_sun), 0.0), 120.0) * vis * active_int * 1.4;
         chrome_col += direct_col * sp_sun;
         int n_pl = int(clamp(scene.point_light_meta.x, 0.0, 32.0));
@@ -389,7 +399,9 @@ void main() {
             float ld = length(to_l);
             if (ld < pr.w && ld > 0.001) {
                 vec3 ldir = to_l / ld;
-                vec3 hl = normalize(ldir - rd);
+                vec3 hl_raw = ldir - rd;
+                float hl_len = length(hl_raw);
+                vec3 hl = (hl_len > 1e-5) ? (hl_raw / hl_len) : n;
                 float att = pow(1.0 - ld / pr.w, 1.6);
                 chrome_col += ci.rgb * ci.w * pow(max(dot(n, hl), 0.0), 64.0) * att * 0.85;
             }
@@ -542,12 +554,16 @@ void main() {
         }
     }
     if (v_uv_kind.z < -0.5) {
-        vec3 half_vm = normalize(light_dir - rd);
+        vec3 h_vm_raw = light_dir - rd;
+        float h_vm_len = length(h_vm_raw);
+        vec3 half_vm = (h_vm_len > 1e-5) ? (h_vm_raw / h_vm_len) : n;
         float vm_spec = pow(max(dot(n, half_vm), 0.0), 28.0) * (0.18 + 0.22 * vis);
         lit += direct_col * vm_spec * 0.14;
     }
     if (dyn_wet > 0.01) {
-        vec3 half_w = normalize(light_dir - rd);
+        vec3 h_w_raw = light_dir - rd;
+        float h_w_len = length(h_w_raw);
+        vec3 half_w = (h_w_len > 1e-5) ? (h_w_raw / h_w_len) : n;
         float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;
         lit += direct_col * w_sp * 0.35;
     }
@@ -720,7 +736,7 @@ void main() {
         float r = max(scene.point_light_meta.y, 0.16);
         vec3 ln = normalize(v_local_norm);
         vec3 cell_idx = floor(v_local_vox.xyz - ln * 0.25);
-        float tree_vox_f = (v_local_vox.w > 2.5) ? 0.625 : ((v_local_vox.w > 1.5) ? 0.1875 : 0.0625);
+        float tree_vox_f = (v_local_vox.w > 2.5) ? 0.625 : ((v_local_vox.w > 1.5) ? 0.25 : 0.125);
         vec3 cell_center_rel = v_rel_pos + ((cell_idx + 0.5) - v_local_vox.xyz) * tree_vox_f;
         vec3 dv = cell_center_rel - scene.brush_sphere.xyz;
         if (dot(dv, dv) <= r * r) {

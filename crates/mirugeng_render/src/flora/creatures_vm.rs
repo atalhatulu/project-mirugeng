@@ -1,7 +1,7 @@
 use super::{
-    add_voxel_box, finish_species, push_tri, FloraMeshRange, FloraVertex, SPECIES_DROP_BLOCK,
-    SPECIES_DROP_FOOD, SPECIES_DROP_LOG, SPECIES_DROP_STONE, SPECIES_DROP_TOOL, SPECIES_DROP_TORCH,
-    SPECIES_LILYPAD, SPECIES_PARTICLE_CUBE, SPECIES_TULIP_CLUSTER,
+    add_voxel_box, finish_species, push_tri, FloraMeshRange, FloraVertex, VoxelPropGrid,
+    SPECIES_DROP_BLOCK, SPECIES_DROP_FOOD, SPECIES_DROP_LOG, SPECIES_DROP_STONE, SPECIES_DROP_TOOL,
+    SPECIES_DROP_TORCH, SPECIES_LILYPAD, SPECIES_PARTICLE_CUBE, SPECIES_TULIP_CLUSTER,
 };
 
 /// Yer eşyaları için eksen-hizalı 3B kutu yardımcısı (6 yüz, 12 üçgen, dışa dönük sarım).
@@ -37,38 +37,121 @@ pub(super) fn append_creatures_and_viewmodel(
     idxs: &mut Vec<u32>,
     ranges: &mut [FloraMeshRange],
 ) {
-    // SU ÜSTÜ NİLÜFER + LOTUS ÇİÇEĞİ (`SPECIES_LILYPAD`)
+    // SU ÜSTÜ NİLÜFER + LOTUS ÇİÇEĞİ (`SPECIES_LILYPAD`: birebir 6.25 cm voksel gridi, ~62.5 cm çap)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
+        const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
         let pad = [0.20, 0.56, 0.24];
         let pad_rim = [0.28, 0.66, 0.30];
         let petal = [1.0, 0.96, 0.98];
         let core = [0.98, 0.82, 0.22];
-        // Geniş nilüfer yaprağı (su yüzeyi hizasında)
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.26, 0.26, 0.0, 0.032, 0.0, 0.0, 0.85, 0.96, pad, 2.0);
-        add_voxel_box(verts, idxs, base_v, -0.04, 0.04, 0.18, 0.18, 0.025, 0.045, 0.0, 0.0, 0.88, 0.98, pad_rim, 2.0);
-        // Ortada renkli lotus çiçeği (inst_rot_color.yzw ile pembe/beyaz/lila tonlanır)
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.095, 0.095, 0.045, 0.115, 0.0, 0.0, 0.92, 1.0, petal, 1.0);
-        add_voxel_box(verts, idxs, base_v, 0.0, 0.0, 0.045, 0.045, 0.115, 0.155, 0.0, 0.0, 0.95, 1.0, core, 0.0);
+        // Çentikli yuvarlak nilüfer yaprağı (r = 5 * 6.25 cm = 31.25 cm yarıçap, ~62.5 cm çap)
+        for z in -5..=5i32 {
+            for x in -5..=5i32 {
+                let d2 = x * x + z * z;
+                if d2 <= 25 && !(x > 0 && z == 0) {
+                    let col = if d2 >= 18 { pad_rim } else { pad };
+                    g.set(x, 0, z, col, 0.0, 0.0);
+                }
+            }
+        }
+        // Ortada katmanlı 6.25 cm lotus çiçeği (`tint_mask = 2.0` -> saf canlı renk)
+        for &(px, pz) in &[(1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)] {
+            g.set(px, 1, pz, petal, 2.0, 0.0);
+        }
+        for &(px, pz) in &[(1, 1), (-1, 1), (1, -1), (-1, -1)] {
+            g.set(px, 2, pz, petal, 2.0, 0.0);
+        }
+        g.set(0, 1, 0, core, 0.0, 0.0);
+        g.set(0, 2, 0, core, 0.0, 0.0);
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_LILYPAD, vs, is, idxs);
     }
 
-    // RENKLİ YÜKSEK ÇİÇEK DEMETİ — LALE / LAVANTA / AYÇİÇEĞİ (`SPECIES_TULIP_CLUSTER`)
+    // PROSEDÜREL BÜYÜK LALE / LAVANTA ÇİÇEK DEMETİ (`SPECIES_TULIP_CLUSTER`: birebir 6.25 cm voksel gridi)
     {
         let vs = verts.len();
         let is = idxs.len();
         let base_v = vs as u32;
-        let stem = [0.22, 0.54, 0.20];
+        const V: f32 = 0.0625;
+        let mut g = VoxelPropGrid::new();
+        let stem = [0.18, 0.44, 0.16];
+        let leaf = [0.22, 0.50, 0.19];
         let bloom = [1.0, 1.0, 1.0];
-        let center = [0.98, 0.86, 0.24];
-        let offsets = [(0.0f32, 0.0f32, 0.36f32), (0.11, 0.08, 0.29), (-0.10, -0.07, 0.32)];
-        for (ox, oz, h) in offsets {
-            add_voxel_box(verts, idxs, base_v, ox, oz, 0.022, 0.022, 0.0, h, 0.0, 0.45, 0.65, 0.92, stem, 2.0);
-            add_voxel_box(verts, idxs, base_v, ox, oz, 0.068, 0.068, h - 0.02, h + 0.11, 0.45, 0.55, 0.92, 1.0, bloom, 1.0);
-            add_voxel_box(verts, idxs, base_v, ox, oz, 0.032, 0.032, h + 0.10, h + 0.135, 0.55, 0.58, 0.96, 1.0, center, 0.0);
+        let center = [0.98, 0.84, 0.20];
+
+        let mut st = 0x7011_5EED_0003u64;
+        let mut next_u = || -> u64 {
+            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            st >> 32
+        };
+
+        let mut placed: Vec<(i32, i32)> = Vec::with_capacity(6);
+        for _attempt in 0..100 {
+            if placed.len() >= 6 {
+                break;
+            }
+            let ox = (next_u() % 29) as i32 - 14;
+            let oz = (next_u() % 29) as i32 - 14;
+            if placed.iter().any(|&(px, pz)| (px - ox) * (px - ox) + (pz - oz) * (pz - oz) < 49) {
+                continue;
+            }
+            let idx = placed.len();
+            placed.push((ox, oz));
+            let h = 6 + (next_u() % 5) as i32; // 6..10 * 6.25 cm = 37.5..62.5 cm boy
+            let (ldx, ldz) = match idx % 4 {
+                0 => (1, 0),
+                1 => (0, 1),
+                2 => (-1, 0),
+                _ => (0, -1),
+            };
+            for iy in 0..h {
+                let t = iy as f32 / h as f32;
+                let lean = if iy >= h - 2 && idx % 2 == 1 { 1 } else { 0 };
+                g.set(ox + ldx * lean, iy, oz + ldz * lean, stem, 0.0, t * 0.58);
+            }
+            // Geniş 6.25 cm yaprak rozeti (taban örtüsü)
+            for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                g.set(ox + rx, 0, oz + rz, stem, 0.0, 0.04);
+                g.set(ox + rx * 2, 1, oz + rz * 2, leaf, 0.0, 0.12);
+            }
+            g.set(ox + ldx, 2, oz + ldz, leaf, 0.0, 0.18);
+
+            let top_lean = if idx % 2 == 1 { 1 } else { 0 };
+            let hx = ox + ldx * top_lean;
+            let hz = oz + ldz * top_lean;
+
+            if idx % 3 == 0 {
+                // Dik başaklı LAVANTA / ÇAN ÇİÇEĞİ (birebir 6.25 cm)
+                for sy in 0..5i32 {
+                    let y = h - 1 + sy;
+                    let w_f = (0.64 + sy as f32 * 0.06).clamp(0.0, 1.0);
+                    g.set(hx, y, hz, bloom, 2.0, w_f);
+                    if sy < 4 {
+                        let ring: &[(i32, i32)] = if sy % 2 == 0 {
+                            &[(1, 0), (-1, 0)]
+                        } else {
+                            &[(0, 1), (0, -1)]
+                        };
+                        for &(px, pz) in ring {
+                            g.set(hx + px, y, hz + pz, bloom, 2.0, w_f);
+                        }
+                    }
+                }
+            } else {
+                // Zarif 3×3 kadeh/lale başı (`tint_mask = 2.0` -> saf canlı renk)
+                g.set(hx, h, hz, bloom, 2.0, 0.65);
+                for &(px, pz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    g.set(hx + px, h, hz + pz, bloom, 2.0, 0.68);
+                    g.set(hx + px, h + 1, hz + pz, bloom, 2.0, 0.76);
+                }
+                g.set(hx, h + 1, hz, center, 0.0, 0.72);
+            }
         }
+        g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_TULIP_CLUSTER, vs, is, idxs);
     }
 
@@ -200,4 +283,88 @@ pub(super) fn append_creatures_and_viewmodel(
         push_box(verts, idxs, base_v, [-0.135, 0.24, -0.135], [0.135, 0.262, 0.135], [0.76, 0.76, 0.76], 1.0, 0.94);
         finish_species(ranges, SPECIES_DROP_BLOCK, vs, is, idxs);
     }
+}
+
+/// Yerdeki kazma (`SPECIES_DROP_PICKAXE = 69`).
+pub(super) fn build_drop_pickaxe_mesh(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    ranges: &mut [FloraMeshRange],
+    species_idx: usize,
+) {
+    let vs = verts.len();
+    let is = idxs.len();
+    let base_v = vs as u32;
+    let handle = [0.42, 0.26, 0.13];
+    let wrap = [0.26, 0.16, 0.09];
+    let head = [0.92, 0.93, 0.95];
+    push_box(verts, idxs, base_v, [-0.16, 0.02, -0.020], [0.14, 0.064, 0.020], handle, 0.0, 0.94);
+    push_box(verts, idxs, base_v, [-0.12, 0.014, -0.026], [-0.05, 0.070, 0.026], wrap, 0.0, 0.90);
+    // Kavisli çift uçlu kazma başı
+    push_box(verts, idxs, base_v, [0.09, 0.015, -0.055], [0.15, 0.078, 0.055], head, 1.0, 0.98);
+    push_box(verts, idxs, base_v, [0.06, 0.018, -0.145], [0.12, 0.072, -0.050], head, 1.0, 1.0);
+    push_box(verts, idxs, base_v, [0.06, 0.018, 0.050], [0.12, 0.072, 0.145], head, 1.0, 1.0);
+    finish_species(ranges, species_idx, vs, is, idxs);
+}
+
+/// Yerdeki kılıç (`SPECIES_DROP_SWORD = 70`).
+pub(super) fn build_drop_sword_mesh(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    ranges: &mut [FloraMeshRange],
+    species_idx: usize,
+) {
+    let vs = verts.len();
+    let is = idxs.len();
+    let base_v = vs as u32;
+    let grip = [0.28, 0.17, 0.09];
+    let guard = [0.46, 0.34, 0.18];
+    let blade = [0.94, 0.95, 0.98];
+    // Kabza + balçak
+    push_box(verts, idxs, base_v, [-0.17, 0.022, -0.020], [-0.07, 0.062, 0.020], grip, 0.0, 0.92);
+    push_box(verts, idxs, base_v, [-0.08, 0.016, -0.080], [-0.04, 0.068, 0.080], guard, 0.0, 0.94);
+    // İnce keskin namlu + uç
+    push_box(verts, idxs, base_v, [-0.04, 0.024, -0.028], [0.16, 0.060, 0.028], blade, 1.0, 0.98);
+    push_box(verts, idxs, base_v, [0.16, 0.028, -0.018], [0.22, 0.056, 0.018], blade, 1.0, 1.0);
+    finish_species(ranges, species_idx, vs, is, idxs);
+}
+
+/// Yerdeki kürek (`SPECIES_DROP_SHOVEL = 71`).
+pub(super) fn build_drop_shovel_mesh(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    ranges: &mut [FloraMeshRange],
+    species_idx: usize,
+) {
+    let vs = verts.len();
+    let is = idxs.len();
+    let base_v = vs as u32;
+    let handle = [0.42, 0.26, 0.13];
+    let head = [0.90, 0.91, 0.94];
+    push_box(verts, idxs, base_v, [-0.16, 0.022, -0.020], [0.06, 0.062, 0.020], handle, 0.0, 0.94);
+    // Geniş düz kürek kepçesi + sivri uç
+    push_box(verts, idxs, base_v, [0.06, 0.018, -0.072], [0.16, 0.058, 0.072], head, 1.0, 0.98);
+    push_box(verts, idxs, base_v, [0.16, 0.020, -0.050], [0.20, 0.054, 0.050], head, 1.0, 1.0);
+    finish_species(ranges, species_idx, vs, is, idxs);
+}
+
+/// Yerdeki et parçası (`SPECIES_DROP_MEAT = 72`).
+pub(super) fn build_drop_meat_mesh(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    ranges: &mut [FloraMeshRange],
+    species_idx: usize,
+) {
+    let vs = verts.len();
+    let is = idxs.len();
+    let base_v = vs as u32;
+    let meat_outer = [0.92, 0.88, 0.88];
+    let fat = [0.96, 0.91, 0.86];
+    let bone = [0.94, 0.92, 0.86];
+    // Ana et gövdesi (tint_mask=1.0 -> çiğ/pişmiş renklenir) + yağ şeridi + kemik ucu
+    push_box(verts, idxs, base_v, [-0.11, 0.0, -0.08], [0.11, 0.085, 0.08], meat_outer, 1.0, 0.96);
+    push_box(verts, idxs, base_v, [-0.08, 0.080, -0.06], [0.08, 0.115, 0.06], fat, 0.0, 1.0);
+    push_box(verts, idxs, base_v, [0.10, 0.025, -0.022], [0.18, 0.062, 0.022], bone, 0.0, 1.0);
+    push_box(verts, idxs, base_v, [0.165, 0.018, -0.036], [0.195, 0.068, 0.036], bone, 0.0, 0.98);
+    finish_species(ranges, species_idx, vs, is, idxs);
 }

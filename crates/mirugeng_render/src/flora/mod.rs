@@ -1,5 +1,6 @@
 //! Prosedürel 3B Bitki Örtüsü Mesh Atlası (GPU Instancing: Çimen, Çiçek, Çalı, Çam, Meşe, Yağmur Ormanı, Kaktüs, Kaya).
 
+mod animals;
 mod creatures_vm;
 mod plants;
 mod props_objects;
@@ -39,9 +40,23 @@ pub const SPECIES_DROP_TOOL: usize = SPECIES_DROP_BASE + 2; // 65 (Balta / Kazma
 pub const SPECIES_DROP_FOOD: usize = SPECIES_DROP_BASE + 3; // 66 (Orman meyvesi / Pişmiş yemek)
 pub const SPECIES_DROP_TORCH: usize = SPECIES_DROP_BASE + 4; // 67 (Meşale / Kamp ateşi)
 pub const SPECIES_DROP_BLOCK: usize = SPECIES_DROP_BASE + 5; // 68 (Toprak, çimen, kum, kar, buz, külçe vb.)
-pub const DROP_SPECIES_COUNT: usize = 6;
-pub const VM_SPECIES_COUNT: usize = 1 + DROP_SPECIES_COUNT; // 7
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 69
+pub const SPECIES_DROP_PICKAXE: usize = SPECIES_DROP_BASE + 6; // 69 (Kazma)
+pub const SPECIES_DROP_SWORD: usize = SPECIES_DROP_BASE + 7; // 70 (Kılıç)
+pub const SPECIES_DROP_SHOVEL: usize = SPECIES_DROP_BASE + 8; // 71 (Kürek)
+pub const SPECIES_DROP_MEAT: usize = SPECIES_DROP_BASE + 9; // 72 (Çiğ / Pişmiş Et)
+pub const DROP_SPECIES_COUNT: usize = 10;
+pub const VM_SPECIES_COUNT: usize = 1 + DROP_SPECIES_COUNT; // 11
+pub const SPECIES_ANIMAL_BASE: usize = SPECIES_VM_BASE + VM_SPECIES_COUNT; // 73
+pub const SPECIES_ANIMAL_RABBIT: usize = SPECIES_ANIMAL_BASE; // 73 (Tavşan)
+pub const SPECIES_ANIMAL_DEER: usize = SPECIES_ANIMAL_BASE + 1; // 74 (Geyik)
+pub const SPECIES_ANIMAL_FISH: usize = SPECIES_ANIMAL_BASE + 2; // 75 (Balık)
+pub const SPECIES_ANIMAL_SHEEP: usize = SPECIES_ANIMAL_BASE + 3; // 76 (Koyun)
+pub const SPECIES_ANIMAL_COW: usize = SPECIES_ANIMAL_BASE + 4; // 77 (İnek)
+pub const ANIMAL_SPECIES_COUNT: usize = 5;
+pub const SPECIES_PROJECTILE_BASE: usize = SPECIES_ANIMAL_BASE + ANIMAL_SPECIES_COUNT; // 78
+pub const SPECIES_PROJECTILE_ARROW: usize = SPECIES_PROJECTILE_BASE; // 78 (Ok)
+pub const PROJECTILE_SPECIES_COUNT: usize = 1;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_PROJECTILE_BASE + PROJECTILE_SPECIES_COUNT; // 79
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -266,6 +281,10 @@ impl VoxelPropGrid {
                         if self.contains(nx, ny, nz) {
                             continue;
                         }
+                        // Yere gömülü bitki/prop alt yüzlerini (-Y, y <= 0) atla -> sıfır görünmez üçgen
+                        if dir[1] < 0 && p[1] <= 0 {
+                            continue;
+                        }
                         let mut occ = 0u32;
                         if dir[1] == 0 {
                             if self.contains(nx, ny + 1, nz) {
@@ -428,6 +447,25 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         plants::append_plants_and_trees(&mut verts, &mut idxs, &mut ranges);
         props_objects::append_props_and_objects(&mut verts, &mut idxs, &mut ranges);
         creatures_vm::append_creatures_and_viewmodel(&mut verts, &mut idxs, &mut ranges);
+
+        creatures_vm::build_drop_pickaxe_mesh(&mut verts, &mut idxs, &mut ranges, SPECIES_DROP_PICKAXE);
+        creatures_vm::build_drop_sword_mesh(&mut verts, &mut idxs, &mut ranges, SPECIES_DROP_SWORD);
+        creatures_vm::build_drop_shovel_mesh(&mut verts, &mut idxs, &mut ranges, SPECIES_DROP_SHOVEL);
+        creatures_vm::build_drop_meat_mesh(&mut verts, &mut idxs, &mut ranges, SPECIES_DROP_MEAT);
+
+        let mut append_animal = |sp: usize, (av, ai): (Vec<FloraVertex>, Vec<u32>)| {
+            let v_start = verts.len();
+            let i_start = idxs.len();
+            verts.extend_from_slice(&av);
+            idxs.extend_from_slice(&ai);
+            finish_species(&mut ranges, sp, v_start, i_start, &idxs);
+        };
+        append_animal(SPECIES_ANIMAL_RABBIT, animals::build_animal_rabbit_mesh());
+        append_animal(SPECIES_ANIMAL_DEER, animals::build_animal_deer_mesh());
+        append_animal(SPECIES_ANIMAL_FISH, animals::build_animal_fish_mesh());
+        append_animal(SPECIES_ANIMAL_SHEEP, animals::build_animal_sheep_mesh());
+        append_animal(SPECIES_ANIMAL_COW, animals::build_animal_cow_mesh());
+        append_animal(SPECIES_PROJECTILE_ARROW, animals::build_projectile_arrow_mesh());
 
         (verts, idxs, ranges)
     });

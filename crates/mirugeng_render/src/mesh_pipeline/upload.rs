@@ -149,7 +149,7 @@ impl VoxelMeshPipeline {
         anchor: DVec3,
         species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
-        const DYNAMIC_RESERVE: usize = 8192;
+        const DYNAMIC_RESERVE: usize = 16_384;
         const BASE_ORDER: [usize; 12] = [
             SPECIES_JUNGLE,
             SPECIES_CACTUS,
@@ -379,13 +379,13 @@ impl VoxelMeshPipeline {
     /// ve kare başında tek `cmd_copy_buffer` ile saf `GpuOnly` Mega-Buffer Arena'ya aktarılır!
     pub fn update_dynamic_chunks(
         &mut self,
-        ctx: &VulkanContext,
+        _ctx: &VulkanContext,
         uploads: &[DynamicChunkUpload<'_>],
     ) -> Result<(), String> {
         if uploads.is_empty() {
             return Ok(());
         }
-        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        let slot = (self.retire_epoch as usize) % (FRAMES_IN_FLIGHT + 1);
         let retire_chunk = |old: ArenaDynamicChunk,
                             rv: &mut Vec<ArenaSlice>,
                             ri: &mut Vec<ArenaSlice>| {
@@ -586,12 +586,12 @@ impl VoxelMeshPipeline {
         Ok(())
     }
 
-    /// Menzil dışına çıkan chunk'ların Arena dilimlerini 2-kare ertelenmiş serbest bırakma kuyruğuna alır.
-    pub fn evict_chunks(&mut self, ctx: &VulkanContext, keys: &[(u8, i32, i32, i32)]) {
+    /// Menzil dışına çıkan chunk'ların Arena dilimlerini `FRAMES_IN_FLIGHT + 1` ertelenmiş serbest bırakma kuyruğuna alır.
+    pub fn evict_chunks(&mut self, _ctx: &VulkanContext, keys: &[(u8, i32, i32, i32)]) {
         if keys.is_empty() {
             return;
         }
-        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        let slot = (self.retire_epoch as usize) % (FRAMES_IN_FLIGHT + 1);
         if !self.pending_dma.is_empty() {
             if keys.len() > 8 {
                 let ev_set: std::collections::HashSet<(u8, i32, i32, i32)> =
@@ -658,12 +658,15 @@ impl VoxelMeshPipeline {
     }
 
     /// `begin_frame` ilgili frame fence'ini bekledikten hemen sonra eski Arena dilimlerini güvenle serbest bırakır.
-    pub fn flush_retired(&mut self, ctx: &VulkanContext) {
-        let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
-        for s in self.retired_vb_slices[slot].drain(..) {
+    /// `FRAMES_IN_FLIGHT + 1` (3) slotlu monotonik epoch halkası sayesinde, `begin_frame` öncesinde
+    /// (önceki kare hâlâ GPU'da çalışırken) emekliye ayrılan dilimler aynı karede asla serbest bırakılmaz.
+    pub fn flush_retired(&mut self, _ctx: &VulkanContext) {
+        self.retire_epoch = self.retire_epoch.wrapping_add(1);
+        let free_slot = ((self.retire_epoch as usize) + 1) % (FRAMES_IN_FLIGHT + 1);
+        for s in self.retired_vb_slices[free_slot].drain(..) {
             self.vb_arena.free(s);
         }
-        for s in self.retired_ib_slices[slot].drain(..) {
+        for s in self.retired_ib_slices[free_slot].drain(..) {
             self.ib_arena.free(s);
         }
     }
@@ -684,16 +687,26 @@ impl VoxelMeshPipeline {
         self.dynamic_chunks.clear();
         self.pending_dma.clear();
         self.hiz_cull.invalidate();
-        for fi in 0..FRAMES_IN_FLIGHT {
+        self.retire_epoch = 0;
+        for fi in 0..(FRAMES_IN_FLIGHT + 1) {
             self.retired_vb_slices[fi].clear();
             self.retired_ib_slices[fi].clear();
         }
+        self.held_chunk_keys.clear();
+        self.hovered_chunk_keys.clear();
+        self.active_chunk_keys.clear();
+        self.edited_chunk_keys.clear();
+        self.dynamic_tex_shifts.clear();
+        self.dynamic_rotations.clear();
         self.chunk_flash.clear();
         self.lod_fade_parents.clear();
         self.prev_covered_parents.clear();
         self.flora_counts = [0; FLORA_SPECIES_COUNT];
         for c in &mut self.flora_static_cells {
             c.clear();
+        }
+        for r in &mut self.flora_dirty_ranges {
+            r.clear();
         }
         self.flora_packed_cpu.clear();
         self.flora_static_len = 0;
@@ -724,11 +737,12 @@ impl VoxelMeshPipeline {
                 dst_offset: 0,
                 size: vertex_bytes.len() as u64,
             };
-            ctx.execute_immediate(|cmd| unsafe {
+            let copy_res = ctx.execute_immediate(|cmd| unsafe {
                 ctx.device
                     .cmd_copy_buffer(cmd, stg.buffer, self.arena_vb.buffer, &[copy]);
-            })?;
+            });
             stg.destroy(ctx);
+            copy_res?;
         }
         if init_i_count > 0 {
             self.ib_arena.alloc(init_i_count).ok_or_else(|| {
@@ -751,11 +765,12 @@ impl VoxelMeshPipeline {
                 dst_offset: 0,
                 size: index_bytes.len() as u64,
             };
-            ctx.execute_immediate(|cmd| unsafe {
+            let copy_res = ctx.execute_immediate(|cmd| unsafe {
                 ctx.device
                     .cmd_copy_buffer(cmd, stg.buffer, self.arena_ib.buffer, &[copy]);
-            })?;
+            });
             stg.destroy(ctx);
+            copy_res?;
         }
         self.static_index_by_key = chunks
             .iter()
@@ -823,6 +838,21 @@ impl VoxelMeshPipeline {
         self.last_sun_screen = [sun_u, sun_v, sun_vis, day_t];
 
         let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
+        // Çift-tamponlu HUD SSBO senkronu: `begin_frame` bu `slot` fence'ini beklediği için GPU bu slota dokunmuyor.
+        if self.hud_dirty[slot] {
+            let hb = if slot == 0 {
+                &mut self.hud_buffer
+            } else {
+                &mut self.hud_buffer_alt
+            };
+            if let Some(alloc) = hb.allocation.as_mut() {
+                if let Some(mapped) = alloc.mapped_slice_mut() {
+                    let len = self.hud_cpu_shadow.len().min(mapped.len());
+                    mapped[..len].copy_from_slice(&self.hud_cpu_shadow[..len]);
+                }
+            }
+            self.hud_dirty[slot] = false;
+        }
         if let Some(alloc) = self.scene_ubos[slot].allocation.as_mut() {
             if let Some(mapped) = alloc.mapped_slice_mut() {
                 let bytes = bytemuck::bytes_of(ubo);
@@ -865,12 +895,12 @@ impl VoxelMeshPipeline {
     }
 
     pub fn update_hud(&mut self, bytes: &[u8]) {
-        if let Some(alloc) = self.hud_buffer.allocation.as_mut() {
-            if let Some(mapped) = alloc.mapped_slice_mut() {
-                let len = bytes.len().min(HUD_BYTES);
-                mapped[..len].copy_from_slice(&bytes[..len]);
-            }
+        let len = bytes.len().min(HUD_BYTES);
+        if self.hud_cpu_shadow.len() < HUD_BYTES {
+            self.hud_cpu_shadow.resize(HUD_BYTES, 0);
         }
+        self.hud_cpu_shadow[..len].copy_from_slice(&bytes[..len]);
+        self.hud_dirty = [true; FRAMES_IN_FLIGHT];
     }
 
     pub fn ensure_extent(&mut self, ctx: &VulkanContext) -> Result<(), String> {

@@ -78,6 +78,8 @@ pub(super) struct HizCullResources {
     stats_bufs: [GpuBuf; FRAMES_IN_FLIGHT],
     last_built_slot: usize,
     bound_hiz_slot: [usize; FRAMES_IN_FLIGHT],
+    slot_cull_vp: [Option<glam::Mat4>; FRAMES_IN_FLIGHT],
+    prev_frustum_frozen: bool,
 }
 
 fn calc_mip_levels(w: u32, h: u32) -> u32 {
@@ -507,6 +509,8 @@ impl HizCullResources {
             stats_bufs,
             last_built_slot: 0,
             bound_hiz_slot: std::array::from_fn(|fi| (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT),
+            slot_cull_vp: [None; FRAMES_IN_FLIGHT],
+            prev_frustum_frozen: false,
         };
         this.rebuild_hiz_sets(ctx, depth_view)?;
         Ok(this)
@@ -594,6 +598,8 @@ impl HizCullResources {
         self.last_built_slot = 0;
         self.bound_hiz_slot =
             std::array::from_fn(|fi| (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT);
+        self.slot_cull_vp = [None; FRAMES_IN_FLIGHT];
+        self.prev_frustum_frozen = false;
 
         self.rebuild_hiz_sets(ctx, depth_view)?;
         for fi in 0..FRAMES_IN_FLIGHT {
@@ -618,6 +624,7 @@ impl HizCullResources {
         for pyr in &mut self.pyramids {
             pyr.hiz_valid = false;
         }
+        self.slot_cull_vp = [None; FRAMES_IN_FLIGHT];
     }
 
     pub(super) fn dispatch_cull(
@@ -647,6 +654,13 @@ impl HizCullResources {
                 }
             }
         }
+        // Frustum-freeze'den çıkıldığında veya wireframe aktifken (Hi-Z build atlandığı için)
+        // eski/bayat Hi-Z piramidiyle canlı sahnenin yanlış elenmesini önle.
+        if (self.prev_frustum_frozen && !frustum_frozen) || (wireframe && !frustum_frozen) {
+            self.invalidate();
+        }
+        self.prev_frustum_frozen = frustum_frozen;
+
         let total = solid_count + water_count + flora_count;
         if total == 0 {
             return (0, 0);
@@ -656,6 +670,28 @@ impl HizCullResources {
         } else {
             (frame_slot + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT
         };
+        // Hızlı kamera dönüşünde önceki karenin Hi-Z piramidiyle mevcut `cull_vp` arasındaki
+        // projeksiyon kayması görünür chunk'ları yanlış eleyebilir (disocclusion pop-out).
+        // Kamera dönüşü belirginse bu karede yalnızca frustum culling çalıştır.
+        let camera_moved_fast = if frustum_frozen {
+            false
+        } else if let Some(prev_vp) = self.slot_cull_vp[src_slot] {
+            let cur = cull_vp.to_cols_array();
+            let prv = prev_vp.to_cols_array();
+            let mut max_diff = 0.0f32;
+            for i in 0..16 {
+                let d = (cur[i] - prv[i]).abs();
+                if d > max_diff {
+                    max_diff = d;
+                }
+            }
+            max_diff > 0.04
+        } else {
+            true
+        };
+        if !frustum_frozen && !wireframe {
+            self.slot_cull_vp[frame_slot] = Some(cull_vp);
+        }
         if self.bound_hiz_slot[frame_slot] != src_slot {
             let hiz_info = vk::DescriptorImageInfo::default()
                 .sampler(self.hiz_sampler)
@@ -697,7 +733,11 @@ impl HizCullResources {
             }
             pyr.layout_initialized = true;
         }
-        let use_hiz = if !hiz_cull_enabled || !pyr.hiz_valid || (wireframe && !frustum_frozen) {
+        let use_hiz = if !hiz_cull_enabled
+            || !pyr.hiz_valid
+            || (wireframe && !frustum_frozen)
+            || camera_moved_fast
+        {
             0.0
         } else {
             1.0

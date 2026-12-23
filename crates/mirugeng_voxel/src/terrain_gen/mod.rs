@@ -142,26 +142,41 @@ pub fn generate_landscape_chunk_ex(
 
     // 2. Saf arazi, kaya katmanları, sahil ve su
     if base_y - voxel_m <= max_h.max(max_water_y) {
-        // LOD 0..4 (<= 64 m chunk): iklim alanını dünya hizalı 4 köşeden örnekleyip bilineer ara değerle (289x daha az atlas araması!)
+        // LOD 0..5 (<= 2 m): iklim alanını dünya hizalı 3x3 köşeden (komşu padding dahil sıfır ekstrapolasyon)
+        // örnekleyip bilineer ara değerle + `sample_planet_climate` ile birebir aynı yükseklik soğutmasını uygula.
+        let is_island_mode = crate::terrain_noise::active_world_gen_config().is_island_mode();
         let use_corner_climate = voxel_m <= 2.05;
         let corner_clim = if use_corner_climate {
-            let wx_a = base_x + 0.5 * voxel_m;
-            let wx_b = base_x + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m;
-            let wz_a = base_z + 0.5 * voxel_m;
-            let wz_b = base_z + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m;
-            let c00 = sample_planet_climate(wx_a, wz_a, LANDSCAPE_WATER_Y_M, seed);
-            let c10 = sample_planet_climate(wx_b, wz_a, LANDSCAPE_WATER_Y_M, seed);
-            let c01 = sample_planet_climate(wx_a, wz_b, LANDSCAPE_WATER_Y_M, seed);
-            let c11 = sample_planet_climate(wx_b, wz_b, LANDSCAPE_WATER_Y_M, seed);
-            [(c00.0, c00.1, c00.2), (c10.0, c10.1, c10.2), (c01.0, c01.1, c01.2), (c11.0, c11.1, c11.2)]
+            let wx_pts = [
+                base_x - (GREEDY_CHUNK_SIZE as f32 - 0.5) * voxel_m,
+                base_x + 0.5 * voxel_m,
+                base_x + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m,
+            ];
+            let wz_pts = [
+                base_z - (GREEDY_CHUNK_SIZE as f32 - 0.5) * voxel_m,
+                base_z + 0.5 * voxel_m,
+                base_z + (GREEDY_CHUNK_SIZE as f32 + 0.5) * voxel_m,
+            ];
+            let mut grid = [(0.0f32, 0.0f32, 0.0f32); 9];
+            for gz in 0..3 {
+                for gx in 0..3 {
+                    let c = sample_planet_climate(wx_pts[gx], wz_pts[gz], LANDSCAPE_WATER_Y_M, seed);
+                    grid[gx + gz * 3] = (c.0, c.1, c.2);
+                }
+            }
+            grid
         } else {
-            [(0.0, 0.0, 0.0); 4]
+            [(0.0, 0.0, 0.0); 9]
         };
         let inv_chunk_cells = 1.0 / GREEDY_CHUNK_SIZE as f32;
 
         for lz in 0..PADDED_SIZE {
             let wz = base_z + (lz as f32 - 0.5) * voxel_m;
-            let tz_c = (lz as f32 - 1.0) * inv_chunk_cells;
+            let (cz_cell, tz_c) = if lz == 0 {
+                (0usize, (GREEDY_CHUNK_SIZE - 1) as f32 * inv_chunk_cells)
+            } else {
+                (1usize, (lz - 1) as f32 * inv_chunk_cells)
+            };
             for lx in 0..PADDED_SIZE {
                 let wx = base_x + (lx as f32 - 0.5) * voxel_m;
                 let col_idx = lx + lz * PADDED_SIZE;
@@ -176,22 +191,42 @@ pub fn generate_landscape_chunk_ex(
                 let slope = slopes[col_idx];
 
                 let (abs_lat_c, temp_c, moist_c) = if use_corner_climate {
-                    let tx_c = (lx as f32 - 1.0) * inv_chunk_cells;
-                    let lat0 = corner_clim[0].0 + (corner_clim[1].0 - corner_clim[0].0) * tx_c;
-                    let lat1 = corner_clim[2].0 + (corner_clim[3].0 - corner_clim[2].0) * tx_c;
-                    let lat = (lat0 + (lat1 - lat0) * tz_c).clamp(0.0, 1.0);
+                    let (cx_cell, tx_c) = if lx == 0 {
+                        (0usize, (GREEDY_CHUNK_SIZE - 1) as f32 * inv_chunk_cells)
+                    } else {
+                        (1usize, (lx - 1) as f32 * inv_chunk_cells)
+                    };
+                    let c00 = corner_clim[cx_cell + cz_cell * 3];
+                    let c10 = corner_clim[(cx_cell + 1) + cz_cell * 3];
+                    let c01 = corner_clim[cx_cell + (cz_cell + 1) * 3];
+                    let c11 = corner_clim[(cx_cell + 1) + (cz_cell + 1) * 3];
 
-                    let tb0 = corner_clim[0].1 + (corner_clim[1].1 - corner_clim[0].1) * tx_c;
-                    let tb1 = corner_clim[2].1 + (corner_clim[3].1 - corner_clim[2].1) * tx_c;
+                    let lat0 = c00.0 + (c10.0 - c00.0) * tx_c;
+                    let lat1 = c01.0 + (c11.0 - c01.0) * tx_c;
+                    let lat_base = (lat0 + (lat1 - lat0) * tz_c).clamp(0.0, 1.0);
+
+                    let tb0 = c00.1 + (c10.1 - c00.1) * tx_c;
+                    let tb1 = c01.1 + (c11.1 - c01.1) * tx_c;
                     let tb = tb0 + (tb1 - tb0) * tz_c;
-                    let alt_above = (surf_h - LANDSCAPE_WATER_Y_M).max(0.0);
-                    // Alçak/orta tepelerde (<= 180 m) yükseklik yüzünden biyom şeritlenmesini önle;
-                    // yalnızca gerçek yüksek dağ zirveleri serinlesin.
-                    let high_alt = (alt_above - 180.0).max(0.0);
-                    let temp = (tb - high_alt / 1400.0).clamp(0.0, 1.0);
 
-                    let m0 = corner_clim[0].2 + (corner_clim[1].2 - corner_clim[0].2) * tx_c;
-                    let m1 = corner_clim[2].2 + (corner_clim[3].2 - corner_clim[2].2) * tx_c;
+                    let (lat, temp) = if !is_island_mode && surf_h > 105.0 {
+                        let alt_cool = ((surf_h - 105.0) / 150.0).clamp(0.0, 0.32);
+                        let r = wx.hypot(wz);
+                        let spawn_damp = if r < 850.0 {
+                            let s = ((r - 850.0) / (320.0 - 850.0)).clamp(0.0, 1.0);
+                            1.0 - s * s * (3.0 - 2.0 * s)
+                        } else {
+                            1.0
+                        };
+                        let t_cooled = (tb - alt_cool * spawn_damp).clamp(0.08, 0.84);
+                        let l_cooled = (lat_base + (tb - t_cooled)).clamp(0.05, 0.96);
+                        (l_cooled, t_cooled)
+                    } else {
+                        (lat_base, tb)
+                    };
+
+                    let m0 = c00.2 + (c10.2 - c00.2) * tx_c;
+                    let m1 = c01.2 + (c11.2 - c01.2) * tx_c;
                     let moist = (m0 + (m1 - m0) * tz_c).clamp(0.0, 1.0);
                     (lat, temp, moist)
                 } else {
@@ -202,8 +237,6 @@ pub fn generate_landscape_chunk_ex(
                     crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
                 let river_f = river_factors[lx + lz * PADDED_SIZE];
                 let is_polar_ice_c = abs_lat_c > 0.955 || (abs_lat_c > 0.88 && temp_c < 0.14);
-                let is_island_mode =
-                    crate::terrain_noise::active_world_gen_config().is_island_mode();
                 let shore_edge_n = if is_island_mode && surf_h <= local_water_y + 4.0 && surf_h >= local_water_y - 4.5 {
                     organic_edge_noise(wx, wz, seed ^ 0x540E)
                 } else {

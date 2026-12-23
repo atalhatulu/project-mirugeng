@@ -282,14 +282,20 @@ void main() {
     //    böylece ağaç/kuş kenarındaki gökyüzü pikselleri asla boş kalmaz (0 mavi hare!)
     //    ve tamamen ön-plan olan piksellerde ışın yürütme hiç çalışmaz (~%60 daha hızlı!).
     bool in_mirror_cam = (scene.screen_hud_params.z < -0.5);
-    vec4 d4 = textureGather(depth_tex, v_uv, 0);
-    float depth_max = max(max(d4.x, d4.y), max(d4.z, d4.w));
     bool cam_in_water_early = (scene.planet_seed_params.w < -0.5);
     bool below_clouds_early = (cam_pos.y < min_y - 12.0);
-    float depth = in_mirror_cam ? 1.0 : (below_clouds_early ? depth_max : texture(depth_tex, v_uv).r);
-    if (!in_mirror_cam && below_clouds_early && !cam_in_water_early && depth < 0.9999995) {
-        out_color = vec4(0.0);
-        return;
+    float depth = 1.0;
+    if (!in_mirror_cam) {
+        if (below_clouds_early) {
+            vec4 d4 = textureGather(depth_tex, v_uv, 0);
+            depth = max(max(d4.x, d4.y), max(d4.z, d4.w));
+        } else {
+            depth = texture(depth_tex, v_uv).r;
+        }
+        if (below_clouds_early && !cam_in_water_early && depth < 0.9999995) {
+            out_color = vec4(0.0);
+            return;
+        }
     }
 
     vec4 p_near = scene.inv_view_proj * vec4(ndc, 0.0, 1.0);

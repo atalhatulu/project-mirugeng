@@ -11,9 +11,14 @@
         assert_eq!(SPECIES_CREATURE_BASE, 60);
         assert_eq!(SPECIES_VM_BASE, 62);
         assert_eq!(SPECIES_DROP_BASE, 63);
-        assert_eq!(DROP_SPECIES_COUNT, 6);
-        assert_eq!(VM_SPECIES_COUNT, 7);
-        assert_eq!(FLORA_SPECIES_COUNT, 69);
+        assert_eq!(DROP_SPECIES_COUNT, 10);
+        assert_eq!(VM_SPECIES_COUNT, 11);
+        assert_eq!(SPECIES_ANIMAL_BASE, 73);
+        assert_eq!(ANIMAL_SPECIES_COUNT, 5);
+        assert_eq!(SPECIES_PROJECTILE_BASE, 78);
+        assert_eq!(SPECIES_PROJECTILE_ARROW, 78);
+        assert_eq!(PROJECTILE_SPECIES_COUNT, 1);
+        assert_eq!(FLORA_SPECIES_COUNT, 79);
     }
 
     #[test]
@@ -40,10 +45,56 @@
             SPECIES_DROP_FOOD,
             SPECIES_DROP_TORCH,
             SPECIES_DROP_BLOCK,
+            SPECIES_DROP_PICKAXE,
+            SPECIES_DROP_SWORD,
+            SPECIES_DROP_SHOVEL,
+            SPECIES_DROP_MEAT,
+            SPECIES_ANIMAL_RABBIT,
+            SPECIES_ANIMAL_DEER,
+            SPECIES_ANIMAL_FISH,
+            SPECIES_ANIMAL_SHEEP,
+            SPECIES_ANIMAL_COW,
+            SPECIES_PROJECTILE_ARROW,
         ] {
             assert!(
                 ranges[sp].index_count > 0,
                 "tur {sp} icin gecerli mesh uretilmeli"
             );
+        }
+    }
+
+    #[test]
+    fn test_all_plants_and_flowers_align_to_6_25cm_grid_or_half_ratio() {
+        let (verts, idxs, ranges) = build_flora_mesh_atlas();
+        let assert_grid = |sp: usize, unit_m: f32| {
+            let rng = ranges[sp];
+            assert!(rng.index_count > 0, "tur {sp} bos olmamali");
+            for k in 0..rng.index_count {
+                let idx = idxs[(rng.index_offset + k) as usize] as i32 + rng.vertex_offset;
+                let p = verts[idx as usize].pos_wind;
+                for axis in 0..3 {
+                    let q = p[axis] / unit_m;
+                    assert!(
+                        (q - q.round()).abs() < 1e-3,
+                        "tur {sp} eksen {axis} degeri {} {unit_m} izgarasina oturmuyor (q={q})",
+                        p[axis]
+                    );
+                }
+            }
+        };
+        // TÜM aktif bitkiler, otlar, eğreltiler, sazlıklar, çiçekler, laleler, nilüfer, yosun ve mercan birebir 6.25 cm (0.0625 m)!
+        for sp in [
+            SPECIES_GRASS,
+            SPECIES_FLOWER,
+            SPECIES_BUSH,
+            SPECIES_PINE,
+            SPECIES_OAK,
+            SPECIES_BOULDER,
+            SPECIES_KELP,
+            SPECIES_CORAL,
+            SPECIES_TULIP_CLUSTER,
+            SPECIES_LILYPAD,
+        ] {
+            assert_grid(sp, 0.0625);
         }
     }

@@ -758,3 +758,16 @@ fn test_zoom_focus_far_mountain_enqueues_adaptive_mid_lods() {
         "2400 m uzaktaki zoom odağında gereksiz LOD 0 chunk'ı üretilmemeli"
     );
 }
+
+#[test]
+fn test_mark_edited_lod0_loaded_clears_pending_to_prevent_stale_overwrite() {
+    let mut s = InfiniteChunkStreamer::new(42, Vec::new());
+    let key = (0u8, 2, 5, 3);
+    s.pending.insert(key);
+    s.mark_edited_lod0_loaded(&[(2, 5, 3)]);
+    assert!(s.loaded.contains(&key));
+    assert!(
+        !s.pending.contains(&key),
+        "Duzenlenen chunk pending'den cikarilmali ki arka plan ham mesh'i ustune yazmasin"
+    );
+}

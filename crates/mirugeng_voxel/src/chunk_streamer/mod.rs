@@ -66,6 +66,9 @@ pub struct InfiniteChunkStreamer {
     edited_col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
     edited_dirty: bool,
     hidden_dirty: bool,
+    /// Dilimli `enqueue_box` bütçe devam imleci `(lod, next_cz)`: `enq_budget_hit` sonrası
+    /// bir sonraki karede aynı satırdan ilerleyerek `full_recompute` sonsuz döngüsünü önler.
+    enq_resume: Option<(usize, i32)>,
     update_tick: u32,
     turn_requeue_cooldown: u8,
     cached_vis_counts: (usize, usize, usize, usize),
@@ -222,6 +225,7 @@ impl InfiniteChunkStreamer {
             edited_col_bounds: HashMap::new(),
             edited_dirty: false,
             hidden_dirty: true,
+            enq_resume: None,
             update_tick: 0,
             turn_requeue_cooldown: 0,
             cached_vis_counts: (0, 0, 0, 0),
@@ -239,6 +243,7 @@ impl InfiniteChunkStreamer {
         for &(cx, cy, cz) in keys {
             if mark_loaded {
                 let key = (0u8, cx, cy, cz);
+                self.pending.remove(&key);
                 if self.loaded.insert(key) {
                     changed = true;
                     self.hidden_dirty = true;
@@ -270,6 +275,7 @@ impl InfiniteChunkStreamer {
         }
         if changed {
             self.edited_dirty = true;
+            self.enq_resume = None;
         }
         changed
     }
@@ -293,6 +299,7 @@ impl InfiniteChunkStreamer {
         self.edited_lod0.clear();
         self.edited_col_bounds.clear();
         self.edited_dirty = true;
+        self.enq_resume = None;
     }
 
     pub fn set_lod_quality(&mut self, quality: u8) {
@@ -304,6 +311,7 @@ impl InfiniteChunkStreamer {
             self.lod_radii = preset;
             self.max_active_lod = max_l;
             self.quality_dirty = true;
+            self.enq_resume = None;
         }
     }
 
@@ -312,6 +320,7 @@ impl InfiniteChunkStreamer {
         if self.max_active_lod != m {
             self.max_active_lod = m;
             self.quality_dirty = true;
+            self.enq_resume = None;
         }
     }
 
@@ -736,6 +745,8 @@ impl InfiniteChunkStreamer {
         let hidden_ms: f32;
 
         let mut enq_budget_hit = false;
+        let mut next_enq_resume: Option<(usize, i32)> = None;
+        let prev_enq_resume = self.enq_resume;
         // Merkez, LOD kalitesi, Z zoom odağı veya bakış yönü (~30°) değiştiyse arkada kalanları boşalt ve önündekileri kuyruğa al!
         // Önemli: sütun yükseklik örneklemesi (sample_landscape_height_m) mutex KILIDINI ALMADAN önce yapılır!
         if centers_changed || cone_turned || (turned && (self.update_tick & 3) == 0) {
@@ -796,8 +807,15 @@ impl InfiniteChunkStreamer {
                 let mut ridge_checks_left = if self.initialized { 16u32 } else { u32::MAX };
                 let enq_budget_ms = if self.initialized && !cfg!(test) { 1.2f32 } else { f32::MAX };
                 let mut enq_lod_done = [true; LOD_COUNT];
-                let mut enqueue_box = |lod: usize, center: (i32, i32, i32), q_use: u8, clear_lod: bool| {
-                    if enq_budget_hit && lod >= 3 {
+                let mut enqueue_box = |lod: usize,
+                                       center: (i32, i32, i32),
+                                       q_use: u8,
+                                       clear_lod: bool,
+                                       resume_cz: Option<i32>,
+                                       enq_budget_hit: &mut bool,
+                                       enq_lod_done: &mut [bool; LOD_COUNT],
+                                       next_enq_resume: &mut Option<(usize, i32)>| {
+                    if *enq_budget_hit && lod >= 3 {
                         enq_lod_done[lod] = false;
                         return;
                     }
@@ -811,7 +829,8 @@ impl InfiniteChunkStreamer {
                     let (z_min, z_max) = lod_aligned_xz_range_r(lod, ccz, r_use);
                     let (cy_min, _cy_max) = lod_cy_range(lod, ccy);
                     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
-                    if clear_lod {
+                    let cz_start = resume_cz.map_or(z_min, |rcz| rcz.max(z_min));
+                    if clear_lod && resume_cz.is_none() {
                         // Artımlı: `in_box` +2 padding ile eşleşen aktif sütunlar korunur.
                         col_bounds.retain(|&(l, bx, bz), _| {
                             l != lod as u8
@@ -828,12 +847,7 @@ impl InfiniteChunkStreamer {
                         || min_lod_changed
                         || edited_dirty;
 
-                    'cz_loop: for cz in z_min..=z_max {
-                        if lod >= 3 && t_ev.elapsed().as_secs_f32() * 1000.0 - evict_ms > enq_budget_ms {
-                            enq_budget_hit = true;
-                            enq_lod_done[lod] = false;
-                            break 'cz_loop;
-                        }
+                    'cz_loop: for cz in cz_start..=z_max {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
                             if clear_lod && lod >= 3 && fwd_xz.length_squared() > 0.25 {
@@ -1037,13 +1051,39 @@ impl InfiniteChunkStreamer {
                                 }
                             }
                         }
+                        // Her kare en az 1 `cz` satırı tamamlandıktan sonra bütçe kontrolü yap:
+                        // böylece `full_recompute` açıkken dahi sonsuz döngü (livelock) oluşmaz.
+                        if clear_lod
+                            && lod >= 3
+                            && cz < z_max
+                            && t_ev.elapsed().as_secs_f32() * 1000.0 - evict_ms > enq_budget_ms
+                        {
+                            *enq_budget_hit = true;
+                            enq_lod_done[lod] = false;
+                            *next_enq_resume = Some((lod, cz + 1));
+                            break 'cz_loop;
+                        }
                     }
                 };
 
+                let resume_lod = prev_enq_resume.map(|(rl, _)| rl);
                 for lod in 0..LOD_COUNT {
                     if lod < min_active_lod as usize || lod > eff_max_active_lod as usize {
                         continue;
                     }
+                    if let Some(rl) = resume_lod {
+                        if lod < rl {
+                            continue;
+                        }
+                    }
+                    if enq_budget_hit && lod >= 3 {
+                        enq_lod_done[lod] = false;
+                        continue;
+                    }
+                    let this_resume_cz = match prev_enq_resume {
+                        Some((rl, rcz)) if rl == lod => Some(rcz),
+                        _ => None,
+                    };
                     if quality_changed
                         || underground_changed
                         || underwater_changed
@@ -1053,8 +1093,24 @@ impl InfiniteChunkStreamer {
                         || (cone_turned && lod >= 3)
                         || centers[lod] != self.last_centers[lod]
                         || edited_dirty
+                        || this_resume_cz.is_some()
                     {
-                        enqueue_box(lod, centers[lod], quality, true);
+                        enqueue_box(
+                            lod,
+                            centers[lod],
+                            quality,
+                            true,
+                            this_resume_cz,
+                            &mut enq_budget_hit,
+                            &mut enq_lod_done,
+                            &mut next_enq_resume,
+                        );
+                        if enq_budget_hit {
+                            // Bütçe tam satır sonunda bittiyse bir sonraki LOD'a devam imleci koy.
+                            if next_enq_resume.is_none() && lod + 1 < LOD_COUNT {
+                                next_enq_resume = Some((lod + 1, i32::MIN));
+                            }
+                        }
                     }
                 }
                 for (zc, zrange) in &zoom_entries {
@@ -1063,7 +1119,16 @@ impl InfiniteChunkStreamer {
                             || underground_changed
                             || !self.last_zoom_centers.iter().any(|p| p[lod] == zc[lod])
                         {
-                            enqueue_box(lod, zc[lod], quality.min(0), false);
+                            enqueue_box(
+                                lod,
+                                zc[lod],
+                                quality.min(0),
+                                false,
+                                None,
+                                &mut enq_budget_hit,
+                                &mut enq_lod_done,
+                                &mut next_enq_resume,
+                            );
                         }
                     }
                 }
@@ -1110,6 +1175,7 @@ impl InfiniteChunkStreamer {
 
                 self.initialized = true;
                 if !enq_budget_hit {
+                    self.enq_resume = None;
                     self.quality_dirty = false;
                     self.last_player_underground = player_underground;
                     self.last_player_underwater = player_underwater;
@@ -1122,6 +1188,8 @@ impl InfiniteChunkStreamer {
                         self.last_cone_fwd = fwd_xz;
                     }
                     self.edited_dirty = false;
+                } else {
+                    self.enq_resume = next_enq_resume;
                 }
                 for lod in 0..LOD_COUNT {
                     if enq_lod_done[lod] {
@@ -1326,70 +1394,69 @@ impl InfiniteChunkStreamer {
                     if was_pending
                         && in_keep_range(&self.col_bounds, res.key)
                         && !is_covered_by_finer_active(res.key)
+                        && self.loaded.insert(res.key)
                     {
-                        if self.loaded.insert(res.key) {
-                            self.hidden_dirty = true;
+                        self.hidden_dirty = true;
+                        {
+                            let k = res.key;
+                            if k.0 >= 1
+                                && is_parent_covered_fast(
+                                    &self.loaded,
+                                    &self.true_covered_parents,
+                                    &self.col_bounds,
+                                    k,
+                                )
                             {
-                                let k = res.key;
-                                if k.0 >= 1
-                                    && is_parent_covered_fast(
-                                        &self.loaded,
-                                        &self.true_covered_parents,
-                                        &self.col_bounds,
-                                        k,
-                                    )
-                                {
-                                    self.true_covered_parents.insert(k);
-                                    if !self.cached_hidden.contains(&k) {
-                                        force_hidden_recompute = true;
-                                        cached_hidden_changed = true;
-                                    }
-                                } else {
-                                    // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
-                                    if k.0 >= 1 {
-                                        {
-                                            let child_lod = k.0 - 1;
-                                            'chk_child: for dz in 0..2 {
-                                                for dy in 0..2 {
-                                                    for dx in 0..2 {
-                                                        if self.loaded.contains(&(
-                                                            child_lod,
-                                                            k.1 * 2 + dx,
-                                                            k.2 * 2 + dy,
-                                                            k.3 * 2 + dz,
-                                                        )) {
-                                                            force_hidden_recompute = true;
-                                                            break 'chk_child;
-                                                        }
+                                self.true_covered_parents.insert(k);
+                                if !self.cached_hidden.contains(&k) {
+                                    force_hidden_recompute = true;
+                                    cached_hidden_changed = true;
+                                }
+                            } else {
+                                // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
+                                if k.0 >= 1 {
+                                    {
+                                        let child_lod = k.0 - 1;
+                                        'chk_child: for dz in 0..2 {
+                                            for dy in 0..2 {
+                                                for dx in 0..2 {
+                                                    if self.loaded.contains(&(
+                                                        child_lod,
+                                                        k.1 * 2 + dx,
+                                                        k.2 * 2 + dy,
+                                                        k.3 * 2 + dz,
+                                                    )) {
+                                                        force_hidden_recompute = true;
+                                                        break 'chk_child;
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                    if has_visible_ancestor(&self.loaded, &self.cached_hidden, k)
-                                        && !self.cached_hidden.contains(&k)
-                                    {
-                                        force_hidden_recompute = true;
-                                        cached_hidden_changed = true;
-                                    }
                                 }
-                                // Aşağıdan yukarıya O(1) (en fazla 8 çocuk/seviye) ata zinciri kontrolü:
-                                let mut anc_opt = parent_key(k);
-                                while let Some(p) = anc_opt {
-                                    if is_parent_covered_fast(
-                                        &self.loaded,
-                                        &self.true_covered_parents,
-                                        &self.col_bounds,
-                                        p,
-                                    ) {
-                                        let inserted = self.true_covered_parents.insert(p);
-                                        if self.loaded.contains(&p) && inserted {
-                                            force_hidden_recompute = true;
-                                        }
-                                        anc_opt = parent_key(p);
-                                    } else {
-                                        break;
+                                if has_visible_ancestor(&self.loaded, &self.cached_hidden, k)
+                                    && !self.cached_hidden.contains(&k)
+                                {
+                                    force_hidden_recompute = true;
+                                    cached_hidden_changed = true;
+                                }
+                            }
+                            // Aşağıdan yukarıya O(1) (en fazla 8 çocuk/seviye) ata zinciri kontrolü:
+                            let mut anc_opt = parent_key(k);
+                            while let Some(p) = anc_opt {
+                                if is_parent_covered_fast(
+                                    &self.loaded,
+                                    &self.true_covered_parents,
+                                    &self.col_bounds,
+                                    p,
+                                ) {
+                                    let inserted = self.true_covered_parents.insert(p);
+                                    if self.loaded.contains(&p) && inserted {
+                                        force_hidden_recompute = true;
                                     }
+                                    anc_opt = parent_key(p);
+                                } else {
+                                    break;
                                 }
                             }
                         }
