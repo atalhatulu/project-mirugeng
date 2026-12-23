@@ -1625,6 +1625,128 @@ void main() {
             }
         }
 
+        // 5b4. Sol-Alt Gerçek 3B Voxel Raymarched Sol-El (Offhand) Eşya (satır 951, bayt 494)
+        {
+            uint offhand_code = read_hud_byte(494, 951);
+            if (offhand_code > 0u) {
+                ivec2 ovm_size = ivec2(min(img_size.x * 2 / 3, 760), min(img_size.y * 2 / 3, 560));
+                ivec2 off_orig = ivec2(0, img_size.y - ovm_size.y);
+                ivec2 op = pixel - off_orig;
+                if (op.x >= 0 && op.x < ovm_size.x && op.y >= 0 && op.y < ovm_size.y) {
+                    uint item_id = offhand_code - 1u;
+                    float bob_amp = float(read_hud_byte(501, 951)) / 255.0;
+                    float sway_x = (float(read_hud_byte(505, 951)) / 255.0) * 2.0 - 1.0;
+                    float sway_y = (float(read_hud_byte(506, 951)) / 255.0) * 2.0 - 1.0;
+                    float t_now = scene.cam_pos_time.w;
+
+                    float aspect = float(ovm_size.x) / float(ovm_size.y);
+                    vec2 ndc = (vec2(op) / vec2(ovm_size)) * 2.0 - 1.0;
+                    // X eksenini aynala ki sağ eldeki viewmodel doğal biçimde sol alt köşede dursun
+                    vec2 uv_o = vec2(-ndc.x * aspect, ndc.y);
+                    float bob_x = cos(t_now * 7.8 + 1.57) * 0.055 * bob_amp + cos(t_now * 1.15 + 0.8) * 0.010 - sway_x * 0.11;
+                    float bob_y = abs(sin(t_now * 7.8 + 1.57)) * 0.065 * bob_amp + sin(t_now * 2.25 + 0.8) * 0.015 + sway_y * 0.08;
+
+                    bool is_torch = (item_id == 10u);
+                    bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u);
+                    bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u);
+                    bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u);
+                    bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u);
+                    bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
+
+                    vec3 ro = vec3(
+                        (is_hires ? -0.96 : -1.08) - bob_x,
+                        (is_hires ? 0.72 : 0.76) + bob_y,
+                        (is_hires ? 4.25 : 4.65)
+                    );
+                    vec3 rd = normalize(vec3(uv_o.x * 0.72, -uv_o.y * 0.72, -1.42));
+
+                    float yaw_a = (is_torch ? 0.34 : 0.95) - sway_x * 0.08;
+                    float pitch_a = (is_torch ? -0.14 : 0.12) + sway_y * 0.06;
+                    ro.yz = rot2d(pitch_a) * ro.yz;
+                    rd.yz = rot2d(pitch_a) * rd.yz;
+                    ro.xz = rot2d(yaw_a) * ro.xz;
+                    rd.xz = rot2d(yaw_a) * rd.xz;
+
+                    ivec3 grid_dim = is_hires ? ivec3(16, 24, 16) : ivec3(12, 12, 12);
+                    vec3 v_ro = is_hires ? (ro * 11.5 + vec3(8.0, 12.2, 8.0)) : (ro * 6.0 + vec3(6.0));
+                    vec3 inv_rd = 1.0 / mix(rd, vec3(1e-5), lessThan(abs(rd), vec3(1e-5)));
+                    vec3 t0 = (vec3(0.0) - v_ro) * inv_rd;
+                    vec3 t1 = (vec3(grid_dim) - v_ro) * inv_rd;
+                    vec3 tmin_v = min(t0, t1);
+                    vec3 tmax_v = max(t0, t1);
+                    float t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.0));
+                    float t_exit = min(min(tmax_v.x, tmax_v.y), tmax_v.z);
+
+                    if (t_exit > t_enter) {
+                        vec3 pos = v_ro + rd * (t_enter + 0.001);
+                        ivec3 cell = ivec3(floor(pos));
+                        ivec3 step_d = ivec3(sign(rd));
+                        vec3 t_delta = abs(inv_rd);
+                        vec3 t_max = ((vec3(cell) + max(vec3(step_d), vec3(0.0))) - pos) * inv_rd;
+                        vec3 face_n = vec3(0.0, 1.0, 0.0);
+                        if (tmin_v.x >= tmin_v.y && tmin_v.x >= tmin_v.z) face_n = vec3(-sign(rd.x), 0.0, 0.0);
+                        else if (tmin_v.y >= tmin_v.z) face_n = vec3(0.0, -sign(rd.y), 0.0);
+                        else face_n = vec3(0.0, 0.0, -sign(rd.z));
+
+                        int max_steps = is_hires ? 64 : 36;
+                        for (int s = 0; s < max_steps; s++) {
+                            if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, grid_dim))) {
+                                break;
+                            }
+                            vec4 vox = is_hires
+                                ? sample_held_hires_voxel(cell, item_id, t_now)
+                                : sample_held_voxel(cell, item_id, t_now, 0.0);
+                            if (vox.a > 0.5) {
+                                vec3 col = vox.rgb;
+                                if (vox.a < 1.5 || vox.a > 2.5) {
+                                    float day_t = smoothstep(-0.18, 0.25, scene.sun_dir_intensity.y);
+                                    float sunset_t = smoothstep(-0.12, 0.08, scene.sun_dir_intensity.y) * (1.0 - smoothstep(0.14, 0.44, scene.sun_dir_intensity.y));
+                                    vec3 sun_w = normalize(scene.sun_dir_intensity.xyz + vec3(0.0, 0.001, 0.0));
+                                    vec3 ldir = normalize(mix(vec3(0.45, 0.78, 0.42), vec3(sun_w.x * 0.5 + 0.35, max(sun_w.y, 0.28), 0.42), day_t));
+                                    float ndl = max(dot(face_n, ldir), 0.0);
+                                    float amb = mix(0.24, 0.44, day_t);
+                                    float diff = ndl * mix(0.28, 0.78, day_t);
+                                    float side_shade = (face_n.y > 0.5) ? 1.06 : ((face_n.x != 0.0) ? 0.90 : 0.78);
+                                    vec3 sun_col = mix(vec3(0.62, 0.70, 0.88), mix(vec3(1.06, 0.96, 0.84), vec3(1.12, 0.70, 0.42), sunset_t), day_t);
+                                    vec3 sky_fill = mix(vec3(0.14, 0.20, 0.34), vec3(0.28, 0.36, 0.48), day_t);
+                                    vec3 lit = col * (sky_fill + sun_col * (amb * 0.45 + diff)) * side_shade;
+                                    if (item_id == 10u) {
+                                        float to_flame = clamp(1.0 - max(15.0 - float(cell.y), 0.0) / 11.0, 0.0, 1.0);
+                                        float flk = 0.88 + 0.12 * sin(t_now * 15.0 + 1.1);
+                                        lit += col * vec3(1.0, 0.55, 0.18) * to_flame * (0.45 + 0.45 * max(face_n.y, 0.0)) * flk;
+                                    }
+                                    col = lit;
+                                }
+                                out_color = vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
+                                return;
+                            }
+                            if (t_max.x < t_max.y) {
+                                if (t_max.x < t_max.z) {
+                                    cell.x += step_d.x;
+                                    t_max.x += t_delta.x;
+                                    face_n = vec3(-float(step_d.x), 0.0, 0.0);
+                                } else {
+                                    cell.z += step_d.z;
+                                    t_max.z += t_delta.z;
+                                    face_n = vec3(0.0, 0.0, -float(step_d.z));
+                                }
+                            } else {
+                                if (t_max.y < t_max.z) {
+                                    cell.y += step_d.y;
+                                    t_max.y += t_delta.y;
+                                    face_n = vec3(0.0, -float(step_d.y), 0.0);
+                                } else {
+                                    cell.z += step_d.z;
+                                    t_max.z += t_delta.z;
+                                    face_n = vec3(0.0, 0.0, -float(step_d.z));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 5c. Sol-Üst Saat/Güneş-Ay/Mevsim/Derece & 5d. Sağ-Üst Kare Mini Harita (F3 kapalıyken)
         if (scene.screen_hud_params.z <= 0.5) {
             ivec2 clk_orig = ivec2(16, 14);

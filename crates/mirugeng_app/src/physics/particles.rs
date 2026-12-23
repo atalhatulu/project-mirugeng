@@ -379,6 +379,14 @@ impl DebrisSystem {
         any_moved
     }
 
+    /// Yere düşmüş aktif meşale (`item == 10`) eşyalarının dünya konumlarını döndürür.
+    pub fn torch_drop_positions(&self) -> impl Iterator<Item = Vec3> + '_ {
+        self.drops
+            .iter()
+            .filter(|d| d.item_idx.unwrap_or(d.item) == 10)
+            .map(|d| d.pos)
+    }
+
     /// Oyuncunun yakınındaki yere düşmüş eşyaları toplar; `(item_idx, adet, durability)` listesi döner.
     pub fn collect_nearby_drops(&mut self, player_pos: Vec3, radius: f32) -> Vec<(usize, u32, u16)> {
         let r2 = radius * radius;
@@ -1261,5 +1269,18 @@ mod tests {
         let mut durs: Vec<u16> = picked.iter().map(|&(_, _, d)| d).collect();
         durs.sort_unstable();
         assert_eq!(durs, vec![17, 96]);
+    }
+
+    #[test]
+    fn test_torch_drop_positions_filters_only_torches() {
+        let mut sys = DebrisSystem::new(7);
+        sys.spawn_item_drop_with_delay(Vec3::new(1.0, 2.0, 3.0), Some(Vec3::ZERO), material::CAMPFIRE_EMBER, 10, 1, 0.0);
+        sys.spawn_item_drop_with_delay(Vec3::new(4.0, 5.0, 6.0), Some(Vec3::ZERO), material::WOOD, 2, 1, 0.0);
+        sys.spawn_item_drop_with_delay(Vec3::new(7.0, 8.0, 9.0), Some(Vec3::ZERO), material::STONE, 1, 1, 0.0);
+        sys.spawn_item_drop_with_delay(Vec3::new(-2.0, 3.0, -4.0), Some(Vec3::ZERO), material::CAMPFIRE_EMBER, 10, 1, 0.0);
+        let torches: Vec<Vec3> = sys.torch_drop_positions().collect();
+        assert_eq!(torches.len(), 2);
+        assert_eq!(torches[0], Vec3::new(1.0, 2.18, 3.0));
+        assert_eq!(torches[1], Vec3::new(-2.0, 3.18, -4.0));
     }
 }

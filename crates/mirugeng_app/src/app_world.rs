@@ -377,33 +377,20 @@ impl MirugengApp {
         self.trigger_melee_hit_feedback(kill_result.is_some());
         self.menu_dirty = true;
         if let Some((drop_pos, drops)) = kill_result {
-            let mut got_any = false;
-            for &(item, count) in drops {
-                let leftover = self.inventory.add_item(item, count);
-                let got = count.saturating_sub(leftover);
-                if got > 0 {
-                    let short = crate::catalog::CATALOG_ITEMS[item].short;
-                    self.toasts.push(
-                        format!("AVLANDI! +{got} {short}"),
-                        mirugeng_render::hud::HUD_GOLD,
-                    );
-                    got_any = true;
-                }
-                if leftover > 0 {
-                    let drop_mat = crate::inventory::material_for_item(item);
-                    self.debris.spawn_item_drop_with_delay(
-                        drop_pos,
-                        None,
-                        drop_mat,
-                        item,
-                        leftover,
-                        0.4,
-                    );
-                }
+            for (di, &(item, count)) in drops.iter().enumerate() {
+                let drop_mat = crate::inventory::material_for_item(item);
+                let angle = (di as f32) * 2.1 + (idx as f32) * 0.7;
+                let pop_vel = Vec3::new(angle.cos() * 1.15, 2.35, angle.sin() * 1.15);
+                self.debris.spawn_item_drop_with_delay(
+                    drop_pos,
+                    Some(pop_vel),
+                    drop_mat,
+                    item,
+                    count,
+                    1.0,
+                );
             }
-            if got_any {
-                self.menu_dirty = true;
-            }
+            self.menu_dirty = true;
         }
         true
     }
@@ -2475,16 +2462,16 @@ fn unique_world_save_path(
 ) -> Result<(String, std::path::PathBuf), String> {
     let base_id = crate::save_system::sanitize_world_id(name);
     let mut id = base_id.clone();
-    let mut path = crate::save_system::world_save_path_in(dir, &id);
-    if !path.exists() {
+    let mut path = crate::save_system::world_folder_path_in(dir, &id);
+    if !path.exists() && !path.parent().is_some_and(|p| p != dir && p.exists()) {
         return Ok((id, path));
     }
     let stem = base_id[..base_id.len().min(28)].trim_end_matches(['-', '_']);
     let stem = if stem.is_empty() { "world" } else { stem };
     for suffix in 2u32..100 {
         id = crate::save_system::sanitize_world_id(&format!("{stem}-{suffix}"));
-        path = crate::save_system::world_save_path_in(dir, &id);
-        if !path.exists() {
+        path = crate::save_system::world_folder_path_in(dir, &id);
+        if !path.exists() && !path.parent().is_some_and(|p| p != dir && p.exists()) {
             return Ok((id, path));
         }
     }
@@ -2589,6 +2576,7 @@ mod tests {
 
         let (id1, p1) = unique_world_save_path(&dir, &long_name).unwrap();
         assert_eq!(id1.len(), 32);
+        std::fs::create_dir_all(p1.parent().unwrap()).unwrap();
         std::fs::write(&p1, b"x").unwrap();
 
         let (id2, p2) = unique_world_save_path(&dir, &long_name).unwrap();
@@ -2596,6 +2584,7 @@ mod tests {
         assert!(id2.ends_with("-2"), "got {id2}");
         assert!(id2.len() <= 32);
         assert_ne!(p1, p2);
+        std::fs::create_dir_all(p2.parent().unwrap()).unwrap();
         std::fs::write(&p2, b"x").unwrap();
 
         let (id3, _p3) = unique_world_save_path(&dir, &long_name).unwrap();

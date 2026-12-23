@@ -2244,7 +2244,7 @@ impl MirugengApp {
             }
             return;
         }
-        // Mirugeng Ortaçağ Demir-Kafesli Meşale yerleştirme (0.25 x 0.81 x 0.25 m, 4x13x4 mikro-voksel)
+        // Mirugeng Ahşap Meşale yerleştirme (0.125 x 0.625 x 0.125 m, 2x10x2 mikro-voksel)
         if self.is_torch_selected() {
             let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
             else {
@@ -2293,17 +2293,7 @@ impl MirugengApp {
 
             let mut pending_results = Vec::new();
 
-            // 1) Alt demir taban kaidesi (4x1x4) — yer meşalesinde geniş ayak
-            if !wall_mounted {
-                pending_results.push(place_part(
-                    &mut self.world,
-                    bmin,
-                    DVec3::new(bmax.x, bmin.y + vox, bmax.z),
-                    material::BASALT,
-                ));
-            }
-
-            // 2) Ortada 2x2 sağlam ahşap gövde (alt yarı y=1..5, üst yarı y=5..9) + orta demir bilezik (y=5..6)
+            // 1) İnce 2x2 ahşap gövde (alt yarı y=0..5, üst yarı y=5..7)
             let shaft_x0 = bmin.x + vox;
             let shaft_x1 = bmax.x - vox;
             let shaft_z0 = bmin.z + vox;
@@ -2311,54 +2301,34 @@ impl MirugengApp {
 
             pending_results.push(place_part(
                 &mut self.world,
-                DVec3::new(shaft_x0, bmin.y + vox, shaft_z0),
+                DVec3::new(shaft_x0, bmin.y, shaft_z0),
                 DVec3::new(shaft_x1, bmin.y + vox * 5.0, shaft_z1),
                 material::WOOD,
             ));
-            // Orta demir bilezik
             pending_results.push(place_part(
                 &mut self.world,
                 DVec3::new(shaft_x0 + tilt.x, bmin.y + vox * 5.0, shaft_z0 + tilt.z),
-                DVec3::new(shaft_x1 + tilt.x, bmin.y + vox * 6.0, shaft_z1 + tilt.z),
-                material::BASALT,
-            ));
-            pending_results.push(place_part(
-                &mut self.world,
-                DVec3::new(shaft_x0 + tilt.x, bmin.y + vox * 6.0, shaft_z0 + tilt.z),
-                DVec3::new(shaft_x1 + tilt.x, bmin.y + vox * 9.0, shaft_z1 + tilt.z),
+                DVec3::new(shaft_x1 + tilt.x, bmin.y + vox * 7.0, shaft_z1 + tilt.z),
                 material::WOOD,
             ));
 
-            // 3) Genişleyen 4x2x4 demir ateş çanağı (y=9..11)
-            let bowl_min = DVec3::new(bmin.x + tilt.x, bmin.y + vox * 9.0, bmin.z + tilt.z);
-            let bowl_max = DVec3::new(bmax.x + tilt.x, bmin.y + vox * 11.0, bmax.z + tilt.z);
-            pending_results.push(place_part(&mut self.world, bowl_min, bowl_max, material::BASALT));
+            // 2) Demir bilezik (y=7..8)
+            pending_results.push(place_part(
+                &mut self.world,
+                DVec3::new(shaft_x0 + tilt.x, bmin.y + vox * 7.0, shaft_z0 + tilt.z),
+                DVec3::new(shaft_x1 + tilt.x, bmin.y + vox * 8.0, shaft_z1 + tilt.z),
+                material::BASALT,
+            ));
 
-            // 4) Çanağın tam ortasında 2x1x2 sıcak kor yatağı (y=11..12)
-            let ember_min = DVec3::new(shaft_x0 + tilt.x, bmin.y + vox * 11.0, shaft_z0 + tilt.z);
-            let ember_max = DVec3::new(shaft_x1 + tilt.x, bmin.y + vox * 12.0, shaft_z1 + tilt.z);
+            // 3) Parlayan 2x2 kor/alev başlığı (y=8..10)
+            let ember_min = DVec3::new(shaft_x0 + tilt.x, bmin.y + vox * 8.0, shaft_z0 + tilt.z);
+            let ember_max = DVec3::new(shaft_x1 + tilt.x, bmin.y + vox * 10.0, shaft_z1 + tilt.z);
             pending_results.push(place_part(
                 &mut self.world,
                 ember_min,
                 ember_max,
                 material::CAMPFIRE_EMBER,
             ));
-
-            // 5) 4 dış köşede 1x2x1 demir kafes direkleri (y=11..13)
-            let corners = [
-                (bmin.x + tilt.x, bmin.z + tilt.z),
-                (bmax.x - vox + tilt.x, bmin.z + tilt.z),
-                (bmin.x + tilt.x, bmax.z - vox + tilt.z),
-                (bmax.x - vox + tilt.x, bmax.z - vox + tilt.z),
-            ];
-            for (cx, cz) in corners {
-                pending_results.push(place_part(
-                    &mut self.world,
-                    DVec3::new(cx, bmin.y + vox * 11.0, cz),
-                    DVec3::new(cx + vox, bmin.y + vox * 13.0, cz + vox),
-                    material::BASALT,
-                ));
-            }
 
             let mut combined: Option<mirugeng_voxel::editable_world::CarveResult> = None;
             for res in pending_results {
@@ -2393,15 +2363,13 @@ impl MirugengApp {
                 }
                 let flame_tip = Vec3::new(
                     ((bmin.x + bmax.x) * 0.5 + tilt.x) as f32,
-                    (bmin.y + vox * 12.25) as f32,
+                    (bmin.y + vox * 10.25) as f32,
                     ((bmin.z + bmax.z) * 0.5 + tilt.z) as f32,
                 );
-                let torch_min = bmin.min(bmin + tilt);
-                let torch_max = DVec3::new(
-                    bmax.x.max(bmax.x + tilt.x),
-                    bmin.y + vox * 13.0,
-                    bmax.z.max(bmax.z + tilt.z),
-                );
+                let base_min = DVec3::new(shaft_x0, bmin.y, shaft_z0);
+                let base_max = DVec3::new(shaft_x1, bmin.y + vox * 10.0, shaft_z1);
+                let torch_min = base_min.min(base_min + tilt);
+                let torch_max = base_max.max(base_max + tilt);
                 self.placed_torches.push(PlacedTorch {
                     aabb_min: torch_min,
                     aabb_max: torch_max,

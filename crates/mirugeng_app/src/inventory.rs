@@ -536,6 +536,10 @@ pub struct InventoryState {
     /// Eşya başına 512'ye tamamlanmayan artık voxel (0..511). İnşa harcaması ve kırma
     /// kazancı aynı havuzu kullandığı için koy-geri kır döngüsü birebir simetriktir.
     pub voxel_remainder: [u16; CATALOG_ITEMS.len()],
+    /// Sol el (offhand) slotu.
+    pub offhand: Option<ItemStack>,
+    /// Keşfedilmiş eşya bitmask'ı (0..64 eşya ID'leri).
+    pub discovered_items: u64,
 }
 
 impl Default for InventoryState {
@@ -562,6 +566,7 @@ impl InventoryState {
         let mut inv = Self::empty();
         // Survival baslangic: yalnizca Yikim/Fizik (el) slotu, 100.000 ucretsiz blok yok.
         inv.slots[0] = Some(ItemStack::new(0, 1));
+        inv.discover_item(0);
         inv
     }
 
@@ -582,7 +587,36 @@ impl InventoryState {
             creative_page: 0,
             cursor_stack: None,
             voxel_remainder: [0; CATALOG_ITEMS.len()],
+            offhand: None,
+            discovered_items: 0,
         }
+    }
+
+    pub fn discover_item(&mut self, item: usize) {
+        if item < 64 {
+            self.discovered_items |= 1u64 << item;
+        }
+    }
+
+    pub fn is_item_discovered(&self, item: usize) -> bool {
+        if item < 64 {
+            (self.discovered_items & (1u64 << item)) != 0
+        } else {
+            false
+        }
+    }
+
+    pub fn offhand_stack(&self) -> Option<ItemStack> {
+        self.offhand
+    }
+
+    /// Aktif hotbar slotu ile sol el (offhand) slotunu değiştirir.
+    /// İki slottan en az biri doluysa `true` döner.
+    pub fn swap_offhand(&mut self) -> bool {
+        let idx = self.active_slot.min(INV_HOTBAR_SLOTS - 1);
+        let changed = self.slots[idx].is_some() || self.offhand.is_some();
+        std::mem::swap(&mut self.slots[idx], &mut self.offhand);
+        changed
     }
 
     pub fn push_creative_search_char(&mut self, ch: char) {
@@ -622,6 +656,7 @@ impl InventoryState {
         self.slots.fill(None);
         self.voxel_remainder.fill(0);
         self.cursor_stack = None;
+        self.offhand = None;
     }
 
     pub fn active_stack(&self) -> Option<ItemStack> {
@@ -669,6 +704,7 @@ impl InventoryState {
         if count == 0 || item_idx >= CATALOG_ITEMS.len() {
             return count;
         }
+        let initial = count;
         let max_stack = max_stack_for(item_idx);
         for slot in self.slots.iter_mut() {
             let Some(st) = slot else { continue };
@@ -678,6 +714,7 @@ impl InventoryState {
                 st.count += put;
                 count -= put;
                 if count == 0 {
+                    self.discover_item(item_idx);
                     return 0;
                 }
             }
@@ -694,9 +731,13 @@ impl InventoryState {
                 });
                 count -= put;
                 if count == 0 {
+                    self.discover_item(item_idx);
                     return 0;
                 }
             }
+        }
+        if count < initial {
+            self.discover_item(item_idx);
         }
         count
     }
@@ -2887,5 +2928,50 @@ mod tests {
                 .abs()
                 < 1e-2
         );
+    }
+
+    #[test]
+    fn test_swap_offhand_preserves_durability_and_count() {
+        let mut inv = InventoryState::empty();
+        inv.active_slot = 2;
+        assert!(!inv.swap_offhand());
+        assert!(inv.offhand_stack().is_none());
+
+        let tool = ItemStack {
+            item: crate::catalog::ITEM_STONE_PICKAXE,
+            count: 1,
+            durability: 31,
+        };
+        let torch = ItemStack {
+            item: 10,
+            count: 12,
+            durability: 0,
+        };
+        inv.slots[2] = Some(tool);
+        assert!(inv.swap_offhand());
+        assert_eq!(inv.offhand_stack(), Some(tool));
+        assert!(inv.slots[2].is_none());
+
+        inv.slots[2] = Some(torch);
+        assert!(inv.swap_offhand());
+        assert_eq!(inv.offhand_stack(), Some(torch));
+        assert_eq!(inv.slots[2], Some(tool));
+    }
+
+    #[test]
+    fn test_discover_item_bitmask_and_bounds() {
+        let mut inv = InventoryState::empty();
+        assert!(!inv.is_item_discovered(1));
+        assert!(!inv.is_item_discovered(64));
+        inv.discover_item(1);
+        inv.discover_item(63);
+        inv.discover_item(64); // out of u64 range -> ignored safely
+        assert!(inv.is_item_discovered(1));
+        assert!(inv.is_item_discovered(63));
+        assert!(!inv.is_item_discovered(64));
+        assert!(!inv.is_item_discovered(2));
+
+        inv.add_item(5, 3);
+        assert!(inv.is_item_discovered(5));
     }
 }

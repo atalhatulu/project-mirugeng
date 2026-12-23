@@ -1481,6 +1481,35 @@ pub fn write_combat_hud_bytes(canvas: &mut DebugHudCanvas, vitals: &SurvivalVita
     canvas.set_pixel(497, y, (str_ratio * 255.0).round() as u8);
 }
 
+/// Hotbar 1. slotunun hemen soluna kompakt sol-el (Offhand / `F`) yuvasını çizer.
+pub fn draw_offhand_slot(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
+    let x = 1usize;
+    let y = 422usize;
+    let w = 21usize;
+    let h = 42usize;
+    let offhand = inv.offhand_stack();
+    canvas.draw_text_at(x + 8, y - 11, "F", HUD_WHITE, 1);
+    canvas.fill_rect(x, y, w, h, if offhand.is_some() { HUD_BTN_HOVER } else { HUD_BG });
+    canvas.draw_rect_border(x, y, w, h, 1, HUD_BORDER);
+    if let Some(st) = offhand {
+        let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
+        draw_item_icon(canvas, x + 2, y + 11, 17, entry);
+        let extra_v = inv.voxel_remainder.get(st.item).copied().unwrap_or(0) as u64;
+        let cs = format_stack_badge(st, extra_v);
+        if !cs.is_empty() {
+            let cx = x + w.saturating_sub(cs.chars().count() * 6 + 1);
+            canvas.draw_text_at(cx.max(x + 1), y + h - 10, &cs, HUD_WHITE, 1);
+        }
+    }
+}
+
+/// Sol-el (offhand) viewmodel eşya kodunu `hud_data` `(494, 951)` baytına yazar (`0` = boş).
+pub fn write_offhand_viewmodel_byte(canvas: &mut DebugHudCanvas, offhand_item: Option<usize>) {
+    let y = HUD_TOTAL_HEIGHT - 1;
+    let item_code = offhand_item.map(|i| ((i + 1).min(254)) as u8).unwrap_or(0);
+    canvas.set_pixel(494, y, item_code);
+}
+
 /// Sağ-alt ekrandaki gerçek 3B voksel raymarched elde tutulan eşya parametrelerini
 /// `hud_data` son satırındaki kontrol baytlarına (`500..=503, 951`) yazar.
 /// GPU (`hud.frag`) bu baytları okuyup tam 60+ FPS gerçek 3B mikro-voksel + ateş animasyonu
@@ -2394,6 +2423,17 @@ mod tests {
         assert_eq!(canvas.as_bytes()[idx], 255);
         write_held_viewmodel_params(&mut canvas, Some(0), 0.0, -0.3, 1.0);
         assert_eq!(canvas.as_bytes()[idx], 0);
+    }
+
+    #[test]
+    fn test_write_offhand_viewmodel_byte() {
+        let mut canvas = DebugHudCanvas::new();
+        let y = HUD_TOTAL_HEIGHT - 1;
+        let idx = y * mirugeng_render::hud::HUD_WIDTH + 494;
+        write_offhand_viewmodel_byte(&mut canvas, None);
+        assert_eq!(canvas.as_bytes()[idx], 0);
+        write_offhand_viewmodel_byte(&mut canvas, Some(10));
+        assert_eq!(canvas.as_bytes()[idx], 11);
     }
 
     #[test]

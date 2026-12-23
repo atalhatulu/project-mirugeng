@@ -140,6 +140,117 @@ pub fn world_save_path_in(dir: &std::path::Path, id: &str) -> PathBuf {
     dir.join(format!("{safe_id}.save"))
 }
 
+/// Verilen `dir` dizini içinde Minecraft tarzı klasör tabanlı kayıt yolu döndürür:
+/// `<dir>/<safe_id>/world.save`.
+pub fn world_folder_path_in(dir: &std::path::Path, id: &str) -> PathBuf {
+    let safe_id = sanitize_world_id(id);
+    dir.join(safe_id).join("world.save")
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn parse_json_name_field(content: &str) -> Option<String> {
+    let key_idx = content.find("\"name\"")?;
+    let after_key = &content[key_idx + 6..];
+    let colon_idx = after_key.find(':')?;
+    let after_colon = after_key[colon_idx + 1..].trim_start();
+    let rest = after_colon.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                'r' => out.push('\r'),
+                't' => out.push('\t'),
+                'u' => {
+                    let mut hex = String::with_capacity(4);
+                    for _ in 0..4 {
+                        hex.push(chars.next()?);
+                    }
+                    if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                        if let Some(c) = char::from_u32(code) {
+                            out.push(c);
+                        }
+                    }
+                }
+                other => out.push(other),
+            },
+            c => out.push(c),
+        }
+    }
+    None
+}
+
+fn read_world_metadata_name(save_path: &std::path::Path) -> Option<String> {
+    let parent = save_path.parent()?;
+    let meta_path = parent.join("level.json");
+    let content = fs::read_to_string(meta_path).ok()?;
+    let name = parse_json_name_field(&content)?;
+    let trimmed = name.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Klasör tabanlı dünya kaydı (`<dir>/<id>/world.save`) yanına `level.json` üst verisini yazar.
+/// Eğer `save_path` bir `world.save` dosyası değilse (ör. düz geçici test dosyası), sessizce atlar.
+pub fn write_world_metadata_json(
+    save_path: &std::path::Path,
+    name: &str,
+    seed: u32,
+    mode: GameMode,
+    day_count: u32,
+) {
+    if save_path.file_name().and_then(|n| n.to_str()) != Some("world.save") {
+        return;
+    }
+    let Some(parent) = save_path.parent() else {
+        return;
+    };
+    if parent.as_os_str().is_empty() || !parent.is_dir() {
+        return;
+    }
+    let mode_str = match mode {
+        GameMode::Creative => "Creative",
+        _ => "Survival",
+    };
+    let updated_unix_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let json = format!(
+        "{{\n  \"name\": \"{}\",\n  \"seed\": {},\n  \"mode\": \"{}\",\n  \"day_count\": {},\n  \"updated_unix_s\": {}\n}}\n",
+        json_escape(name),
+        seed,
+        mode_str,
+        day_count.max(1),
+        updated_unix_s
+    );
+    let meta_path = parent.join("level.json");
+    let tmp_path = parent.join("level.json.tmp");
+    if fs::write(&tmp_path, json.as_bytes()).is_ok() {
+        if fs::rename(&tmp_path, &meta_path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+    }
+}
+
 fn is_world_save_extension(ext: &str) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "save" | "sav" | "bin")
 }
@@ -263,7 +374,8 @@ fn world_summary_from_path(
     })
 }
 
-/// Verilen dizindeki geçerli dünya kayıtlarını (`*.save`, `*.sav`, `*.bin`) okur ve en yeniden eskiye sıralar.
+/// Verilen dizindeki geçerli dünya kayıtlarını (hem klasör tabanlı `<id>/world.save`
+/// hem de eski düz `*.save`, `*.sav`, `*.bin`) okur ve en yeniden eskiye sıralar.
 /// Bozuk veya okunamayan dosyalar güvenle atlanır.
 pub fn list_worlds_in(dir: &std::path::Path) -> Vec<WorldSummary> {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -272,6 +384,32 @@ pub fn list_worlds_in(dir: &std::path::Path) -> Vec<WorldSummary> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir() {
+            let folder_save = path.join("world.save");
+            if folder_save.is_file() {
+                let dir_id = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("world");
+                let meta_name = read_world_metadata_name(&folder_save);
+                let display_name = meta_name
+                    .as_deref()
+                    .unwrap_or_else(|| dir_id);
+                let owned_display;
+                let final_name = if meta_name.is_some() {
+                    display_name
+                } else {
+                    owned_display = format_world_display_name(dir_id);
+                    &owned_display
+                };
+                if let Some(summary) =
+                    world_summary_from_path(&folder_save, Some(dir_id), Some(final_name))
+                {
+                    out.push(summary);
+                }
+            }
+            continue;
+        }
         let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
             continue;
         };
@@ -322,6 +460,7 @@ pub fn list_worlds() -> Vec<WorldSummary> {
 }
 
 /// Yalnızca düzenli (regular) bir kayıt dosyasını güvenli şekilde siler; dizinleri ve özel dosyaları reddeder.
+/// Klasör tabanlı `<id>/world.save` kayıtlarında kardeş `level.json` dosyasını ve boş kalan `<id>` klasörünü de temizler.
 pub fn delete_world_file(path: &std::path::Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(path)
         .map_err(|e| format!("kayit dosyasi bulunamadi ({}): {e}", path.display()))?;
@@ -334,7 +473,26 @@ pub fn delete_world_file(path: &std::path::Path) -> Result<(), String> {
             path.display()
         ));
     }
-    fs::remove_file(path).map_err(|e| format!("kayit silinemedi ({}): {e}", path.display()))
+    fs::remove_file(path).map_err(|e| format!("kayit silinemedi ({}): {e}", path.display()))?;
+    if path.file_name().and_then(|n| n.to_str()) == Some("world.save") {
+        if let Some(world_dir) = path.parent() {
+            let level_json = world_dir.join("level.json");
+            if let Ok(lm) = fs::symlink_metadata(&level_json) {
+                if lm.file_type().is_file() {
+                    let _ = fs::remove_file(&level_json);
+                }
+            }
+            // Yalnızca artık boşsa klasörü kaldır (asla özyinelemeli silme yapma).
+            let _ = fs::remove_dir(world_dir);
+        }
+    }
+    Ok(())
+}
+
+/// `delete_world_file` için takma ad (klasör veya düz kayıt girdisini güvenli biçimde siler).
+#[allow(dead_code)]
+pub fn delete_world_entry(path: &std::path::Path) -> Result<(), String> {
+    delete_world_file(path)
 }
 
 fn write_inv(w: &mut Vec<u8>, inv: &InventoryState) {
@@ -603,7 +761,7 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
             }
         }
     }
-    // İsteğe bağlı geriye uyumlu sığınak/yerleştirilmiş nesne kuyruğu (`b"SHL1"`, `b"SHL2"`, `b"SHL3"` veya `b"SHL4"`).
+    // İsteğe bağlı geriye uyumlu sığınak/yerleştirilmiş nesne kuyruğu (`b"SHL1"`..`b"SHL5"`).
     let mut respawn_pos: Option<DVec3> = None;
     let mut placed_torches: Vec<crate::build_mode::PlacedTorch> = Vec::new();
     let mut placed_beds: Vec<crate::build_mode::PlacedBed> = Vec::new();
@@ -617,11 +775,13 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         && (&r[..4] == b"SHL1"
             || &r[..4] == b"SHL2"
             || &r[..4] == b"SHL3"
-            || &r[..4] == b"SHL4")
+            || &r[..4] == b"SHL4"
+            || &r[..4] == b"SHL5")
     {
-        let is_shl2 = matches!(&r[..4], b"SHL2" | b"SHL3" | b"SHL4");
-        let is_shl3 = matches!(&r[..4], b"SHL3" | b"SHL4");
-        let is_shl4 = &r[..4] == b"SHL4";
+        let is_shl2 = matches!(&r[..4], b"SHL2" | b"SHL3" | b"SHL4" | b"SHL5");
+        let is_shl3 = matches!(&r[..4], b"SHL3" | b"SHL4" | b"SHL5");
+        let is_shl4 = matches!(&r[..4], b"SHL4" | b"SHL5");
+        let is_shl5 = &r[..4] == b"SHL5";
         let _ = read_bytes(&mut r, 4)?;
         let has_respawn = read_u8(&mut r)? != 0;
         if has_respawn {
@@ -874,6 +1034,41 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
             }
             leather_vest_equipped = read_u8(&mut r)? != 0;
         }
+        if is_shl5 {
+            let has_offhand = read_u8(&mut r)? != 0;
+            if has_offhand {
+                let item = read_u32(&mut r)? as usize;
+                let count = read_u32(&mut r)?;
+                let dur = read_u16(&mut r)?;
+                if item < CATALOG_ITEMS.len() && count > 0 {
+                    let max_s = crate::inventory::max_stack_for(item).max(1);
+                    let max_d = crate::catalog::max_durability_for(CATALOG_ITEMS[item].role);
+                    let durability = if max_d > 0 {
+                        if dur == 0 {
+                            max_d
+                        } else {
+                            dur.min(max_d)
+                        }
+                    } else {
+                        dur
+                    };
+                    inventory.offhand = Some(ItemStack {
+                        item,
+                        count: count.min(max_s),
+                        durability,
+                    });
+                }
+            }
+            let disc_len = read_u32(&mut r)? as usize;
+            if disc_len > 256 {
+                return Err("kayit dosyasi gecersiz kesfedilmis esya boyutu".into());
+            }
+            let disc_bytes = read_bytes(&mut r, disc_len)?;
+            let mut mask_buf = [0u8; 8];
+            let copy_n = disc_bytes.len().min(8);
+            mask_buf[..copy_n].copy_from_slice(&disc_bytes[..copy_n]);
+            inventory.discovered_items = u64::from_le_bytes(mask_buf);
+        }
     }
     Ok(Some(SaveData {
         seed,
@@ -953,7 +1148,7 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
         let dur = slot.map(|s| s.durability).unwrap_or(0);
         write_u16(&mut out, dur);
     }
-    out.extend_from_slice(b"SHL4");
+    out.extend_from_slice(b"SHL5");
     match data.respawn_pos {
         Some(rp) => {
             out.push(1);
@@ -1094,6 +1289,18 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
         out.push(crop.kind);
     }
     out.push(if data.leather_vest_equipped { 1 } else { 0 });
+    match data.inventory.offhand {
+        Some(st) if st.count > 0 && st.item < CATALOG_ITEMS.len() => {
+            out.push(1);
+            write_u32(&mut out, st.item as u32);
+            write_u32(&mut out, st.count);
+            write_u16(&mut out, st.durability);
+        }
+        _ => out.push(0),
+    }
+    let disc_bytes = data.inventory.discovered_items.to_le_bytes();
+    write_u32(&mut out, disc_bytes.len() as u32);
+    out.extend_from_slice(&disc_bytes);
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
@@ -1169,6 +1376,20 @@ impl MirugengApp {
         let count = data.deltas.len();
         match write_save_file_to(path, &data) {
             Ok(()) => {
+                let display_name = read_world_metadata_name(path).unwrap_or_else(|| {
+                    path.parent()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .map(format_world_display_name)
+                        .unwrap_or_else(|| "WORLD".to_string())
+                });
+                write_world_metadata_json(
+                    path,
+                    &display_name,
+                    data.seed as u32,
+                    data.game_mode,
+                    data.day_count,
+                );
                 if announce {
                     let msg = format!(
                         "Kaydedildi: {} degisen chunk -> {}",
@@ -1992,6 +2213,133 @@ mod tests {
         assert_eq!(loaded.day_count, 5);
         assert_eq!(loaded.placed_chests.len(), 1);
         assert!(loaded.leather_vest_equipped);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_save_shl5_roundtrip_offhand_and_discovered_items() {
+        let mut data = sample_save_data(777_123, GameMode::Survival, 9);
+        data.inventory.offhand = Some(ItemStack {
+            item: crate::catalog::ITEM_STONE_AXE,
+            count: 1,
+            durability: 42,
+        });
+        data.inventory.discover_item(0);
+        data.inventory.discover_item(1);
+        data.inventory.discover_item(10);
+        data.inventory.discover_item(63);
+
+        let path = unique_temp_save_path("save_shl5_roundtrip");
+        write_save_file_to(&path, &data).expect("SHL5 save yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL5 save okunmali")
+            .expect("SHL5 save bulunmali");
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(loaded.inventory.offhand, data.inventory.offhand);
+        assert_eq!(
+            loaded.inventory.discovered_items,
+            data.inventory.discovered_items
+        );
+        assert!(loaded.inventory.is_item_discovered(10));
+        assert!(loaded.inventory.is_item_discovered(63));
+        assert!(!loaded.inventory.is_item_discovered(5));
+    }
+
+    #[test]
+    fn test_save_shl4_backward_compat_defaults_shl5_fields() {
+        let mut out = Vec::new();
+        out.extend_from_slice(SAVE_MAGIC);
+        write_u32(&mut out, SAVE_VERSION);
+        write_u64(&mut out, 4444);
+        write_f64(&mut out, 2.0);
+        write_f64(&mut out, 70.0);
+        write_f64(&mut out, -4.0);
+        write_f32(&mut out, 0.3);
+        write_f32(&mut out, -0.1);
+        out.push(0); // Survival
+        write_inv(&mut out, &InventoryState::empty());
+        write_f32(&mut out, 0.4);
+        out.push(1);
+        write_f32(&mut out, 1.0);
+        write_f32(&mut out, 25.0);
+        write_f32(&mut out, 90.0);
+        write_f32(&mut out, 85.0);
+        write_f32(&mut out, 80.0);
+        write_f32(&mut out, 75.0);
+        write_u32(&mut out, 3);
+        out.push(weather_mode_to_u8(crate::weather::WeatherMode::Clear));
+        write_u32(&mut out, 0); // 0 deltas
+        out.extend_from_slice(b"DUR1");
+        for _ in 0..INV_TOTAL_SLOTS {
+            write_u16(&mut out, 0);
+        }
+        out.extend_from_slice(b"SHL4");
+        out.push(0); // no respawn_pos
+        write_u32(&mut out, 0); // torches
+        write_u32(&mut out, 0); // beds
+        write_u32(&mut out, 0); // doors
+        write_u32(&mut out, 0); // furnaces
+        write_u32(&mut out, 0); // chests
+        write_u32(&mut out, 0); // workbenches
+        write_u32(&mut out, 0); // crops
+        out.push(1); // leather_vest_equipped
+
+        let path = unique_temp_save_path("save_shl4_compat");
+        fs::write(&path, &out).expect("SHL4 yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL4 okunmali")
+            .expect("SHL4 bulunmali");
+        let _ = fs::remove_file(&path);
+
+        assert_eq!(loaded.seed, 4444);
+        assert!(loaded.leather_vest_equipped);
+        assert!(loaded.inventory.offhand.is_none());
+        assert_eq!(loaded.inventory.discovered_items, 0);
+    }
+
+    #[test]
+    fn test_world_folder_layout_metadata_list_and_delete() {
+        let dir = unique_temp_dir("folder_layout");
+        let folder_save = world_folder_path_in(&dir, "My \"Quoted\"\\Camp");
+        assert_eq!(folder_save.file_name().and_then(|n| n.to_str()), Some("world.save"));
+        assert!(folder_save.starts_with(&dir));
+
+        let legacy_save = world_save_path_in(&dir, "legacy-old");
+        write_save_file_to(&legacy_save, &sample_save_data(101, GameMode::Survival, 2)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        write_save_file_to(&folder_save, &sample_save_data(202, GameMode::Creative, 6)).unwrap();
+        write_world_metadata_json(
+            &folder_save,
+            "My \"Quoted\"\\Camp",
+            202,
+            GameMode::Creative,
+            6,
+        );
+        assert!(folder_save.parent().unwrap().join("level.json").is_file());
+        // Legacy flat save should not receive a level.json
+        write_world_metadata_json(&legacy_save, "Should Skip", 101, GameMode::Survival, 2);
+        assert!(!dir.join("level.json").exists());
+
+        let listed = list_worlds_in(&dir);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name, "My \"Quoted\"\\Camp");
+        assert_eq!(listed[0].seed, 202);
+        assert_eq!(listed[0].game_mode, GameMode::Creative);
+        assert_eq!(listed[0].day_count, 6);
+        assert_eq!(listed[1].id, "legacy-old");
+
+        // Safe delete removes world.save, level.json, and empty folder
+        let world_dir = folder_save.parent().unwrap().to_path_buf();
+        delete_world_file(&folder_save).expect("klasor kaydi silinmeli");
+        assert!(!folder_save.exists());
+        assert!(!world_dir.join("level.json").exists());
+        assert!(!world_dir.exists());
+
+        let after = list_worlds_in(&dir);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, "legacy-old");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -17,6 +17,10 @@ use winit::keyboard::KeyCode;
 use crate::world_gen::compute_csm_matrices;
 use crate::MirugengApp;
 
+/// 1 tam gün-gece döngüsü = 48 dakika (2880 saniye), T tuşuyla 1x / 2x / 5x / 10x hızlanır.
+pub(crate) const DAY_CYCLE_SECONDS: f32 = 48.0 * 60.0;
+pub(crate) const SUN_RAD_PER_SEC: f32 = std::f32::consts::TAU / DAY_CYCLE_SECONDS;
+
 impl MirugengApp {
     pub(crate) fn set_path_tracing(&mut self, enabled: bool) {
         if self.path_tracing != enabled {
@@ -296,13 +300,18 @@ impl MirugengApp {
                                 light_sources.push(f.flame_pos());
                             }
                         }
-                        let holding_torch_wl = self
-                            .inventory
-                            .active_stack()
-                            .and_then(|s| crate::catalog::CATALOG_ITEMS.get(s.item))
-                            .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb);
+                        let is_light_orb = |s: crate::inventory::ItemStack| {
+                            crate::catalog::CATALOG_ITEMS
+                                .get(s.item)
+                                .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb)
+                        };
+                        let holding_torch_wl = self.inventory.active_stack().is_some_and(is_light_orb)
+                            || self.inventory.offhand_stack().is_some_and(is_light_orb);
                         if holding_torch_wl {
                             light_sources.push(player_pos_wl + Vec3::Y * 1.1);
+                        }
+                        for torch_pos in self.debris.torch_drop_positions() {
+                            light_sources.push(torch_pos);
                         }
                         hostile_attacks = self.wildlife.update_with_threats(
                             dt,
@@ -1004,9 +1013,7 @@ impl MirugengApp {
         let (stream_uploads, stream_evicts) = self.pump_infinite_streaming(frame_overhead_cover);
         let stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
 
-        // 1 tam gün-gece döngüsü = 48 dakika (2880 saniye), T tuşuyla 1x / 2x / 5x / 10x hızlanır
-        const DAY_CYCLE_SECONDS: f32 = 48.0 * 60.0;
-        const SUN_RAD_PER_SEC: f32 = std::f32::consts::TAU / DAY_CYCLE_SECONDS;
+        // Güneş açısı: modül sabitindeki 48 dakikalık gün-gece döngüsü (SUN_RAD_PER_SEC)
         if !ui_blocking {
             if self.auto_sun {
                 self.sun_angle = (self.sun_angle + dt * SUN_RAD_PER_SEC * self.time_scale)
@@ -1135,22 +1142,19 @@ impl MirugengApp {
                 self.audio.play(crate::audio::SoundId::HitMarker);
                 self.menu_dirty = true;
             }
-            for (pos, drops) in arrow_kills {
-                for (item, count) in drops {
-                    let left = self.inventory.add_item(item, count);
-                    let added = count.saturating_sub(left);
-                    if added > 0 {
-                        let nm = crate::catalog::CATALOG_ITEMS[item].short;
-                        self.toasts.push(format!("+{added} {nm}"), mirugeng_render::hud::HUD_GOLD);
-                    }
-                    if left > 0 {
-                        self.debris.spawn_item_drop(
-                            pos + Vec3::Y * 0.35,
-                            mirugeng_voxel::material::WOOD,
-                            item,
-                            left,
-                        );
-                    }
+            for (ki, (pos, drops)) in arrow_kills.into_iter().enumerate() {
+                for (di, (item, count)) in drops.into_iter().enumerate() {
+                    let drop_mat = crate::inventory::material_for_item(item);
+                    let angle = (di as f32) * 2.1 + (ki as f32) * 0.7;
+                    let pop_vel = Vec3::new(angle.cos() * 1.15, 2.35, angle.sin() * 1.15);
+                    self.debris.spawn_item_drop_with_delay(
+                        pos + Vec3::Y * 0.35,
+                        Some(pop_vel),
+                        drop_mat,
+                        item,
+                        count,
+                        1.0,
+                    );
                 }
                 self.debris.spawn_carve_debris(&[((pos + Vec3::Y * 0.4).into(), mirugeng_voxel::material::WOOD)], pos);
                 self.audio.play(crate::audio::SoundId::ItemPickup);
@@ -1930,15 +1934,44 @@ impl MirugengApp {
             point_lights_occ_b[slot] = [0.0; 4];
             active_pl += 1;
         }
-        // Elde Meşale / Işık Küresi (CatalogKind::LightOrb) tutulduğunda canlı sıcak nokta ışığı yay
-        let holding_torch = self
-            .inventory
-            .active_stack()
-            .and_then(|s| crate::catalog::CATALOG_ITEMS.get(s.item))
-            .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb);
-        if holding_torch && !point_lights_pos_rad.is_empty() {
+        // Yere düşmüş meşale eşyalarının (debris ItemDrop) canlı sıcak nokta ışığı
+        let mut nearby_drop_torches: Vec<(f32, usize, Vec3)> = self
+            .debris
+            .torch_drop_positions()
+            .enumerate()
+            .filter_map(|(di, pos)| {
+                let rel = pos - eye;
+                let d2 = rel.length_squared();
+                (d2 <= 36.0 * 36.0).then_some((d2, di, rel))
+            })
+            .collect();
+        nearby_drop_torches.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, di, rel) in nearby_drop_torches {
+            if (active_pl as usize) >= point_lights_pos_rad.len() {
+                break;
+            }
+            let flk = 1.0
+                + 0.09 * (elapsed * 13.7 + di as f32 * 2.1).sin()
+                + 0.05 * (elapsed * 21.1 + di as f32 * 3.3).cos();
+            let slot = active_pl as usize;
+            point_lights_pos_rad[slot] = [rel.x, rel.y + 0.12, rel.z, 10.5];
+            point_lights_col_int[slot] = [1.0, 0.56, 0.16, 1.95 * flk];
+            point_lights_occ_a[slot] = [0.0; 4];
+            point_lights_occ_b[slot] = [0.0; 4];
+            active_pl += 1;
+        }
+        // Elde (ana el veya sol/yan el) Meşale / Işık Küresi (CatalogKind::LightOrb) tutulduğunda canlı sıcak nokta ışığı yay
+        let is_light_orb = |s: crate::inventory::ItemStack| {
+            crate::catalog::CATALOG_ITEMS
+                .get(s.item)
+                .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb)
+        };
+        let main_torch = self.inventory.active_stack().is_some_and(is_light_orb);
+        let off_torch = self.inventory.offhand_stack().is_some_and(is_light_orb);
+        if (main_torch || off_torch) && !point_lights_pos_rad.is_empty() {
             let (fwd_t, right_t, up_t) = self.player.basis();
-            let rel_pos = right_t * 0.28 + fwd_t * 0.48 - up_t * 0.16;
+            let side = if main_torch { 0.28 } else { -0.28 };
+            let rel_pos = right_t * side + fwd_t * 0.48 - up_t * 0.16;
             let flicker = 1.0
                 + 0.07 * (elapsed * 11.3).sin()
                 + 0.04 * (elapsed * 19.7).cos();
@@ -2336,4 +2369,18 @@ fn save_rgba_as_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> std::io
     }
     file.write_all(&rgb)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SUN_RAD_PER_SEC;
+
+    #[test]
+    fn test_sun_rad_per_sec_is_48_minute_day() {
+        let day_secs = std::f32::consts::TAU / SUN_RAD_PER_SEC;
+        assert!(
+            (day_secs - 2880.0).abs() < 1e-2,
+            "expected 2880.0s (48m) game day, got {day_secs}"
+        );
+    }
 }
