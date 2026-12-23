@@ -1952,18 +1952,40 @@ impl MirugengApp {
                 + 0.05 * (elapsed * 19.3 + ti as f32 * 2.9).cos();
             let slot = active_pl as usize;
             let (rad, intensity) = if t.is_campfire {
-                (16.5, 3.65 * flk)
+                (17.5, 4.20 * flk)
             } else {
-                (12.5, 2.25 * flk)
+                (14.0, 3.10 * flk)
             };
             point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, rad];
             point_lights_col_int[slot] = if t.is_campfire {
-                [1.0, 0.54, 0.14, intensity]
-            } else {
                 [1.0, 0.56, 0.16, intensity]
+            } else {
+                [1.0, 0.58, 0.18, intensity]
             };
-            point_lights_occ_a[slot] = [0.0; 4];
-            point_lights_occ_b[slot] = [0.0; 4];
+            // occ_a / occ_b hold max unoccluded distance per direction; 0.0 kills all light beyond 0.35m!
+            point_lights_occ_a[slot] = [rad; 4];
+            point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
+            active_pl += 1;
+        }
+        // Yanan taş ocakların (placed_furnaces) sıcak nokta ışığı
+        for (fi, f) in self.placed_furnaces.iter().enumerate() {
+            if !f.is_burning() {
+                continue;
+            }
+            if (active_pl as usize) >= point_lights_pos_rad.len() {
+                break;
+            }
+            let rel = f.flame_pos() - eye;
+            if rel.length_squared() > 32.0 * 32.0 {
+                continue;
+            }
+            let flk = 1.0 + 0.07 * (elapsed * 11.3 + fi as f32 * 1.9).sin();
+            let rad = 12.0;
+            let slot = active_pl as usize;
+            point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, rad];
+            point_lights_col_int[slot] = [1.0, 0.50, 0.14, 2.40 * flk];
+            point_lights_occ_a[slot] = [rad; 4];
+            point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
             active_pl += 1;
         }
         // Yere düşmüş meşale eşyalarının (debris ItemDrop) canlı sıcak nokta ışığı
@@ -1986,10 +2008,11 @@ impl MirugengApp {
                 + 0.09 * (elapsed * 13.7 + di as f32 * 2.1).sin()
                 + 0.05 * (elapsed * 21.1 + di as f32 * 3.3).cos();
             let slot = active_pl as usize;
-            point_lights_pos_rad[slot] = [rel.x, rel.y + 0.12, rel.z, 10.5];
-            point_lights_col_int[slot] = [1.0, 0.56, 0.16, 1.95 * flk];
-            point_lights_occ_a[slot] = [0.0; 4];
-            point_lights_occ_b[slot] = [0.0; 4];
+            let rad = 11.5;
+            point_lights_pos_rad[slot] = [rel.x, rel.y + 0.12, rel.z, rad];
+            point_lights_col_int[slot] = [1.0, 0.58, 0.18, 2.60 * flk];
+            point_lights_occ_a[slot] = [rad; 4];
+            point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
             active_pl += 1;
         }
         // Elde (ana el veya sol/yan el) Meşale / Işık Küresi (CatalogKind::LightOrb) tutulduğunda canlı sıcak nokta ışığı yay
@@ -2008,10 +2031,11 @@ impl MirugengApp {
                 + 0.07 * (elapsed * 11.3).sin()
                 + 0.04 * (elapsed * 19.7).cos();
             let slot = (active_pl as usize).min(point_lights_pos_rad.len() - 1);
-            point_lights_pos_rad[slot] = [rel_pos.x, rel_pos.y, rel_pos.z, 13.5];
-            point_lights_col_int[slot] = [1.0, 0.62, 0.24, 2.35 * flicker];
-            point_lights_occ_a[slot] = [0.0; 4];
-            point_lights_occ_b[slot] = [0.0; 4];
+            let rad = 15.0;
+            point_lights_pos_rad[slot] = [rel_pos.x, rel_pos.y, rel_pos.z, rad];
+            point_lights_col_int[slot] = [1.0, 0.64, 0.26, 3.30 * flicker];
+            point_lights_occ_a[slot] = [rad; 4];
+            point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
             if (active_pl as usize) < point_lights_pos_rad.len() {
                 active_pl += 1;
             }

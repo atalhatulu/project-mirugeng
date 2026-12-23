@@ -736,8 +736,12 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                             }
 
                             // B) Gövde ve ince dalları lokal kapsül AABB'lerine rasterize et
-                            //    (Uzak LOD 2'de ana gövde yere kadar kesintisiz çizilir -> 0 havada süzülen yaprak!)
-                            let min_r = (vox_m * 0.56).max(0.045);
+                            //    (Uzak LOD 1/2'de ana gövde yere kadar kesintisiz çizilir -> 0 havada süzülen yaprak!)
+                            let min_r = if li >= 1 {
+                                (vox_m * 0.74).max(0.045)
+                            } else {
+                                (vox_m * 0.56).max(0.045)
+                            };
                             for nd in &skel.nodes {
                                 let Some(pi) = nd.parent else { continue };
                                 let a = skel.nodes[pi].pos;
@@ -748,6 +752,17 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                 let rb = nd.radius.max(min_r);
                                 if is_coarse && !is_central_trunk && !skel.clusters.is_empty() {
                                     continue;
+                                }
+                                if li >= 1 && (is_central_trunk || nd.radius >= 0.10) {
+                                    let steps = ((b - a).length() / (vox_m * 0.40)).ceil().max(1.0) as i32;
+                                    for st in 0..=steps {
+                                        let t = st as f32 / steps as f32;
+                                        let sp = a + (b - a) * t;
+                                        let sx = to_ix(sp.x);
+                                        let sy = to_iy(sp.y);
+                                        let sz = to_iz(sp.z);
+                                        grid[sx + (sy * nz + sz) * nx] = wood_m;
+                                    }
                                 }
                                 let r_pad = ra.max(rb) + vox_m;
                                 let x0 = to_ix(a.x.min(b.x) - r_pad);

@@ -383,6 +383,29 @@ impl MirugengApp {
                                     }
                                 }
                                 crate::build_mode::ToolMode::Build => {
+                                    let buildable = self.is_discrete_station_selected()
+                                        || self.is_water_bucket_selected()
+                                        || self
+                                            .inventory
+                                            .active_stack()
+                                            .is_some_and(|s| crate::inventory::is_voxel_block_item(s.item));
+                                    if !buildable {
+                                        if self.try_attack_wildlife() {
+                                            return;
+                                        }
+                                        let is_sword = self.inventory.active_stack().is_some_and(|s| {
+                                            matches!(
+                                                crate::catalog::CATALOG_ITEMS[s.item].role,
+                                                crate::catalog::ItemRole::WoodSword
+                                                    | crate::catalog::ItemRole::StoneSword
+                                                    | crate::catalog::ItemRole::IronSword
+                                            )
+                                        });
+                                        if is_sword && self.swing_anim_t <= 0.0 {
+                                            self.swing_anim_t = 0.001;
+                                        }
+                                        return;
+                                    }
                                     // Kilitli hologram önizlemesini onaylarken boyama fırçasını açma (tek onay atışı).
                                     let was_locked = self.build.locked_preview.is_some();
                                     self.build.drag_start = None;

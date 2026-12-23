@@ -22,10 +22,10 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.125, 0.25, 0.50, 1.0
 #[inline]
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
-        0 => [2, 2, 2, 2, 3, 5, 7, 10],   // KISA   (~5.1 km ufuk, ultra akıcı)
-        1 => [2, 2, 2, 3, 4, 6, 8, 12],   // ORTA   (~6.4 km ufuk)
-        2 => [2, 3, 3, 4, 5, 7, 9, 14],   // YUKSEK (~7.4 km ufuk)
-        _ => [3, 4, 4, 5, 6, 8, 10, 16],  // ULTRA  (~8.4 km ufuk)
+        0 => [1, 2, 2, 2, 2, 3, 4, 5],   // KISA   (~2.5 km ufuk, ultra akıcı)
+        1 => [2, 2, 2, 2, 3, 4, 5, 7],   // ORTA   (~3.5 km ufuk)
+        2 => [2, 2, 3, 3, 4, 6, 8, 11],  // YUKSEK (~5.6 km ufuk)
+        _ => [3, 3, 4, 5, 6, 8, 10, 14], // ULTRA  (~7.1 km ufuk)
     }
 }
 
