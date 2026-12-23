@@ -623,6 +623,7 @@ impl MirugengApp {
             &mut self.hud_canvas,
             &self.vitals,
             &self.inventory,
+            self.leather_vest_equipped,
         );
         self.toasts.draw(&mut self.hud_canvas);
         if self.water_debug_heatmap {

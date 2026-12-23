@@ -261,25 +261,6 @@ impl MirugengApp {
                 self.wildlife.ensure_spawned_around(player_pos_wl, seed);
                 let hour_wl = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
                 let is_night = hour_wl >= 20.0 || hour_wl < 5.5;
-                let mut light_sources: Vec<Vec3> = Vec::with_capacity(
-                    self.placed_torches.len() + self.placed_furnaces.len() + 1,
-                );
-                for t in &self.placed_torches {
-                    light_sources.push(t.flame_pos);
-                }
-                for f in &self.placed_furnaces {
-                    if f.is_burning() {
-                        light_sources.push(f.flame_pos());
-                    }
-                }
-                let holding_torch_wl = self
-                    .inventory
-                    .active_stack()
-                    .and_then(|s| crate::catalog::CATALOG_ITEMS.get(s.item))
-                    .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb);
-                if holding_torch_wl {
-                    light_sources.push(player_pos_wl + Vec3::Y * 1.1);
-                }
                 let bp = {
                     use std::cell::Cell;
                     thread_local! {
@@ -297,14 +278,42 @@ impl MirugengApp {
                         fresh
                     })
                 };
-                let hostile_attacks = self.wildlife.update_with_threats(
-                    dt,
-                    player_pos_wl,
-                    is_night,
-                    &light_sources,
-                    &bp,
-                    |x, z| sample_landscape_height_m(x, z, seed),
-                );
+                let mut hostile_attacks = Vec::new();
+                {
+                    use std::cell::RefCell;
+                    thread_local! {
+                        static LIGHT_SOURCES_BUF: RefCell<Vec<Vec3>> =
+                            const { RefCell::new(Vec::new()) };
+                    }
+                    LIGHT_SOURCES_BUF.with(|cell| {
+                        let mut light_sources = cell.borrow_mut();
+                        light_sources.clear();
+                        for t in &self.placed_torches {
+                            light_sources.push(t.flame_pos);
+                        }
+                        for f in &self.placed_furnaces {
+                            if f.is_burning() {
+                                light_sources.push(f.flame_pos());
+                            }
+                        }
+                        let holding_torch_wl = self
+                            .inventory
+                            .active_stack()
+                            .and_then(|s| crate::catalog::CATALOG_ITEMS.get(s.item))
+                            .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb);
+                        if holding_torch_wl {
+                            light_sources.push(player_pos_wl + Vec3::Y * 1.1);
+                        }
+                        hostile_attacks = self.wildlife.update_with_threats(
+                            dt,
+                            player_pos_wl,
+                            is_night,
+                            &light_sources,
+                            &bp,
+                            |x, z| sample_landscape_height_m(x, z, seed),
+                        );
+                    });
+                }
                 if self.game_mode == crate::chat::GameMode::Survival {
                     for ev in hostile_attacks {
                         let can_take_hit = self.vitals.i_frames_t <= 0.0
@@ -510,8 +519,14 @@ impl MirugengApp {
             if !picked_drops.is_empty() {
                 debris_dirty = true;
                 let mut any_picked = false;
-                for (item, count) in picked_drops {
-                    let leftover = self.inventory.add_item(item, count);
+                for (item, count, durability) in picked_drops {
+                    let st = crate::inventory::ItemStack {
+                        item,
+                        count,
+                        durability,
+                    };
+                    let leftover_stack = self.inventory.add_stack(st);
+                    let leftover = leftover_stack.map(|s| s.count).unwrap_or(0);
                     let got = count.saturating_sub(leftover);
                     if got > 0 {
                         any_picked = true;
@@ -530,15 +545,16 @@ impl MirugengApp {
                         );
                         self.chat.show_timer = self.chat.show_timer.max(2.0);
                     }
-                    if leftover > 0 {
-                        let drop_mat = crate::inventory::material_for_item(item);
-                        self.debris.spawn_item_drop_with_delay(
+                    if let Some(left_st) = leftover_stack {
+                        let drop_mat = crate::inventory::material_for_item(left_st.item);
+                        self.debris.spawn_item_drop_with_durability(
                             self.player.feet_position_f32(),
                             None,
                             drop_mat,
-                            item,
-                            leftover,
+                            left_st.item,
+                            left_st.count,
                             1.5,
+                            left_st.durability,
                         );
                     }
                 }
@@ -614,10 +630,6 @@ impl MirugengApp {
                     || !scrape_events.is_empty()
                 {
                     self.debris.write_flora_instances(&mut self.flora_lists);
-                    crate::build_mode::append_planted_crop_instances_to(
-                        &self.planted_crops,
-                        &mut self.flora_lists,
-                    );
                     // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
                     // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
                     if let Some(grid) = self.swe_grid.as_ref() {

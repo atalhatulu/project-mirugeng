@@ -2553,8 +2553,15 @@ impl crate::MirugengApp {
         let drop_pos = eye + fwd * 0.9 - glam::Vec3::Y * 0.25;
         let drop_vel = fwd * 3.4 + glam::Vec3::new(0.0, 1.3, 0.0);
         let mat = material_for_item(st.item);
-        self.debris
-            .spawn_item_drop_with_delay(drop_pos, Some(drop_vel), mat, st.item, 1, 1.5);
+        self.debris.spawn_item_drop_with_durability(
+            drop_pos,
+            Some(drop_vel),
+            mat,
+            st.item,
+            1,
+            1.5,
+            st.durability,
+        );
         self.audio.play(crate::audio::SoundId::UiClick);
         self.menu_dirty = true;
     }

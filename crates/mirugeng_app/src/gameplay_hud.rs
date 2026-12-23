@@ -715,10 +715,22 @@ pub fn draw_compass_hud(canvas: &mut DebugHudCanvas, yaw_rad: f32) {
 }
 
 /// 2. Sol-Alt: Susuzluk, Açlık, Taşıma Kapasitesi (dikey) + Sağlık ve Enerji (parçalı yatay).
+/// Temel HUD taşıma ağırlığı referansı (kg); Deri Yelek +%40 artırır.
+pub const BASE_HUD_CARRY_KG: f32 = 120.0;
+
+pub fn hud_carry_limit_kg(vest_equipped: bool) -> f32 {
+    if vest_equipped {
+        BASE_HUD_CARRY_KG * crate::inventory::LEATHER_VEST_CARRY_BONUS
+    } else {
+        BASE_HUD_CARRY_KG
+    }
+}
+
 pub fn draw_survival_vitals_hud(
     canvas: &mut DebugHudCanvas,
     vitals: &SurvivalVitals,
     inv: &InventoryState,
+    vest_equipped: bool,
 ) {
     let y0 = HUD_SURVIVAL_Y;
     canvas.fill_rect(0, y0, 260, 72, HUD_TRANSPARENT);
@@ -732,7 +744,7 @@ pub fn draw_survival_vitals_hud(
     for st in inv.slots.iter().flatten() {
         total_kg += slot_mass_kg(*st);
     }
-    let max_carry_kg = 120.0f32;
+    let max_carry_kg = hud_carry_limit_kg(vest_equipped);
     let weight_frac = (total_kg / max_carry_kg).clamp(0.0, 1.0);
     let weight_col = if weight_frac > 0.85 {
         HUD_RED
@@ -2237,8 +2249,14 @@ mod tests {
 
         draw_clock_weather_hud(&mut canvas, 0.26, &vitals, 19, 0, Some([true, false, false, false]));
         draw_compass_hud(&mut canvas, 1.2);
-        draw_survival_vitals_hud(&mut canvas, &vitals, &inv);
+        draw_survival_vitals_hud(&mut canvas, &vitals, &inv, false);
         minimap.draw(&mut canvas, Vec3::new(0.0, 80.0, 0.0), 1.2, 42, &empty_flora);
+    }
+
+    #[test]
+    fn test_hud_carry_limit_reflects_leather_vest() {
+        assert!((hud_carry_limit_kg(false) - 120.0).abs() < 1e-3);
+        assert!((hud_carry_limit_kg(true) - 168.0).abs() < 1e-3);
     }
 
     #[test]

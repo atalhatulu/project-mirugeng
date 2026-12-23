@@ -22,7 +22,12 @@
         assert_eq!(SPECIES_ANIMAL_WOLF, 79);
         assert_eq!(SPECIES_ANIMAL_GOLEM, 80);
         assert_eq!(HOSTILE_SPECIES_COUNT, 2);
-        assert_eq!(FLORA_SPECIES_COUNT, 81);
+        assert_eq!(SPECIES_CROP_BASE, 81);
+        assert_eq!(SPECIES_CROP_STAGE0, 81);
+        assert_eq!(SPECIES_CROP_STAGE1, 82);
+        assert_eq!(SPECIES_CROP_STAGE2, 83);
+        assert_eq!(CROP_SPECIES_COUNT, 3);
+        assert_eq!(FLORA_SPECIES_COUNT, 84);
     }
 
     #[test]
@@ -61,6 +66,9 @@
             SPECIES_PROJECTILE_ARROW,
             SPECIES_ANIMAL_WOLF,
             SPECIES_ANIMAL_GOLEM,
+            SPECIES_CROP_STAGE0,
+            SPECIES_CROP_STAGE1,
+            SPECIES_CROP_STAGE2,
         ] {
             assert!(
                 ranges[sp].index_count > 0,
@@ -102,6 +110,9 @@
             SPECIES_LILYPAD,
             SPECIES_ANIMAL_WOLF,
             SPECIES_ANIMAL_GOLEM,
+            SPECIES_CROP_STAGE0,
+            SPECIES_CROP_STAGE1,
+            SPECIES_CROP_STAGE2,
         ] {
             assert_grid(sp, 0.0625);
         }

@@ -621,3 +621,96 @@ pub(super) fn append_plants_and_trees(
     add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.42, 1.0);
 
 }
+
+/// Ekili ekin büyüme evreleri (`81..=83`): birebir 6.25 cm (`0.0625 m`) voksel gridi.
+/// `tint_mask = 1.0` kullanılan uç/yaprak parçaları `rot_color.yzw` ile lif/yaprak rengine boyanır.
+pub(super) fn append_crop_species(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    ranges: &mut [FloraMeshRange],
+) {
+    use super::{SPECIES_CROP_STAGE0, SPECIES_CROP_STAGE1, SPECIES_CROP_STAGE2};
+    const V: f32 = 0.0625;
+
+    // Stage 0: İki kısa yeşil filiz sürgünü (12.5 - 18.75 cm)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let mut g = VoxelPropGrid::new();
+        let stem = [0.22, 0.48, 0.18];
+        let leaf = [0.34, 0.68, 0.24];
+        g.set(-1, 0, 0, stem, 0.2, 0.0);
+        g.set(-1, 1, 0, leaf, 0.5, 0.0);
+        g.set(-2, 1, 0, leaf, 0.6, 0.0);
+        g.set(1, 0, 1, stem, 0.2, 0.0);
+        g.set(1, 1, 1, stem, 0.4, 0.0);
+        g.set(1, 2, 1, leaf, 0.7, 0.0);
+        g.set(2, 2, 1, leaf, 0.8, 0.0);
+        g.emit(verts, idxs, base_v, V);
+        finish_species(ranges, SPECIES_CROP_STAGE0, vs, is, idxs);
+    }
+
+    // Stage 1: Çok yapraklı büyüyen demet (25 - 31.25 cm)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let mut g = VoxelPropGrid::new();
+        let stem = [0.20, 0.46, 0.16];
+        let leaf = [0.32, 0.64, 0.22];
+        let bud = [0.92, 0.92, 0.92];
+        for iy in 0..4 {
+            g.set(0, iy, 0, if iy < 2 { stem } else { leaf }, 0.3 + iy as f32 * 0.18, 0.0);
+        }
+        g.set(0, 4, 0, bud, 1.0, 1.0);
+        for &(dx, dz, h) in &[(-1, 0, 3), (1, 0, 2), (0, -1, 3), (0, 1, 2), (-1, 1, 2)] {
+            for iy in 0..h {
+                g.set(dx, iy, dz, if iy == 0 { stem } else { leaf }, 0.25 + iy as f32 * 0.2, 0.0);
+            }
+        }
+        g.set(-2, 2, 0, leaf, 0.75, 0.0);
+        g.set(2, 1, 0, leaf, 0.65, 0.0);
+        g.set(0, 2, -2, leaf, 0.75, 0.0);
+        g.emit(verts, idxs, base_v, V);
+        finish_species(ranges, SPECIES_CROP_STAGE1, vs, is, idxs);
+    }
+
+    // Stage 2: Olgun hasatlık ekin (43.75 - 50 cm, `tint_mask = 1.0` çiçek/lif başları)
+    {
+        let vs = verts.len();
+        let is = idxs.len();
+        let base_v = vs as u32;
+        let mut g = VoxelPropGrid::new();
+        let root = [0.16, 0.36, 0.13];
+        let stem = [0.22, 0.50, 0.18];
+        let leaf = [0.34, 0.66, 0.24];
+        let crown = [0.96, 0.96, 0.96];
+        let core = [0.96, 0.84, 0.34];
+        // Merkez ana sap + taç
+        for iy in 0..6 {
+            let c = if iy == 0 { root } else if iy < 4 { stem } else { leaf };
+            g.set(0, iy, 0, c, 0.15 + iy as f32 * 0.14, 0.0);
+        }
+        for &(dx, dz) in &[(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            g.set(dx, 6, dz, crown, 1.0, 1.0);
+            g.set(dx, 5, dz, crown, 0.9, 1.0);
+        }
+        g.set(0, 6, 0, core, 1.0, 0.0);
+        g.set(0, 7, 0, crown, 1.0, 1.0);
+        // İki yan sap + olgun başak/tomurcuk
+        for &(sx, sz, h) in &[(-2, -1, 5), (2, 1, 4), (-1, 2, 4)] {
+            for iy in 0..h {
+                g.set(sx, iy, sz, if iy == 0 { root } else { stem }, 0.2 + iy as f32 * 0.16, 0.0);
+            }
+            g.set(sx, h, sz, crown, 0.95, 1.0);
+        }
+        // Taban yaprak yayılımı
+        for &(dx, dz) in &[(-1, -1), (1, -1), (1, 1), (-1, 1), (-2, 0), (2, 0), (0, -2), (0, 2)] {
+            g.set(dx, 1, dz, leaf, 0.45, 0.0);
+            g.set(dx, 0, dz, root, 0.15, 0.0);
+        }
+        g.emit(verts, idxs, base_v, V);
+        finish_species(ranges, SPECIES_CROP_STAGE2, vs, is, idxs);
+    }
+}

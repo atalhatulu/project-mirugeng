@@ -25,55 +25,38 @@ pub const BUILD_MATERIALS: [u8; 14] = [
     material::IRON_ORE,
 ];
 
-/// Ekili ekinlerin büyüme evrelerini `SPECIES_PARTICLE_CUBE` listesine ekler.
+/// Ekili ekinlerin büyüme evrelerini kendi 6.25 cm mikro-voksel tür slotlarına (`81..=83`) yazar.
 pub(crate) fn append_planted_crop_instances_to(
     crops: &[crate::storage::PlantedCrop],
     flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>;
              mirugeng_render::flora::FLORA_SPECIES_COUNT],
 ) {
-    if crops.is_empty() {
-        return;
-    }
-    let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
+    use mirugeng_render::flora::{
+        SPECIES_CROP_STAGE0, SPECIES_CROP_STAGE1, SPECIES_CROP_STAGE2,
+    };
+    flora_lists[SPECIES_CROP_STAGE0].clear();
+    flora_lists[SPECIES_CROP_STAGE1].clear();
+    flora_lists[SPECIES_CROP_STAGE2].clear();
     for crop in crops {
         let p = crop.pos.as_vec3();
-        let (stem_col, tip_col) = if crop.kind == crate::storage::CROP_KIND_PETAL {
-            ([0.18, 0.58, 0.22], [0.92, 0.36, 0.58])
+        let tint = if crop.kind == crate::storage::CROP_KIND_PETAL {
+            [0.96, 0.36, 0.62]
         } else {
-            ([0.24, 0.64, 0.20], [0.86, 0.78, 0.34])
+            [0.92, 0.80, 0.32]
         };
-        match crop.stage {
-            0 => {
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x, p.y + 0.06, p.z, 0.75],
-                    rot_color: [0.0, 0.30, 0.74, 0.26],
-                });
-            }
-            1 => {
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x, p.y + 0.09, p.z, 0.90],
-                    rot_color: [0.0, stem_col[0], stem_col[1], stem_col[2]],
-                });
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x, p.y + 0.23, p.z, 0.72],
-                    rot_color: [0.4, stem_col[0] * 1.15, stem_col[1] * 1.10, stem_col[2]],
-                });
-            }
-            _ => {
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x, p.y + 0.11, p.z, 1.05],
-                    rot_color: [0.0, stem_col[0], stem_col[1], stem_col[2]],
-                });
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x, p.y + 0.28, p.z, 1.0],
-                    rot_color: [0.3, stem_col[0], stem_col[1], stem_col[2]],
-                });
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x, p.y + 0.44, p.z, 1.25],
-                    rot_color: [0.7, tip_col[0], tip_col[1], tip_col[2]],
-                });
-            }
-        }
+        let sp = match crop.stage {
+            0 => SPECIES_CROP_STAGE0,
+            1 => SPECIES_CROP_STAGE1,
+            _ => SPECIES_CROP_STAGE2,
+        };
+        // Konuma bağlı deterministik yaw (aynı karede sabit, yan yana ekinlerde doğal çeşitlilik)
+        let hx = (crop.pos.x.to_bits() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let hz = (crop.pos.z.to_bits() as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let yaw = (((hx ^ hz) >> 40) as f32 / 16_777_216.0) * std::f32::consts::TAU;
+        flora_lists[sp].push(mirugeng_render::flora::FloraInstance {
+            pos_scale: [p.x, p.y, p.z, 1.0],
+            rot_color: [yaw, tint[0], tint[1], tint[2]],
+        });
     }
 }
 
@@ -2816,8 +2799,15 @@ impl MirugengApp {
         for st in items {
             if let Some(left) = self.inventory.add_stack(st) {
                 let mat = crate::inventory::material_for_item(left.item);
-                self.debris
-                    .spawn_item_drop(drop_pos, mat, left.item, left.count);
+                self.debris.spawn_item_drop_with_durability(
+                    drop_pos,
+                    None,
+                    mat,
+                    left.item,
+                    left.count,
+                    0.45,
+                    left.durability,
+                );
             }
         }
         self.audio.play(crate::audio::SoundId::HitWood);
@@ -3639,11 +3629,14 @@ impl MirugengApp {
                     for st in items {
                         if let Some(left) = self.inventory.add_stack(st) {
                             let mat = crate::inventory::material_for_item(left.item);
-                            self.debris.spawn_item_drop(
+                            self.debris.spawn_item_drop_with_durability(
                                 chest.pos.as_vec3(),
+                                None,
                                 mat,
                                 left.item,
                                 left.count,
+                                0.45,
+                                left.durability,
                             );
                         }
                     }

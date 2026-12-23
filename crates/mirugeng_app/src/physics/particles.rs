@@ -52,6 +52,7 @@ pub(super) struct ItemDrop {
     pub item_idx: Option<usize>,
     pub mat: u8,
     pub count: u32,
+    pub durability: u16,
     color: [f32; 3],
     pub age: f32,
     pub pickup_delay: f32,
@@ -153,6 +154,33 @@ impl DebrisSystem {
         count: u32,
         pickup_delay: f32,
     ) {
+        let default_dur = crate::catalog::CATALOG_ITEMS
+            .get(item)
+            .map(|e| crate::catalog::max_durability_for(e.role))
+            .unwrap_or(0);
+        self.spawn_item_drop_with_durability(
+            pos,
+            vel_override,
+            mat,
+            item,
+            count,
+            pickup_delay,
+            default_dur,
+        );
+    }
+
+    /// Dayanıklılık bilgisini (`durability`) koruyarak fiziksel eşya düşürür.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_item_drop_with_durability(
+        &mut self,
+        pos: Vec3,
+        vel_override: Option<Vec3>,
+        mat: u8,
+        item: usize,
+        count: u32,
+        pickup_delay: f32,
+        durability: u16,
+    ) {
         if count == 0 {
             return;
         }
@@ -173,6 +201,7 @@ impl DebrisSystem {
             item_idx: Some(item),
             mat,
             count,
+            durability,
             color: [
                 (base[0] * tone).clamp(0.0, 1.0),
                 (base[1] * tone).clamp(0.0, 1.0),
@@ -312,7 +341,10 @@ impl DebrisSystem {
                     continue;
                 }
                 let item_j = self.drops[j].item_idx.unwrap_or(self.drops[j].item);
-                if item_i == item_j {
+                let durable_or_unstackable = self.drops[i].durability > 0
+                    || self.drops[j].durability > 0
+                    || crate::inventory::max_stack_for(item_i) <= 1;
+                if item_i == item_j && !durable_or_unstackable {
                     let delta = self.drops[i].pos - self.drops[j].pos;
                     let d2 = delta.length_squared();
                     if d2 <= MERGE_DIST * MERGE_DIST {
@@ -347,10 +379,10 @@ impl DebrisSystem {
         any_moved
     }
 
-    /// Oyuncunun yakınındaki yere düşmüş eşyaları toplar; `(item_idx, adet)` listesi döner.
-    pub fn collect_nearby_drops(&mut self, player_pos: Vec3, radius: f32) -> Vec<(usize, u32)> {
+    /// Oyuncunun yakınındaki yere düşmüş eşyaları toplar; `(item_idx, adet, durability)` listesi döner.
+    pub fn collect_nearby_drops(&mut self, player_pos: Vec3, radius: f32) -> Vec<(usize, u32, u16)> {
         let r2 = radius * radius;
-        let mut out = Vec::new();
+        let mut out: Vec<(usize, u32, u16)> = Vec::new();
         let mut i = 0;
         while i < self.drops.len() {
             let d = self.drops[i];
@@ -358,10 +390,19 @@ impl DebrisSystem {
                 && (d.pos - player_pos).length_squared() <= r2
             {
                 let item_id = d.item_idx.unwrap_or(d.item);
-                if let Some((_, cnt)) = out.iter_mut().find(|(it, _): &&mut (usize, u32)| *it == item_id) {
-                    *cnt += d.count;
+                let can_merge =
+                    d.durability == 0 && crate::inventory::max_stack_for(item_id) > 1;
+                if can_merge {
+                    if let Some((_, cnt, _)) = out
+                        .iter_mut()
+                        .find(|(it, _, dur)| *it == item_id && *dur == 0)
+                    {
+                        *cnt += d.count;
+                    } else {
+                        out.push((item_id, d.count, 0));
+                    }
                 } else {
-                    out.push((item_id, d.count));
+                    out.push((item_id, d.count, d.durability));
                 }
                 self.drops.swap_remove(i);
                 self.dirty_gpu = true;
@@ -966,7 +1007,7 @@ mod tests {
         let settled = sys.drops[0].pos;
         assert!(settled.y > 0.0 && settled.y < 1.0, "Esya zemine dusmeli: {settled:?}");
         let got = sys.collect_nearby_drops(settled + Vec3::new(0.0, 0.2, 0.0), 1.5);
-        assert_eq!(got, vec![(2usize, 1u32)]);
+        assert_eq!(got, vec![(2usize, 1u32, 0u16)]);
         assert!(sys.drops.is_empty());
     }
 
@@ -1007,7 +1048,7 @@ mod tests {
         );
         // 1.5 sn geçtiği için artık toplanabilmeli
         let got = sys.collect_nearby_drops(pos, 2.0);
-        assert_eq!(got, vec![(1usize, 3u32)]);
+        assert_eq!(got, vec![(1usize, 3u32, 0u16)]);
     }
 
     #[test]
@@ -1182,5 +1223,43 @@ mod tests {
         sys.drops[0].age = ITEM_DROP_MAX_AGE_S;
         sys.update_item_drops(1.0 / 60.0, |p| p.y <= 0.0);
         assert_eq!(sys.drops.len(), MAX_ITEM_DROPS - 1, "Yas sinirini asan esya silinmeli");
+    }
+
+    #[test]
+    fn test_damaged_tool_drop_does_not_merge_and_preserves_durability() {
+        let mut sys = DebrisSystem::new(42);
+        let origin = Vec3::new(0.0, 0.2, 0.0);
+        // Hasarli tas kazma (durability = 17) ve saglam tas kazma (varsayilan max = 96)
+        sys.spawn_item_drop_with_durability(
+            origin,
+            Some(Vec3::ZERO),
+            material::STONE,
+            crate::catalog::ITEM_STONE_PICKAXE,
+            1,
+            0.0,
+            17,
+        );
+        sys.spawn_item_drop_with_delay(
+            origin + Vec3::new(0.1, 0.0, 0.0),
+            Some(Vec3::ZERO),
+            material::STONE,
+            crate::catalog::ITEM_STONE_PICKAXE,
+            1,
+            0.0,
+        );
+        for d in &mut sys.drops {
+            d.age = 0.5;
+        }
+        sys.update_item_drops(1.0 / 60.0, |p| p.y <= 0.0);
+        assert_eq!(
+            sys.drops.len(),
+            2,
+            "Dayaniklilik tasiyan aletler birlesmemeli"
+        );
+        let picked = sys.collect_nearby_drops(origin, 2.0);
+        assert_eq!(picked.len(), 2);
+        let mut durs: Vec<u16> = picked.iter().map(|&(_, _, d)| d).collect();
+        durs.sort_unstable();
+        assert_eq!(durs, vec![17, 96]);
     }
 }
