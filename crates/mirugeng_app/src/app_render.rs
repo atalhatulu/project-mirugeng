@@ -334,6 +334,38 @@ impl MirugengApp {
                             ev.pos,
                             player_pos_wl,
                         );
+                        if self.shield_blocking
+                            && self
+                                .inventory
+                                .offhand_stack()
+                                .is_some_and(|s| s.item == crate::catalog::ITEM_SHIELD)
+                        {
+                            let blocked_dmg = ev.damage * 0.25;
+                            let blocked_kb = ev.knockback_speed * 0.30;
+                            if self.inventory.wear_offhand_shield() {
+                                self.shield_blocking = false;
+                                self.toasts.push(
+                                    "KALKAN KIRILDI!",
+                                    mirugeng_render::hud::HUD_RED,
+                                );
+                            } else {
+                                self.toasts.push(
+                                    "KALKAN BLOKLADI!",
+                                    mirugeng_render::hud::HUD_CYAN,
+                                );
+                            }
+                            self.audio.play(crate::audio::SoundId::HitWood);
+                            let died = self.vitals.apply_hit_damage(
+                                blocked_dmg,
+                                self.leather_vest_equipped,
+                                src_rel_angle,
+                            );
+                            if !died && can_take_hit {
+                                self.player.apply_knockback(ev.knockback_dir, blocked_kb);
+                            }
+                            self.menu_dirty = true;
+                            continue;
+                        }
                         let died = self.vitals.apply_hit_damage(
                             ev.damage,
                             self.leather_vest_equipped,

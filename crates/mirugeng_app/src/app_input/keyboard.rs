@@ -214,29 +214,31 @@ impl MirugengApp {
                         return;
                     }
                     if !event.repeat {
-                        if code == KeyCode::KeyM
-                            && !self.menu_open
-                            && !self.inventory.open
-                            && !self.open_station.is_open()
-                        {
-                            self.bow_drawing = false;
-                            self.bow_draw_secs = 0.0;
-                            self.open_mode_wheel();
-                            return;
-                        }
-                        if code == KeyCode::KeyF
-                            && !self.menu_open
-                            && !self.inventory.open
-                            && !self.open_station.is_open()
-                            && !self.mode_wheel.open
-                        {
-                            if self.inventory.swap_offhand() {
-                                self.apply_active_hotbar_item();
-                                self.audio.play(crate::audio::SoundId::UiClick);
-                                self.menu_dirty = true;
-                            }
-                            return;
-                        }
+        if code == KeyCode::KeyF
+            && !self.menu_open
+            && !self.inventory.open
+            && !self.open_station.is_open()
+        {
+            self.bow_drawing = false;
+            self.bow_draw_secs = 0.0;
+            self.shield_blocking = false;
+            self.open_mode_wheel();
+            return;
+        }
+        if code == KeyCode::Digit0
+            && !self.menu_open
+            && !self.inventory.open
+            && !self.open_station.is_open()
+            && !self.mode_wheel.open
+        {
+            self.shield_blocking = false;
+            if self.inventory.swap_offhand() {
+                self.apply_active_hotbar_item();
+                self.audio.play(crate::audio::SoundId::UiClick);
+                self.menu_dirty = true;
+            }
+            return;
+        }
                         if self.mode_wheel.open {
                             return;
                         }
@@ -696,7 +698,7 @@ impl MirugengApp {
                     self.pressed_keys.insert(code);
                 }
                 ElementState::Released => {
-                    if code == KeyCode::KeyM && self.mode_wheel.open {
+                    if code == KeyCode::KeyF && self.mode_wheel.open {
                         self.bow_drawing = false;
                         self.bow_draw_secs = 0.0;
                         self.close_mode_wheel(true);

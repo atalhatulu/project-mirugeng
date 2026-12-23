@@ -66,6 +66,7 @@ pub fn is_voxel_block_item(item_idx: usize) -> bool {
             | crate::catalog::ITEM_WORKBENCH
             | crate::catalog::ITEM_BANDAGE
             | crate::catalog::ITEM_LEATHER_VEST
+            | crate::catalog::ITEM_SHIELD
     ) {
         return false;
     }
@@ -298,6 +299,7 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
         ItemRole::Bow => return 2.2,
         ItemRole::Bandage => return 0.1,
         ItemRole::LeatherVest => return 1.8,
+        ItemRole::Shield => return 2.4,
         ItemRole::Standard => {
             if item_idx == crate::catalog::ITEM_BED {
                 return 12.0;
@@ -356,7 +358,8 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
             | ItemRole::IronSword
             | ItemRole::WaterBucket
             | ItemRole::Bow
-            | ItemRole::LeatherVest => return 1,
+            | ItemRole::LeatherVest
+            | ItemRole::Shield => return 1,
             ItemRole::Standard => {
                 if item_idx == crate::catalog::ITEM_IRON_INGOT
                     || matches!(
@@ -417,7 +420,7 @@ pub fn material_for_item(item_idx: usize) -> u8 {
         ItemRole::WaterBucket => return material::WATER,
         ItemRole::Bow => return material::WOOD,
         ItemRole::Bandage => return material::SNOW,
-        ItemRole::LeatherVest => return material::WOOD,
+        ItemRole::LeatherVest | ItemRole::Shield => return material::WOOD,
         ItemRole::Standard => {
             if matches!(
                 item_idx,
@@ -631,6 +634,24 @@ impl InventoryState {
         let changed = self.slots[idx].is_some() || self.offhand.is_some();
         std::mem::swap(&mut self.slots[idx], &mut self.offhand);
         changed
+    }
+
+    /// Sol eldeki kalkanın dayanıklılığını 1 azaltır; kırıldıysa `true` döner.
+    pub fn wear_offhand_shield(&mut self) -> bool {
+        let Some(mut st) = self.offhand else {
+            return false;
+        };
+        if st.item != crate::catalog::ITEM_SHIELD || st.durability == 0 {
+            return false;
+        }
+        st.durability = st.durability.saturating_sub(1);
+        if st.durability == 0 {
+            self.offhand = None;
+            true
+        } else {
+            self.offhand = Some(st);
+            false
+        }
     }
 
     pub fn push_creative_search_char(&mut self, ch: char) {

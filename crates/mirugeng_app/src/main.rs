@@ -206,6 +206,7 @@ pub(crate) struct MirugengApp {
     pub(crate) eat_state: furnace::EatingState,
     pub(crate) bow_drawing: bool,
     pub(crate) bow_draw_secs: f32,
+    pub(crate) shield_blocking: bool,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
     pub(crate) mining: mining::MiningState,
@@ -558,6 +559,7 @@ impl MirugengApp {
             eat_state: furnace::EatingState::new(),
             bow_drawing: false,
             bow_draw_secs: 0.0,
+            shield_blocking: false,
             carve_size_idx: crate::mining::SURVIVAL_MAX_CARVE_IDX, // Varsayılan: 0.50 m (Survival max; Creative'de 5.00 m'ye kadar)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             mining: mining::MiningState::default(),

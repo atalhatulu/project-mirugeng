@@ -1515,31 +1515,59 @@ pub fn write_combat_hud_bytes(canvas: &mut DebugHudCanvas, vitals: &SurvivalVita
 }
 
 /// Hotbar 1. slotunun hemen soluna kompakt sol-el (Offhand / `F`) yuvasını çizer.
-pub fn draw_offhand_slot(canvas: &mut DebugHudCanvas, inv: &InventoryState) {
+pub fn draw_offhand_slot(canvas: &mut DebugHudCanvas, inv: &InventoryState, shield_blocking: bool) {
     let x = 1usize;
     let y = 422usize;
-    let w = 21usize;
+    let w = 22usize;
     let h = 42usize;
     let offhand = inv.offhand_stack();
-    canvas.draw_text_at(x + 8, y - 11, "F", HUD_WHITE, 1);
+    let key_col = if shield_blocking { HUD_GOLD } else { HUD_CYAN };
+    canvas.draw_text_at(x + 2, y - 11, "0", key_col, 1);
     canvas.fill_rect(x, y, w, h, if offhand.is_some() { HUD_BTN_HOVER } else { HUD_BG });
-    canvas.draw_rect_border(x, y, w, h, 1, HUD_BORDER);
+    canvas.draw_rect_border(x, y, w, h, 1, if shield_blocking { HUD_GOLD } else { HUD_BORDER });
     if let Some(st) = offhand {
         let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
-        draw_item_icon(canvas, x + 2, y + 11, 17, entry);
-        let extra_v = inv.voxel_remainder.get(st.item).copied().unwrap_or(0) as u64;
-        let cs = format_stack_badge(st, extra_v);
-        if !cs.is_empty() {
-            let cx = x + w.saturating_sub(cs.chars().count() * 6 + 1);
-            canvas.draw_text_at(cx.max(x + 1), y + h - 10, &cs, HUD_WHITE, 1);
+        draw_item_icon(canvas, x + 2, y + 10, 18, entry);
+        let max_dur = crate::catalog::max_durability_for(entry.role);
+        if max_dur > 0 {
+            let dfrac = (st.durability as f32 / max_dur as f32).clamp(0.0, 1.0);
+            let bar_w = w.saturating_sub(4);
+            let fill_w = (dfrac * bar_w as f32).round() as usize;
+            let bar_col = if dfrac > 0.60 {
+                HUD_GREEN
+            } else if dfrac >= 0.25 {
+                HUD_GOLD
+            } else {
+                HUD_RED
+            };
+            canvas.fill_rect(x + 2, y + h - 4, bar_w, 2, HUD_INPUT_BG);
+            if fill_w > 0 {
+                canvas.fill_rect(x + 2, y + h - 4, fill_w, 2, bar_col);
+            }
+        } else {
+            let extra_v = inv.voxel_remainder.get(st.item).copied().unwrap_or(0) as u64;
+            let cs = format_stack_badge(st, extra_v);
+            if !cs.is_empty() {
+                let cx = x + w.saturating_sub(cs.chars().count() * 6 + 1);
+                canvas.draw_text_at(cx.max(x + 1), y + h - 10, &cs, HUD_WHITE, 1);
+            }
         }
     }
 }
 
-/// Sol-el (offhand) viewmodel eşya kodunu `hud_data` `(494, 951)` baytına yazar (`0` = boş).
-pub fn write_offhand_viewmodel_byte(canvas: &mut DebugHudCanvas, offhand_item: Option<usize>) {
+/// Sol-el (offhand) viewmodel eşya kodunu `hud_data` `(494, 951)` baytına yazar (`0` = boş, bit 7 = kalkan blokta).
+pub fn write_offhand_viewmodel_byte(
+    canvas: &mut DebugHudCanvas,
+    offhand_item: Option<usize>,
+    shield_blocking: bool,
+) {
     let y = HUD_TOTAL_HEIGHT - 1;
-    let item_code = offhand_item.map(|i| ((i + 1).min(254)) as u8).unwrap_or(0);
+    let base_code = offhand_item.map(|i| ((i + 1).min(126)) as u8).unwrap_or(0);
+    let item_code = if base_code > 0 && shield_blocking {
+        base_code | 0x80
+    } else {
+        base_code
+    };
     canvas.set_pixel(494, y, item_code);
 }
 
@@ -2463,10 +2491,12 @@ mod tests {
         let mut canvas = DebugHudCanvas::new();
         let y = HUD_TOTAL_HEIGHT - 1;
         let idx = y * mirugeng_render::hud::HUD_WIDTH + 494;
-        write_offhand_viewmodel_byte(&mut canvas, None);
+        write_offhand_viewmodel_byte(&mut canvas, None, false);
         assert_eq!(canvas.as_bytes()[idx], 0);
-        write_offhand_viewmodel_byte(&mut canvas, Some(10));
+        write_offhand_viewmodel_byte(&mut canvas, Some(10), false);
         assert_eq!(canvas.as_bytes()[idx], 11);
+        write_offhand_viewmodel_byte(&mut canvas, Some(crate::catalog::ITEM_SHIELD), true);
+        assert_eq!(canvas.as_bytes()[idx], 49 | 0x80);
     }
 
     #[test]

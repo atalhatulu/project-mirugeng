@@ -43,6 +43,7 @@ pub const ITEM_CHEST: usize = 44;
 pub const ITEM_WORKBENCH: usize = 45;
 pub const ITEM_BANDAGE: usize = 46;
 pub const ITEM_LEATHER_VEST: usize = 47;
+pub const ITEM_SHIELD: usize = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogKind {
@@ -72,6 +73,7 @@ pub enum ItemRole {
     Bow,
     Bandage,
     LeatherVest,
+    Shield,
 }
 
 /// Alet/eşya rolüne göre maksimum dayanıklılık (`0`: aşınmaz).
@@ -87,6 +89,7 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
         | ItemRole::IronSword => 220,
+        ItemRole::Shield => 120,
         ItemRole::Standard
         | ItemRole::ConsumableFood
         | ItemRole::WaterBucket
@@ -115,7 +118,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 48] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 49] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -596,6 +599,16 @@ pub const CATALOG_ITEMS: [CatalogEntry; 48] = [
         primary_col: HUD_ICON_BARK,
         accent_col: HUD_ICON_SAND,
     },
+    CatalogEntry {
+        name: "AHSAP KALKAN",
+        short: "KALKAN",
+        subtitle: "SAG TIK BLOK (SOL EL)",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Shield,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_ICON_STEEL,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç, yiyecek, düşen eşya veya istasyon).
@@ -605,6 +618,29 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
         return;
     }
     match entry.role {
+        ItemRole::Shield => {
+            let m = (size / 6).max(1);
+            let iw = size.saturating_sub(m * 2).max(2);
+            let ih = size.saturating_sub(m * 2).max(2);
+            // Dış koyu demir çerçeve
+            canvas.fill_rect(x + m, y + m, iw, ih.saturating_sub(2).max(2), HUD_ICON_BASALT);
+            // Alt V-sivri uç
+            if ih > 4 {
+                let tip_w = (iw / 2).max(2);
+                canvas.fill_rect(x + m + (iw - tip_w) / 2, y + m + ih.saturating_sub(3), tip_w, 3, HUD_ICON_BASALT);
+            }
+            // İç ahşap gövde
+            let pad = 2usize.min(iw / 2);
+            if iw > pad * 2 && ih > pad * 2 {
+                canvas.fill_rect(x + m + pad, y + m + pad, iw - pad * 2, (ih - pad * 2).saturating_sub(1).max(1), HUD_ICON_WOOD);
+                // Metal orta şerit ve göbek
+                let cx = x + size / 2;
+                let cy = y + size / 2;
+                canvas.fill_rect(cx.saturating_sub(1), y + m + pad, 2, (ih - pad * 2).saturating_sub(1).max(1), HUD_ICON_STEEL);
+                canvas.fill_rect(cx.saturating_sub(2), cy.saturating_sub(2), 4, 4, HUD_GOLD);
+            }
+            return;
+        }
         ItemRole::WoodAxe | ItemRole::StoneAxe | ItemRole::IronAxe => {
             let is_wood = entry.role == ItemRole::WoodAxe;
             let is_iron = entry.role == ItemRole::IronAxe;
@@ -1328,7 +1364,9 @@ mod tests {
 
     #[test]
     fn test_faz1_catalog_entries_and_durability() {
-        assert_eq!(CATALOG_ITEMS.len(), 48);
+        assert_eq!(CATALOG_ITEMS.len(), 49);
+        assert_eq!(ITEM_SHIELD, 48);
+        assert_eq!(max_durability_for(ItemRole::Shield), 120);
         assert_eq!(CATALOG_ITEMS[ITEM_CHEST].name, "SANDIK");
         assert_eq!(CATALOG_ITEMS[ITEM_WORKBENCH].name, "CALISMA MASASI");
         assert_eq!(CATALOG_ITEMS[ITEM_BANDAGE].name, "BANDAJ");

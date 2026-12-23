@@ -607,7 +607,7 @@ impl MirugengApp {
         draw_debug_hud(&mut self.hud_canvas, &view);
         let mode_label = format!("{} / {}", self.game_mode.label(), self.tool_mode.label());
         crate::inventory::draw_hotbar(&mut self.hud_canvas, &self.inventory, &mode_label);
-        crate::gameplay_hud::draw_offhand_slot(&mut self.hud_canvas, &self.inventory);
+        crate::gameplay_hud::draw_offhand_slot(&mut self.hud_canvas, &self.inventory, self.shield_blocking);
         self.chat.draw(&mut self.hud_canvas);
 
         // Oyun içi 5 yeni HUD katmanı: Sol-Üst saat/mevsim/derece, Üst-Orta pusula,
@@ -727,6 +727,7 @@ impl MirugengApp {
         crate::gameplay_hud::write_offhand_viewmodel_byte(
             &mut self.hud_canvas,
             self.inventory.offhand_stack().map(|s| s.item),
+            self.shield_blocking,
         );
         let combo_bits = (self.vm_combo & 1) | if self.mining.held { 2 } else { 0 };
         crate::gameplay_hud::write_held_viewmodel_extra(

@@ -26,8 +26,8 @@ pub struct Recipe {
 // 16=WoodAxe 17=WoodPickaxe 18=WoodShovel 19=StoneShovel 20=StoneSword 21=WoodSword
 // 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
 // 31=WaterBucket 32=RawMeat 33=Bed 34=Door 35=Furnace 36=Fiber 37=Seeds 38=Petal 39=Stick 40=Leather 41=Wool 42=Bow 43=Arrow
-// 44=Chest 45=Workbench 46=Bandage 47=LeatherVest
-pub const RECIPES: [Recipe; 33] = [
+// 44=Chest 45=Workbench 46=Bandage 47=LeatherVest 48=Shield
+pub const RECIPES: [Recipe; 34] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
@@ -294,6 +294,14 @@ pub const RECIPES: [Recipe; 33] = [
         category: RecipeCategory::Tools,
         requires_campfire: false,
         inputs: &[(crate::catalog::ITEM_LEATHER, 4), (crate::catalog::ITEM_FIBER, 2)],
+    },
+    Recipe {
+        name: "AHSAP KALKAN",
+        output: crate::catalog::ITEM_SHIELD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 5), (1, 2)],
     },
 ];
 

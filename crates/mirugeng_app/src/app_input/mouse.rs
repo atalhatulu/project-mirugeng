@@ -114,6 +114,10 @@ impl MirugengApp {
                     }
                     return;
                 }
+                if state == ElementState::Released && self.shield_blocking {
+                    self.shield_blocking = false;
+                    self.menu_dirty = true;
+                }
                 if !self.cursor_locked {
                     self.right_mouse_looking = state == ElementState::Pressed;
                 } else if state == ElementState::Pressed {
@@ -202,6 +206,31 @@ impl MirugengApp {
                                         }
                                         return;
                                     }
+                                    if let Some(off) = self.inventory.offhand_stack() {
+                                        if off.item == crate::catalog::ITEM_SHIELD {
+                                            self.shield_blocking = true;
+                                            self.menu_dirty = true;
+                                            self.audio.play(crate::audio::SoundId::UiClick);
+                                            return;
+                                        }
+                                        if off.item == crate::catalog::ITEM_BANDAGE
+                                            && self.game_mode == crate::chat::GameMode::Survival
+                                            && self.vitals.health < 100.0
+                                        {
+                                            self.vitals.health = (self.vitals.health
+                                                + crate::inventory::BANDAGE_HEAL_HP)
+                                                .min(100.0);
+                                            if off.count <= 1 {
+                                                self.inventory.offhand = None;
+                                            } else if let Some(s) = self.inventory.offhand.as_mut() {
+                                                s.count -= 1;
+                                            }
+                                            self.toasts.push("+25 CAN (SOL EL)", mirugeng_render::hud::HUD_GREEN);
+                                            self.audio.play(crate::audio::SoundId::UiClick);
+                                            self.menu_dirty = true;
+                                            return;
+                                        }
+                                    }
                                 }
                                 self.perform_gravity_grab_or_drop();
                             }
@@ -277,7 +306,11 @@ impl MirugengApp {
                     return;
                 }
                 if state == ElementState::Pressed {
-                    if !self.cursor_locked {
+                    if state == ElementState::Released && self.shield_blocking {
+                    self.shield_blocking = false;
+                    self.menu_dirty = true;
+                }
+                if !self.cursor_locked {
                         if let Some(st) = self.render.as_ref() {
                             if let Some(dir) = crate::gameplay_hud::MinimapCache::hit_test_zoom_button(
                                 self.cursor_pos.0 as f64,
