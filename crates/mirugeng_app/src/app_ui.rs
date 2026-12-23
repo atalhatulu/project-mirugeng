@@ -637,8 +637,11 @@ impl MirugengApp {
                     self.world.tracked_water_cell_count()
                 )
             };
-            self.hud_canvas
-                .draw_crosshair_bar(&dbg_line, mirugeng_render::hud::HUD_CYAN);
+            crate::gameplay_hud::draw_crosshair_target_pill(
+                &mut self.hud_canvas,
+                &dbg_line,
+                mirugeng_render::hud::HUD_CYAN,
+            );
         }
         let active_item = self.inventory.active_stack().map(|s| s.item);
         if active_item != self.last_held_item {
@@ -657,8 +660,11 @@ impl MirugengApp {
             let (fwd_h, _, _) = self.player.basis();
             if let Some((fi, _)) = self.raycast_placed_furnace(eye_h, fwd_h.as_dvec3(), 4.5) {
                 let hint = self.placed_furnaces[fi].smart_interact_hint(active_item);
-                self.hud_canvas
-                    .draw_crosshair_bar(hint, mirugeng_render::hud::HUD_GOLD);
+                crate::gameplay_hud::draw_crosshair_target_pill(
+                    &mut self.hud_canvas,
+                    hint,
+                    mirugeng_render::hud::HUD_GOLD,
+                );
             } else if let Some((hint, col)) = crate::gameplay_hud::compute_contextual_hint_ex(
                 &self.inventory,
                 active_item,
@@ -667,7 +673,7 @@ impl MirugengApp {
                 looking_at_door,
                 warmth_bonus,
             ) {
-                self.hud_canvas.draw_crosshair_bar(hint, col);
+                crate::gameplay_hud::draw_crosshair_target_pill(&mut self.hud_canvas, hint, col);
             }
         }
         crate::gameplay_hud::write_held_viewmodel_params(
@@ -954,13 +960,14 @@ impl MirugengApp {
     }
 
     pub(crate) fn update_worlds_panel_hover(&mut self, ext_w: u32, ext_h: u32) {
-        let hit = crate::ui_menu::hit_test_worlds_panel(
+        let hit = crate::ui_menu::hit_test_worlds_panel_scrolled(
             self.cursor_pos.0,
             self.cursor_pos.1,
             ext_w as f32,
             ext_h as f32,
             self.world_list_cache.len(),
             self.world_manager.pending_delete_idx.is_some(),
+            self.world_manager.world_scroll,
         );
         if hit != self.world_hover {
             self.world_hover = hit;
@@ -982,13 +989,14 @@ impl MirugengApp {
 
     pub(crate) fn handle_worlds_panel_click(&mut self, ext_w: u32, ext_h: u32) {
         use crate::ui_menu::WorldUiHit;
-        let hit = crate::ui_menu::hit_test_worlds_panel(
+        let hit = crate::ui_menu::hit_test_worlds_panel_scrolled(
             self.cursor_pos.0,
             self.cursor_pos.1,
             ext_w as f32,
             ext_h as f32,
             self.world_list_cache.len(),
             self.world_manager.pending_delete_idx.is_some(),
+            self.world_manager.world_scroll,
         );
         let Some(hit) = hit else {
             if self.world_text_focus != 0 {

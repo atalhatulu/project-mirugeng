@@ -1024,15 +1024,16 @@ void main() {
         return;
     }
 
-    // 1. Etkileşimli Crosshair (bayt 495 = hit-marker X, 498 = mod, 499 = yay gerilme, 503 = kırma ilerleme halkası)
+    // 1. Etkileşimli Crosshair: içi açık kare (hollow-square) + 1px koyu dış gölge
+    //    (bayt 495 = hit-marker X, 498 = mod, 499 = yay gerilme, 503 = kırma ilerleme halkası)
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
     if (d.x <= 22 && d.y <= 22) {
         uint ch_mode = read_hud_byte(498, 951);
         float bow_t = float(read_hud_byte(499, 951)) / 255.0;
+        uint prog_u8 = read_hud_byte(503, 951);
         vec2 rel = vec2(pixel - center);
         float rad = length(rel);
-        bool dot_c = (d.x == 0 && d.y == 0);
         uint hm_u8 = read_hud_byte(495, 951);
         if (hm_u8 > 0u) {
             float hm = float(hm_u8) / 255.0;
@@ -1053,53 +1054,50 @@ void main() {
                 return;
             }
         }
-        if (ch_mode == 5u) {
-            // Yay germe: içe doğru daralan çapraz braketler + tam gerilmede altın/yeşil renk
-            int gap = int(mix(12.0, 3.0, bow_t));
-            bool diag = (abs(d.x - d.y) <= 0) && (d.x >= gap && d.x <= gap + 4);
-            vec3 bcol = mix(vec3(1.0, 0.96, 0.85), vec3(0.42, 0.96, 0.52), smoothstep(0.75, 1.0, bow_t));
-            if (dot_c || diag) {
-                out_color = vec4(bcol, 0.95);
-                return;
+        // Hollow-square yarı boyutu: nötrde 6px (13x13 dış kare, içi tamamen açık 11x11).
+        // Yay gerilirken 10->5px daralır; blok kırarken +1px hafif genişler.
+        int sq_s = (ch_mode == 5u) ? int(mix(10.0, 5.0, bow_t)) : (6 + ((prog_u8 > 2u) ? 1 : 0));
+        int cheb = max(d.x, d.y);
+        bool sq_line = (cheb == sq_s);
+        bool sq_corner = sq_line && (d.x >= sq_s - 1 && d.y >= sq_s - 1);
+        bool sq_shadow = (cheb == sq_s + 1);
+        if (sq_line) {
+            vec3 ch_col;
+            float ch_alpha = 0.92;
+            if (ch_mode == 5u) {
+                // Yay germe: içe daralan kare + tam gerilmede altın/yeşil renk
+                ch_col = mix(vec3(1.0, 0.96, 0.85), vec3(0.42, 0.96, 0.52), smoothstep(0.75, 1.0, bow_t));
+                ch_alpha = 0.96;
+            } else if (ch_mode == 2u) {
+                // Yaban hayatı hedefi: kırmızı/mercan kare
+                ch_col = vec3(0.98, 0.30, 0.26);
+                ch_alpha = 0.96;
+            } else if (ch_mode == 3u) {
+                // Etkileşim (yatak/kapı/ateş/ocak): altın-camgöbeği kare
+                ch_col = sq_corner ? vec3(1.00, 0.86, 0.36) : vec3(0.32, 0.88, 1.00);
+                ch_alpha = 0.95;
+            } else if (ch_mode == 4u) {
+                // İnşa / Alan Yıkım: hassas camgöbeği kare çerçeve
+                ch_col = vec3(0.36, 0.90, 1.00);
+                ch_alpha = sq_corner ? 0.98 : 0.86;
+            } else if (ch_mode == 1u) {
+                // Kırılabilir blok / bitki: altın köşeli beyaz kare
+                ch_col = sq_corner ? vec3(1.00, 0.86, 0.36) : vec3(1.00, 1.00, 1.00);
+                ch_alpha = 0.94;
+            } else {
+                // Nötr: sade keskin beyaz içi açık kare
+                ch_col = vec3(1.00, 1.00, 1.00);
+                ch_alpha = 0.86;
             }
-        } else if (ch_mode == 2u) {
-            // Yaban hayatı hedefi: kırmızı/mercan çapraz vuruş tırnakları
-            bool tick = (abs(d.x - d.y) == 0) && (d.x >= 4 && d.x <= 8);
-            if (dot_c || tick) {
-                out_color = vec4(0.98, 0.30, 0.26, 0.95);
-                return;
-            }
-        } else if (ch_mode == 3u) {
-            // Etkileşim (yatak/kapı/ateş/ocak): camgöbeği ince halka + merkez nokta
-            bool ring = (rad >= 6.8 && rad <= 8.1);
-            if (dot_c || ring) {
-                out_color = vec4(0.32, 0.88, 1.00, 0.94);
-                return;
-            }
-        } else if (ch_mode == 4u) {
-            // İnşa / Alan Yıkım: hassas kare köşe çerçevesi
-            bool corner = (d.x == 8 && d.y >= 5 && d.y <= 8) || (d.y == 8 && d.x >= 5 && d.x <= 8);
-            if (dot_c || corner) {
-                out_color = vec4(0.36, 0.90, 1.00, 0.92);
-                return;
-            }
-        } else if (ch_mode == 1u) {
-            // Kırılabilir blok / bitki: keskin altın-beyaz köşe işaretçileri + ince kollar
-            bool ch_arm = ((d.x >= 3 && d.x <= 6) && d.y == 0) || ((d.y >= 3 && d.y <= 6) && d.x == 0);
-            bool tip = (d.x == 8 && d.y >= 7 && d.y <= 8) || (d.y == 8 && d.x >= 7 && d.x <= 8);
-            if (dot_c || ch_arm || tip) {
-                out_color = vec4(tip ? vec3(1.00, 0.86, 0.36) : vec3(1.00, 1.00, 1.00), 0.92);
-                return;
-            }
-        } else {
-            // Nötr: sade ince nokta ve mikro artı
-            bool ch_arm = ((d.x >= 3 && d.x <= 5) && d.y == 0) || ((d.y >= 3 && d.y <= 5) && d.x == 0);
-            if (dot_c || ch_arm) {
-                out_color = vec4(1.00, 1.00, 1.00, 0.78);
-                return;
-            }
+            out_color = vec4(ch_col, ch_alpha);
+            return;
         }
-        uint prog_u8 = read_hud_byte(503, 951);
+        // Yaban hayatı modunda dış köşe vuruş tırnakları
+        if (ch_mode == 2u && abs(d.x - d.y) == 0 && d.x >= sq_s + 2 && d.x <= sq_s + 3) {
+            out_color = vec4(0.98, 0.30, 0.26, 0.92);
+            return;
+        }
+        // Kırma ilerleme halkası (gölge köşelerinin üstünde temiz görünmesi için sq_shadow'dan önce)
         if (prog_u8 > 2u && rad >= 11.0 && rad <= 15.5) {
             float prog = float(prog_u8) / 255.0;
             float ang = atan(rel.x, -rel.y);
@@ -1111,6 +1109,11 @@ void main() {
             } else {
                 out_color = vec4(0.08, 0.10, 0.13, 0.48 * ring_alpha);
             }
+            return;
+        }
+        // Parlak gökyüzü ve karanlık mağaralarda okunabilirlik için 1px koyu dış gölge
+        if (sq_shadow) {
+            out_color = vec4(0.02, 0.04, 0.07, 0.56);
             return;
         }
     }
@@ -1225,33 +1228,36 @@ void main() {
         }
     }
 
-    // 3b. Crosshair sağ kenarında bakılan hedef etiketi (hud_data satır 176..200)
+    // 3b. Crosshair sağ kenarında Nordic-glass hedef bilgi hapı (hud_data satır 176..200)
     {
-        ivec2 tip_orig = ivec2(img_size.x / 2 + 18, img_size.y / 2 - 11);
+        ivec2 tip_orig = ivec2(img_size.x / 2 + 18, img_size.y / 2 - 12);
         ivec2 tp = pixel - tip_orig;
         if (tp.x >= 0 && tp.x < 380 && tp.y >= 0 && tp.y < 24) {
             uint idx = uint((176 + tp.y) * 512 + tp.x);
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
             if (code == 1u) {
-                out_color = vec4(0.03, 0.05, 0.09, 0.80);
+                out_color = vec4(0.06, 0.085, 0.12, 0.72);
                 return;
             } else if (code == 2u) {
-                out_color = vec4(0.01, 0.02, 0.04, 0.92);
+                out_color = vec4(0.01, 0.02, 0.04, 0.90);
                 return;
             } else if (code == 3u) {
-                out_color = vec4(0.96, 0.98, 1.00, 1.0);
+                out_color = vec4(0.95, 0.97, 1.00, 1.0);
                 return;
             } else if (code == 4u) {
-                out_color = vec4(1.00, 0.86, 0.38, 1.0);
+                out_color = vec4(1.00, 0.84, 0.34, 1.0);
                 return;
             } else if (code == 5u) {
-                out_color = vec4(0.42, 0.95, 0.58, 1.0);
+                out_color = vec4(0.38, 0.93, 0.56, 1.0);
+                return;
+            } else if (code == 8u) {
+                out_color = vec4(0.56, 0.68, 0.80, 0.46);
                 return;
             } else if (code == 9u) {
-                out_color = vec4(0.98, 0.38, 0.36, 1.0);
+                out_color = vec4(0.98, 0.34, 0.32, 1.0);
                 return;
             } else if (code == 11u) {
-                out_color = vec4(0.32, 0.88, 0.98, 1.0);
+                out_color = vec4(0.30, 0.86, 0.98, 1.0);
                 return;
             } else if (code == 12u) {
                 out_color = vec4(0.68, 0.75, 0.86, 1.0);

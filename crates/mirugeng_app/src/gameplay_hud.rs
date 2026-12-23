@@ -401,10 +401,10 @@ pub fn compute_contextual_hint_ex(
     const ITEM_BED_ID: usize = 33;
     const ITEM_DOOR_ID: usize = 34;
     if looking_at_bed {
-        return Some(("E: UYU / DOGMA NOKTASI", HUD_CYAN));
+        return Some(("E: UYU / DOGMA NOKTASI", HUD_GOLD));
     }
     if looking_at_door {
-        return Some(("E: KAPI AC / KAPAT", HUD_CYAN));
+        return Some(("E: KAPI AC / KAPAT", HUD_GOLD));
     }
     if near_campfire {
         if inv.count_item(ITEM_RAW_MEAT_ID) > 0 {
@@ -453,6 +453,39 @@ pub fn compute_contextual_hint(
     warmth_bonus_c: i32,
 ) -> Option<(&'static str, u8)> {
     compute_contextual_hint_ex(inv, active_item, near_campfire, false, false, warmth_bonus_c)
+}
+
+/// Crosshair sağında Nordic-glass yuvarlatılmış hedef bilgi hapı çizer (`hud.frag` 3b slotu: `y = 176..200`, `x = 0..380`).
+/// `accent_color` sol vurgu şeridi hedef türünü belirtir (altın=etkileşim, yeşil=hasat/yemek, kırmızı=canlı, camgöbeği=inşa).
+pub fn draw_crosshair_target_pill(canvas: &mut DebugHudCanvas, text: &str, accent_color: u8) {
+    if text.is_empty() {
+        return;
+    }
+    let y0: usize = 179;
+    let h: usize = 17;
+    let max_chars = 58usize;
+    let visible_len = text.chars().count().min(max_chars);
+    let w = (visible_len * 6 + 15).min(380);
+    let x0: usize = 0;
+
+    // 1. Nordic-glass arka plan ve 1px kenarlık
+    canvas.fill_rect(x0, y0, w, h, HUD_BG);
+    canvas.draw_rect_border(x0, y0, w, h, 1, HUD_BORDER);
+
+    // 2. Hafif yuvarlatılmış (chamfered) köşeler
+    let y1 = y0 + h - 1;
+    let x1 = x0 + w - 1;
+    canvas.set_pixel(x0, y0, HUD_TRANSPARENT);
+    canvas.set_pixel(x1, y0, HUD_TRANSPARENT);
+    canvas.set_pixel(x0, y1, HUD_TRANSPARENT);
+    canvas.set_pixel(x1, y1, HUD_TRANSPARENT);
+
+    // 3. Sol hedef-türü renk vurgu şeridi (2px genişlik)
+    canvas.fill_rect(x0 + 1, y0 + 1, 2, h - 2, accent_color);
+
+    // 4. Okunaklı beyaz etiket metni (sol şeritten sonra nefes payı ile)
+    let clipped: String = text.chars().take(visible_len).collect();
+    canvas.draw_text_at(x0 + 8, y0 + 5, &clipped, HUD_WHITE, 1);
 }
 
 /// Survival 5 dakikalık başlangıç döngüsü rehberi (geriye uyumlu metin sürümü).

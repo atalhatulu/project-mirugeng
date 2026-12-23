@@ -135,6 +135,7 @@ pub fn sanitize_world_id(name: &str) -> String {
 }
 
 /// Verilen `dir` dizini içinde sanitized `id` için güvenli kayıt dosyası yolu döndürür.
+#[allow(dead_code)]
 pub fn world_save_path_in(dir: &std::path::Path, id: &str) -> PathBuf {
     let safe_id = sanitize_world_id(id);
     dir.join(format!("{safe_id}.save"))

@@ -1046,6 +1046,7 @@ pub fn draw_mode_wheel(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldManagerState {
     pub selected_idx: usize,
+    pub world_scroll: usize,
     pub pending_delete_idx: Option<usize>,
     pub new_world_name: String,
     pub new_world_seed: String,
@@ -1057,6 +1058,7 @@ impl Default for WorldManagerState {
     fn default() -> Self {
         Self {
             selected_idx: 0,
+            world_scroll: 0,
             pending_delete_idx: None,
             new_world_name: "YENI DUNYA".to_string(),
             new_world_seed: "216701546".to_string(),
@@ -1092,7 +1094,7 @@ pub enum WorldUiHit {
     CloseBtn,
 }
 
-const MAX_VISIBLE_WORLD_ROWS: usize = 5;
+pub const MAX_VISIBLE_WORLD_ROWS: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct UiRect {
@@ -1155,13 +1157,13 @@ impl WorldsPanelLayout {
         }
     }
 
-    fn hit_test(&self, lx: i32, ly: i32) -> Option<WorldUiHit> {
+    fn hit_test(&self, lx: i32, ly: i32, scroll: usize) -> Option<WorldUiHit> {
         if self.close_btn.contains(lx, ly) {
             return Some(WorldUiHit::CloseBtn);
         }
         for i in 0..self.visible_rows {
             if self.rows[i].contains(lx, ly) {
-                return Some(WorldUiHit::Row(i));
+                return Some(WorldUiHit::Row(scroll + i));
             }
         }
         if self.load_or_confirm_btn.contains(lx, ly) {
@@ -1257,6 +1259,8 @@ pub fn draw_worlds_panel(
     hover: Option<WorldUiHit>,
 ) {
     let confirming_delete = state.pending_delete_idx.is_some();
+    let max_scroll = worlds.len().saturating_sub(MAX_VISIBLE_WORLD_ROWS);
+    let scroll = state.world_scroll.min(max_scroll);
     let layout = WorldsPanelLayout::build(worlds.len(), confirming_delete);
     let sub = format!("{} KAYITLI DUNYA", worlds.len());
     canvas.draw_panel_frame("DUNYA YONETICISI", Some(&sub));
@@ -1272,9 +1276,10 @@ pub fn draw_worlds_panel(
 
     canvas.draw_text_at(24, 54, "KAYITLI DUNYALAR", HUD_GOLD, 1);
     if worlds.len() > MAX_VISIBLE_WORLD_ROWS {
-        let more = format!("+{} DAHA", worlds.len() - MAX_VISIBLE_WORLD_ROWS);
-        let mx = 488usize.saturating_sub(more.chars().count() * 6);
-        canvas.draw_text_at(mx, 54, &more, HUD_MUTED, 1);
+        let range_end = (scroll + layout.visible_rows).min(worlds.len());
+        let indicator = format!("{}-{} / {}", scroll + 1, range_end, worlds.len());
+        let mx = 488usize.saturating_sub(indicator.chars().count() * 6);
+        canvas.draw_text_at(mx, 54, &indicator, HUD_MUTED, 1);
     }
 
     if worlds.is_empty() {
@@ -1284,15 +1289,21 @@ pub fn draw_worlds_panel(
         let tx = 24 + 464usize.saturating_sub(msg.chars().count() * 6) / 2;
         canvas.draw_text_at(tx, 96, msg, HUD_MUTED, 1);
     } else {
-        for (i, w) in worlds.iter().take(layout.visible_rows).enumerate() {
-            let r = layout.rows[i];
+        for (vis_idx, w) in worlds
+            .iter()
+            .skip(scroll)
+            .take(layout.visible_rows)
+            .enumerate()
+        {
+            let actual_idx = scroll + vis_idx;
+            let r = layout.rows[vis_idx];
             let x = r.x as usize;
             let y = r.y as usize;
             let rw = r.w as usize;
             let rh = r.h as usize;
-            let is_sel = i == state.selected_idx;
-            let is_hov = hover == Some(WorldUiHit::Row(i));
-            let is_del = state.pending_delete_idx == Some(i);
+            let is_sel = actual_idx == state.selected_idx;
+            let is_hov = hover == Some(WorldUiHit::Row(actual_idx));
+            let is_del = state.pending_delete_idx == Some(actual_idx);
             let bg = if is_hov || is_sel { HUD_BTN_HOVER } else { HUD_BTN };
             let border = if is_del {
                 HUD_RED
@@ -1436,14 +1447,15 @@ pub fn draw_worlds_panel(
     );
 }
 
-/// Çoklu dünya yönetim paneli için ortak yerleşim tablosu üzerinden tıklama testi yapar.
-pub fn hit_test_worlds_panel(
+/// Çoklu dünya yönetim paneli için kaydırma destekli tıklama testi yapar.
+pub fn hit_test_worlds_panel_scrolled(
     mx: f32,
     my: f32,
     canvas_w: f32,
     canvas_h: f32,
     world_count: usize,
     confirming_delete: bool,
+    scroll: usize,
 ) -> Option<WorldUiHit> {
     let ox = (canvas_w as i32 - HUD_WIDTH as i32) / 2;
     let oy = (canvas_h as i32 - HUD_HEIGHT as i32) / 2;
@@ -1452,7 +1464,21 @@ pub fn hit_test_worlds_panel(
     if !(0..HUD_WIDTH as i32).contains(&lx) || !(0..HUD_HEIGHT as i32).contains(&ly) {
         return None;
     }
-    WorldsPanelLayout::build(world_count, confirming_delete).hit_test(lx, ly)
+    let clamped_scroll = scroll.min(world_count.saturating_sub(MAX_VISIBLE_WORLD_ROWS));
+    WorldsPanelLayout::build(world_count, confirming_delete).hit_test(lx, ly, clamped_scroll)
+}
+
+/// Çoklu dünya yönetim paneli için ortak yerleşim tablosu üzerinden tıklama testi yapar.
+#[allow(dead_code)]
+pub fn hit_test_worlds_panel(
+    mx: f32,
+    my: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+    world_count: usize,
+    confirming_delete: bool,
+) -> Option<WorldUiHit> {
+    hit_test_worlds_panel_scrolled(mx, my, canvas_w, canvas_h, world_count, confirming_delete, 0)
 }
 
 #[cfg(test)]
@@ -1582,5 +1608,57 @@ mod tests {
             menu_hit_test(tab_center(5), tab_y, 1280, 720, 0),
             Some(MENU_TAB_DEBUG)
         );
+    }
+
+    #[test]
+    fn test_hit_test_worlds_panel_scrolled_maps_rows_and_clamps() {
+        let cw = 1280.0f32;
+        let ch = 720.0f32;
+        let ox = (cw as i32 - HUD_WIDTH as i32) / 2;
+        let oy = (ch as i32 - HUD_HEIGHT as i32) / 2;
+        let center = |r: UiRect| ((ox + r.x + r.w / 2) as f32, (oy + r.y + r.h / 2) as f32);
+
+        let l = WorldsPanelLayout::build(8, false);
+        for vis_idx in 0..MAX_VISIBLE_WORLD_ROWS {
+            let (x, y) = center(l.rows[vis_idx]);
+            assert_eq!(
+                hit_test_worlds_panel_scrolled(x, y, cw, ch, 8, false, 2),
+                Some(WorldUiHit::Row(2 + vis_idx))
+            );
+        }
+        // Overscroll clamps to 8 - 5 = 3
+        for vis_idx in 0..MAX_VISIBLE_WORLD_ROWS {
+            let (x, y) = center(l.rows[vis_idx]);
+            assert_eq!(
+                hit_test_worlds_panel_scrolled(x, y, cw, ch, 8, false, 99),
+                Some(WorldUiHit::Row(3 + vis_idx))
+            );
+        }
+        // Fewer than 5 worlds always clamps scroll to 0
+        let (x0, y0) = center(l.rows[0]);
+        assert_eq!(
+            hit_test_worlds_panel_scrolled(x0, y0, cw, ch, 3, false, 5),
+            Some(WorldUiHit::Row(0))
+        );
+        let (x3, y3) = center(l.rows[3]);
+        assert_eq!(hit_test_worlds_panel_scrolled(x3, y3, cw, ch, 3, false, 5), None);
+
+        // Smoke-test rendering scrolled panel
+        let mut canvas = DebugHudCanvas::new();
+        let rows: Vec<WorldRowView<'_>> = (0..8)
+            .map(|i| WorldRowView {
+                name: "DUNYA",
+                seed: 100 + i as u32,
+                is_creative: i % 2 == 0,
+                day_count: i as u32 + 1,
+                is_active: i == 3,
+            })
+            .collect();
+        let st = WorldManagerState {
+            selected_idx: 3,
+            world_scroll: 2,
+            ..Default::default()
+        };
+        draw_worlds_panel(&mut canvas, &st, &rows, Some(WorldUiHit::Row(4)));
     }
 }

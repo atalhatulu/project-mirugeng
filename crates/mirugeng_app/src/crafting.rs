@@ -313,6 +313,29 @@ pub fn recipe_requires_workbench(recipe_idx: usize) -> bool {
     )
 }
 
+/// Verilen tarif indeksinin Survival modda oyuncuya acik (kesfedilmis) olup olmadigini doner.
+pub fn is_recipe_discovered(inv: &InventoryState, recipe_idx: usize) -> bool {
+    let Some(recipe) = RECIPES.get(recipe_idx) else {
+        return false;
+    };
+    let is_starter = matches!(
+        recipe.output,
+        crate::catalog::ITEM_WOOD_AXE
+            | crate::catalog::ITEM_WOOD_PICKAXE
+            | crate::catalog::ITEM_WOOD_SHOVEL
+            | crate::catalog::ITEM_WOOD_SWORD
+            | crate::catalog::ITEM_STICK
+            | crate::catalog::ITEM_CAMPFIRE
+            | 10 // MESALE
+    );
+    is_starter
+        || inv.is_item_discovered(recipe.output)
+        || recipe
+            .inputs
+            .iter()
+            .any(|&(item, _)| inv.is_item_discovered(item))
+}
+
 impl InventoryState {
     pub fn can_craft(&self, recipe_idx: usize) -> bool {
         let Some(recipe) = RECIPES.get(recipe_idx) else {
@@ -741,5 +764,39 @@ mod tests {
             );
         }
         assert!(!recipe_requires_workbench(usize::MAX));
+    }
+
+    #[test]
+    fn test_is_recipe_discovered_starters_and_unlocks() {
+        let mut inv = InventoryState::new_survival();
+        // Yeni survival oyuncusunda temel ahşap aletler, çubuk, kamp ateşi ve meşale açık olmalı
+        for starter in [
+            crate::catalog::ITEM_WOOD_AXE,
+            crate::catalog::ITEM_WOOD_PICKAXE,
+            crate::catalog::ITEM_WOOD_SHOVEL,
+            crate::catalog::ITEM_WOOD_SWORD,
+            crate::catalog::ITEM_STICK,
+            crate::catalog::ITEM_CAMPFIRE,
+            10, // MESALE
+        ] {
+            assert!(
+                is_recipe_discovered(&inv, recipe_idx_for(starter)),
+                "baslangic tarifi {starter} acik olmali"
+            );
+        }
+        let iron_ingot_r = recipe_idx_for(crate::catalog::ITEM_IRON_INGOT);
+        let leather_vest_r = recipe_idx_for(crate::catalog::ITEM_LEATHER_VEST);
+        assert!(!is_recipe_discovered(&inv, iron_ingot_r));
+        assert!(!is_recipe_discovered(&inv, leather_vest_r));
+        assert!(!is_recipe_discovered(&inv, usize::MAX));
+
+        // Demir cevheri keşfedilince demir külçe açılır
+        inv.discover_item(crate::catalog::ITEM_IRON_ORE);
+        assert!(is_recipe_discovered(&inv, iron_ingot_r));
+        assert!(!is_recipe_discovered(&inv, leather_vest_r));
+
+        // Deri keşfedilince deri yelek açılır
+        inv.discover_item(crate::catalog::ITEM_LEATHER);
+        assert!(is_recipe_discovered(&inv, leather_vest_r));
     }
 }

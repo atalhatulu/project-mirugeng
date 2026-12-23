@@ -165,7 +165,7 @@ pub(crate) const CREATIVE_PER_PAGE: usize = CREATIVE_ROWS * CREATIVE_COLS;
 pub(crate) fn craft_filter_rect(idx: usize) -> (usize, usize, usize, usize) {
     let total_w = 464usize;
     let gap = 6usize;
-    let w = (total_w - gap * 2) / 3;
+    let w = (total_w - gap * 3) / 4;
     let x = CRAFT_X + idx * (w + gap);
     (x, CRAFT_FILTER_Y, w, CRAFT_FILTER_H)
 }
@@ -223,15 +223,29 @@ pub(crate) fn creative_filtered_items(query: &str) -> Vec<usize> {
 }
 
 pub(crate) fn filtered_recipe_indices(filter: u8) -> Vec<usize> {
-    let cat = match filter {
-        0 => crate::crafting::RecipeCategory::Tools,
-        1 => crate::crafting::RecipeCategory::Survival,
-        _ => crate::crafting::RecipeCategory::Building,
-    };
     crate::crafting::RECIPES
         .iter()
         .enumerate()
-        .filter_map(|(i, r)| (r.category == cat).then_some(i))
+        .filter_map(|(i, r)| {
+            let matches = match filter {
+                0 => true,
+                1 => r.category == crate::crafting::RecipeCategory::Tools,
+                2 => r.category == crate::crafting::RecipeCategory::Survival,
+                _ => r.category == crate::crafting::RecipeCategory::Building,
+            };
+            matches.then_some(i)
+        })
+        .collect()
+}
+
+pub(crate) fn filtered_recipe_indices_for_mode(
+    inv: &InventoryState,
+    filter: u8,
+    is_creative: bool,
+) -> Vec<usize> {
+    filtered_recipe_indices(filter)
+        .into_iter()
+        .filter(|&i| is_creative || crate::crafting::is_recipe_discovered(inv, i))
         .collect()
 }
 
@@ -517,7 +531,7 @@ pub struct InventoryState {
     pub ui_tab: u8,
     pub hover_slot: Option<usize>,
     pub craft_hover: Option<usize>,
-    /// 0 = ALETLER, 1 = HAYATTA KALMA, 2 = YAPI
+    /// 0 = TUMU, 1 = ALET, 2 = HAYAT, 3 = INSA
     pub craft_filter: u8,
     /// Atölye sağ birleştirme panelinde seçili tarif indeksi (`RECIPES`).
     pub craft_selected: Option<usize>,
@@ -1130,23 +1144,30 @@ fn draw_slot(
             HUD_CYAN
         };
         canvas.fill_rect(bar_x, y + 4 + (bar_h_total - bar_h), 3, bar_h, bar_col);
-        // Alet dayanıklılık çubuğu (yalnızca hasar almış aletlerde görünür).
+        // Alet dayanıklılık çubuğu (dayanıklı tüm aletlerde dolu ve hasarlıyken görünür).
         let max_dur = crate::catalog::max_durability_for(entry.role);
-        if st.durability > 0 && st.durability < max_dur {
+        if max_dur > 0 {
             let dfrac = (st.durability as f32 / max_dur as f32).clamp(0.0, 1.0);
             let dw_total = SLOT_SIZE - 12;
             let dx = x + 4;
-            let dy = y + SLOT_SIZE - 4;
+            let dy = y + SLOT_SIZE - 5;
+            canvas.fill_rect(dx.saturating_sub(1), dy.saturating_sub(1), dw_total + 2, 4, HUD_BG);
             canvas.fill_rect(dx, dy, dw_total, 2, HUD_INPUT_BG);
-            let dw = ((dw_total as f32) * dfrac).round().clamp(1.0, dw_total as f32) as usize;
-            let dcol = if dfrac <= 0.25 {
-                HUD_RED
-            } else if dfrac <= 0.55 {
+            let dw = if dfrac <= 0.0 {
+                0
+            } else {
+                ((dw_total as f32) * dfrac).round().clamp(1.0, dw_total as f32) as usize
+            };
+            let dcol = if dfrac > 0.60 {
+                HUD_GREEN
+            } else if dfrac >= 0.25 {
                 HUD_GOLD
             } else {
-                HUD_GREEN
+                HUD_RED
             };
-            canvas.fill_rect(dx, dy, dw, 2, dcol);
+            if dw > 0 {
+                canvas.fill_rect(dx, dy, dw, 2, dcol);
+            }
         }
     }
 }
@@ -1212,11 +1233,18 @@ pub fn draw_hotbar(canvas: &mut DebugHudCanvas, inv: &InventoryState, mode_label
         let is_act = i == inv.active_slot;
         let stack = inv.slots[i];
 
-        // Yarı-saydam koyu kutu + ince çerçeve
-        canvas.fill_rect(sx, y0, slot_w, slot_h, if is_act { HUD_BTN_HOVER } else { HUD_BG });
-        canvas.draw_rect_border(sx, y0, slot_w, slot_h, 1, HUD_BORDER);
+        // Yarı-saydam koyu kutu + kontrastlı çerçeve
+        canvas.fill_rect(sx, y0, slot_w, slot_h, if is_act { HUD_BTN_HOVER } else { HUD_INPUT_BG });
+        canvas.draw_rect_border(
+            sx,
+            y0,
+            slot_w,
+            slot_h,
+            1,
+            if is_act { HUD_GOLD } else { HUD_BORDER },
+        );
 
-        // Aktif slotta 2. görseldeki gibi beyaz köşe braketleri + alt vurgu çizgisi
+        // Aktif slotta beyaz köşe braketleri + alt vurgu çizgisi
         if is_act {
             canvas.draw_corner_brackets(
                 sx.saturating_sub(2),
@@ -1227,7 +1255,7 @@ pub fn draw_hotbar(canvas: &mut DebugHudCanvas, inv: &InventoryState, mode_label
                 2,
                 HUD_WHITE,
             );
-            canvas.fill_rect(sx + 8, y0 + slot_h + 3, slot_w - 16, 2, HUD_WHITE);
+            canvas.fill_rect(sx + 8, y0 + slot_h + 3, slot_w - 16, 2, HUD_GOLD);
         }
 
         // Sol-üst slot numarası (1..9)
@@ -1242,12 +1270,37 @@ pub fn draw_hotbar(canvas: &mut DebugHudCanvas, inv: &InventoryState, mode_label
 
         if let Some(st) = stack {
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
-            draw_item_icon(canvas, sx + (slot_w - 20) / 2, y0 + 11, 20, entry);
+            draw_item_icon(canvas, sx + (slot_w - 20) / 2, y0 + 10, 20, entry);
             let extra_v = inv.voxel_remainder.get(st.item).copied().unwrap_or(0) as u64;
             let cs = format_stack_badge(st, extra_v);
             if !cs.is_empty() {
                 let cx = sx + slot_w.saturating_sub(cs.chars().count() * 6 + 2);
                 canvas.draw_text_at(cx, y0 + slot_h - 10, &cs, HUD_WHITE, 1);
+            }
+            // Alet dayanıklılık çubuğu (dolu ve hasarlı tüm dayanıklı aletlerde görünür)
+            let max_dur = crate::catalog::max_durability_for(entry.role);
+            if max_dur > 0 {
+                let dfrac = (st.durability as f32 / max_dur as f32).clamp(0.0, 1.0);
+                let dw_total = slot_w - 10;
+                let dx = sx + 5;
+                let dy = y0 + slot_h - 5;
+                canvas.fill_rect(dx.saturating_sub(1), dy.saturating_sub(1), dw_total + 2, 4, HUD_BG);
+                canvas.fill_rect(dx, dy, dw_total, 2, HUD_INPUT_BG);
+                let dw = if dfrac <= 0.0 {
+                    0
+                } else {
+                    ((dw_total as f32) * dfrac).round().clamp(1.0, dw_total as f32) as usize
+                };
+                let dcol = if dfrac > 0.60 {
+                    HUD_GREEN
+                } else if dfrac >= 0.25 {
+                    HUD_GOLD
+                } else {
+                    HUD_RED
+                };
+                if dw > 0 {
+                    canvas.fill_rect(dx, dy, dw, 2, dcol);
+                }
             }
         }
     }
@@ -1552,7 +1605,49 @@ fn draw_combining_slot(
     }
 }
 
-fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState, near_campfire: bool) {
+fn draw_craft_tab_icon(canvas: &mut DebugHudCanvas, idx: usize, x: usize, y: usize, active: bool) {
+    let fg = if active { HUD_GOLD } else { HUD_MUTED };
+    let hi = if active { HUD_WHITE } else { HUD_BORDER };
+    match idx {
+        // TUMU: 2x2 grid ikonu
+        0 => {
+            canvas.fill_rect(x, y + 1, 3, 3, fg);
+            canvas.fill_rect(x + 4, y + 1, 3, 3, hi);
+            canvas.fill_rect(x, y + 5, 3, 3, hi);
+            canvas.fill_rect(x + 4, y + 5, 3, 3, fg);
+        }
+        // ALET: kompakt kazma/balta silueti
+        1 => {
+            canvas.fill_rect(x + 3, y + 1, 2, 7, fg);
+            canvas.fill_rect(x, y, 7, 2, hi);
+            canvas.set_pixel(x, y + 2, hi);
+            canvas.set_pixel(x + 6, y + 2, hi);
+        }
+        // HAYAT: kompakt alev / kalp ikonu
+        2 => {
+            let flame = if active { HUD_RED } else { HUD_MUTED };
+            canvas.fill_rect(x + 2, y + 2, 3, 6, flame);
+            canvas.fill_rect(x + 1, y + 4, 5, 3, flame);
+            canvas.fill_rect(x + 3, y + 4, 1, 2, if active { HUD_GOLD } else { HUD_BORDER });
+            canvas.set_pixel(x + 3, y + 1, fg);
+        }
+        // INSA: kompakt küp / tuğla ikonu
+        _ => {
+            let blk = if active { HUD_CYAN } else { HUD_MUTED };
+            canvas.fill_rect(x, y + 1, 7, 6, blk);
+            canvas.fill_rect(x, y + 1, 7, 2, hi);
+            canvas.fill_rect(x + 3, y + 3, 1, 4, HUD_INPUT_BG);
+            canvas.fill_rect(x, y + 4, 7, 1, HUD_INPUT_BG);
+        }
+    }
+}
+
+fn draw_craft_tab(
+    canvas: &mut DebugHudCanvas,
+    inv: &InventoryState,
+    near_campfire: bool,
+    is_creative: bool,
+) {
     let mut total_mass_kg = 0.0f32;
     for item_idx in 0..CATALOG_ITEMS.len() {
         let count = inv.count_item(item_idx);
@@ -1561,24 +1656,62 @@ fn draw_craft_tab(canvas: &mut DebugHudCanvas, inv: &InventoryState, near_campfi
         }
     }
 
-    // Kategori filtre çubuğu
+    // Survival modda başlık sağ üstünde KESFEDILEN: X/Y rozeti
+    let total_recipes = crate::crafting::RECIPES.len();
+    let discovered_total = (0..total_recipes)
+        .filter(|&i| crate::crafting::is_recipe_discovered(inv, i))
+        .count();
+    if !is_creative {
+        let badge = format!("KESFEDILEN: {discovered_total}/{total_recipes}");
+        let bw = badge.len() * 6 + 12;
+        let bx = (CRAFT_X + 464).saturating_sub(bw);
+        let by = 13usize;
+        canvas.fill_rect(bx, by, bw, 16, HUD_INPUT_BG);
+        canvas.draw_rect_border(bx, by, bw, 16, 1, HUD_GOLD);
+        canvas.draw_text_at(bx + 6, by + 4, &badge, HUD_GOLD, 1);
+    }
+
+    // Kategori filtre çubuğu (TUMU, ALET, HAYAT, INSA) + piksel ikon + amber/altın alt çizgi
     canvas.fill_rect(CRAFT_X, CRAFT_FILTER_Y + CRAFT_FILTER_H - 1, 464, 1, HUD_BORDER);
-    let filter_labels = [
-        format!("ALETLER ({})", filtered_recipe_indices(0).len()),
-        format!("HAYATTA KALMA ({})", filtered_recipe_indices(1).len()),
-        format!("YAPI ({})", filtered_recipe_indices(2).len()),
-    ];
-    for (fi, label) in filter_labels.iter().enumerate() {
+    let tab_names = ["TUMU", "ALET", "HAYAT", "INSA"];
+    for fi in 0..4usize {
         let (fx, fy, fw, fh) = craft_filter_rect(fi);
         let active = inv.craft_filter as usize == fi;
+        let count = filtered_recipe_indices_for_mode(inv, fi as u8, is_creative).len();
+        let label = format!("{} ({count})", tab_names[fi]);
+        canvas.fill_rect(
+            fx,
+            fy,
+            fw,
+            fh.saturating_sub(1),
+            if active { HUD_TAB_AMBER } else { HUD_INPUT_BG },
+        );
+        canvas.draw_rect_border(
+            fx,
+            fy,
+            fw,
+            fh.saturating_sub(1),
+            1,
+            if active { HUD_GOLD } else { HUD_BORDER },
+        );
         if active {
             canvas.fill_rect(fx, fy + fh - 2, fw, 2, HUD_GOLD);
         }
-        let tx = fx + fw.saturating_sub(label.len() * 6) / 2;
-        canvas.draw_text_at(tx, fy + 4, label, if active { HUD_WHITE } else { HUD_MUTED }, 1);
+        let icon_w = 10usize;
+        let text_w = label.len() * 6;
+        let content_w = icon_w + text_w;
+        let start_x = fx + fw.saturating_sub(content_w) / 2;
+        draw_craft_tab_icon(canvas, fi, start_x, fy + 4, active);
+        canvas.draw_text_at(
+            start_x + icon_w,
+            fy + 4,
+            &label,
+            if active { HUD_WHITE } else { HUD_MUTED },
+            1,
+        );
     }
 
-    let indices = filtered_recipe_indices(inv.craft_filter);
+    let indices = filtered_recipe_indices_for_mode(inv, inv.craft_filter, is_creative);
     let max_scroll = indices.len().saturating_sub(CRAFT_VISIBLE_ROWS);
     let scroll = inv.craft_scroll.min(max_scroll);
 
@@ -2038,7 +2171,7 @@ pub fn draw_inventory_menu_ex(
     if inv.ui_tab == 2 && is_creative {
         draw_creative_catalog_tab(canvas, inv, ext_w, ext_h, cursor_x, cursor_y);
     } else if inv.ui_tab == 1 {
-        draw_craft_tab(canvas, inv, near_campfire);
+        draw_craft_tab(canvas, inv, near_campfire, is_creative);
     } else {
         draw_inventory_tab(canvas, inv, ext_w, ext_h, cursor_x, cursor_y, near_campfire);
     }
@@ -2419,7 +2552,7 @@ impl crate::MirugengApp {
         }
 
         if self.inventory.ui_tab == 1 {
-            for fi in 0..3usize {
+            for fi in 0..4usize {
                 let (fx, fy, fw, fh) = craft_filter_rect(fi);
                 if lx >= fx as i32
                     && lx < (fx + fw) as i32
@@ -2437,7 +2570,11 @@ impl crate::MirugengApp {
                     return;
                 }
             }
-            let indices = filtered_recipe_indices(self.inventory.craft_filter);
+            let indices = filtered_recipe_indices_for_mode(
+                &self.inventory,
+                self.inventory.craft_filter,
+                is_creative,
+            );
             let max_scroll = indices.len().saturating_sub(CRAFT_VISIBLE_ROWS);
             let scroll = self.inventory.craft_scroll.min(max_scroll);
             if max_scroll > 0 {
@@ -2790,7 +2927,7 @@ mod tests {
 
     #[test]
     fn test_craft_tab_recipes_fit_inside_hud_height() {
-        for filter in 0..3u8 {
+        for filter in 0..4u8 {
             let indices = filtered_recipe_indices(filter);
             assert!(!indices.is_empty(), "kategori {filter} bos olmamali");
             let vis = indices.len().min(CRAFT_VISIBLE_ROWS);

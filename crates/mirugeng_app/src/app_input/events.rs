@@ -152,14 +152,34 @@ impl MirugengApp {
                 self.handle_mouse_input(event_loop, state, button);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
+                };
+                if self.inventory.open && self.inventory.ui_tab == 1 {
+                    if dy.abs() > 0.05 {
+                        let indices =
+                            crate::inventory::filtered_recipe_indices(self.inventory.craft_filter);
+                        let max_scroll = indices
+                            .len()
+                            .saturating_sub(crate::inventory::CRAFT_VISIBLE_ROWS);
+                        let cur = self.inventory.craft_scroll.min(max_scroll);
+                        let next = if dy < 0.0 {
+                            (cur + 1).min(max_scroll)
+                        } else {
+                            cur.saturating_sub(1)
+                        };
+                        if next != self.inventory.craft_scroll {
+                            self.inventory.craft_scroll = next;
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if self.inventory.open
                     && self.inventory.ui_tab == 2
                     && self.game_mode == crate::chat::GameMode::Creative
                 {
-                    let dy = match delta {
-                        winit::event::MouseScrollDelta::LineDelta(_, y) => y,
-                        winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
-                    };
                     if dy.abs() > 0.05 {
                         let items = crate::inventory::creative_filtered_items(
                             &self.inventory.creative_search,
@@ -180,6 +200,25 @@ impl MirugengApp {
                     }
                     return;
                 }
+                if self.worlds_panel_open {
+                    if dy.abs() > 0.05 {
+                        let max_scroll = self
+                            .world_list_cache
+                            .len()
+                            .saturating_sub(crate::ui_menu::MAX_VISIBLE_WORLD_ROWS);
+                        let cur = self.world_manager.world_scroll.min(max_scroll);
+                        let next = if dy < 0.0 {
+                            (cur + 1).min(max_scroll)
+                        } else {
+                            cur.saturating_sub(1)
+                        };
+                        if next != self.world_manager.world_scroll {
+                            self.world_manager.world_scroll = next;
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if !self.menu_open
                     && !self.worlds_panel_open
                     && !self.inventory.open
@@ -188,10 +227,6 @@ impl MirugengApp {
                     && !self.mode_wheel.open
                     && self.cursor_locked
                 {
-                    let dy = match delta {
-                        winit::event::MouseScrollDelta::LineDelta(_, y) => y,
-                        winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
-                    };
                     if self.tool_mode == crate::build_mode::ToolMode::Build {
                         if dy.abs() > 0.05 {
                             let step = if dy > 0.0 { 1 } else { -1 };

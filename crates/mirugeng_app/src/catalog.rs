@@ -598,8 +598,12 @@ pub const CATALOG_ITEMS: [CatalogEntry; 48] = [
     },
 ];
 
-/// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç veya meyve).
+/// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç, yiyecek, düşen eşya veya istasyon).
 pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, size: usize, entry: &CatalogEntry) {
+    if size < 4 {
+        canvas.fill_rect(x, y, size.max(1), size.max(1), entry.primary_col);
+        return;
+    }
     match entry.role {
         ItemRole::WoodAxe | ItemRole::StoneAxe | ItemRole::IronAxe => {
             let is_wood = entry.role == ItemRole::WoodAxe;
@@ -619,27 +623,32 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                 HUD_ICON_STONE_DARK
             };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // Dikey voksel balta ikonu: ahşap sap + koyu deri sargı + X-ip + sol kavisli bıçak + sağ arka çekiç
+            // Dikey voksel balta ikonu: koyu siluet kontur + ahşap sap + deri sargı + X-ip + kavisli bıçak
             let cx = x + (size * 56 / 100);
             let sw = (size / 7).max(2);
-            // Ahşap sap
-            canvas.fill_rect(cx, y + 3, sw, size.saturating_sub(5), HUD_ICON_WOOD);
-            // Koyu kahverengi deri sargı şeritleri (sapın orta-altı)
+            let sh = size.saturating_sub(5);
+            canvas.fill_rect(cx.saturating_sub(1), y + 2, sw + 2, sh + 2, HUD_INPUT_BG);
+            canvas.fill_rect(cx, y + 3, sw, sh, HUD_ICON_WOOD);
+            canvas.fill_rect(cx, y + 3, 1, sh, HUD_ICON_SAND);
             let g1 = y + (size * 52 / 100);
             let g2 = y + (size * 68 / 100);
             canvas.fill_rect(cx, g1, sw, 2, HUD_ICON_BARK);
             canvas.fill_rect(cx, g2, sw, 2, HUD_ICON_BARK);
-            // Sol tarafta kavisli bıçak (keskin parlak dış ağız)
-            let bw = (size * 30 / 100).max(5);
-            let bh = (size * 38 / 100).max(7);
+            // Sol kavisli bıçak + koyu kontur
+            let bw = (size * 34 / 100).max(5);
+            let bh = (size * 40 / 100).max(7);
             let bx = cx.saturating_sub(bw);
             let by = y + 3;
+            canvas.fill_rect(bx.saturating_sub(1), by, bw + 2, bh, HUD_INPUT_BG);
             canvas.fill_rect(bx + 1, by + 1, bw.saturating_sub(1), bh.saturating_sub(2), head_col);
             canvas.fill_rect(bx, by + 2, 2, bh.saturating_sub(4), edge_col);
             canvas.fill_rect(bx + bw.saturating_sub(2), by + 2, 2, bh.saturating_sub(4), dark_col);
-            // Sağ tarafta küçük arka çekiç ucu
-            canvas.fill_rect(cx + sw, by + 3, (bw / 2).max(2), (bh / 2).max(3), dark_col);
-            // Üstte bej/altın X-ip bağlama sargısı
+            // Sağ arka çekiç ucu
+            let pw = (bw / 2).max(2);
+            let ph = (bh / 2).max(3);
+            canvas.fill_rect(cx + sw, by + 2, pw + 1, ph + 2, HUD_INPUT_BG);
+            canvas.fill_rect(cx + sw, by + 3, pw, ph, dark_col);
+            // Altın X-ip bağlama
             canvas.fill_rect(cx.saturating_sub(1), by + 2, sw + 2, 2, HUD_GOLD);
             canvas.fill_rect(cx, by + 4, sw, 2, HUD_ICON_SAND);
             return;
@@ -662,19 +671,24 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                 HUD_ICON_STONE_DARK
             };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // 2. görsel: dikey sap + koyu deri kavrama + bej X-ip + iki yana kavisli taş/ahşap kazma kolları
-            let cx = x + size / 2 - 1;
+            // Dikey sap + koyu kontur + deri kavrama + X-ip + kavisli çift uçlu kazma başı
+            let cx = x + (size / 2).saturating_sub(1);
             let sw = (size / 8).max(2);
-            canvas.fill_rect(cx, y + 3, sw, size.saturating_sub(5), HUD_ICON_WOOD);
+            let sh = size.saturating_sub(5);
+            canvas.fill_rect(cx.saturating_sub(1), y + 2, sw + 2, sh + 2, HUD_INPUT_BG);
+            canvas.fill_rect(cx, y + 3, sw, sh, HUD_ICON_WOOD);
+            canvas.fill_rect(cx, y + 3, 1, sh, HUD_ICON_SAND);
             canvas.fill_rect(cx, y + (size * 58 / 100), sw, 3, HUD_ICON_BARK);
             canvas.fill_rect(cx, y + (size * 76 / 100), sw, 2, HUD_ICON_BARK);
-            // Kavisli çift uçlu kazma kolu
             let top_y = y + 4;
-            canvas.fill_rect(x + 4, top_y, size.saturating_sub(8), 3, head_col);
+            let hw = size.saturating_sub(8);
+            canvas.fill_rect(x + 3, top_y.saturating_sub(1), hw + 2, 5, HUD_INPUT_BG);
+            canvas.fill_rect(x + 4, top_y, hw, 3, head_col);
+            canvas.fill_rect(x + 1, top_y + 1, 4, 5, HUD_INPUT_BG);
             canvas.fill_rect(x + 2, top_y + 2, 3, 3, dark_col);
+            canvas.fill_rect(x + size.saturating_sub(5), top_y + 1, 4, 5, HUD_INPUT_BG);
             canvas.fill_rect(x + size.saturating_sub(5), top_y + 2, 3, 3, dark_col);
             canvas.fill_rect(x + 5, top_y, size.saturating_sub(10), 1, edge_col);
-            // X-ip bağlama
             canvas.fill_rect(cx.saturating_sub(1), top_y, sw + 2, 3, HUD_GOLD);
             return;
         }
@@ -696,19 +710,22 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                 HUD_ICON_STONE_DARK
             };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // 2. görsel: üstte T-sap + koyu deri sargı + altta sivri uçlu geniş kürek kepçesi
-            let cx = x + size / 2 - 1;
+            // Üst T-sap + koyu kontur + deri sargı + geniş sivri kepçe
+            let cx = x + (size / 2).saturating_sub(1);
             let sw = (size / 8).max(2);
-            // Üst T-kabza
+            canvas.fill_rect(cx.saturating_sub(4), y + 1, sw + 8, 5, HUD_INPUT_BG);
             canvas.fill_rect(cx.saturating_sub(3), y + 2, sw + 6, 3, HUD_ICON_WOOD);
-            canvas.fill_rect(cx, y + 4, sw, (size * 48 / 100).max(6), HUD_ICON_WOOD);
+            let sh = (size * 48 / 100).max(5);
+            canvas.fill_rect(cx.saturating_sub(1), y + 4, sw + 2, sh, HUD_INPUT_BG);
+            canvas.fill_rect(cx, y + 4, sw, sh, HUD_ICON_WOOD);
             canvas.fill_rect(cx, y + (size * 28 / 100), sw, 3, HUD_ICON_BARK);
-            // Kepçe + X-ip sargısı
-            let kw = (size * 42 / 100).max(8);
-            let kh = (size * 40 / 100).max(8);
-            let kx = x + (size - kw) / 2;
+            let kw = (size * 44 / 100).max(8);
+            let kh = (size * 40 / 100).max(7);
+            let kx = x + size.saturating_sub(kw) / 2;
             let ky = y + size.saturating_sub(kh + 2);
+            canvas.fill_rect(kx.saturating_sub(1), ky.saturating_sub(1), kw + 2, kh + 1, HUD_INPUT_BG);
             canvas.fill_rect(kx, ky, kw, kh.saturating_sub(2), head_col);
+            canvas.fill_rect(kx + 1, ky + 1, kw.saturating_sub(4), 1, edge_col);
             canvas.fill_rect(kx + 2, ky + kh.saturating_sub(2), kw.saturating_sub(4), 2, edge_col);
             canvas.draw_rect_border(kx, ky, kw, kh.saturating_sub(1), 1, dark_col);
             canvas.fill_rect(cx.saturating_sub(1), ky.saturating_sub(1), sw + 2, 2, HUD_GOLD);
@@ -732,35 +749,89 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                 HUD_ICON_STONE_DARK
             };
             let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
-            // 2. görsel: dikey kılıç — üstte uzun sivri namlu + taş uçlu siperlik & X-ip + deri kabza + taş topuz
-            let cx = x + size / 2 - 2;
+            // Dikey kılıç: koyu kontur + parlak sivri namlu + siperlik + kabza + topuz
+            let cx = x + (size / 2).saturating_sub(2);
             let bw = 4usize;
             let guard_y = y + (size * 64 / 100);
-            // Uzun namlu
-            canvas.fill_rect(cx, y + 3, bw, guard_y.saturating_sub(y + 3), blade_col);
+            let blade_h = guard_y.saturating_sub(y + 3);
+            canvas.fill_rect(cx.saturating_sub(1), y + 1, bw + 2, blade_h + 3, HUD_INPUT_BG);
+            canvas.fill_rect(cx, y + 3, bw, blade_h, blade_col);
             canvas.fill_rect(cx + 1, y + 2, 2, 2, edge_col);
-            canvas.fill_rect(cx, y + 4, 1, guard_y.saturating_sub(y + 5), edge_col);
-            canvas.fill_rect(cx + bw - 1, y + 4, 1, guard_y.saturating_sub(y + 5), dark_col);
-            // Siperlik (crossguard) + ortada X-ip
+            canvas.fill_rect(cx, y + 4, 1, blade_h.saturating_sub(2), edge_col);
+            canvas.fill_rect(cx + bw - 1, y + 4, 1, blade_h.saturating_sub(2), dark_col);
+            // Siperlik
+            canvas.fill_rect(cx.saturating_sub(5), guard_y.saturating_sub(1), bw + 10, 5, HUD_INPUT_BG);
             canvas.fill_rect(cx.saturating_sub(4), guard_y, bw + 8, 3, dark_col);
             canvas.fill_rect(cx.saturating_sub(2), guard_y, bw + 4, 3, HUD_ICON_WOOD);
             canvas.fill_rect(cx, guard_y, bw, 3, HUD_GOLD);
-            // Deri kabza + alt taş topuz
-            canvas.fill_rect(cx + 1, guard_y + 3, 2, size.saturating_sub((guard_y - y) + 6).max(3), HUD_ICON_BARK);
-            canvas.fill_rect(cx, y + size - 4, bw, 2, blade_col);
+            // Deri kabza + topuz
+            let grip_h = size.saturating_sub((guard_y - y) + 6).max(3);
+            canvas.fill_rect(cx, guard_y + 3, bw, grip_h, HUD_INPUT_BG);
+            canvas.fill_rect(cx + 1, guard_y + 3, 2, grip_h, HUD_ICON_BARK);
+            canvas.fill_rect(cx, y + size.saturating_sub(4), bw, 2, blade_col);
             return;
         }
         ItemRole::ConsumableFood => {
-            // Orman meyvesi salkımı: üstte yeşil yaprak + 3 kırmızı meyve + beyaz parlama
+            if entry.name == "PISMIS YEMEK" {
+                // Kızarmış sıcak biftek/yemek: koyu kenar + altın-kahve et + ızgara çizgileri + parlama
+                let pad = 2;
+                let mw = size.saturating_sub(pad * 2);
+                let mh = (size * 66 / 100).max(8);
+                let mx = x + pad;
+                let my = y + size.saturating_sub(mh) / 2 + 1;
+                canvas.fill_rect(mx, my, mw, mh, HUD_ICON_BARK);
+                canvas.fill_rect(mx + 1, my + 1, mw.saturating_sub(2), mh.saturating_sub(2), HUD_ICON_WOOD);
+                canvas.fill_rect(mx + 2, my + 2, mw.saturating_sub(5), mh.saturating_sub(5), HUD_GOLD);
+                // Koyu ızgara izleri
+                let g1 = mx + mw / 3;
+                let g2 = mx + (mw * 2) / 3;
+                canvas.fill_rect(g1, my + 2, 1, mh.saturating_sub(4), HUD_ICON_BARK);
+                canvas.fill_rect(g2, my + 2, 1, mh.saturating_sub(4), HUD_ICON_BARK);
+                // Üst parlama + küçük kemik ucu
+                canvas.fill_rect(mx + 3, my + 2, (mw / 3).max(2), 1, HUD_ICON_YELLOW);
+                canvas.fill_rect(mx + mw.saturating_sub(4), my + mh / 2 - 1, 3, 3, HUD_WHITE);
+                canvas.draw_rect_border(mx, my, mw, mh, 1, HUD_INPUT_BG);
+                return;
+            }
+            if entry.name == "CIG ET" {
+                // Çiğ kırmızı et: koyu kontur + parlak kırmızı gövde + açık yağ damarları + beyaz kemik
+                let pad = 2;
+                let mw = size.saturating_sub(pad * 2);
+                let mh = (size * 64 / 100).max(8);
+                let mx = x + pad;
+                let my = y + size.saturating_sub(mh) / 2 + 1;
+                canvas.fill_rect(mx, my, mw, mh, HUD_RED);
+                canvas.fill_rect(mx, my + mh.saturating_sub(3), mw, 3, HUD_ICON_BARK);
+                // Yağ damarı ve kemik ucu
+                canvas.fill_rect(mx + 3, my + 2, mw.saturating_sub(8), 2, HUD_ICON_SNOW);
+                canvas.fill_rect(mx + 2, my + mh / 2, (mw / 2).max(3), 1, HUD_WHITE);
+                canvas.fill_rect(mx + mw.saturating_sub(5), my + mh / 2 - 2, 4, 4, HUD_WHITE);
+                canvas.draw_rect_border(mx, my, mw, mh, 1, HUD_INPUT_BG);
+                return;
+            }
+            // Orman meyvesi salkımı: üstte yeşil yaprak + koyu gölgeli 3 kırmızı meyve + parlama
             let mid = size / 2;
-            canvas.fill_rect(x + mid - 4, y + 3, 8, 3, HUD_GREEN);
-            canvas.fill_rect(x + mid - 1, y + 2, 2, 3, HUD_ICON_GRASS);
+            canvas.fill_rect(x + mid.saturating_sub(4), y + 3, 8, 3, HUD_GREEN);
+            canvas.fill_rect(x + mid.saturating_sub(1), y + 2, 2, 3, HUD_ICON_GRASS);
             let r = (size as f32 * 0.22).max(3.0);
+            let r_out = r + 0.7;
             let centers = [
                 (x as f32 + size as f32 * 0.36, y as f32 + size as f32 * 0.56),
                 (x as f32 + size as f32 * 0.64, y as f32 + size as f32 * 0.56),
                 (x as f32 + size as f32 * 0.50, y as f32 + size as f32 * 0.72),
             ];
+            for &(cx, cy) in &centers {
+                for py in y..(y + size) {
+                    for px in x..(x + size) {
+                        let dx = px as f32 + 0.5 - cx;
+                        let dy = py as f32 + 0.5 - cy;
+                        let d2 = dx * dx + dy * dy;
+                        if d2 <= r_out * r_out {
+                            canvas.set_pixel(px, py, HUD_INPUT_BG);
+                        }
+                    }
+                }
+            }
             for &(cx, cy) in &centers {
                 for py in y..(y + size) {
                     for px in x..(x + size) {
@@ -779,18 +850,16 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             return;
         }
         ItemRole::WaterBucket => {
-            // Metalik kova gövdesi + parlak cyan su yüzeyi + beyaz parlama
+            // Metalik kova gövdesi + koyu dış kontur + parlak cyan su yüzeyi + beyaz parlama
             let bx = x + 3;
             let by = y + (size * 34 / 100);
             let bw = size.saturating_sub(6);
             let bh = size.saturating_sub((size * 34 / 100) + 2);
-            // Üst taşıma sapı (kulp)
             canvas.draw_rect_border(bx + 2, y + 2, bw.saturating_sub(4), (size * 30 / 100).max(4), 1, HUD_ICON_STEEL);
-            // Kova gövdesi
             canvas.fill_rect(bx, by, bw, bh, HUD_ICON_STEEL);
+            canvas.fill_rect(bx + 1, by + 1, 2, bh.saturating_sub(2), HUD_WHITE);
             canvas.fill_rect(bx + 2, by + bh.saturating_sub(2), bw.saturating_sub(4), 2, HUD_ICON_STONE_DARK);
-            canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_ICON_STONE_DARK);
-            // İçindeki parlak cyan su + beyaz kenar parlaması
+            canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_INPUT_BG);
             let water_h = (bh * 45 / 100).max(3);
             canvas.fill_rect(bx + 2, by + 1, bw.saturating_sub(4), water_h, HUD_CYAN);
             canvas.fill_rect(bx + 3, by + 1, bw.saturating_sub(6), 1, HUD_WHITE);
@@ -799,7 +868,12 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
         ItemRole::Bow => {
             let mid_y = y + size / 2;
             let bow_x = x + size * 36 / 100;
-            // Ahşap yay gövdesi (kavis)
+            // Koyu kontur + ahşap yay kavisi
+            canvas.fill_rect(bow_x + 2, y + 1, 4, 5, HUD_INPUT_BG);
+            canvas.fill_rect(bow_x, y + 4, 4, 5, HUD_INPUT_BG);
+            canvas.fill_rect(bow_x.saturating_sub(1), mid_y.saturating_sub(4), 4, 8, HUD_INPUT_BG);
+            canvas.fill_rect(bow_x, y + size.saturating_sub(10), 4, 5, HUD_INPUT_BG);
+            canvas.fill_rect(bow_x + 2, y + size.saturating_sub(7), 4, 5, HUD_INPUT_BG);
             canvas.fill_rect(bow_x + 3, y + 2, 2, 4, HUD_ICON_WOOD);
             canvas.fill_rect(bow_x + 1, y + 5, 2, 4, HUD_ICON_WOOD);
             canvas.fill_rect(bow_x, mid_y.saturating_sub(3), 2, 6, HUD_ICON_BARK);
@@ -811,22 +885,21 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             // Hazır ok
             canvas.fill_rect(bow_x + 1, mid_y, size.saturating_sub(size * 38 / 100), 1, HUD_ICON_SAND);
             canvas.fill_rect(x + size.saturating_sub(5), mid_y.saturating_sub(1), 3, 3, HUD_ICON_STONE);
+            canvas.set_pixel(x + size.saturating_sub(3), mid_y, HUD_WHITE);
             return;
         }
         ItemRole::Bandage => {
-            // Rulo beyaz gazlı bez bandaj + kırmızı ilk yardım artısı
+            // Rulo beyaz gazlı bez bandaj + koyu dış kontur + kırmızı ilk yardım artısı
             let pad = 3;
             let bw = size.saturating_sub(pad * 2);
             let bh = (size * 64 / 100).max(8);
             let bx = x + pad;
-            let by = y + (size - bh) / 2;
+            let by = y + size.saturating_sub(bh) / 2;
             canvas.fill_rect(bx, by, bw, bh, HUD_WHITE);
             canvas.fill_rect(bx, by + bh.saturating_sub(3), bw, 3, HUD_ICON_SNOW);
-            canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_ICON_STONE);
-            // Sağ kenar rulo kat çizgisi
+            canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_INPUT_BG);
             canvas.fill_rect(bx + bw.saturating_sub(4), by + 1, 1, bh.saturating_sub(2), HUD_ICON_STONE);
-            // Merkezde kırmızı haç
-            let mid_x = bx + bw / 2 - 2;
+            let mid_x = bx + (bw / 2).saturating_sub(2);
             let mid_y = by + bh / 2;
             let arm = (bh / 3).max(2);
             canvas.fill_rect(mid_x, mid_y.saturating_sub(1), 4, 2, HUD_RED);
@@ -842,94 +915,279 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             let vh = size.saturating_sub(6);
             let shoulder_w = (vw / 3).max(4);
             let neck_w = vw.saturating_sub(shoulder_w * 2).max(2);
-            // Omuz askıları
             canvas.fill_rect(vx, vy, shoulder_w, 4, HUD_ICON_BARK);
-            canvas.fill_rect(vx + vw - shoulder_w, vy, shoulder_w, 4, HUD_ICON_BARK);
-            // Gövde
+            canvas.fill_rect(vx + vw.saturating_sub(shoulder_w), vy, shoulder_w, 4, HUD_ICON_BARK);
             let body_y = vy + 4;
             let body_h = vh.saturating_sub(4);
             canvas.fill_rect(vx + 1, body_y, vw.saturating_sub(2), body_h, HUD_ICON_BARK);
             canvas.fill_rect(vx + 3, body_y + 1, vw.saturating_sub(6), body_h.saturating_sub(3), HUD_ICON_WOOD);
-            // Yaka altı açık bej deri astar / dikişler
             canvas.fill_rect(vx + shoulder_w, body_y, neck_w, 2, HUD_ICON_SAND);
             let mid_x = x + size / 2;
             canvas.fill_rect(mid_x.saturating_sub(1), body_y + 2, 2, body_h.saturating_sub(4), HUD_ICON_BARK);
-            // Alt kemer ve altın toka
             let belt_y = vy + vh.saturating_sub(5);
             canvas.fill_rect(vx + 1, belt_y, vw.saturating_sub(2), 2, HUD_ICON_STONE_DARK);
             canvas.fill_rect(mid_x.saturating_sub(2), belt_y, 4, 2, HUD_GOLD);
             canvas.draw_rect_border(vx + 1, body_y, vw.saturating_sub(2), body_h, 1, HUD_INPUT_BG);
             return;
         }
-        ItemRole::Standard => {
-            if entry.name == "SANDIK" {
+        ItemRole::Standard => match entry.name {
+            "SANDIK" => {
                 let pad = 2;
                 let bw = size.saturating_sub(pad * 2);
                 let bh = (size * 76 / 100).max(10);
                 let bx = x + pad;
-                let by = y + (size - bh) / 2;
+                let by = y + size.saturating_sub(bh) / 2;
                 canvas.fill_rect(bx, by, bw, bh, HUD_ICON_WOOD);
-                // Kapak üst vurgusu
                 canvas.fill_rect(bx + 1, by + 1, bw.saturating_sub(2), 2, HUD_ICON_SAND);
-                // Yan çerçeveler ve kapak ayırıcı koyu çizgi
                 canvas.fill_rect(bx, by, 2, bh, HUD_ICON_BARK);
                 canvas.fill_rect(bx + bw.saturating_sub(2), by, 2, bh, HUD_ICON_BARK);
                 let seam_y = by + bh * 40 / 100;
                 canvas.fill_rect(bx, seam_y, bw, 2, HUD_ICON_BARK);
                 canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_INPUT_BG);
-                // Altın kilit tokası
-                let lx = bx + bw / 2 - 2;
+                let lx = bx + (bw / 2).saturating_sub(2);
                 canvas.fill_rect(lx, seam_y.saturating_sub(1), 4, 5, HUD_GOLD);
                 canvas.fill_rect(lx + 1, seam_y + 1, 2, 2, HUD_ICON_YELLOW);
                 return;
             }
-            if entry.name == "CALISMA MASASI" {
+            "CALISMA MASASI" => {
                 let pad = 2;
                 let bw = size.saturating_sub(pad * 2);
                 let bx = x + pad;
                 let by = y + 3;
                 let bh = size.saturating_sub(6);
                 let top_h = (bh * 42 / 100).max(5);
-                // Üst tabla
                 canvas.fill_rect(bx, by, bw, top_h, HUD_ICON_WOOD);
                 canvas.fill_rect(bx + 1, by + 1, bw.saturating_sub(2), 1, HUD_ICON_SAND);
-                // Üstte 2x2 çizgi ızgarası
                 let gx = bx + bw / 4;
                 let gy = by + 2;
                 canvas.set_pixel(gx, gy, HUD_ICON_BARK);
                 canvas.set_pixel(gx + 3, gy, HUD_ICON_BARK);
                 canvas.set_pixel(gx, gy + 2, HUD_ICON_BARK);
                 canvas.set_pixel(gx + 3, gy + 2, HUD_ICON_BARK);
-                // Ön gövde ve ayaklar
                 let body_y = by + top_h;
                 let body_h = bh.saturating_sub(top_h);
                 canvas.fill_rect(bx + 1, body_y, bw.saturating_sub(2), body_h, HUD_ICON_BARK);
                 canvas.fill_rect(bx + 3, body_y + 1, bw.saturating_sub(6), body_h.saturating_sub(3), HUD_ICON_WOOD);
-                // Çekiç / testere detayı (çelik ucu)
                 canvas.fill_rect(bx + 4, body_y + 2, 3, 4, HUD_ICON_STEEL);
                 canvas.fill_rect(bx + bw.saturating_sub(7), body_y + 2, 2, 5, HUD_ICON_STONE_DARK);
                 canvas.draw_rect_border(bx, by, bw, bh, 1, HUD_INPUT_BG);
                 return;
             }
-        }
+            "KAMP ATESI" => {
+                // Çapraz odunlar + altta taş halkası + katmanlı sıcak alev
+                let cx = x + size / 2;
+                let base_y = y + size.saturating_sub(5);
+                canvas.fill_rect(x + 3, base_y.saturating_sub(1), size.saturating_sub(6), 3, HUD_ICON_BARK);
+                canvas.fill_rect(x + 4, base_y, size.saturating_sub(8), 2, HUD_ICON_WOOD);
+                canvas.fill_rect(x + 3, base_y + 1, 3, 2, HUD_ICON_STONE);
+                canvas.fill_rect(x + size.saturating_sub(6), base_y + 1, 3, 2, HUD_ICON_STONE);
+                let fw = (size * 52 / 100).max(6);
+                let fh = (size * 58 / 100).max(7);
+                let fx = cx.saturating_sub(fw / 2);
+                let fy = base_y.saturating_sub(fh);
+                canvas.fill_rect(fx.saturating_sub(1), fy + 1, fw + 2, fh, HUD_INPUT_BG);
+                canvas.fill_rect(fx, fy + 2, fw, fh.saturating_sub(2), HUD_ICON_FLAME);
+                if fw >= 6 {
+                    canvas.fill_rect(fx + 2, fy + 4, fw - 4, fh.saturating_sub(4), HUD_ICON_YELLOW);
+                }
+                if fw >= 8 {
+                    canvas.fill_rect(fx + 3, fy + fh / 2, fw - 6, (fh / 3).max(2), HUD_WHITE);
+                }
+                canvas.set_pixel(cx, fy, HUD_ICON_YELLOW);
+                return;
+            }
+            "DEMIR KULCE" => {
+                // 3 ton gölgeli demir külçe çubuğu
+                let pad = 2;
+                let iw = size.saturating_sub(pad * 2);
+                let ih = (size * 54 / 100).max(7);
+                let ix = x + pad;
+                let iy = y + size.saturating_sub(ih) / 2 + 1;
+                canvas.fill_rect(ix, iy, iw, ih, HUD_ICON_STEEL);
+                canvas.fill_rect(ix + 2, iy, iw.saturating_sub(4), 3, HUD_WHITE);
+                canvas.fill_rect(ix, iy + ih.saturating_sub(3), iw, 3, HUD_ICON_BASALT);
+                canvas.fill_rect(ix + iw.saturating_sub(3), iy + 2, 3, ih.saturating_sub(2), HUD_ICON_STONE_DARK);
+                canvas.draw_rect_border(ix, iy, iw, ih, 1, HUD_INPUT_BG);
+                return;
+            }
+            "YATAK" => {
+                // Ahşap karyola + beyaz yastık + kırmızı yorgan
+                let pad = 2;
+                let bw = size.saturating_sub(pad * 2);
+                let bh = (size * 58 / 100).max(8);
+                let bx = x + pad;
+                let by = y + size.saturating_sub(bh) / 2 + 2;
+                // Ahşap gövde ve ayaklar
+                canvas.fill_rect(bx, by + bh.saturating_sub(4), bw, 3, HUD_ICON_WOOD);
+                canvas.fill_rect(bx, by + bh.saturating_sub(1), 2, 2, HUD_ICON_BARK);
+                canvas.fill_rect(bx + bw.saturating_sub(2), by + bh.saturating_sub(1), 2, 2, HUD_ICON_BARK);
+                // Beyaz yastık
+                let pw = (bw * 34 / 100).max(4);
+                canvas.fill_rect(bx + 1, by, pw, bh.saturating_sub(4), HUD_WHITE);
+                canvas.fill_rect(bx + 1, by, pw, 1, HUD_ICON_SNOW);
+                // Kırmızı yorgan
+                let qx = bx + 1 + pw;
+                let qw = bw.saturating_sub(pw + 2);
+                canvas.fill_rect(qx, by, qw, bh.saturating_sub(3), HUD_RED);
+                canvas.fill_rect(qx, by, qw, 2, HUD_ICON_SNOW);
+                canvas.draw_rect_border(bx, by, bw, bh.saturating_sub(1), 1, HUD_INPUT_BG);
+                return;
+            }
+            "KAPI" => {
+                // Dikey ahşap kapı: koyu panel çerçeve + pencere girintisi + altın kol
+                let dw = (size * 58 / 100).max(8);
+                let dh = size.saturating_sub(4);
+                let dx = x + size.saturating_sub(dw) / 2;
+                let dy = y + 2;
+                canvas.fill_rect(dx, dy, dw, dh, HUD_ICON_WOOD);
+                canvas.fill_rect(dx + 2, dy + 2, dw.saturating_sub(4), (dh / 3).max(3), HUD_ICON_BARK);
+                canvas.fill_rect(dx + 3, dy + 3, dw.saturating_sub(6), (dh / 4).max(2), HUD_INPUT_BG);
+                canvas.fill_rect(dx + dw / 2, dy + dh / 2, 1, dh / 2 - 2, HUD_ICON_BARK);
+                canvas.fill_rect(dx + dw.saturating_sub(4), dy + dh / 2, 2, 2, HUD_GOLD);
+                canvas.draw_rect_border(dx, dy, dw, dh, 1, HUD_INPUT_BG);
+                return;
+            }
+            "TAS OCAK" => {
+                // Taş fırın: gri gövde + kemerli ateş ağzı + parlayan kor
+                let pad = 2;
+                let s = size.saturating_sub(pad * 2);
+                let fx = x + pad;
+                let fy = y + pad;
+                canvas.fill_rect(fx, fy, s, s, HUD_ICON_STONE);
+                canvas.fill_rect(fx, fy, s, 2, HUD_WHITE);
+                canvas.fill_rect(fx, fy + s.saturating_sub(3), s, 3, HUD_ICON_STONE_DARK);
+                canvas.fill_rect(fx + s.saturating_sub(3), fy + 2, 3, s.saturating_sub(2), HUD_ICON_STONE_DARK);
+                // Ateş ağzı
+                let ow = (s * 54 / 100).max(6);
+                let oh = (s * 44 / 100).max(5);
+                let ox = fx + s.saturating_sub(ow) / 2;
+                let oy = fy + s.saturating_sub(oh + 2);
+                canvas.fill_rect(ox, oy, ow, oh, HUD_INPUT_BG);
+                canvas.fill_rect(ox + 1, oy + 2, ow.saturating_sub(2), oh.saturating_sub(3), HUD_ICON_FLAME);
+                canvas.fill_rect(ox + 2, oy + 3, ow.saturating_sub(4), (oh / 2).max(2), HUD_ICON_YELLOW);
+                canvas.draw_rect_border(fx, fy, s, s, 1, HUD_INPUT_BG);
+                return;
+            }
+            "BITKI LIFI" => {
+                // Bağlanmış yeşil/bej bitki lifi demeti
+                let cx = x + size / 2;
+                canvas.fill_rect(cx.saturating_sub(4), y + 4, 2, size.saturating_sub(8), HUD_ICON_GRASS);
+                canvas.fill_rect(cx.saturating_sub(1), y + 3, 2, size.saturating_sub(6), HUD_GREEN);
+                canvas.fill_rect(cx + 2, y + 4, 2, size.saturating_sub(8), HUD_ICON_SAND);
+                // Orta bağ ipi
+                canvas.fill_rect(cx.saturating_sub(5), y + size / 2 - 1, 10, 3, HUD_ICON_BARK);
+                canvas.fill_rect(cx.saturating_sub(4), y + size / 2, 8, 1, HUD_GOLD);
+                return;
+            }
+            "TOHUM" => {
+                // Altın-kahve tohum taneleri kümesi
+                let coords = [
+                    (x + size * 30 / 100, y + size * 42 / 100),
+                    (x + size * 56 / 100, y + size * 34 / 100),
+                    (x + size * 44 / 100, y + size * 64 / 100),
+                    (x + size * 66 / 100, y + size * 62 / 100),
+                ];
+                for &(sx, sy) in &coords {
+                    canvas.fill_rect(sx.saturating_sub(1), sy.saturating_sub(1), 5, 5, HUD_INPUT_BG);
+                    canvas.fill_rect(sx, sy, 3, 3, HUD_ICON_BARK);
+                    canvas.fill_rect(sx, sy, 2, 2, HUD_ICON_YELLOW);
+                }
+                return;
+            }
+            "CICEK YAPRAGI" => {
+                // Canlı kırmızı/altın çiçek yaprağı
+                let cx = x + size / 2;
+                let cy = y + size / 2;
+                let p = (size / 5).max(3);
+                canvas.fill_rect(cx.saturating_sub(p + 1), cy.saturating_sub(p + 1), p * 2 + 2, p * 2 + 2, HUD_INPUT_BG);
+                canvas.fill_rect(cx.saturating_sub(p), cy.saturating_sub(p), p * 2, p * 2, HUD_RED);
+                canvas.fill_rect(cx.saturating_sub(p / 2), cy.saturating_sub(p + 2), p, p + 4, HUD_RED);
+                canvas.fill_rect(cx.saturating_sub(p + 2), cy.saturating_sub(p / 2), p + 4, p, HUD_RED);
+                canvas.fill_rect(cx.saturating_sub(2), cy.saturating_sub(2), 4, 4, HUD_ICON_YELLOW);
+                return;
+            }
+            "CUBUK" => {
+                // Çapraz ahşap çubuk + koyu kontur
+                let steps = size.saturating_sub(6).max(3);
+                for i in 0..steps {
+                    let px = x + 3 + i;
+                    let py = y + size.saturating_sub(5 + i);
+                    canvas.fill_rect(px.saturating_sub(1), py, 4, 3, HUD_INPUT_BG);
+                }
+                for i in 0..steps {
+                    let px = x + 3 + i;
+                    let py = y + size.saturating_sub(5 + i);
+                    canvas.fill_rect(px, py, 2, 2, HUD_ICON_WOOD);
+                    canvas.set_pixel(px, py, HUD_ICON_SAND);
+                }
+                return;
+            }
+            "DERI" => {
+                // Tabaklanmış hayvan derisi postu
+                let pad = 3;
+                let lw = size.saturating_sub(pad * 2);
+                let lh = size.saturating_sub(pad * 2 + 2);
+                let lx = x + pad;
+                let ly = y + pad + 1;
+                canvas.fill_rect(lx, ly + 2, lw, lh.saturating_sub(4), HUD_ICON_BARK);
+                canvas.fill_rect(lx + 2, ly, lw.saturating_sub(4), lh, HUD_ICON_BARK);
+                canvas.fill_rect(lx + 3, ly + 2, lw.saturating_sub(6), lh.saturating_sub(4), HUD_ICON_WOOD);
+                canvas.fill_rect(lx + 4, ly + 3, (lw / 3).max(2), 2, HUD_ICON_SAND);
+                canvas.draw_rect_border(lx + 2, ly, lw.saturating_sub(4), lh, 1, HUD_INPUT_BG);
+                return;
+            }
+            "YUN" => {
+                // Yumuşak kabarık beyaz yün yumağı
+                let pad = 3;
+                let ww = size.saturating_sub(pad * 2);
+                let wh = (size * 68 / 100).max(8);
+                let wx = x + pad;
+                let wy = y + size.saturating_sub(wh) / 2;
+                canvas.fill_rect(wx + 2, wy, ww.saturating_sub(4), wh, HUD_WHITE);
+                canvas.fill_rect(wx, wy + 2, ww, wh.saturating_sub(4), HUD_WHITE);
+                canvas.fill_rect(wx + 1, wy + wh.saturating_sub(4), ww.saturating_sub(2), 3, HUD_ICON_SNOW);
+                canvas.fill_rect(wx + 3, wy + 2, 2, 2, HUD_ICON_SNOW);
+                canvas.draw_rect_border(wx + 1, wy + 1, ww.saturating_sub(2), wh.saturating_sub(2), 1, HUD_INPUT_BG);
+                return;
+            }
+            "OK" => {
+                // Çapraz ok: taş uç + ahşap gövde + beyaz tüy
+                let steps = size.saturating_sub(6).max(4);
+                for i in 0..steps {
+                    let px = x + 3 + i;
+                    let py = y + size.saturating_sub(5 + i);
+                    canvas.fill_rect(px, py, 2, 2, HUD_ICON_WOOD);
+                }
+                // Beyaz tüy (sol-alt)
+                canvas.fill_rect(x + 2, y + size.saturating_sub(6), 3, 2, HUD_WHITE);
+                canvas.fill_rect(x + 3, y + size.saturating_sub(4), 2, 2, HUD_WHITE);
+                // Taş sivri ok ucu (sağ-üst)
+                let tx = x + size.saturating_sub(6);
+                let ty = y + 2;
+                canvas.fill_rect(tx, ty, 4, 4, HUD_INPUT_BG);
+                canvas.fill_rect(tx + 1, ty, 3, 3, HUD_ICON_STONE);
+                canvas.set_pixel(tx + 3, ty, HUD_WHITE);
+                return;
+            }
+            _ => {}
+        },
     }
     match entry.kind {
         CatalogKind::LightOrb => {
-            // Minecraft tarzı Meşale ikonu: dikey ahşap çubuk + üstte sıcak alev başı
+            // Meşale ikonu: koyu kontur + dikey ahşap çubuk + kömür boyun + katmanlı sıcak alev
             let cx = x + size / 2;
             let stick_w = (size / 5).max(3);
             let sx = cx.saturating_sub(stick_w / 2);
             let stick_top = y + (size * 42 / 100);
-            let stick_h = (y + size - 2).saturating_sub(stick_top);
-            // Ahşap gövde + kenar gölgesi
+            let stick_h = (y + size.saturating_sub(2)).saturating_sub(stick_top);
+            canvas.fill_rect(sx.saturating_sub(1), stick_top, stick_w + 2, stick_h + 1, HUD_INPUT_BG);
             canvas.fill_rect(sx, stick_top, stick_w, stick_h, HUD_ICON_WOOD);
             canvas.fill_rect(sx + stick_w - 1, stick_top, 1, stick_h, HUD_ICON_BARK);
-            // Kömürleşmiş boyun
             canvas.fill_rect(sx, stick_top, stick_w, 2, HUD_ICON_BASALT);
-            // Alev başı (turuncu dış + sarı orta + beyaz çekirdek)
-            let fw = (stick_w + 4).min(size - 4);
+            let fw = (stick_w + 4).min(size.saturating_sub(4));
             let fx = cx.saturating_sub(fw / 2);
-            let fy = stick_top.saturating_sub(fw.min(stick_top - y));
+            let fy = stick_top.saturating_sub(fw.min(stick_top.saturating_sub(y)));
+            canvas.fill_rect(fx.saturating_sub(1), fy, fw + 2, fw, HUD_INPUT_BG);
             canvas.fill_rect(fx, fy + 1, fw, fw.saturating_sub(1), HUD_ICON_FLAME);
             if fw >= 5 {
                 canvas.fill_rect(fx + 1, fy + 2, fw - 2, fw - 3, HUD_ICON_YELLOW);
@@ -940,59 +1198,126 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.set_pixel(cx, fy, HUD_ICON_YELLOW);
         }
         CatalogKind::MirrorBlock => {
-            // Parlak ayna/krom blok: parlak çerçeve + çapraz ışık yansıma şeritleri
-            canvas.fill_rect(x + 2, y + 2, size - 4, size - 4, HUD_ICON_CRYSTAL);
-            canvas.draw_rect_border(x + 2, y + 2, size - 4, size - 4, 2, HUD_WHITE);
-            for i in 4..(size - 4) {
+            // Parlak ayna/krom blok: koyu dış çerçeve + beyaz kenar + çapraz ışık şeritleri
+            let pad = 2;
+            let s = size.saturating_sub(pad * 2);
+            canvas.fill_rect(x + pad, y + pad, s, s, HUD_ICON_CRYSTAL);
+            canvas.draw_rect_border(x + pad + 1, y + pad + 1, s.saturating_sub(2), s.saturating_sub(2), 1, HUD_WHITE);
+            for i in 4..size.saturating_sub(4) {
                 let px = x + i;
-                let py = y + size - 1 - i;
+                let py = y + size.saturating_sub(1 + i);
                 canvas.set_pixel(px, py, HUD_WHITE);
-                if px + 1 < x + size - 3 {
+                if px + 1 < x + size.saturating_sub(3) {
                     canvas.set_pixel(px + 1, py, HUD_WHITE);
                 }
-                if i + 4 < size - 4 {
-                    canvas.set_pixel(x + i + 4, y + size - 1 - i, HUD_ICON_SNOW);
+                if i + 4 < size.saturating_sub(4) {
+                    canvas.set_pixel(x + i + 4, y + size.saturating_sub(1 + i), HUD_ICON_SNOW);
                 }
             }
+            canvas.draw_rect_border(x + pad, y + pad, s, s, 1, HUD_INPUT_BG);
         }
         CatalogKind::DestroyPhysics => {
             // Çelik kazma / Gravity Gun enerji ikonu
             let mid = size / 2;
-            // Çapraz sap
-            for i in 3..(size - 3) {
+            for i in 3..size.saturating_sub(3) {
                 let px = x + i;
-                let py = y + size - 1 - i;
+                let py = y + size.saturating_sub(1 + i);
+                canvas.fill_rect(px.saturating_sub(1), py.saturating_sub(1), 4, 3, HUD_INPUT_BG);
+            }
+            for i in 3..size.saturating_sub(3) {
+                let px = x + i;
+                let py = y + size.saturating_sub(1 + i);
                 canvas.fill_rect(px, py.saturating_sub(1), 2, 2, HUD_ICON_WOOD);
             }
-            // Üst çelik baş + cyan enerji ucu
-            canvas.fill_rect(x + 3, y + 3, size - 7, 4, HUD_ICON_STEEL);
-            canvas.fill_rect(x + size - 7, y + 3, 4, size - 8, HUD_ICON_STEEL);
-            canvas.fill_rect(x + mid - 2, y + mid - 2, 4, 4, HUD_CYAN);
+            canvas.fill_rect(x + 3, y + 3, size.saturating_sub(7), 4, HUD_ICON_STEEL);
+            canvas.fill_rect(x + size.saturating_sub(7), y + 3, 4, size.saturating_sub(8), HUD_ICON_STEEL);
+            canvas.fill_rect(x + mid.saturating_sub(2), y + mid.saturating_sub(2), 4, 4, HUD_CYAN);
+            canvas.set_pixel(x + mid.saturating_sub(1), y + mid.saturating_sub(1), HUD_WHITE);
         }
         CatalogKind::Block(mat) if mat == material::PRISM => {
-            // Prizma blok için çok renkli kozmik kırılma / elmas ikonu (Ayna bloğundan net ayrım)
             let pad = 2;
-            let s = size - pad * 2;
+            let s = size.saturating_sub(pad * 2);
             canvas.fill_rect(x + pad, y + pad, s, s, HUD_CYAN);
             let band = (s / 3).max(3);
             canvas.fill_rect(x + pad, y + pad, s, band, HUD_GOLD);
-            canvas.fill_rect(x + pad + band, y + pad + band, s - band, band, HUD_GREEN);
+            canvas.fill_rect(x + pad + band, y + pad + band, s.saturating_sub(band), band, HUD_GREEN);
             canvas.fill_rect(x + pad + 2, y + pad + 2, (s / 2).max(3), 2, HUD_WHITE);
-            canvas.draw_rect_border(x + pad, y + pad, s, s, 1, HUD_WHITE);
-        }
-        CatalogKind::Block(_) => {
-            // Şık 3B gölgeli voksel blok ikonu (üst açık, orta ana renk, alt/sağ koyu gölge)
-            let pad = 2;
-            let s = size - pad * 2;
-            canvas.fill_rect(x + pad, y + pad, s, s, entry.primary_col);
-            // Üst kenar ışık vurgusu
-            canvas.fill_rect(x + pad, y + pad, s, (s / 4).max(2), entry.primary_col);
-            canvas.fill_rect(x + pad, y + pad, s, 2, HUD_WHITE);
-            // Sağ ve alt gölge yüzü
-            let sh = (s / 4).max(3);
-            canvas.fill_rect(x + pad + s - sh, y + pad + 2, sh, s - 2, entry.accent_col);
-            canvas.fill_rect(x + pad, y + pad + s - sh, s, sh, entry.accent_col);
+            canvas.draw_rect_border(x + pad + 1, y + pad + 1, s.saturating_sub(2), s.saturating_sub(2), 1, HUD_WHITE);
             canvas.draw_rect_border(x + pad, y + pad, s, s, 1, HUD_INPUT_BG);
+        }
+        CatalogKind::Block(mat) => {
+            // 3B gölgeli voksel blok ikonu + malzemeye özel piksel dokusu
+            let pad = 2;
+            let s = size.saturating_sub(pad * 2);
+            let bx = x + pad;
+            let by = y + pad;
+            let sh = (s / 4).max(3);
+            if mat == material::GRASS {
+                // Altı zengin toprak, üstü taşan yeşil çimen
+                canvas.fill_rect(bx, by, s, s, HUD_ICON_BARK);
+                canvas.fill_rect(bx, by + s.saturating_sub(sh), s, sh, HUD_INPUT_BG);
+                let top_h = (s * 38 / 100).max(4);
+                canvas.fill_rect(bx, by, s, top_h, HUD_ICON_GRASS);
+                canvas.fill_rect(bx, by, s, 2, HUD_GREEN);
+                canvas.fill_rect(bx + 2, by + top_h, 2, 2, HUD_ICON_GRASS);
+                canvas.fill_rect(bx + s / 2, by + top_h, 3, 2, HUD_ICON_GRASS);
+                canvas.fill_rect(bx + s.saturating_sub(4), by + top_h, 2, 2, HUD_ICON_GRASS);
+                canvas.draw_rect_border(bx, by, s, s, 1, HUD_INPUT_BG);
+                return;
+            }
+            canvas.fill_rect(bx, by, s, s, entry.primary_col);
+            canvas.fill_rect(bx, by, s, 2, HUD_WHITE);
+            canvas.fill_rect(bx + s.saturating_sub(sh), by + 2, sh, s.saturating_sub(2), entry.accent_col);
+            canvas.fill_rect(bx, by + s.saturating_sub(sh), s, sh, entry.accent_col);
+            // Malzeme bazlı belirgin doku detayları
+            match mat {
+                material::WOOD => {
+                    canvas.fill_rect(bx + 1, by + s / 3, s.saturating_sub(2), 1, HUD_ICON_BARK);
+                    canvas.fill_rect(bx + 1, by + (s * 2) / 3, s.saturating_sub(2), 1, HUD_ICON_BARK);
+                }
+                material::RED_SANDSTONE => {
+                    canvas.fill_rect(bx + 1, by + s / 3, s.saturating_sub(2), 2, HUD_ICON_SAND);
+                    canvas.fill_rect(bx + 1, by + (s * 2) / 3, s.saturating_sub(2), 1, HUD_ICON_BARK);
+                }
+                material::STONE => {
+                    canvas.fill_rect(bx + 3, by + 4, 3, 2, HUD_ICON_STONE_DARK);
+                    canvas.fill_rect(bx + s / 2, by + s / 2, 4, 2, HUD_ICON_STONE_DARK);
+                    canvas.set_pixel(bx + 5, by + s / 2, HUD_WHITE);
+                }
+                material::BASALT => {
+                    canvas.fill_rect(bx + s / 3, by + 2, 1, s.saturating_sub(4), HUD_INPUT_BG);
+                    canvas.fill_rect(bx + (s * 2) / 3, by + 2, 1, s.saturating_sub(4), HUD_INPUT_BG);
+                }
+                material::COAL_ORE => {
+                    canvas.fill_rect(bx, by, s, s, HUD_ICON_STONE);
+                    canvas.fill_rect(bx, by, s, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + 3, by + 4, 4, 3, HUD_INPUT_BG);
+                    canvas.fill_rect(bx + s.saturating_sub(8), by + s / 2, 4, 4, HUD_INPUT_BG);
+                    canvas.fill_rect(bx + 4, by + s.saturating_sub(7), 3, 3, HUD_ICON_BASALT);
+                }
+                material::IRON_ORE => {
+                    canvas.fill_rect(bx, by, s, s, HUD_ICON_STONE);
+                    canvas.fill_rect(bx, by, s, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + 3, by + 4, 4, 3, HUD_ICON_SAND);
+                    canvas.fill_rect(bx + s.saturating_sub(8), by + s / 2, 4, 3, HUD_ICON_WOOD);
+                    canvas.fill_rect(bx + 4, by + s.saturating_sub(7), 3, 3, HUD_GOLD);
+                }
+                material::PACKED_ICE => {
+                    canvas.fill_rect(bx + 2, by + 3, 4, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + s / 2, by + s / 2, 3, 2, HUD_WHITE);
+                }
+                material::SAND => {
+                    canvas.set_pixel(bx + 3, by + 5, HUD_ICON_BARK);
+                    canvas.set_pixel(bx + s / 2, by + 4, HUD_WHITE);
+                    canvas.set_pixel(bx + s.saturating_sub(5), by + s / 2, HUD_ICON_BARK);
+                }
+                material::DIRT => {
+                    canvas.fill_rect(bx + 3, by + 5, 2, 2, HUD_INPUT_BG);
+                    canvas.fill_rect(bx + s / 2, by + s / 2, 2, 2, HUD_ICON_WOOD);
+                }
+                _ => {}
+            }
+            canvas.draw_rect_border(bx, by, s, s, 1, HUD_INPUT_BG);
         }
     }
 }
@@ -1013,6 +1338,20 @@ mod tests {
         for id in [ITEM_CHEST, ITEM_WORKBENCH, ITEM_BANDAGE, ITEM_LEATHER_VEST] {
             assert_eq!(max_durability_for(CATALOG_ITEMS[id].role), 0);
         }
+    }
+
+    #[test]
+    fn test_draw_item_icon_all_items_and_bounds_safe() {
+        let mut canvas = DebugHudCanvas::new();
+        for (i, entry) in CATALOG_ITEMS.iter().enumerate() {
+            let x = (i % 12) * 32;
+            let y = (i / 12) * 32;
+            draw_item_icon(&mut canvas, x, y, 24, entry);
+            // Küçük boyut ve out-of-range fallback güvenli olmalı
+            draw_item_icon(&mut canvas, 0, 0, 2, entry);
+        }
+        let fallback = &CATALOG_ITEMS[48usize.min(CATALOG_ITEMS.len() - 1)];
+        draw_item_icon(&mut canvas, 10, 10, 20, fallback);
     }
 }
 
