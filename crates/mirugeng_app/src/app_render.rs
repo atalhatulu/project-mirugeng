@@ -2318,6 +2318,66 @@ impl MirugengApp {
         }
 
         let frame_cpu_ms = now.elapsed().as_secs_f32() * 1000.0;
+        {
+            use std::cell::RefCell;
+            use std::io::Write;
+            thread_local! {
+                static PERF_LOG: RefCell<Option<(std::fs::File, Instant, f32)>> =
+                    const { RefCell::new(None) };
+            }
+            PERF_LOG.with(|cell| {
+                let mut guard = cell.borrow_mut();
+                if guard.is_none() {
+                    let path = std::env::var("MIRUGENG_PERF_LOG")
+                        .unwrap_or_else(|_| "/tmp/mirugeng_perf.log".to_string());
+                    if let Ok(mut f) = std::fs::File::create(&path) {
+                        let _ = writeln!(f, "# Mirugeng Perf Log (res={}x{})", size.width, size.height);
+                        *guard = Some((f, Instant::now(), 0.0));
+                    }
+                }
+                if let Some((f, last_t, max_ms)) = guard.as_mut() {
+                    if frame_cpu_ms > *max_ms {
+                        *max_ms = frame_cpu_ms;
+                    }
+                    let s = &self.last_stats;
+                    if frame_cpu_ms > 22.0 {
+                        let _ = writeln!(
+                            f,
+                            "[SPIKE] frame={frame_cpu_ms:.1}ms beg={begin_frame_ms:.1} stream={stream_ms:.1} async={async_poll_ms:.1} coarse={coarse_remesh_ms:.1} flora_s={flora_stream_ms:.1} gi={gi_sync_ms:.1} upd={update_scene_ms:.1} rec={record_ms:.1} end={end_frame_ms:.1} chunks={} tris={}K",
+                            s.rendered_chunks,
+                            s.rendered_triangles / 1000,
+                        );
+                    }
+                    if last_t.elapsed().as_secs_f32() >= 1.0 {
+                        let _ = writeln!(
+                            f,
+                            "[PERF-1S] res={}x{} fps={:.1} frame={:.2}ms max_cpu={:.2}ms cpu={:.2} beg={:.2} stream={:.2} flora_s={:.2} gi={:.2} upd={:.2} rec={:.2} end={:.2} gpu_ter={:.2} gpu_fl={:.2} gpu_wat={:.2} chunks={} tris={}K",
+                            size.width,
+                            size.height,
+                            self.current_fps,
+                            self.current_frame_ms,
+                            *max_ms,
+                            frame_cpu_ms,
+                            begin_frame_ms,
+                            stream_ms,
+                            flora_stream_ms,
+                            gi_sync_ms,
+                            update_scene_ms,
+                            record_ms,
+                            end_frame_ms,
+                            s.gpu_ms_terrain,
+                            s.gpu_ms_flora,
+                            s.gpu_ms_water,
+                            s.rendered_chunks,
+                            s.rendered_triangles / 1000,
+                        );
+                        let _ = f.flush();
+                        *last_t = Instant::now();
+                        *max_ms = 0.0;
+                    }
+                }
+            });
+        }
         if frame_cpu_ms > 16.0 && std::env::var_os("MIRUGENG_STATS_LOG").is_some() {
             println!(
                 "[SPIKE] frame_ms={:.2} begin_frame_ms={:.2} flush_ret_ms={:.2} stream_ms={:.2} async_poll_ms={:.2} coarse_remesh_ms={:.2} flora_stream_ms={:.2} gi_sync_ms={:.2} upd_scene_ms={:.2} record_ms={:.2} end_frame_ms={:.2} upload_count={} evict_count={}",
