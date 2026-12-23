@@ -41,6 +41,8 @@ impl MirugengApp {
         self.seed = new_seed;
         self.world = world;
         self.streamer = streamer;
+        self.active_save_path = None;
+        self.active_world_deleted = false;
         // R ile yeni ada: her zaman Creative modunda, net sabah ışığında ve sıfır (boş) envanterle başlar.
         self.game_mode = crate::chat::GameMode::Creative;
         self.player.fly_mode = false;
@@ -90,6 +92,106 @@ impl MirugengApp {
             new_seed,
             t0.elapsed().as_secs_f32() * 1000.0
         );
+    }
+
+    /// Çoklu dünya yöneticisinden yeni bir dünya oluşturur, diske kaydeder ve aktif dünya yapar.
+    pub(crate) fn create_and_switch_world(
+        &mut self,
+        name: &str,
+        seed_raw: &str,
+        mode: crate::chat::GameMode,
+    ) -> Result<std::path::PathBuf, String> {
+        let dir = crate::save_system::worlds_dir();
+        let (_id, path) = unique_world_save_path(&dir, name)?;
+
+        let trimmed_seed = seed_raw.trim();
+        let new_seed: u64 = if trimmed_seed.is_empty() {
+            let h = mirugeng_voxel::parse_world_seed(name);
+            100_000_000 + (h % 900_000_000)
+        } else if let Ok(n) = trimmed_seed.parse::<u64>() {
+            (n & 0xFFFF_FFFF).max(1)
+        } else {
+            let h = mirugeng_voxel::parse_world_seed(trimmed_seed);
+            100_000_000 + (h % 900_000_000)
+        };
+
+        let t0 = std::time::Instant::now();
+        let (scenic_feet, scenic_target) = find_scenic_spawn(new_seed);
+        let mut built = build_landscape_parallel(new_seed, scenic_feet);
+        let near_chunks = std::mem::take(&mut built.near_chunks);
+        let initial_keys = std::mem::take(&mut built.initial_keys);
+
+        let world = EditableMicroWorld::new_from_chunks(new_seed, near_chunks);
+        let safe_feet = ensure_safe_spawn_above_world(&world, scenic_feet);
+
+        let mut streamer = InfiniteChunkStreamer::new(new_seed, initial_keys);
+        streamer.set_lod_quality(self.lod_quality);
+        streamer.set_forward_shift_ratio(self.forward_shift_ratio);
+        streamer.set_render_chunks(self.render_chunks);
+
+        self.seed = new_seed;
+        self.world = world;
+        self.streamer = streamer;
+        self.game_mode = mode;
+        self.player.fly_mode = false;
+        self.sun_angle = 0.92;
+        self.auto_sun = true;
+        self.time_scale = 1.0;
+        self.world_time = 0.0;
+        self.reset_world_state(new_seed);
+        if mode == crate::chat::GameMode::Creative {
+            self.inventory = crate::inventory::InventoryState::empty();
+        }
+        self.apply_active_hotbar_item();
+        self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
+        self.stream_pending = 0;
+
+        let dir_v = (scenic_target - (safe_feet + Vec3::Y * 1.75)).normalize_or_zero();
+        self.player.feet_pos = safe_feet.as_dvec3();
+        self.player.yaw = dir_v.z.atan2(dir_v.x);
+        self.player.pitch = dir_v.y.clamp(-0.99, 0.99).asin();
+        self.player.reset_physics_state();
+        self.frozen_cull_vp = None;
+
+        if let Some(state) = self.render.as_mut() {
+            if let Err(e) = state.pipeline.replace_world_buffers(
+                &state.ctx,
+                bytemuck::cast_slice(&built.vertices),
+                bytemuck::cast_slice(&built.indices),
+                built.chunks,
+            ) {
+                eprintln!("[Mirugeng] GPU yeni dunya sifirlama hatasi: {e}");
+            }
+            if self.trees_enabled || self.plants_enabled || self.props_enabled {
+                let tree_count = self.flora_streamer.reset(
+                    new_seed,
+                    safe_feet,
+                    &mut self.flora_lists,
+                );
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
+                self.static_flora_colliders
+                    .rebuild(self.flora_lists.as_slice());
+                println!("[Mirugeng] Yeni dunya flora hazir: {} agac.", tree_count);
+            }
+        }
+        if !self.save_game_to_path(&path, false) {
+            self.active_save_path = None;
+            self.active_world_deleted = true;
+            return Err("DUNYA DOSYASI KAYDEDILEMEDI".to_string());
+        }
+        self.active_save_path = Some(path.clone());
+        self.active_world_deleted = false;
+        self.menu_dirty = true;
+        println!(
+            "[Mirugeng] Yeni dunya olusturuldu: {} (SEED: {}, MOD: {}, {:.0} ms).",
+            path.display(),
+            new_seed,
+            mode.label(),
+            t0.elapsed().as_secs_f32() * 1000.0
+        );
+        Ok(path)
     }
 
     /// Yeni ada üretildiğinde (`R`) önceki dünyaya ait fizik gövdelerini, kuyrukları ve inşa geçmişini sıfırlar.
@@ -270,7 +372,7 @@ impl MirugengApp {
         };
         self.vm_combo ^= 1;
         self.swing_anim_t = 0.001;
-        self.audio.play(crate::audio::SoundId::HitDirt);
+        self.audio.play(crate::audio::SoundId::HitMarker);
         let kill_result = self.wildlife.damage_entity(idx, damage, eye);
         self.trigger_melee_hit_feedback(kill_result.is_some());
         self.menu_dirty = true;
@@ -675,6 +777,7 @@ impl MirugengApp {
         }
         if !self.cursor_locked
             || self.menu_open
+            || self.worlds_panel_open
             || self.inventory.open
             || self.tool_mode != crate::build_mode::ToolMode::DestroyPhysics
             || self.debris.has_held_body()
@@ -2255,5 +2358,64 @@ impl MirugengApp {
             }
         }
         (upload_count, evict_count)
+    }
+}
+
+/// Dünya adı için çakışmayan benzersiz bir `(id, path)` üretir.
+/// 30–32 karakterlik isimlerde `-2..-99` ekinin kesilip çakışma üretmemesi için tabanı 28 karaktere kısaltır.
+fn unique_world_save_path(
+    dir: &std::path::Path,
+    name: &str,
+) -> Result<(String, std::path::PathBuf), String> {
+    let base_id = crate::save_system::sanitize_world_id(name);
+    let mut id = base_id.clone();
+    let mut path = crate::save_system::world_save_path_in(dir, &id);
+    if !path.exists() {
+        return Ok((id, path));
+    }
+    let stem = base_id[..base_id.len().min(28)].trim_end_matches(['-', '_']);
+    let stem = if stem.is_empty() { "world" } else { stem };
+    for suffix in 2u32..100 {
+        id = crate::save_system::sanitize_world_id(&format!("{stem}-{suffix}"));
+        path = crate::save_system::world_save_path_in(dir, &id);
+        if !path.exists() {
+            return Ok((id, path));
+        }
+    }
+    Err("BU ISIMDE COK FAZLA DUNYA VAR".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_unique_world_save_path_handles_max_len_collisions() {
+        let dir = std::env::temp_dir().join(format!(
+            "mirugeng_unique_world_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long_name = "a".repeat(32);
+
+        let (id1, p1) = unique_world_save_path(&dir, &long_name).unwrap();
+        assert_eq!(id1.len(), 32);
+        std::fs::write(&p1, b"x").unwrap();
+
+        let (id2, p2) = unique_world_save_path(&dir, &long_name).unwrap();
+        assert_ne!(id1, id2);
+        assert!(id2.ends_with("-2"), "got {id2}");
+        assert!(id2.len() <= 32);
+        assert_ne!(p1, p2);
+        std::fs::write(&p2, b"x").unwrap();
+
+        let (id3, _p3) = unique_world_save_path(&dir, &long_name).unwrap();
+        assert!(id3.ends_with("-3"), "got {id3}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

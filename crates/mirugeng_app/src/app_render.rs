@@ -55,6 +55,7 @@ impl MirugengApp {
             }
         }
         let ui_blocking = self.menu_open
+            || self.worlds_panel_open
             || self.inventory.open
             || self.chat.open
             || self.open_station.is_open();
@@ -386,7 +387,6 @@ impl MirugengApp {
             if self.torch_fx_accum >= 0.14 {
                 self.torch_fx_accum = 0.0;
                 let wind_v = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
-                let mut nearest_campfire_d = f32::MAX;
                 let mut nearby_torches: Vec<(f32, usize)> = self
                     .placed_torches
                     .iter()
@@ -397,19 +397,105 @@ impl MirugengApp {
                     })
                     .collect();
                 nearby_torches.sort_by(|a, b| a.0.total_cmp(&b.0));
-                for (d2, idx) in nearby_torches.into_iter().take(24) {
+                for (_d2, idx) in nearby_torches.into_iter().take(24) {
                     let t = &self.placed_torches[idx];
                     if t.is_campfire {
                         self.debris.spawn_campfire_flame(t.flame_pos, wind_v);
-                        nearest_campfire_d = nearest_campfire_d.min(d2.sqrt());
                     } else {
                         self.debris.spawn_torch_flame(t.flame_pos, wind_v);
                     }
                     debris_dirty = true;
                 }
-                if nearest_campfire_d < 10.0 && (self.total_frames % 54 == 0) {
-                    let gain = (1.0 - nearest_campfire_d / 10.0).clamp(0.08, 1.0) * 0.40;
-                    self.audio.play_scaled(crate::audio::SoundId::FireCrackle, gain, 0.0);
+            }
+            // Mesafe-sönümlü ateş çıtırtısı (kamp ateşi + yanan taş ocak, ~1.8s aralıkla)
+            self.fire_crackle_cd = (self.fire_crackle_cd - dt).max(0.0);
+            if self.fire_crackle_cd <= 0.0 {
+                let mut best_fire: Option<(f32, Vec3)> = None;
+                for t in &self.placed_torches {
+                    if t.is_campfire {
+                        let d = (t.flame_pos - eye_now).length();
+                        if d < 14.0 && best_fire.map_or(true, |(bd, _)| d < bd) {
+                            best_fire = Some((d, t.flame_pos));
+                        }
+                    }
+                }
+                for f in &self.placed_furnaces {
+                    if f.is_burning() {
+                        let fp = f.flame_pos();
+                        let d = (fp - eye_now).length();
+                        if d < 14.0 && best_fire.map_or(true, |(bd, _)| d < bd) {
+                            best_fire = Some((d, fp));
+                        }
+                    }
+                }
+                if let Some((d, fp)) = best_fire {
+                    let pan = (fp - eye_now).normalize_or_zero().dot(right_now).clamp(-1.0, 1.0);
+                    self.audio
+                        .play_at_distance(crate::audio::SoundId::FireCrackle, d, 14.0, pan);
+                    self.fire_crackle_cd = 1.8;
+                } else {
+                    self.fire_crackle_cd = 0.6;
+                }
+            }
+            // Mesafe-sönümlü koyun/inek ortam sesleri (4..9s) ve kurt hırıltısı (2.5..5s)
+            if self.creatures_enabled {
+                let mut audio_rng = self
+                    .total_frames
+                    .wrapping_add(1)
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ self.world_time.to_bits() as u64;
+                audio_rng = (audio_rng ^ (audio_rng >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                audio_rng ^= audio_rng >> 27;
+                let rand01 = |x: u64| ((x & 0xFFFF) as f32) / 65535.0;
+
+                self.ambient_animal_cd = (self.ambient_animal_cd - dt).max(0.0);
+                if self.ambient_animal_cd <= 0.0 {
+                    let mut candidates: Vec<(f32, Vec3, crate::wildlife::WildlifeKind)> = Vec::new();
+                    for ent in &self.wildlife.entities {
+                        if matches!(
+                            ent.kind,
+                            crate::wildlife::WildlifeKind::Sheep | crate::wildlife::WildlifeKind::Cow
+                        ) {
+                            let d = (ent.pos - eye_now).length();
+                            if d < 18.0 {
+                                candidates.push((d, ent.pos, ent.kind));
+                            }
+                        }
+                    }
+                    if !candidates.is_empty() {
+                        let pick = (audio_rng as usize) % candidates.len();
+                        let (d, pos, kind) = candidates[pick];
+                        let pan = (pos - eye_now).normalize_or_zero().dot(right_now).clamp(-1.0, 1.0);
+                        let sid = match kind {
+                            crate::wildlife::WildlifeKind::Sheep => crate::audio::SoundId::SheepBleat,
+                            _ => crate::audio::SoundId::CowMoo,
+                        };
+                        self.audio.play_at_distance(sid, d, 18.0, pan);
+                        self.ambient_animal_cd = 4.0 + rand01(audio_rng >> 16) * 5.0;
+                    } else {
+                        self.ambient_animal_cd = 2.0;
+                    }
+                }
+
+                self.wolf_growl_cd = (self.wolf_growl_cd - dt).max(0.0);
+                if self.wolf_growl_cd <= 0.0 {
+                    let mut nearest_wolf: Option<(f32, Vec3)> = None;
+                    for ent in &self.wildlife.entities {
+                        if ent.kind == crate::wildlife::WildlifeKind::Wolf {
+                            let d = (ent.pos - eye_now).length();
+                            if d < 24.0 && nearest_wolf.map_or(true, |(bd, _)| d < bd) {
+                                nearest_wolf = Some((d, ent.pos));
+                            }
+                        }
+                    }
+                    if let Some((d, pos)) = nearest_wolf {
+                        let pan = (pos - eye_now).normalize_or_zero().dot(right_now).clamp(-1.0, 1.0);
+                        self.audio
+                            .play_at_distance(crate::audio::SoundId::WolfGrowl, d, 24.0, pan);
+                        self.wolf_growl_cd = 2.5 + rand01(audio_rng >> 32) * 2.5;
+                    } else {
+                        self.wolf_growl_cd = 1.0;
+                    }
                 }
             }
             if self.debris.update_item_drops(dt, |p| {
@@ -1008,21 +1094,33 @@ impl MirugengApp {
             }
             // Yay okları balistik güncelleme ve yerden geri toplama
             let mut arrow_kills: Vec<(Vec3, Vec<(usize, u32)>)> = Vec::new();
+            let mut arrow_impacts: Vec<Vec3> = Vec::new();
             let arrow_hits = {
                 let world_ref = &self.world;
-                self.projectiles.update(
+                self.projectiles.update_with_impacts(
                     dt,
                     &mut self.wildlife,
                     |p| world_ref.is_solid_at_f64(p.as_dvec3()),
                     |pos, drops| arrow_kills.push((pos, drops.to_vec())),
+                    |imp_pos| arrow_impacts.push(imp_pos),
                 )
             };
+            if !arrow_impacts.is_empty() {
+                let eye_imp = self.player.eye_position();
+                let (_, right_imp, _) = self.player.basis();
+                for imp_pos in arrow_impacts {
+                    let d = (imp_pos - eye_imp).length();
+                    let pan = (imp_pos - eye_imp)
+                        .normalize_or_zero()
+                        .dot(right_imp)
+                        .clamp(-1.0, 1.0);
+                    self.audio
+                        .play_at_distance(crate::audio::SoundId::ArrowImpact, d, 28.0, pan);
+                }
+            }
             if arrow_hits > 0 {
                 self.vitals.trigger_hit_marker();
-                if arrow_kills.is_empty() {
-                    self.audio
-                        .play_scaled(crate::audio::SoundId::HitSoft, 0.85, 0.0);
-                }
+                self.audio.play(crate::audio::SoundId::HitMarker);
                 self.menu_dirty = true;
             }
             for (pos, drops) in arrow_kills {
@@ -1311,12 +1409,18 @@ impl MirugengApp {
             self.set_cursor_lock(true);
         }
         let overlay_open = self.menu_open
+            || self.worlds_panel_open
             || self.inventory.open
             || self.chat.open
             || self.open_station.is_open()
             || self.chat.show_timer > 0.0;
 
-        if self.menu_open {
+        if self.worlds_panel_open {
+            if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.25 {
+                self.refresh_worlds_panel();
+                self.hud_timer = Instant::now();
+            }
+        } else if self.menu_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.20 {
                 self.refresh_menu();
                 self.hud_timer = Instant::now();
@@ -1384,6 +1488,7 @@ impl MirugengApp {
         };
         if self.cursor_locked
             && !self.menu_open
+            && !self.worlds_panel_open
             && !self.inventory.open
             && !self.open_station.is_open()
             && !self.mode_wheel.open
@@ -1471,6 +1576,7 @@ impl MirugengApp {
             }
         } else if self.cursor_locked
             && !self.menu_open
+            && !self.worlds_panel_open
             && !self.inventory.open
             && !self.open_station.is_open()
         {
@@ -2047,6 +2153,7 @@ impl MirugengApp {
             soft_voxels: self.foliage_soft,
         });
         let center_overlay_open = self.menu_open
+            || self.worlds_panel_open
             || self.inventory.open
             || self.open_station.is_open()
             || self.mode_wheel.open;

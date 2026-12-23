@@ -123,12 +123,26 @@ impl ProjectileSystem {
 
     /// Steps all active arrows with gravity, linear drag, sub-stepped wildlife hits,
     /// and solid terrain stick detection. Returns the number of wildlife hits this step.
+    #[cfg(test)]
     pub fn update(
         &mut self,
         dt: f32,
         wildlife: &mut WildlifeSystem,
         is_solid: impl Fn(Vec3) -> bool,
+        on_kill: impl FnMut(Vec3, &[(usize, u32)]),
+    ) -> usize {
+        self.update_with_impacts(dt, wildlife, is_solid, on_kill, |_| {})
+    }
+
+    /// Like [`Self::update`], also invoking `on_terrain_impact` with the stuck position
+    /// whenever an arrow impacts and sticks into solid terrain.
+    pub fn update_with_impacts(
+        &mut self,
+        dt: f32,
+        wildlife: &mut WildlifeSystem,
+        is_solid: impl Fn(Vec3) -> bool,
         mut on_kill: impl FnMut(Vec3, &[(usize, u32)]),
+        mut on_terrain_impact: impl FnMut(Vec3),
     ) -> usize {
         let dt = dt.clamp(0.0, 0.1);
         if dt <= 0.0 {
@@ -179,6 +193,7 @@ impl ProjectileSystem {
                     arrow.pos = p0.lerp(p1, 0.65);
                     arrow.vel = Vec3::ZERO;
                     arrow.stuck = true;
+                    on_terrain_impact(arrow.pos);
                     break;
                 }
 
@@ -309,12 +324,20 @@ mod tests {
         let mut wl = WildlifeSystem::new();
         proj.spawn_arrow(Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, -0.5, 1.0), 0.5);
 
+        let mut impacts = Vec::new();
         for _ in 0..20 {
-            proj.update(0.05, &mut wl, |p| p.y <= 3.0, |_, _| {});
+            proj.update_with_impacts(
+                0.05,
+                &mut wl,
+                |p| p.y <= 3.0,
+                |_, _| {},
+                |pos| impacts.push(pos),
+            );
         }
         assert_eq!(proj.arrows.len(), 1);
         assert!(proj.arrows[0].stuck, "arrow should stick in terrain");
         assert_eq!(proj.arrows[0].vel, Vec3::ZERO);
+        assert_eq!(impacts.len(), 1, "terrain impact callback should fire once");
 
         let pos = proj.arrows[0].pos;
         let picked = proj.try_collect_near(pos, 2.0);

@@ -7,6 +7,8 @@ use mirugeng_render::{
     HUD_WHITE, HUD_WIDTH,
 };
 
+pub use crate::chat::GameMode;
+
 pub const HUD_BADGE_GREEN: u8 = 53;
 #[allow(dead_code)]
 pub const HUD_BADGE_MUTED: u8 = 54;
@@ -130,7 +132,7 @@ pub fn menu_row_count(tab: u8) -> usize {
         3 => 7,  // SES
         4 => 9,  // BULUT
         5 => 11, // DEBUG + render anahtarları
-        6 => 6,  // KAYIT / DUNYA
+        6 => 7,  // KAYIT / DUNYA
         7 => 11, // INSA
         _ => 11, // GENEL
     }
@@ -418,13 +420,14 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             ("SURVIVAL", HUD_GREEN)
         };
         let seed_s = format!("{}", st.world_seed);
-        let items: [(&str, Option<(&str, u8)>, u8); 6] = [
+        let items: [(&str, Option<(&str, u8)>, u8); 7] = [
             ("DURUMU KAYDET", Some(("SIMDI", HUD_CYAN)), HUD_WHITE),
             ("SON KAYDI YUKLE", Some(("YUKLE", HUD_GOLD)), HUD_WHITE),
             ("YENI DUNYA OLUSTUR", Some(("SIFIRLA", HUD_GOLD)), HUD_WHITE),
             ("OYUN MODU", Some(mode_val), HUD_WHITE),
             ("KAYIT DOSYASI", Some(file_val), HUD_WHITE),
             ("DUNYA TOHUMU (SEED)", Some((&seed_s, HUD_CYAN)), HUD_WHITE),
+            ("DUNYA YONETICISI (F4)", Some(("AC", HUD_CYAN)), HUD_WHITE),
         ];
         draw_menu_rows(canvas, &items, st.hovered_idx);
     } else {
@@ -1039,9 +1042,512 @@ pub fn draw_mode_wheel(
     canvas.draw_text_at(help_x, py + ph - 16, help, HUD_MUTED, 1);
 }
 
+/// Çoklu dünya yönetim paneli kullanıcı arayüzü durumu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorldManagerState {
+    pub selected_idx: usize,
+    pub pending_delete_idx: Option<usize>,
+    pub new_world_name: String,
+    pub new_world_seed: String,
+    pub new_world_mode: GameMode,
+    pub status_msg: String,
+}
+
+impl Default for WorldManagerState {
+    fn default() -> Self {
+        Self {
+            selected_idx: 0,
+            pending_delete_idx: None,
+            new_world_name: "YENI DUNYA".to_string(),
+            new_world_seed: "216701546".to_string(),
+            new_world_mode: GameMode::Survival,
+            status_msg: String::new(),
+        }
+    }
+}
+
+/// Dünya listesi satırının salt okunur görünüm verisi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorldRowView<'a> {
+    pub name: &'a str,
+    pub seed: u32,
+    pub is_creative: bool,
+    pub day_count: u32,
+    pub is_active: bool,
+}
+
+/// Çoklu dünya panelindeki tıklanabilir öğe kimlikleri.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorldUiHit {
+    Row(usize),
+    LoadBtn,
+    CreateBtn,
+    DeleteBtn,
+    ConfirmDeleteBtn,
+    CancelDeleteBtn,
+    ModeToggleBtn,
+    SeedCycleBtn,
+    NameBox,
+    SeedBox,
+    CloseBtn,
+}
+
+const MAX_VISIBLE_WORLD_ROWS: usize = 5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UiRect {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+impl UiRect {
+    const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    fn contains(&self, px: i32, py: i32) -> bool {
+        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+
+    #[cfg(test)]
+    fn overlaps(&self, other: &UiRect) -> bool {
+        self.x < other.x + other.w
+            && self.x + self.w > other.x
+            && self.y < other.y + other.h
+            && self.y + self.h > other.y
+    }
+}
+
+struct WorldsPanelLayout {
+    close_btn: UiRect,
+    rows: [UiRect; MAX_VISIBLE_WORLD_ROWS],
+    visible_rows: usize,
+    load_or_confirm_btn: UiRect,
+    delete_or_cancel_btn: UiRect,
+    name_box: UiRect,
+    seed_box: UiRect,
+    seed_cycle_btn: UiRect,
+    mode_toggle_btn: UiRect,
+    create_btn: UiRect,
+    confirming_delete: bool,
+}
+
+impl WorldsPanelLayout {
+    fn build(world_count: usize, confirming_delete: bool) -> Self {
+        let mut rows = [UiRect::new(0, 0, 0, 0); MAX_VISIBLE_WORLD_ROWS];
+        for (i, slot) in rows.iter_mut().enumerate() {
+            *slot = UiRect::new(24, 68 + i as i32 * 34, 464, 30);
+        }
+        Self {
+            close_btn: UiRect::new(454, 12, 34, 22),
+            rows,
+            visible_rows: world_count.min(MAX_VISIBLE_WORLD_ROWS),
+            load_or_confirm_btn: UiRect::new(24, 244, 226, 28),
+            delete_or_cancel_btn: UiRect::new(262, 244, 226, 28),
+            name_box: UiRect::new(24, 304, 464, 28),
+            seed_box: UiRect::new(24, 340, 318, 28),
+            seed_cycle_btn: UiRect::new(350, 340, 138, 28),
+            mode_toggle_btn: UiRect::new(24, 376, 226, 30),
+            create_btn: UiRect::new(262, 376, 226, 30),
+            confirming_delete,
+        }
+    }
+
+    fn hit_test(&self, lx: i32, ly: i32) -> Option<WorldUiHit> {
+        if self.close_btn.contains(lx, ly) {
+            return Some(WorldUiHit::CloseBtn);
+        }
+        for i in 0..self.visible_rows {
+            if self.rows[i].contains(lx, ly) {
+                return Some(WorldUiHit::Row(i));
+            }
+        }
+        if self.load_or_confirm_btn.contains(lx, ly) {
+            return Some(if self.confirming_delete {
+                WorldUiHit::ConfirmDeleteBtn
+            } else {
+                WorldUiHit::LoadBtn
+            });
+        }
+        if self.delete_or_cancel_btn.contains(lx, ly) {
+            return Some(if self.confirming_delete {
+                WorldUiHit::CancelDeleteBtn
+            } else {
+                WorldUiHit::DeleteBtn
+            });
+        }
+        if self.name_box.contains(lx, ly) {
+            return Some(WorldUiHit::NameBox);
+        }
+        if self.seed_box.contains(lx, ly) {
+            return Some(WorldUiHit::SeedBox);
+        }
+        if self.seed_cycle_btn.contains(lx, ly) {
+            return Some(WorldUiHit::SeedCycleBtn);
+        }
+        if self.mode_toggle_btn.contains(lx, ly) {
+            return Some(WorldUiHit::ModeToggleBtn);
+        }
+        if self.create_btn.contains(lx, ly) {
+            return Some(WorldUiHit::CreateBtn);
+        }
+        None
+    }
+}
+
+fn truncate_ascii(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    let keep = max_chars.saturating_sub(2);
+    let mut out: String = s.chars().take(keep).collect();
+    out.push_str("..");
+    out
+}
+
+fn draw_small_button(
+    canvas: &mut DebugHudCanvas,
+    rect: UiRect,
+    label: &str,
+    hovered: bool,
+    border_col: u8,
+    text_col: u8,
+) {
+    let x = rect.x as usize;
+    let y = rect.y as usize;
+    let w = rect.w as usize;
+    let h = rect.h as usize;
+    canvas.fill_rect(x, y, w, h, if hovered { HUD_BTN_HOVER } else { HUD_BTN });
+    canvas.draw_rect_border(x, y, w, h, 1, if hovered { HUD_CYAN } else { border_col });
+    let text_w = label.chars().count() * 6;
+    let tx = x + w.saturating_sub(text_w) / 2;
+    let ty = y + h.saturating_sub(7) / 2;
+    canvas.draw_text_at(tx, ty, label, text_col, 1);
+}
+
+fn draw_input_field(
+    canvas: &mut DebugHudCanvas,
+    rect: UiRect,
+    prefix: &str,
+    value: &str,
+    hovered: bool,
+    value_col: u8,
+) {
+    let x = rect.x as usize;
+    let y = rect.y as usize;
+    let w = rect.w as usize;
+    let h = rect.h as usize;
+    canvas.fill_rect(x, y, w, h, if hovered { HUD_BTN_HOVER } else { HUD_SHADOW });
+    canvas.draw_rect_border(x, y, w, h, 1, if hovered { HUD_CYAN } else { HUD_BORDER });
+    let ty = y + h.saturating_sub(7) / 2;
+    canvas.draw_text_at(x + 10, ty, prefix, HUD_MUTED, 1);
+    let px = x + 10 + prefix.chars().count() * 6 + 6;
+    let max_chars = ((x + w).saturating_sub(px + 8)) / 6;
+    let shown = truncate_ascii(value, max_chars.max(1));
+    canvas.draw_text_at(px, ty, &shown, value_col, 1);
+}
+
+/// Çoklu dünya yönetim panelini ortak yerleşim tablosu (`WorldsPanelLayout`) ile çizer.
+pub fn draw_worlds_panel(
+    canvas: &mut DebugHudCanvas,
+    state: &WorldManagerState,
+    worlds: &[WorldRowView<'_>],
+    hover: Option<WorldUiHit>,
+) {
+    let confirming_delete = state.pending_delete_idx.is_some();
+    let layout = WorldsPanelLayout::build(worlds.len(), confirming_delete);
+    let sub = format!("{} KAYITLI DUNYA", worlds.len());
+    canvas.draw_panel_frame("DUNYA YONETICISI", Some(&sub));
+
+    draw_small_button(
+        canvas,
+        layout.close_btn,
+        "X",
+        hover == Some(WorldUiHit::CloseBtn),
+        HUD_BORDER,
+        HUD_WHITE,
+    );
+
+    canvas.draw_text_at(24, 54, "KAYITLI DUNYALAR", HUD_GOLD, 1);
+    if worlds.len() > MAX_VISIBLE_WORLD_ROWS {
+        let more = format!("+{} DAHA", worlds.len() - MAX_VISIBLE_WORLD_ROWS);
+        let mx = 488usize.saturating_sub(more.chars().count() * 6);
+        canvas.draw_text_at(mx, 54, &more, HUD_MUTED, 1);
+    }
+
+    if worlds.is_empty() {
+        canvas.fill_rect(24, 68, 464, 64, HUD_SHADOW);
+        canvas.draw_rect_border(24, 68, 464, 64, 1, HUD_BORDER);
+        let msg = "KAYITLI DUNYA YOK - ASAGIDAN OLUSTUR";
+        let tx = 24 + 464usize.saturating_sub(msg.chars().count() * 6) / 2;
+        canvas.draw_text_at(tx, 96, msg, HUD_MUTED, 1);
+    } else {
+        for (i, w) in worlds.iter().take(layout.visible_rows).enumerate() {
+            let r = layout.rows[i];
+            let x = r.x as usize;
+            let y = r.y as usize;
+            let rw = r.w as usize;
+            let rh = r.h as usize;
+            let is_sel = i == state.selected_idx;
+            let is_hov = hover == Some(WorldUiHit::Row(i));
+            let is_del = state.pending_delete_idx == Some(i);
+            let bg = if is_hov || is_sel { HUD_BTN_HOVER } else { HUD_BTN };
+            let border = if is_del {
+                HUD_RED
+            } else if is_sel {
+                HUD_CYAN
+            } else if w.is_active {
+                HUD_GREEN
+            } else {
+                HUD_BORDER
+            };
+            canvas.fill_rect(x, y, rw, rh, bg);
+            canvas.draw_rect_border(x, y, rw, rh, 1, border);
+            canvas.fill_rect(x + 1, y + 1, 3, rh - 2, border);
+
+            let title = truncate_ascii(w.name, 42);
+            canvas.draw_text_at(
+                x + 10,
+                y + 5,
+                &title,
+                if is_del { HUD_RED } else { HUD_WHITE },
+                1,
+            );
+            if w.is_active {
+                let badge = "[AKTIF]";
+                let bx = (x + rw).saturating_sub(badge.len() * 6 + 8);
+                canvas.draw_text_at(bx, y + 5, badge, HUD_GREEN, 1);
+            } else if is_del {
+                let badge = "[SILINECEK]";
+                let bx = (x + rw).saturating_sub(badge.len() * 6 + 8);
+                canvas.draw_text_at(bx, y + 5, badge, HUD_RED, 1);
+            }
+
+            let mode_s = if w.is_creative { "CREATIVE" } else { "SURVIVAL" };
+            let meta = format!("SEED:{} | GUN {} | {}", w.seed, w.day_count.max(1), mode_s);
+            canvas.draw_text_at(x + 10, y + 17, &meta, HUD_MUTED, 1);
+        }
+    }
+
+    if confirming_delete {
+        draw_small_button(
+            canvas,
+            layout.load_or_confirm_btn,
+            "SILMEYI ONAYLA",
+            hover == Some(WorldUiHit::ConfirmDeleteBtn),
+            HUD_RED,
+            HUD_RED,
+        );
+        draw_small_button(
+            canvas,
+            layout.delete_or_cancel_btn,
+            "IPTAL",
+            hover == Some(WorldUiHit::CancelDeleteBtn),
+            HUD_GOLD,
+            HUD_GOLD,
+        );
+    } else {
+        let can_act = !worlds.is_empty();
+        draw_small_button(
+            canvas,
+            layout.load_or_confirm_btn,
+            "DUNYAYI YUKLE",
+            can_act && hover == Some(WorldUiHit::LoadBtn),
+            if can_act { HUD_GREEN } else { HUD_BORDER },
+            if can_act { HUD_GREEN } else { HUD_MUTED },
+        );
+        draw_small_button(
+            canvas,
+            layout.delete_or_cancel_btn,
+            "DUNYAYI SIL",
+            can_act && hover == Some(WorldUiHit::DeleteBtn),
+            if can_act { HUD_RED } else { HUD_BORDER },
+            if can_act { HUD_RED } else { HUD_MUTED },
+        );
+    }
+
+    canvas.fill_rect(24, 282, 464, 1, HUD_SHADOW);
+    canvas.draw_text_at(24, 290, "YENI DUNYA OLUSTUR", HUD_GOLD, 1);
+
+    draw_input_field(
+        canvas,
+        layout.name_box,
+        "AD:",
+        &state.new_world_name,
+        hover == Some(WorldUiHit::NameBox),
+        HUD_WHITE,
+    );
+    draw_input_field(
+        canvas,
+        layout.seed_box,
+        "TOHUM:",
+        &state.new_world_seed,
+        hover == Some(WorldUiHit::SeedBox),
+        HUD_CYAN,
+    );
+    draw_small_button(
+        canvas,
+        layout.seed_cycle_btn,
+        "RASTGELE",
+        hover == Some(WorldUiHit::SeedCycleBtn),
+        HUD_BORDER,
+        HUD_CYAN,
+    );
+
+    let mode_lbl = match state.new_world_mode {
+        GameMode::Creative => "MOD: CREATIVE",
+        GameMode::Survival => "MOD: SURVIVAL",
+    };
+    let mode_col = match state.new_world_mode {
+        GameMode::Creative => HUD_GOLD,
+        GameMode::Survival => HUD_GREEN,
+    };
+    draw_small_button(
+        canvas,
+        layout.mode_toggle_btn,
+        mode_lbl,
+        hover == Some(WorldUiHit::ModeToggleBtn),
+        mode_col,
+        mode_col,
+    );
+    draw_small_button(
+        canvas,
+        layout.create_btn,
+        "OLUSTUR VE BASLAT",
+        hover == Some(WorldUiHit::CreateBtn),
+        HUD_GREEN,
+        HUD_WHITE,
+    );
+
+    if !state.status_msg.is_empty() {
+        let shown = truncate_ascii(&state.status_msg, 76);
+        canvas.draw_text_at(24, 422, &shown, HUD_GOLD, 1);
+    }
+
+    canvas.fill_rect(24, 446, 464, 1, HUD_SHADOW);
+    canvas.draw_text_at(
+        24,
+        458,
+        "TIK:SEC | YUKLE/OLUSTUR | 2X ONAY:SIL | ESC:KAPAT",
+        HUD_MUTED,
+        1,
+    );
+}
+
+/// Çoklu dünya yönetim paneli için ortak yerleşim tablosu üzerinden tıklama testi yapar.
+pub fn hit_test_worlds_panel(
+    mx: f32,
+    my: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+    world_count: usize,
+    confirming_delete: bool,
+) -> Option<WorldUiHit> {
+    let ox = (canvas_w as i32 - HUD_WIDTH as i32) / 2;
+    let oy = (canvas_h as i32 - HUD_HEIGHT as i32) / 2;
+    let lx = mx as i32 - ox;
+    let ly = my as i32 - oy;
+    if !(0..HUD_WIDTH as i32).contains(&lx) || !(0..HUD_HEIGHT as i32).contains(&ly) {
+        return None;
+    }
+    WorldsPanelLayout::build(world_count, confirming_delete).hit_test(lx, ly)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_worlds_panel_layout_bounds_and_no_overlaps() {
+        let layout = WorldsPanelLayout::build(MAX_VISIBLE_WORLD_ROWS, false);
+        let mut rects = vec![
+            layout.close_btn,
+            layout.load_or_confirm_btn,
+            layout.delete_or_cancel_btn,
+            layout.name_box,
+            layout.seed_box,
+            layout.seed_cycle_btn,
+            layout.mode_toggle_btn,
+            layout.create_btn,
+        ];
+        rects.extend_from_slice(&layout.rows);
+
+        for (i, a) in rects.iter().enumerate() {
+            assert!(a.x >= 0 && a.y >= 0 && a.w > 0 && a.h > 0);
+            assert!(a.x + a.w <= HUD_WIDTH as i32);
+            assert!(a.y + a.h <= HUD_HEIGHT as i32);
+            for b in &rects[i + 1..] {
+                assert!(!a.overlaps(b), "rect {a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_hit_test_worlds_panel_covers_all_controls() {
+        let cw = 1280.0f32;
+        let ch = 720.0f32;
+        let ox = (cw as i32 - HUD_WIDTH as i32) / 2;
+        let oy = (ch as i32 - HUD_HEIGHT as i32) / 2;
+        let center = |r: UiRect| ((ox + r.x + r.w / 2) as f32, (oy + r.y + r.h / 2) as f32);
+
+        let l = WorldsPanelLayout::build(3, false);
+        for i in 0..3 {
+            let (x, y) = center(l.rows[i]);
+            assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::Row(i)));
+        }
+        // Row beyond world_count must NOT hit
+        let (x3, y3) = center(l.rows[3]);
+        assert_eq!(hit_test_worlds_panel(x3, y3, cw, ch, 3, false), None);
+
+        let (x, y) = center(l.load_or_confirm_btn);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::LoadBtn));
+        assert_eq!(
+            hit_test_worlds_panel(x, y, cw, ch, 3, true),
+            Some(WorldUiHit::ConfirmDeleteBtn)
+        );
+
+        let (x, y) = center(l.delete_or_cancel_btn);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::DeleteBtn));
+        assert_eq!(
+            hit_test_worlds_panel(x, y, cw, ch, 3, true),
+            Some(WorldUiHit::CancelDeleteBtn)
+        );
+
+        let (x, y) = center(l.mode_toggle_btn);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::ModeToggleBtn));
+        let (x, y) = center(l.seed_cycle_btn);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::SeedCycleBtn));
+        let (x, y) = center(l.name_box);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::NameBox));
+        let (x, y) = center(l.seed_box);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::SeedBox));
+        let (x, y) = center(l.create_btn);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::CreateBtn));
+        let (x, y) = center(l.close_btn);
+        assert_eq!(hit_test_worlds_panel(x, y, cw, ch, 3, false), Some(WorldUiHit::CloseBtn));
+        assert_eq!(hit_test_worlds_panel(0.0, 0.0, cw, ch, 3, false), None);
+
+        // Smoke-test drawing empty & populated panels
+        let mut canvas = DebugHudCanvas::new();
+        let st = WorldManagerState::default();
+        draw_worlds_panel(&mut canvas, &st, &[], None);
+        let rows = [WorldRowView {
+            name: "KAMP ALANI",
+            seed: 216701546,
+            is_creative: false,
+            day_count: 3,
+            is_active: true,
+        }];
+        let mut st_del = WorldManagerState {
+            pending_delete_idx: Some(0),
+            status_msg: "SILMEYI ONAYLAYIN".to_string(),
+            ..Default::default()
+        };
+        st_del.selected_idx = 0;
+        draw_worlds_panel(&mut canvas, &st_del, &rows, Some(WorldUiHit::ConfirmDeleteBtn));
+    }
 
     #[test]
     fn test_menu_hit_test_only_hits_real_rows_of_active_tab() {

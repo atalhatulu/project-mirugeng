@@ -55,10 +55,17 @@ pub enum SoundId {
     UiOpen = 20,
     Thunder = 21,
     FireCrackle = 22,
+    BowDraw = 23,
+    BowRelease = 24,
+    ArrowImpact = 25,
+    SheepBleat = 26,
+    CowMoo = 27,
+    WolfGrowl = 28,
+    HitMarker = 29,
 }
 
 impl SoundId {
-    pub const COUNT: usize = 23;
+    pub const COUNT: usize = 30;
 
     pub const ALL: [SoundId; Self::COUNT] = [
         SoundId::FootstepGrass,
@@ -84,6 +91,13 @@ impl SoundId {
         SoundId::UiOpen,
         SoundId::Thunder,
         SoundId::FireCrackle,
+        SoundId::BowDraw,
+        SoundId::BowRelease,
+        SoundId::ArrowImpact,
+        SoundId::SheepBleat,
+        SoundId::CowMoo,
+        SoundId::WolfGrowl,
+        SoundId::HitMarker,
     ];
 
     fn bus(self) -> AudioBus {
@@ -93,7 +107,7 @@ impl SoundId {
         }
     }
 
-    fn wav_name(self) -> &'static str {
+    pub fn wav_name(self) -> &'static str {
         match self {
             SoundId::FootstepGrass => "footstep_grass",
             SoundId::FootstepStone => "footstep_stone",
@@ -118,6 +132,13 @@ impl SoundId {
             SoundId::UiOpen => "ui_open",
             SoundId::Thunder => "thunder",
             SoundId::FireCrackle => "fire_crackle",
+            SoundId::BowDraw => "bow_draw",
+            SoundId::BowRelease => "bow_release",
+            SoundId::ArrowImpact => "arrow_impact",
+            SoundId::SheepBleat => "sheep_bleat",
+            SoundId::CowMoo => "cow_moo",
+            SoundId::WolfGrowl => "wolf_growl",
+            SoundId::HitMarker => "hit_marker",
         }
     }
 
@@ -279,21 +300,28 @@ impl AudioSystem {
         }
     }
 
+    fn jitter_for(id: SoundId) -> (f32, f32) {
+        match id {
+            SoundId::UiClick | SoundId::UiOpen => (0.02, 0.04),
+            SoundId::HitMarker => (0.03, 0.06),
+            SoundId::HitWood
+            | SoundId::HitStone
+            | SoundId::HitDirt
+            | SoundId::HitSoft
+            | SoundId::BlockBreak
+            | SoundId::ArrowImpact => (0.10, 0.14),
+            SoundId::SheepBleat | SoundId::CowMoo | SoundId::WolfGrowl => (0.08, 0.12),
+            _ => (0.06, 0.14),
+        }
+    }
+
     pub fn play(&self, id: SoundId) {
         self.play_scaled(id, 1.0, 0.0);
     }
 
     pub fn play_scaled(&self, id: SoundId, gain_scale: f32, pan: f32) {
         let buf = Arc::clone(&self.buffers[id as usize]);
-        let (pitch_j, gain_j) = match id {
-            SoundId::UiClick | SoundId::UiOpen => (0.02, 0.04),
-            SoundId::HitWood
-            | SoundId::HitStone
-            | SoundId::HitDirt
-            | SoundId::HitSoft
-            | SoundId::BlockBreak => (0.10, 0.14),
-            _ => (0.06, 0.14),
-        };
+        let (pitch_j, gain_j) = Self::jitter_for(id);
         let safe_gain = if gain_scale.is_finite() {
             gain_scale.clamp(0.05, 1.6)
         } else {
@@ -313,6 +341,40 @@ impl AudioSystem {
             pitch_j,
             gain_j,
             id.duck_strength(),
+        );
+    }
+
+    /// Mesafeye göre karesel (inverse-square benzeri) sönümlemeyle tekil ses çalar.
+    /// `dist_m >= max_dist_m`, `max_dist_m <= 0.0` veya sonlu olmayan girdilerde sessizce atlanır.
+    pub fn play_at_distance(&self, id: SoundId, dist_m: f32, max_dist_m: f32, pan: f32) {
+        if !dist_m.is_finite() || !max_dist_m.is_finite() || max_dist_m <= 0.0 {
+            return;
+        }
+        let d = dist_m.max(0.0);
+        if d >= max_dist_m {
+            return;
+        }
+        let t = (1.0 - d / max_dist_m).clamp(0.0, 1.0);
+        let gain = t * t;
+        if gain <= 0.001 {
+            return;
+        }
+        let safe_pan = if pan.is_finite() {
+            pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let buf = Arc::clone(&self.buffers[id as usize]);
+        let (pitch_j, gain_j) = Self::jitter_for(id);
+        let mut m = self.mixer.lock();
+        m.spawn_voice(
+            buf,
+            id.bus(),
+            gain,
+            safe_pan,
+            pitch_j,
+            gain_j,
+            id.duck_strength() * gain,
         );
     }
 

@@ -69,6 +69,16 @@ pub fn autosave_enabled() -> bool {
     std::env::var_os("MIRUGENG_NO_SAVE").is_none()
 }
 
+pub struct WorldSummary {
+    pub id: String,
+    pub name: String,
+    pub seed: u32,
+    pub game_mode: GameMode,
+    pub day_count: u32,
+    pub modified_unix_s: u64,
+    pub path: PathBuf,
+}
+
 pub fn save_path() -> PathBuf {
     if let Some(raw) = std::env::var_os("MIRUGENG_SAVE_PATH") {
         if !raw.is_empty() {
@@ -83,6 +93,248 @@ pub fn save_path() -> PathBuf {
         PathBuf::from(".")
     };
     base.join("mirugeng").join("world.save")
+}
+
+/// Varsayılan `save_path()` ile aynı ebeveyn dizinde bulunan çoklu dünya klasörü.
+/// `MIRUGENG_SAVE_PATH` ayarlıysa onun kardeş `worlds/` dizinini kullanır.
+pub fn worlds_dir() -> PathBuf {
+    let sp = save_path();
+    let parent = sp
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    parent.join("worlds")
+}
+
+/// Kullanıcı kaynaklı dünya adını dosya sistemi için güvenli bir slug'a çevirir.
+/// Yalnızca ASCII harf/rakam, `-` ve `_` içerir; boş kalırsa `"world"` döner; en fazla 32 karakterdir.
+pub fn sanitize_world_id(name: &str) -> String {
+    let mut out = String::with_capacity(name.len().min(32));
+    for ch in name.trim().chars() {
+        if out.len() >= 32 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == '-' || ch == '_' {
+            if !out.is_empty() && !out.ends_with(ch) {
+                out.push(ch);
+            }
+        } else if ch.is_ascii_whitespace() && !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    while out.ends_with('-') || out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "world".to_string()
+    } else {
+        out
+    }
+}
+
+/// Verilen `dir` dizini içinde sanitized `id` için güvenli kayıt dosyası yolu döndürür.
+pub fn world_save_path_in(dir: &std::path::Path, id: &str) -> PathBuf {
+    let safe_id = sanitize_world_id(id);
+    dir.join(format!("{safe_id}.save"))
+}
+
+fn is_world_save_extension(ext: &str) -> bool {
+    matches!(ext.to_ascii_lowercase().as_str(), "save" | "sav" | "bin")
+}
+
+fn format_world_display_name(stem: &str) -> String {
+    let display: String = stem
+        .chars()
+        .map(|c| if c == '-' || c == '_' { ' ' } else { c })
+        .collect();
+    let trimmed = display.trim();
+    if trimmed.is_empty() {
+        "WORLD".to_string()
+    } else {
+        trimmed.to_ascii_uppercase()
+    }
+}
+
+fn read_save_header_from(path: &std::path::Path) -> Result<Option<(u64, GameMode, u32)>, String> {
+    use std::io::Read;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let meta = fs::metadata(path).map_err(|e| format!("kayit bilgisi okunamadi: {e}"))?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let max_header = (1024 + INV_TOTAL_SLOTS * 16).max(4096);
+    let mut f = fs::File::open(path).map_err(|e| format!("kayit acilamadi: {e}"))?;
+    let mut buf = vec![0u8; (meta.len() as usize).min(max_header)];
+    let mut read_total = 0usize;
+    while read_total < buf.len() {
+        let n = f
+            .read(&mut buf[read_total..])
+            .map_err(|e| format!("kayit okunamadi: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        read_total += n;
+    }
+    buf.truncate(read_total);
+    let mut r: &[u8] = &buf;
+    let magic = read_bytes(&mut r, 4)?;
+    if magic != SAVE_MAGIC {
+        return Err("gecersiz kayit dosyasi (magic)".into());
+    }
+    let version = read_u32(&mut r)?;
+    if version != 1 && version != SAVE_VERSION {
+        return Err(format!("desteklenmeyen kayit surumu: {version}"));
+    }
+    let seed = read_u64(&mut r)?;
+    let feet = DVec3::new(read_f64(&mut r)?, read_f64(&mut r)?, read_f64(&mut r)?);
+    let yaw = read_f32(&mut r)?;
+    let pitch = read_f32(&mut r)?;
+    if !feet.is_finite() || !yaw.is_finite() || !pitch.is_finite() {
+        return Err("kayit dosyasi gecersiz oyuncu koordinati (NaN/Inf)".into());
+    }
+    let game_mode = match read_u8(&mut r)? {
+        1 => GameMode::Creative,
+        _ => GameMode::Survival,
+    };
+    let _ = read_inv(&mut r)?;
+    let sun_angle = read_f32(&mut r)?;
+    let _auto_sun = read_u8(&mut r)? != 0;
+    let time_scale = read_f32(&mut r)?;
+    let world_time = read_f32(&mut r)?;
+    if !sun_angle.is_finite() || !time_scale.is_finite() || !world_time.is_finite() {
+        return Err("kayit dosyasi gecersiz zaman/gunes degeri (NaN/Inf)".into());
+    }
+    let day_count = if version >= 2 {
+        let health = read_f32(&mut r)?;
+        let energy = read_f32(&mut r)?;
+        let hunger = read_f32(&mut r)?;
+        let thirst = read_f32(&mut r)?;
+        if !health.is_finite() || !energy.is_finite() || !hunger.is_finite() || !thirst.is_finite()
+        {
+            return Err("kayit dosyasi gecersiz hayatta kalma degeri (NaN/Inf)".into());
+        }
+        let day = read_u32(&mut r)?.max(1);
+        let _weather = read_u8(&mut r)?;
+        day
+    } else {
+        1
+    };
+    Ok(Some((seed, game_mode, day_count)))
+}
+
+fn world_summary_from_path(
+    path: &std::path::Path,
+    override_id: Option<&str>,
+    override_name: Option<&str>,
+) -> Option<WorldSummary> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let modified_unix_s = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (seed, game_mode, day_count) = read_save_header_from(path).ok().flatten()?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("world");
+    let id = override_id
+        .map(sanitize_world_id)
+        .unwrap_or_else(|| sanitize_world_id(stem));
+    let name = override_name
+        .map(str::to_string)
+        .unwrap_or_else(|| format_world_display_name(stem));
+    Some(WorldSummary {
+        id,
+        name,
+        seed: seed as u32,
+        game_mode,
+        day_count,
+        modified_unix_s,
+        path: path.to_path_buf(),
+    })
+}
+
+/// Verilen dizindeki geçerli dünya kayıtlarını (`*.save`, `*.sav`, `*.bin`) okur ve en yeniden eskiye sıralar.
+/// Bozuk veya okunamayan dosyalar güvenle atlanır.
+pub fn list_worlds_in(dir: &std::path::Path) -> Vec<WorldSummary> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if !is_world_save_extension(ext) {
+            continue;
+        }
+        if let Some(summary) = world_summary_from_path(&path, None, None) {
+            out.push(summary);
+        }
+    }
+    out.sort_by(|a, b| {
+        b.modified_unix_s
+            .cmp(&a.modified_unix_s)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+/// `worlds_dir()` içindeki dünyaları ve varsa eski varsayılan `save_path()` kaydını en yeniden eskiye listeler.
+pub fn list_worlds() -> Vec<WorldSummary> {
+    let mut out = list_worlds_in(&worlds_dir());
+    let legacy = save_path();
+    if legacy.exists() {
+        let legacy_canon = fs::canonicalize(&legacy).ok();
+        let already_listed = out.iter().any(|w| {
+            if w.path == legacy {
+                return true;
+            }
+            match (&legacy_canon, fs::canonicalize(&w.path).ok()) {
+                (Some(a), Some(b)) => a == &b,
+                _ => false,
+            }
+        });
+        if !already_listed {
+            if let Some(summary) =
+                world_summary_from_path(&legacy, Some("world"), Some("VARSAYILAN DUNYA"))
+            {
+                out.push(summary);
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        b.modified_unix_s
+            .cmp(&a.modified_unix_s)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+/// Yalnızca düzenli (regular) bir kayıt dosyasını güvenli şekilde siler; dizinleri ve özel dosyaları reddeder.
+pub fn delete_world_file(path: &std::path::Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("kayit dosyasi bulunamadi ({}): {e}", path.display()))?;
+    if meta.is_dir() {
+        return Err(format!("klasor silinemez: {}", path.display()));
+    }
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "yalnizca duzgun kayit dosyalari silinebilir: {}",
+            path.display()
+        ));
+    }
+    fs::remove_file(path).map_err(|e| format!("kayit silinemedi ({}): {e}", path.display()))
 }
 
 fn write_inv(w: &mut Vec<u8>, inv: &InventoryState) {
@@ -653,6 +905,7 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
     }))
 }
 
+#[allow(dead_code)]
 pub fn write_save_file(data: &SaveData) -> Result<PathBuf, String> {
     let path = save_path();
     write_save_file_to(&path, data)?;
@@ -897,10 +1150,25 @@ impl MirugengApp {
     }
 
     pub(crate) fn save_game_now(&mut self, announce: bool) -> bool {
+        if self.active_world_deleted {
+            if announce {
+                let msg = "AKTIF DUNYA SILINDI - YENI DUNYA OLUSTURUN";
+                self.chat.push_line(msg, ChatLineKind::Error);
+                self.chat.show_timer = self.chat.show_timer.max(5.0);
+                self.toasts.push(msg, mirugeng_render::hud::HUD_RED);
+                self.menu_dirty = true;
+            }
+            return false;
+        }
+        let path = self.active_save_path.clone().unwrap_or_else(save_path);
+        self.save_game_to_path(&path, announce)
+    }
+
+    pub fn save_game_to_path(&mut self, path: &std::path::Path, announce: bool) -> bool {
         let data = self.build_save_data();
         let count = data.deltas.len();
-        match write_save_file(&data) {
-            Ok(path) => {
+        match write_save_file_to(path, &data) {
+            Ok(()) => {
                 if announce {
                     let msg = format!(
                         "Kaydedildi: {} degisen chunk -> {}",
@@ -929,7 +1197,12 @@ impl MirugengApp {
 
     /// Uygulama içinden (`F4` veya `/load`) kayıt dosyasını yeniden yükler.
     pub(crate) fn load_game_from_disk(&mut self) -> bool {
-        let save = match load_save_file_from(&save_path()) {
+        let path = self.active_save_path.clone().unwrap_or_else(save_path);
+        self.load_game_from_path(&path)
+    }
+
+    pub fn load_game_from_path(&mut self, path: &std::path::Path) -> bool {
+        let save = match load_save_file_from(path) {
             Ok(Some(s)) => s,
             Ok(None) => {
                 self.chat.push_line("Kayit dosyasi bulunamadi.", ChatLineKind::Info);
@@ -972,6 +1245,7 @@ impl MirugengApp {
         self.seed = seed;
         self.world = world;
         self.streamer = streamer;
+        self.active_world_deleted = false;
         self.reset_world_state(seed);
         self.pending_gpu_chunk_uploads = startup_uploads;
         self.stream_pending = 0;
@@ -1580,5 +1854,145 @@ mod tests {
         fs::write(&path_trunc, &raw).unwrap();
         assert!(load_save_file_from(&path_trunc).is_err());
         let _ = fs::remove_file(&path_trunc);
+    }
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mirugeng_worlds_{}_{}_{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).expect("temp dir olusturulmali");
+        dir
+    }
+
+    fn sample_save_data(seed: u64, game_mode: GameMode, day_count: u32) -> SaveData {
+        SaveData {
+            seed,
+            feet: DVec3::new(0.0, 72.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            game_mode,
+            inventory: InventoryState::empty(),
+            sun_angle: 0.3,
+            auto_sun: true,
+            time_scale: 1.0,
+            world_time: 10.0,
+            health: 100.0,
+            energy: 100.0,
+            hunger: 100.0,
+            thirst: 100.0,
+            day_count,
+            weather_mode: weather_mode_to_u8(crate::weather::WeatherMode::Clear),
+            deltas: Vec::new(),
+            respawn_pos: None,
+            placed_torches: Vec::new(),
+            placed_beds: Vec::new(),
+            placed_doors: Vec::new(),
+            placed_furnaces: Vec::new(),
+            placed_chests: Vec::new(),
+            placed_workbenches: Vec::new(),
+            planted_crops: Vec::new(),
+            leather_vest_equipped: false,
+        }
+    }
+
+    #[test]
+    fn test_sanitize_world_id_blocks_traversal_and_edge_cases() {
+        assert_eq!(sanitize_world_id("../../../etc/passwd"), "etcpasswd");
+        assert_eq!(sanitize_world_id("foo/bar\\baz"), "foobarbaz");
+        assert_eq!(sanitize_world_id("   "), "world");
+        assert_eq!(sanitize_world_id(""), "world");
+        assert_eq!(sanitize_world_id(".."), "world");
+        assert_eq!(sanitize_world_id("世界"), "world");
+        assert_eq!(sanitize_world_id("  My  New World! "), "my-new-world");
+        assert_eq!(sanitize_world_id("Orman_123-Test"), "orman_123-test");
+        let long = sanitize_world_id(&"a".repeat(64));
+        assert_eq!(long.len(), 32);
+        assert!(long.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        for raw in ["../a", "a\\b", "çğıöşü", "  a  b  ", "__---__"] {
+            let s = sanitize_world_id(raw);
+            assert!(!s.is_empty());
+            assert!(s.len() <= 32);
+            assert!(s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+            assert!(!s.contains(".."));
+            assert!(!s.contains('/'));
+            assert!(!s.contains('\\'));
+            assert!(!s.contains(' '));
+        }
+    }
+
+    #[test]
+    fn test_list_worlds_in_sorts_by_mtime_skips_corrupt_and_deletes_safely() {
+        let dir = unique_temp_dir("list_and_delete");
+        let p_alpha = world_save_path_in(&dir, "alpha");
+        let p_beta = world_save_path_in(&dir, "beta-camp");
+        let p_bad = dir.join("corrupt.save");
+        let p_tmp = dir.join("wip.save.tmp");
+        let sub_dir = dir.join("nested.save");
+        fs::create_dir_all(&sub_dir).unwrap();
+
+        write_save_file_to(&p_alpha, &sample_save_data(111, GameMode::Survival, 2)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        write_save_file_to(&p_beta, &sample_save_data(222, GameMode::Creative, 7)).unwrap();
+        fs::write(&p_bad, b"NOT_MIRV_GARBAGE").unwrap();
+        fs::write(&p_tmp, b"MIRV_TEMP").unwrap();
+
+        let listed = list_worlds_in(&dir);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "beta-camp");
+        assert_eq!(listed[0].seed, 222);
+        assert_eq!(listed[0].game_mode, GameMode::Creative);
+        assert_eq!(listed[0].day_count, 7);
+        assert_eq!(listed[1].id, "alpha");
+        assert_eq!(listed[1].seed, 111);
+        assert_eq!(listed[1].game_mode, GameMode::Survival);
+        assert_eq!(listed[1].day_count, 2);
+        assert!(listed[0].modified_unix_s >= listed[1].modified_unix_s);
+
+        // delete_world_file must refuse directories
+        assert!(delete_world_file(&sub_dir).is_err());
+        assert!(sub_dir.exists());
+
+        // delete one valid world, keep the other intact
+        delete_world_file(&p_beta).expect("duzgun kayit silinmeli");
+        let after = list_worlds_in(&dir);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].id, "alpha");
+        assert!(p_alpha.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_world_save_path_in_preserves_shl4_payload_and_stays_inside_dir() {
+        let dir = unique_temp_dir("shl4_path");
+        let path = world_save_path_in(&dir, "../escape/My Base!");
+        assert_eq!(path.parent(), Some(dir.as_path()));
+
+        let mut data = sample_save_data(999_888, GameMode::Survival, 5);
+        data.placed_chests.push(crate::storage::PlacedChest::new(
+            DVec3::new(3.0, 72.0, 4.0),
+            DVec3::new(2.5, 72.0, 3.5),
+            DVec3::new(3.5, 73.0, 4.5),
+            2,
+            vec![(1, 2, 3, 4)],
+        ));
+        data.leather_vest_equipped = true;
+
+        write_save_file_to(&path, &data).expect("SHL4 kayit yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL4 kayit okunmali")
+            .expect("SHL4 kayit bulunmali");
+        assert_eq!(loaded.seed, 999_888);
+        assert_eq!(loaded.day_count, 5);
+        assert_eq!(loaded.placed_chests.len(), 1);
+        assert!(loaded.leather_vest_equipped);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

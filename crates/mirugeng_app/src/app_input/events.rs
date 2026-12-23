@@ -15,7 +15,7 @@ impl MirugengApp {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                if crate::save_system::autosave_enabled() {
+                if !self.active_world_deleted && crate::save_system::autosave_enabled() {
                     self.save_game_now(false);
                 }
                 event_loop.exit();
@@ -36,6 +36,7 @@ impl MirugengApp {
                 self.build.drag_extra_y = 0;
                 self.chat.open = false;
                 self.chat.input.clear();
+                self.world_text_focus = 0;
             }
             WindowEvent::Resized(_) => {
                 if let Some(state) = self.render.as_mut() {
@@ -96,6 +97,13 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                             }
                         }
+                    }
+                    return;
+                }
+                if self.worlds_panel_open {
+                    if let Some(state) = self.render.as_ref() {
+                        let ext = state.ctx.swapchain.extent;
+                        self.update_worlds_panel_hover(ext.width, ext.height);
                     }
                     return;
                 }
@@ -173,6 +181,7 @@ impl MirugengApp {
                     return;
                 }
                 if !self.menu_open
+                    && !self.worlds_panel_open
                     && !self.inventory.open
                     && !self.open_station.is_open()
                     && !self.chat.open
@@ -254,6 +263,7 @@ impl MirugengApp {
                 return;
             }
             if !self.menu_open
+                && !self.worlds_panel_open
                 && !self.inventory.open
                 && !self.open_station.is_open()
                 && !self.chat.open

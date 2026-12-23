@@ -181,6 +181,7 @@ void main() {
         float cam_y = scene.cam_pos_time.y;
         float day_t = smoothstep(-0.10, 0.24, sun_dir.y);
         float sunset_t = smoothstep(-0.18, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.45, sun_dir.y));
+        float golden_t = smoothstep(0.02, 0.14, sun_dir.y) * (1.0 - smoothstep(0.24, 0.44, sun_dir.y));
         float twilight_t = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(0.02, 0.24, sun_dir.y));
         float night_t = smoothstep(0.12, -0.14, sun_dir.y);
         float atmo_vis = 1.0;
@@ -198,6 +199,15 @@ void main() {
             precip_overcast,
             scene.wind_params.w
         );
+        // Altın saat (16:00–18:00): ufukta yumuşak amber-altın parıltı + üst gökte serin kuzey arduvaz mavisi dengesi.
+        if (golden_t > 0.001) {
+            float gh_clear = golden_t * (1.0 - precip_overcast * 0.72);
+            float gh_hor = exp(-max(rd.y, 0.0) * 7.5) * smoothstep(-0.08, 0.02, rd.y);
+            float gh_sun_fwd = pow(max(dot(rd, sun_dir), 0.0), 2.4);
+            col += vec3(0.20, 0.11, 0.032) * gh_hor * (0.28 + 0.72 * gh_sun_fwd) * gh_clear;
+            float zenith_t = smoothstep(0.18, 0.72, rd.y);
+            col = mix(col, col * vec3(0.92, 0.96, 1.06), zenith_t * 0.32 * gh_clear);
+        }
 
         // Çok katmanlı yıldız alanı + eğik Samanyolu kuşağı (gece gökyüzü)
         float star_vis = night_t * smoothstep(-0.02, 0.22, rd.y) * (1.0 - precip_overcast * 0.85);
@@ -237,8 +247,10 @@ void main() {
             float halo_att = mix(1.0, 0.18, precip_overcast);
             float disk_att = mix(1.0, 0.06, smoothstep(0.12, 0.88, precip_overcast));
             vec3 sun_halo = mix(vec3(1.0, 0.78, 0.44), vec3(1.0, 0.42, 0.14), sunset_t);
-            col += sun_halo * pow(sdot, 12.0) * 0.16 * sun_vis * halo_att;
-            col += vec3(1.0, 0.86, 0.58) * pow(sdot, 96.0) * 0.36 * sun_vis * disk_att;
+            sun_halo = mix(sun_halo, vec3(1.0, 0.72, 0.34), golden_t * 0.36);
+            col += sun_halo * pow(sdot, 12.0) * (0.16 + 0.035 * golden_t) * sun_vis * halo_att;
+            vec3 sun_corona_col = mix(vec3(1.0, 0.86, 0.58), vec3(1.0, 0.78, 0.44), golden_t * 0.40);
+            col += sun_corona_col * pow(sdot, 96.0) * 0.36 * sun_vis * disk_att;
             float sun_disk = smoothstep(0.9986, 0.99915, sdot);
             float sun_core = smoothstep(0.9992, 0.99965, sdot);
             vec3 limb_col = mix(vec3(4.8, 3.6, 1.9), vec3(5.6, 2.1, 0.65), sunset_t);
@@ -283,6 +295,7 @@ void main() {
             vec3 cirrus_mid = mix(vec3(0.90, 0.86, 0.84), vec3(1.0, 0.97, 0.92), sun_fwd);
             vec3 cirrus_gold = mix(vec3(0.76, 0.44, 0.48), vec3(1.0, 0.64, 0.34), pow(sun_fwd, 1.4));
             vec3 cirrus_day = mix(cirrus_mid, cirrus_gold, sunset_t);
+            cirrus_day = mix(cirrus_day, mix(vec3(0.92, 0.78, 0.66), vec3(1.02, 0.80, 0.50), pow(sun_fwd, 1.2)), golden_t * 0.28);
             vec3 cirrus_night = vec3(0.06, 0.09, 0.17);
             vec3 cloud_col = mix(cirrus_night, cirrus_day, day_t);
 
@@ -440,6 +453,7 @@ void main() {
                 vec3 half_v = (hv_len > 1e-5) ? (hv_raw / hv_len) : wn_sea;
                 float ndoth = max(dot(wn_sea, half_v), 0.0);
                 vec3 sun_c = mix(vec3(1.0, 0.92, 0.78), vec3(1.0, 0.56, 0.28), sunset_t);
+                sun_c = mix(sun_c, vec3(1.03, 0.86, 0.56), golden_t * 0.34);
                 float spec = pow(ndoth, 180.0) * 1.15 + pow(ndoth, 28.0) * 0.16;
                 sea_col += sun_c * spec * day_t * (1.0 - precip_overcast * 0.85);
             }

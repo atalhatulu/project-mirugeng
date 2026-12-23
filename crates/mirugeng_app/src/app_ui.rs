@@ -54,7 +54,14 @@ impl MirugengApp {
             window_res_label: crate::WINDOW_RESOLUTIONS
                 [self.window_res_idx.min(crate::WINDOW_RESOLUTIONS.len() - 1)]
                 .2,
-            save_file_exists: crate::save_system::save_path().exists(),
+            save_file_exists: if self.active_world_deleted {
+                false
+            } else {
+                self.active_save_path
+                    .as_deref()
+                    .map(|p| p.exists())
+                    .unwrap_or_else(|| crate::save_system::save_path().exists())
+            },
             creative_mode: self.game_mode == crate::chat::GameMode::Creative,
             world_seed: self.seed,
             build_shape: self.build.shape,
@@ -234,6 +241,10 @@ impl MirugengApp {
                         format!("MOD: {}", next.label()),
                         mirugeng_render::hud::HUD_CYAN,
                     );
+                }
+                6 => {
+                    self.open_worlds_panel();
+                    return;
                 }
                 _ => {}
             },
@@ -824,6 +835,283 @@ impl MirugengApp {
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
         }
+    }
+
+    pub(crate) fn refresh_world_list(&mut self) {
+        self.world_list_cache = crate::save_system::list_worlds();
+        if self.world_list_cache.is_empty() {
+            self.world_manager.selected_idx = 0;
+            self.world_manager.pending_delete_idx = None;
+        } else if self.world_manager.selected_idx >= self.world_list_cache.len() {
+            self.world_manager.selected_idx = self.world_list_cache.len() - 1;
+        }
+        if self
+            .world_manager
+            .pending_delete_idx
+            .is_some_and(|i| i >= self.world_list_cache.len())
+        {
+            self.world_manager.pending_delete_idx = None;
+        }
+    }
+
+    pub(crate) fn is_world_path_active(&self, path: &std::path::Path) -> bool {
+        if self.active_world_deleted {
+            return false;
+        }
+        let active = self
+            .active_save_path
+            .clone()
+            .unwrap_or_else(crate::save_system::save_path);
+        if path == active {
+            return true;
+        }
+        match (std::fs::canonicalize(path).ok(), std::fs::canonicalize(&active).ok()) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn open_worlds_panel(&mut self) {
+        self.menu_open = false;
+        self.inventory.open = false;
+        self.close_station();
+        self.mode_wheel.open = false;
+        self.worlds_panel_open = true;
+        self.world_hover = None;
+        self.world_text_focus = 0;
+        self.world_manager.pending_delete_idx = None;
+        self.world_manager.status_msg.clear();
+        self.pressed_keys.clear();
+        self.right_mouse_looking = false;
+        self.bow_drawing = false;
+        self.bow_draw_secs = 0.0;
+        self.stop_hold_mining();
+        self.build.paint_held = false;
+        self.build.last_paint_pos = None;
+        self.refresh_world_list();
+        self.set_cursor_lock(false);
+        self.menu_dirty = true;
+        self.audio.play(crate::audio::SoundId::UiOpen);
+    }
+
+    pub(crate) fn close_worlds_panel(&mut self, relock_cursor: bool) {
+        if !self.worlds_panel_open {
+            return;
+        }
+        self.worlds_panel_open = false;
+        self.world_hover = None;
+        self.world_text_focus = 0;
+        self.world_manager.pending_delete_idx = None;
+        self.menu_dirty = true;
+        if relock_cursor {
+            self.set_cursor_lock(true);
+        }
+        self.audio.play(crate::audio::SoundId::UiClick);
+    }
+
+    pub(crate) fn refresh_worlds_panel(&mut self) {
+        self.hud_canvas.clear();
+        let active_path = self
+            .active_save_path
+            .clone()
+            .unwrap_or_else(crate::save_system::save_path);
+        let active_canon = std::fs::canonicalize(&active_path).ok();
+        let rows: Vec<crate::ui_menu::WorldRowView<'_>> = self
+            .world_list_cache
+            .iter()
+            .map(|w| {
+                let is_active = !self.active_world_deleted
+                    && (w.path == active_path
+                        || match (std::fs::canonicalize(&w.path).ok(), &active_canon) {
+                            (Some(a), Some(b)) => a == *b,
+                            _ => false,
+                        });
+                crate::ui_menu::WorldRowView {
+                    name: &w.name,
+                    seed: w.seed,
+                    is_creative: w.game_mode == crate::chat::GameMode::Creative,
+                    day_count: w.day_count,
+                    is_active,
+                }
+            })
+            .collect();
+        crate::ui_menu::draw_worlds_panel(
+            &mut self.hud_canvas,
+            &self.world_manager,
+            &rows,
+            self.world_hover,
+        );
+        if let Some(state) = self.render.as_mut() {
+            state.pipeline.update_hud(self.hud_canvas.as_bytes());
+        }
+        self.menu_dirty = false;
+    }
+
+    pub(crate) fn update_worlds_panel_hover(&mut self, ext_w: u32, ext_h: u32) {
+        let hit = crate::ui_menu::hit_test_worlds_panel(
+            self.cursor_pos.0,
+            self.cursor_pos.1,
+            ext_w as f32,
+            ext_h as f32,
+            self.world_list_cache.len(),
+            self.world_manager.pending_delete_idx.is_some(),
+        );
+        if hit != self.world_hover {
+            self.world_hover = hit;
+            self.menu_dirty = true;
+        }
+    }
+
+    fn next_random_world_seed(&self) -> u64 {
+        let mut z = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(self.seed.wrapping_add(1))
+            ^ self.total_frames.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        100_000_000 + (z % 900_000_000)
+    }
+
+    pub(crate) fn handle_worlds_panel_click(&mut self, ext_w: u32, ext_h: u32) {
+        use crate::ui_menu::WorldUiHit;
+        let hit = crate::ui_menu::hit_test_worlds_panel(
+            self.cursor_pos.0,
+            self.cursor_pos.1,
+            ext_w as f32,
+            ext_h as f32,
+            self.world_list_cache.len(),
+            self.world_manager.pending_delete_idx.is_some(),
+        );
+        let Some(hit) = hit else {
+            if self.world_text_focus != 0 {
+                self.world_text_focus = 0;
+                self.menu_dirty = true;
+            }
+            return;
+        };
+        self.audio.play(crate::audio::SoundId::UiClick);
+        match hit {
+            WorldUiHit::Row(i) => {
+                if i < self.world_list_cache.len() {
+                    self.world_manager.selected_idx = i;
+                    self.world_manager.pending_delete_idx = None;
+                    self.world_text_focus = 0;
+                    self.world_manager.status_msg.clear();
+                }
+            }
+            WorldUiHit::CloseBtn => {
+                self.close_worlds_panel(true);
+                return;
+            }
+            WorldUiHit::NameBox => {
+                self.world_text_focus = 1;
+                self.world_manager.status_msg = "AD YAZILIYOR (ESC: CIK)".to_string();
+            }
+            WorldUiHit::SeedBox => {
+                self.world_text_focus = 2;
+                self.world_manager.status_msg = "TOHUM YAZILIYOR (ESC: CIK)".to_string();
+            }
+            WorldUiHit::SeedCycleBtn => {
+                self.world_text_focus = 0;
+                self.world_manager.new_world_seed = self.next_random_world_seed().to_string();
+                self.world_manager.status_msg.clear();
+            }
+            WorldUiHit::ModeToggleBtn => {
+                self.world_text_focus = 0;
+                self.world_manager.new_world_mode = match self.world_manager.new_world_mode {
+                    crate::chat::GameMode::Survival => crate::chat::GameMode::Creative,
+                    crate::chat::GameMode::Creative => crate::chat::GameMode::Survival,
+                };
+            }
+            WorldUiHit::LoadBtn => {
+                self.world_text_focus = 0;
+                if let Some(w) = self
+                    .world_list_cache
+                    .get(self.world_manager.selected_idx)
+                {
+                    let target_path = w.path.clone();
+                    let target_name = w.name.clone();
+                    if self.load_game_from_path(&target_path) {
+                        self.active_save_path = Some(target_path);
+                        self.active_world_deleted = false;
+                        self.toasts.push(
+                            format!("DUNYA: {target_name}"),
+                            mirugeng_render::hud::HUD_GREEN,
+                        );
+                        self.worlds_panel_open = false;
+                        self.world_hover = None;
+                        self.world_manager.pending_delete_idx = None;
+                        self.set_cursor_lock(true);
+                    } else {
+                        self.world_manager.status_msg = "DUNYA YUKLENEMEDI".to_string();
+                    }
+                }
+            }
+            WorldUiHit::DeleteBtn => {
+                self.world_text_focus = 0;
+                if !self.world_list_cache.is_empty() {
+                    let sel = self
+                        .world_manager
+                        .selected_idx
+                        .min(self.world_list_cache.len() - 1);
+                    self.world_manager.pending_delete_idx = Some(sel);
+                    self.world_manager.status_msg =
+                        "SILMEK ICIN TEKRAR ONAYLAYIN".to_string();
+                }
+            }
+            WorldUiHit::CancelDeleteBtn => {
+                self.world_manager.pending_delete_idx = None;
+                self.world_manager.status_msg = "SILME IPTAL EDILDI".to_string();
+            }
+            WorldUiHit::ConfirmDeleteBtn => {
+                if let Some(del_idx) = self.world_manager.pending_delete_idx.take() {
+                    if let Some(w) = self.world_list_cache.get(del_idx) {
+                        let del_path = w.path.clone();
+                        let was_active = self.is_world_path_active(&del_path);
+                        match crate::save_system::delete_world_file(&del_path) {
+                            Ok(()) => {
+                                if was_active {
+                                    self.active_save_path = None;
+                                    self.active_world_deleted = true;
+                                }
+                                self.world_manager.status_msg = "DUNYA SILINDI".to_string();
+                            }
+                            Err(e) => {
+                                eprintln!("[Mirugeng] Dunya silme hatasi: {e}");
+                                self.world_manager.status_msg = "SILME HATASI".to_string();
+                            }
+                        }
+                        self.refresh_world_list();
+                    }
+                }
+            }
+            WorldUiHit::CreateBtn => {
+                self.world_text_focus = 0;
+                let name = self.world_manager.new_world_name.clone();
+                let seed_raw = self.world_manager.new_world_seed.clone();
+                let mode = self.world_manager.new_world_mode;
+                match self.create_and_switch_world(&name, &seed_raw, mode) {
+                    Ok(_) => {
+                        self.refresh_world_list();
+                        self.worlds_panel_open = false;
+                        self.world_hover = None;
+                        self.world_manager.pending_delete_idx = None;
+                        self.world_manager.status_msg.clear();
+                        self.toasts.push(
+                            format!("YENI DUNYA: {}", mode.label()),
+                            mirugeng_render::hud::HUD_GREEN,
+                        );
+                        self.set_cursor_lock(true);
+                    }
+                    Err(msg) => {
+                        self.world_manager.status_msg = msg;
+                    }
+                }
+            }
+        }
+        self.menu_dirty = true;
     }
 }
 

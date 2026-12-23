@@ -507,6 +507,204 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
                 })
                 .collect()
         }
+        SoundId::BowDraw => {
+            // Kısa, yükselen gergin yay/kiriş gıcırtısı (~0.24s)
+            let dur = 0.24;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut phase = 0.0f32;
+            let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let p = (t / dur).clamp(0.0, 1.0);
+                    let freq = 135.0 + p * 155.0 + (TAU * 21.0 * t).sin() * 6.0;
+                    phase = (phase + freq * inv_sr * TAU) % TAU;
+                    let stick_slip = 0.58 + 0.42 * (TAU * (18.0 + p * 20.0) * t).sin().max(0.0);
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * (0.14 + 0.12 * p);
+                    hp += (lp - hp) * 0.08;
+                    let creak_noise = (lp - hp) * stick_slip * 0.55;
+                    let string_tone =
+                        (phase.sin() * 0.55 + (phase * 2.0).sin() * 0.28 + (phase * 3.0).sin() * 0.14)
+                            * stick_slip;
+                    let env = (t / 0.025).min(1.0) * ((dur - t) / 0.035).clamp(0.0, 1.0) * (0.45 + 0.55 * p);
+                    (string_tone * 0.52 + creak_noise) * env * 0.62
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.72);
+            buf
+        }
+        SoundId::BowRelease => {
+            // Keskin kiriş tıngırtısı + kısa hava ıslığı (~0.22s)
+            let dur = 0.22;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut phase = 0.0f32;
+            let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let freq = 148.0 + 130.0 * (-t * 28.0).exp();
+                    phase = (phase + freq * inv_sr * TAU) % TAU;
+                    let twang_env = (t / 0.0025).min(1.0) * (-t * 17.0).exp();
+                    let twang = phase.sin() * 0.62
+                        + (phase * 2.0).sin() * 0.30 * (-t * 26.0).exp()
+                        + (phase * 3.0).sin() * 0.14 * (-t * 42.0).exp();
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * (0.36 - 0.18 * (t / dur).min(1.0));
+                    hp += (lp - hp) * 0.09;
+                    let whoosh_env = (t / 0.012).min(1.0) * (-t * 24.0).exp();
+                    let whoosh = (lp - hp) * whoosh_env * 0.85;
+                    twang * twang_env * 0.66 + whoosh * 0.42
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.82);
+            buf
+        }
+        SoundId::ArrowImpact => {
+            // Net ahşap/tok darbe + hafif gövde titremesi (~0.14s)
+            let dur = 0.14;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut body_phase = 0.0f32;
+            let mut wob_phase = 0.0f32;
+            let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let body_freq = 92.0 + 95.0 * (-t * 42.0).exp();
+                    body_phase = (body_phase + body_freq * inv_sr * TAU) % TAU;
+                    let thud = body_phase.sin() * (t / 0.0015).min(1.0) * (-t * 36.0).exp() * 0.72;
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * 0.42;
+                    hp += (w - hp) * 0.16;
+                    let snap = ((w - hp) * 0.55 + (TAU * 520.0 * t).sin() * 0.35) * (-t * 95.0).exp();
+                    let wob_mod = 0.5 + 0.5 * (TAU * 36.0 * t).sin();
+                    wob_phase = (wob_phase + 225.0 * inv_sr * TAU) % TAU;
+                    let wob_env = ((t - 0.014).max(0.0) / 0.012).min(1.0) * (-t * 20.0).exp();
+                    let wobble = wob_phase.sin() * wob_mod * wob_env * 0.24;
+                    thud + snap * 0.48 + lp * (-t * 45.0).exp() * 0.28 + wobble
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.80);
+            buf
+        }
+        SoundId::SheepBleat => {
+            // Yumuşak vibratolu orta bant "mee" (~0.42s)
+            let dur = 0.42;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut phase = 0.0f32;
+            let mut lp = 0.0f32;
+            let mut bp = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let p = (t / dur).clamp(0.0, 1.0);
+                    let vib = (TAU * 6.5 * t).sin() * 11.0;
+                    let f0 = 325.0 - p * 32.0 + vib;
+                    phase = (phase + f0 * inv_sr * TAU) % TAU;
+                    let tremor = 0.72 + 0.28 * (TAU * 15.5 * t).sin();
+                    let raw_voice = phase.sin() * 0.48
+                        + (phase * 2.0).sin() * 0.42
+                        + (phase * 3.0).sin() * 0.26
+                        + (phase * 4.0).sin() * 0.10;
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * 0.18;
+                    bp += (raw_voice - bp) * 0.24;
+                    let env = (t / 0.032).min(1.0) * ((dur - t) / 0.075).clamp(0.0, 1.0) * (1.0 - 0.15 * p);
+                    (bp * 0.85 + lp * 0.08) * tremor * env
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.62);
+            buf
+        }
+        SoundId::CowMoo => {
+            // Sıcak, kalın formant süpürmeli "möö" (~0.62s)
+            let dur = 0.62;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut phase = 0.0f32;
+            let mut f1 = 0.0f32;
+            let mut f2 = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let p = (t / dur).clamp(0.0, 1.0);
+                    let arch = (p * std::f32::consts::PI).sin();
+                    let f0 = 104.0 + arch * 18.0 + (TAU * 3.6 * t).sin() * 2.5;
+                    phase = (phase + f0 * inv_sr * TAU) % TAU;
+                    let src = phase.sin() * 0.56
+                        + (phase * 2.0).sin() * 0.34
+                        + (phase * 3.0).sin() * 0.22
+                        + (phase * 4.0).sin() * 0.14
+                        + (phase * 5.0).sin() * 0.08;
+                    let cut1 = ((240.0 + arch * 230.0) * inv_sr * TAU).clamp(0.01, 0.45);
+                    let cut2 = ((560.0 + arch * 300.0) * inv_sr * TAU).clamp(0.02, 0.55);
+                    f1 += (src - f1) * cut1;
+                    f2 += (f1 - f2) * cut2;
+                    let env = (t / 0.065).min(1.0) * ((dur - t) / 0.14).clamp(0.0, 1.0);
+                    (f2 * 0.78 + f1 * 0.26) * env
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.68);
+            buf
+        }
+        SoundId::WolfGrowl => {
+            // Hırıltılı, düşük frekanslı modüle edilmiş kurt homurtusu (~0.52s)
+            let dur = 0.52;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut phase = 0.0f32;
+            let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let p = (t / dur).clamp(0.0, 1.0);
+                    let flutter = 0.5 + 0.5 * (TAU * 23.0 * t + (TAU * 3.2 * t).sin() * 0.8).sin();
+                    let f0 = 70.0 - 8.0 * (p * 1.4).min(1.0) + flutter * 12.0;
+                    phase = (phase + f0 * inv_sr * TAU) % TAU;
+                    let core = phase.sin() * 0.65 + (phase * 2.0).sin() * 0.38 + (phase * 3.0).sin() * 0.20;
+                    let grit = (core * (1.25 + 0.45 * flutter)).tanh();
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * 0.14;
+                    hp += (lp - hp) * 0.04;
+                    let snarl = (lp - hp) * (0.45 + 0.55 * flutter) * 0.90;
+                    let env = (t / 0.045).min(1.0) * ((dur - t) / 0.11).clamp(0.0, 1.0);
+                    (grit * 0.52 + snarl * 0.48) * env
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.72);
+            buf
+        }
+        SoundId::HitMarker => {
+            // Çok kısa, net isabet tik sesi (~0.06s)
+            let dur = 0.06;
+            let n = (dur * sr_f) as usize;
+            let inv_sr = 1.0 / sr_f;
+            let mut lp = 0.0f32;
+            let mut hp = 0.0f32;
+            let mut buf: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = i as f32 * inv_sr;
+                    let env = (t / 0.0018).min(1.0) * (-t * 82.0).exp();
+                    let tick = (TAU * 1850.0 * t).sin() * 0.62
+                        + (TAU * 2780.0 * t).sin() * 0.28 * (-t * 110.0).exp();
+                    let w = synth_noise(&mut rng);
+                    lp += (w - lp) * 0.55;
+                    hp += (lp - hp) * 0.22;
+                    let snap = (lp - hp) * (-t * 160.0).exp() * 0.25;
+                    (tick + snap) * env
+                })
+                .collect();
+            remove_dc_and_normalize(&mut buf, 0.64);
+            buf
+        }
     };
 
     // Son 3 ms'de klik önleyici yumuşak kapanış
@@ -516,5 +714,31 @@ fn synthesize_sound(id: SoundId, sr: u32) -> Vec<f32> {
         out[idx] *= i as f32 / fade.max(1) as f32;
     }
     out
+}
+
+fn remove_dc_and_normalize(samples: &mut [f32], target_peak: f32) {
+    if samples.is_empty() {
+        return;
+    }
+    let sum: f32 = samples.iter().copied().filter(|s| s.is_finite()).sum();
+    let mean = sum / samples.len() as f32;
+    let mut peak = 0.0f32;
+    for s in samples.iter_mut() {
+        if s.is_finite() {
+            *s -= mean;
+            let a = s.abs();
+            if a > peak {
+                peak = a;
+            }
+        } else {
+            *s = 0.0;
+        }
+    }
+    if peak > 1e-5 {
+        let scale = (target_peak / peak).min(4.0);
+        for s in samples.iter_mut() {
+            *s = (*s * scale).clamp(-0.98, 0.98);
+        }
+    }
 }
 

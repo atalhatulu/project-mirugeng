@@ -10,14 +10,64 @@
     }
 
     #[test]
+    fn test_sound_id_count_and_metadata() {
+        assert_eq!(SoundId::COUNT, 30);
+        assert_eq!(SoundId::ALL.len(), SoundId::COUNT);
+        let mut names = std::collections::HashSet::new();
+        for (i, &id) in SoundId::ALL.iter().enumerate() {
+            assert_eq!(id as usize, i, "SoundId discriminant mismatch at {}", i);
+            let name = id.wav_name();
+            assert!(!name.is_empty());
+            assert!(names.insert(name), "duplicate wav_name: {}", name);
+        }
+        assert_eq!(SoundId::HitMarker.bus(), AudioBus::Sfx);
+        assert_eq!(SoundId::BowDraw.wav_name(), "bow_draw");
+        assert_eq!(SoundId::HitMarker.wav_name(), "hit_marker");
+    }
+
+    #[test]
     fn test_procedural_buffers_are_finite_and_bounded() {
         let bank = build_sound_bank(44_100);
+        assert_eq!(bank.len(), 30);
         for (i, buf) in bank.iter().enumerate() {
             assert!(!buf.is_empty(), "SoundId {} buffer is empty", i);
+            let mut peak = 0.0f32;
+            let mut sum = 0.0f32;
             for &s in buf.iter() {
                 assert!(s.is_finite(), "SoundId {} produced non-finite sample", i);
                 assert!(s.abs() <= 1.05, "SoundId {} peak out of bounds: {}", i, s);
+                peak = peak.max(s.abs());
+                sum += s;
             }
+            assert!(peak > 0.05, "SoundId {} buffer is unexpectedly silent (peak={})", i, peak);
+            let dc = (sum / buf.len() as f32).abs();
+            if i >= 23 {
+                assert!(dc < 0.02, "New SoundId {} has high DC offset: {}", i, dc);
+            }
+        }
+    }
+
+    #[test]
+    fn test_play_at_distance_headless_and_guards() {
+        let audio = AudioSystem::disabled();
+        // Out of range, zero/negative max_dist, and non-finite inputs should be skipped cleanly.
+        audio.play_at_distance(SoundId::WolfGrowl, 32.0, 32.0, 0.0);
+        audio.play_at_distance(SoundId::CowMoo, 45.0, 32.0, 0.5);
+        audio.play_at_distance(SoundId::SheepBleat, 5.0, 0.0, 0.0);
+        audio.play_at_distance(SoundId::BowRelease, 5.0, -10.0, 0.0);
+        audio.play_at_distance(SoundId::ArrowImpact, f32::NAN, 24.0, 0.0);
+        audio.play_at_distance(SoundId::BowDraw, 4.0, f32::INFINITY, f32::NAN);
+        assert_eq!(audio.mixer.lock().voices.len(), 0);
+
+        // In-range sounds spawn voices without panicking in headless mode.
+        audio.play_at_distance(SoundId::WolfGrowl, 0.0, 32.0, f32::NAN);
+        audio.play_at_distance(SoundId::HitMarker, 16.0, 32.0, -0.5);
+        assert_eq!(audio.mixer.lock().voices.len(), 2);
+
+        let mut out = vec![0.0f32; 256 * 2];
+        audio.mixer.lock().render_stereo_frames(&mut out, 2);
+        for &s in &out {
+            assert!(s.is_finite() && s.abs() <= 1.0);
         }
     }
 

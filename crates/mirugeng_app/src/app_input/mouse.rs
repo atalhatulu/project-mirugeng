@@ -28,6 +28,7 @@ impl MirugengApp {
                         self.bow_draw_secs = 0.0;
                         let ui_blocking = self.inventory.open
                             || self.menu_open
+                            || self.worlds_panel_open
                             || self.chat.open
                             || self.open_station.is_open()
                             || self.mode_wheel.open;
@@ -40,7 +41,7 @@ impl MirugengApp {
                                 let origin = self.player.eye_position() + fwd * 0.45;
                                 self.projectiles.spawn_arrow(origin, fwd, charge);
                                 self.vm_throw_t = 0.65;
-                                self.audio.play(crate::audio::SoundId::Jump);
+                                self.audio.play(crate::audio::SoundId::BowRelease);
                                 self.menu_dirty = true;
                             } else {
                                 self.toasts.push("OK GEREKLI!", mirugeng_render::hud::HUD_RED);
@@ -54,6 +55,15 @@ impl MirugengApp {
             _ => {}
         }
         if self.chat.open || self.mode_wheel.open {
+            return;
+        }
+        if self.worlds_panel_open {
+            if state == ElementState::Pressed && button == MouseButton::Left {
+                if let Some(st) = self.render.as_ref() {
+                    let ext = st.ctx.swapchain.extent;
+                    self.handle_worlds_panel_click(ext.width, ext.height);
+                }
+            }
             return;
         }
         match button {
@@ -140,6 +150,9 @@ impl MirugengApp {
                                 {
                                     let is_creative = self.game_mode == crate::chat::GameMode::Creative;
                                     if is_creative || self.inventory.count_item(crate::catalog::ITEM_ARROW) > 0 {
+                                        if !self.bow_drawing {
+                                            self.audio.play(crate::audio::SoundId::BowDraw);
+                                        }
                                         self.bow_drawing = true;
                                         self.bow_draw_secs = 0.0;
                                     } else {
@@ -357,6 +370,7 @@ impl MirugengApp {
                 if state == ElementState::Pressed
                     && self.cursor_locked
                     && !self.menu_open
+                    && !self.worlds_panel_open
                     && !self.inventory.open
                     && !self.open_station.is_open()
                     && !self.chat.open

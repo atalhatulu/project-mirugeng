@@ -118,6 +118,7 @@ impl ChatState {
             ("heal", &["iyilestir", "can"]),
             ("save", &["kaydet"]),
             ("load", &["yukle"]),
+            ("worlds", &["dunyalar", "world"]),
             ("seed", &["tohum"]),
             ("run", &["script", "exec"]),
             ("help", &["?", "yardim"]),
@@ -419,7 +420,7 @@ impl crate::MirugengApp {
                     ChatLineKind::Info,
                 );
                 self.chat.push_line(
-                    "/TP <X> <Y> <Z> | /HEAL | /SAVE | /LOAD | /SEED | /RUN A; B",
+                    "/TP <X> <Y> <Z> | /HEAL | /SAVE | /LOAD | /WORLDS | /SEED | /RUN A; B",
                     ChatLineKind::Info,
                 );
                 self.chat.push_line(
@@ -514,6 +515,9 @@ impl crate::MirugengApp {
             }
             "load" | "yukle" => {
                 self.load_game_from_disk();
+            }
+            "worlds" | "dunyalar" | "world" => {
+                self.open_worlds_panel();
             }
             "heal" | "iyilestir" | "can" => {
                 self.vitals.health = 100.0;

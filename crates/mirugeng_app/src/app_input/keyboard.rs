@@ -71,6 +71,87 @@ impl MirugengApp {
                 }
                 return;
             }
+            if self.worlds_panel_open {
+                if event.state == ElementState::Pressed {
+                    if code == KeyCode::Escape {
+                        if !event.repeat {
+                            if self.world_manager.pending_delete_idx.take().is_some() {
+                                self.world_manager.status_msg = "SILME IPTAL EDILDI".to_string();
+                                self.menu_dirty = true;
+                                self.audio.play(crate::audio::SoundId::UiClick);
+                            } else {
+                                self.close_worlds_panel(true);
+                            }
+                        }
+                        return;
+                    }
+                    if code == KeyCode::F4 && !event.repeat {
+                        self.close_worlds_panel(true);
+                        return;
+                    }
+                    if code == KeyCode::Tab && !event.repeat {
+                        self.world_text_focus = match self.world_text_focus {
+                            1 => 2,
+                            _ => 1,
+                        };
+                        self.menu_dirty = true;
+                        return;
+                    }
+                    if code == KeyCode::Enter && !event.repeat {
+                        if self.world_text_focus != 0 {
+                            self.world_text_focus = 0;
+                            self.world_manager.status_msg.clear();
+                            self.menu_dirty = true;
+                        }
+                        return;
+                    }
+                    if self.world_text_focus != 0 {
+                        if code == KeyCode::Backspace {
+                            let changed = if self.world_text_focus == 1 {
+                                self.world_manager.new_world_name.pop().is_some()
+                            } else {
+                                self.world_manager.new_world_seed.pop().is_some()
+                            };
+                            if changed {
+                                self.menu_dirty = true;
+                            }
+                            return;
+                        }
+                        if let Some(text) = event.text.as_ref() {
+                            let mut changed = false;
+                            for ch in text.chars() {
+                                if ch.is_control() {
+                                    continue;
+                                }
+                                if self.world_text_focus == 1 {
+                                    if (ch.is_ascii_alphanumeric()
+                                        || ch == ' '
+                                        || ch == '-'
+                                        || ch == '_')
+                                        && self.world_manager.new_world_name.len() < 32
+                                    {
+                                        self.world_manager
+                                            .new_world_name
+                                            .push(ch.to_ascii_uppercase());
+                                        changed = true;
+                                    }
+                                } else if self.world_text_focus == 2
+                                    && (ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+                                    && self.world_manager.new_world_seed.len() < 16
+                                {
+                                    self.world_manager.new_world_seed.push(ch);
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                self.menu_dirty = true;
+                            }
+                        }
+                        return;
+                    }
+                }
+                return;
+            }
             match event.state {
                 ElementState::Pressed => {
                     if code == KeyCode::Escape {
@@ -216,6 +297,8 @@ impl MirugengApp {
                         if self.menu_open {
                             if code == KeyCode::F11 {
                                 self.toggle_fullscreen();
+                            } else if code == KeyCode::F4 {
+                                self.open_worlds_panel();
                             }
                             return;
                         }
@@ -488,6 +571,7 @@ impl MirugengApp {
                             }
                             KeyCode::F2 => self.wireframe = !self.wireframe,
                             KeyCode::F3 => self.show_hud = !self.show_hud,
+                            KeyCode::F4 => self.open_worlds_panel(),
                             KeyCode::F5 => {
                                 self.cloud_mode = if self.cloud_mode > 0 { 0 } else { 2 };
                             }
