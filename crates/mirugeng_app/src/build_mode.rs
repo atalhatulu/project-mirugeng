@@ -8,7 +8,7 @@ use crate::{MirugengApp, CARVE_BOX_SIZES_M};
 
 pub const BUILD_UNDO_CAP: usize = 24;
 
-pub const BUILD_MATERIALS: [u8; 12] = [
+pub const BUILD_MATERIALS: [u8; 14] = [
     material::STONE,
     material::WOOD,
     material::RED_SANDSTONE,
@@ -21,6 +21,8 @@ pub const BUILD_MATERIALS: [u8; 12] = [
     material::CAMPFIRE_EMBER,
     material::CRYSTAL,
     material::PRISM,
+    material::COAL_ORE,
+    material::IRON_ORE,
 ];
 
 /// Dünyaya dikilen tek bütün Minecraft tarzı Meşale (parça parça kırılamaz; tek vuruşta bütün olarak envantere döner).
@@ -31,6 +33,27 @@ pub struct PlacedTorch {
     pub flame_pos: Vec3,
     pub undo_edits: Vec<(i32, i32, i32, u8)>,
     pub is_campfire: bool,
+}
+
+/// Dünyaya yerleştirilen tek bütün Yatak (uyuma / gün atlama / doğma noktası belirleme).
+#[derive(Debug, Clone)]
+pub struct PlacedBed {
+    pub pos: DVec3,
+    pub aabb_min: DVec3,
+    pub aabb_max: DVec3,
+    pub yaw: u8,
+    pub undo_edits: Vec<(i32, i32, i32, u8)>,
+}
+
+/// Dünyaya yerleştirilen açılıp kapanabilen Kapı (E tuşu ile aç/kapat).
+#[derive(Debug, Clone)]
+pub struct PlacedDoor {
+    pub pos: DVec3,
+    pub aabb_min: DVec3,
+    pub aabb_max: DVec3,
+    pub yaw: u8,
+    pub is_open: bool,
+    pub undo_edits: Vec<(i32, i32, i32, u8)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,10 +172,11 @@ impl BuildShape {
     #[allow(dead_code)]
     pub const fn next(self) -> Self {
         match self {
-            Self::Box => Self::Sphere,
+            Self::Box => Self::HollowBox,
+            Self::HollowBox => Self::Ramp,
+            Self::Ramp => Self::Sphere,
             Self::Sphere => Self::Cylinder,
-            Self::Cylinder => Self::Box,
-            Self::HollowBox | Self::Ramp | Self::HollowCylinder | Self::Cone => Self::Box,
+            Self::Cylinder | Self::HollowCylinder | Self::Cone => Self::Box,
         }
     }
 
@@ -213,11 +237,21 @@ impl BuildBlueprint {
 }
 
 #[derive(Debug, Clone)]
+pub enum DiscreteUndoEntity {
+    Bed { pos: DVec3 },
+    Door { pos: DVec3 },
+    Torch { flame_pos: Vec3 },
+    Furnace { pos: DVec3 },
+}
+
+#[derive(Debug, Clone)]
 pub struct BuildUndoEntry {
     pub edits: Vec<(i32, i32, i32, u8)>,
     pub item_idx: Option<usize>,
     pub voxels: u64,
     pub mat: u8,
+    pub discrete_entity: Option<DiscreteUndoEntity>,
+    pub multi_item_costs: Vec<(usize, u64)>,
 }
 
 pub struct BuildState {
@@ -539,6 +573,56 @@ impl BuildState {
             item_idx,
             voxels,
             mat,
+            discrete_entity: None,
+            multi_item_costs: Vec::new(),
+        });
+    }
+
+    pub fn push_discrete_undo(
+        &mut self,
+        edits: Vec<(i32, i32, i32, u8)>,
+        item_idx: Option<usize>,
+        entity: DiscreteUndoEntity,
+        mat: u8,
+    ) {
+        if edits.is_empty() {
+            return;
+        }
+        if self.undo_stack.len() >= BUILD_UNDO_CAP {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.undo_stack.push(BuildUndoEntry {
+            edits,
+            item_idx,
+            voxels: 0,
+            mat,
+            discrete_entity: Some(entity),
+            multi_item_costs: Vec::new(),
+        });
+    }
+
+    pub fn push_multi_undo(
+        &mut self,
+        edits: Vec<(i32, i32, i32, u8)>,
+        multi_item_costs: Vec<(usize, u64)>,
+        voxels: u64,
+        mat: u8,
+    ) {
+        if edits.is_empty() {
+            return;
+        }
+        if self.undo_stack.len() >= BUILD_UNDO_CAP {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.undo_stack.push(BuildUndoEntry {
+            edits,
+            item_idx: None,
+            voxels,
+            mat,
+            discrete_entity: None,
+            multi_item_costs,
         });
     }
 
@@ -611,6 +695,10 @@ impl MirugengApp {
         self.build.locked_preview = None;
         if mode != ToolMode::Build {
             self.build.blueprint_active = false;
+        }
+        if mode != ToolMode::DestroyPhysics {
+            self.area_demolish.cancel();
+            self.area_demolish.active = false;
         }
         self.build.paint_cooldown = 0.0;
         if mode == ToolMode::Build {
@@ -934,6 +1022,33 @@ impl MirugengApp {
                 .is_some_and(|s| s.item == crate::catalog::ITEM_CAMPFIRE)
     }
 
+    /// Seçili inşa öğesi Yatak (`ITEM_BED`) mı?
+    pub(crate) fn is_bed_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_BED)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_BED)
+    }
+
+    /// Seçili inşa öğesi Kapı (`ITEM_DOOR`) mı?
+    pub(crate) fn is_door_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_DOOR)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_DOOR)
+    }
+
+    /// Seçili öğe Taş Ocak (`ITEM_FURNACE`) mı?
+    pub(crate) fn is_furnace_selected(&self) -> bool {
+        self.build.active_item == Some(crate::catalog::ITEM_FURNACE)
+            || self
+                .inventory
+                .active_stack()
+                .is_some_and(|s| s.item == crate::catalog::ITEM_FURNACE)
+    }
+
     /// Seçili öğe Su Kovası (`ITEM_WATER_BUCKET`) mı?
     pub(crate) fn is_water_bucket_selected(&self) -> bool {
         self.build.active_item == Some(crate::catalog::ITEM_WATER_BUCKET)
@@ -943,15 +1058,16 @@ impl MirugengApp {
                 .is_some_and(|s| s.item == crate::catalog::ITEM_WATER_BUCKET)
     }
 
-    /// Sağ tık ile hedefe constant-head SWE su kaynağı ekler; Shift+Sağ Tık tüm kaynakları temizler.
+    /// Sağ tık ile hedefe denizle birebir aynı 3B voksel su (`fluid.rs`) döker; Shift+Sağ Tık aktif akışı temizler.
     pub(crate) fn perform_water_bucket_pour(&mut self) {
         let shift_held = self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
             || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
         if shift_held {
+            self.world.clear_water_flow();
             if let Some(grid) = self.swe_grid.as_mut() {
                 grid.clear_sources();
             }
-            self.toasts.push("SU KAYNAKLARI TEMIZLENDI", mirugeng_render::hud::HUD_CYAN);
+            self.toasts.push("SU AKISI TEMIZLENDI", mirugeng_render::hud::HUD_CYAN);
             self.audio.play(crate::audio::SoundId::UiClick);
             return;
         }
@@ -959,66 +1075,22 @@ impl MirugengApp {
             return;
         };
         let pour_pos = (hit_pos + hit_normal.as_dvec3() * 0.04).as_vec3();
-        const SWE_DIM: usize = 96; // 96x96 @ 6.25 cm = 6.0x6.0 m
-        const SWE_CELL_M: f32 = mirugeng_voxel::MICRO_VOXEL_M;
-        let half_m = SWE_DIM as f32 * SWE_CELL_M * 0.5;
-        let needs_new = match self.swe_grid.as_ref() {
-            None => true,
-            Some(g) => match g.world_to_cell(pour_pos) {
-                None => true,
-                Some((gx, gz)) => {
-                    gx < 10 || gz < 10 || gx + 10 >= g.width() || gz + 10 >= g.depth()
+        let flow = self.world.place_water_bucket(pour_pos);
+        if !flow.dirty_chunks.is_empty() {
+            self.gi_dirty = true;
+            let mut dirty_lod0 = Vec::new();
+            for (key, origin, mesh) in flow.dirty_chunks {
+                if key.0 == 0 {
+                    self.pending_coarse_lod0.insert((key.1, key.2, key.3));
+                    dirty_lod0.push((key.1, key.2, key.3));
                 }
-            },
-        };
-        if needs_new {
-            let t_sync = std::time::Instant::now();
-            let ox = ((pour_pos.x - half_m) / SWE_CELL_M).floor() * SWE_CELL_M;
-            let oz = ((pour_pos.z - half_m) / SWE_CELL_M).floor() * SWE_CELL_M;
-            let mut grid = mirugeng_voxel::FluidSweGrid::new(
-                Vec3::new(ox, 0.0, oz),
-                SWE_DIM,
-                SWE_DIM,
-                SWE_CELL_M,
-                mirugeng_voxel::SweConfig::default(),
-            );
-            // Lazy sync: ilk sağ tıkta tüm 96x96 yerine yalnızca tıklanan nokta çevresi (~1.5 m) taranır!
-            let init_rad = (1.5 / SWE_CELL_M).ceil() as usize;
-            let (cgx, cgz) = grid
-                .world_to_cell(pour_pos)
-                .unwrap_or((SWE_DIM / 2, SWE_DIM / 2));
-            let y0 = ((pour_pos.y - 2.5) / mirugeng_voxel::MICRO_VOXEL_M).floor() as i32;
-            let y1 = ((pour_pos.y + 2.5) / mirugeng_voxel::MICRO_VOXEL_M).ceil() as i32;
-            grid.sync_terrain_from_world(
-                &self.world,
-                cgx.saturating_sub(init_rad),
-                (cgx + init_rad).min(SWE_DIM - 1),
-                cgz.saturating_sub(init_rad),
-                (cgz + init_rad).min(SWE_DIM - 1),
-                y0.max(16),
-                y1,
-            );
-            let sync_ms = t_sync.elapsed().as_secs_f32() * 1000.0;
-            eprintln!("[SWE] Ilk sag-tik lazy arazi senkronu (96x96 @ 6.25cm, ~1.5m yaricap): {sync_ms:.2} ms");
-            if !self.swe_prev_mesh_keys.is_empty() {
-                if let Some(state) = self.render.as_mut() {
-                    state.pipeline.evict_chunks(&state.ctx, &self.swe_prev_mesh_keys);
-                }
-                self.swe_prev_mesh_keys.clear();
+                self.queue_gpu_upload(key, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
             }
-            self.swe_mesh_buf.clear();
-            self.swe_grid = Some(grid);
-        }
-        if let Some(grid) = self.swe_grid.as_mut() {
-            self.swe_baked_after_sleep = false;
-            if let Some((gx, gz)) = grid.world_to_cell(pour_pos) {
-                let terrain_y = grid
-                    .cell(gx, gz)
-                    .map(|c| c.terrain_h)
-                    .unwrap_or(pour_pos.y);
-                grid.add_constant_head_source(gx, gz, terrain_y + 0.12);
+            if !dirty_lod0.is_empty() {
+                self.streamer.invalidate_mesh_cache_for_lod0(&dirty_lod0);
+                self.streamer.mark_edited_lod0_loaded(&dirty_lod0);
+                self.coarse_remesh_timer = 0.45;
             }
-            grid.add_water_depth_circle(pour_pos, 0.18, 0.12);
         }
         self.debris.spawn_water_foam_cubes(pour_pos, 1.4, 8);
         self.audio.play(crate::audio::SoundId::SplashEnter);
@@ -1031,6 +1103,44 @@ impl MirugengApp {
         hit_pos: DVec3,
         hit_normal: Vec3,
     ) -> (DVec3, DVec3, bool) {
+        if self.is_bed_selected() {
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let (bw, bd) = if self.build.ramp_yaw % 2 == 0 {
+                (2.0, 1.0)
+            } else {
+                (1.0, 2.0)
+            };
+            let bh = 0.5625; // ~9 * 0.0625 m
+            let n = hit_normal.as_dvec3();
+            let base = hit_pos + n * (vox * 0.5);
+            let gx = (base.x / vox).floor() * vox - bw * 0.5;
+            let gz = (base.z / vox).floor() * vox - bd * 0.5;
+            let gy = (base.y / vox).floor() * vox;
+            return (
+                DVec3::new(gx, gy, gz),
+                DVec3::new(gx + bw, gy + bh, gz + bd),
+                false,
+            );
+        }
+        if self.is_door_selected() {
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let (dw, dd) = if self.build.ramp_yaw % 2 == 0 {
+                (1.0, vox * 3.0) // ~0.1875 m thickness
+            } else {
+                (vox * 3.0, 1.0)
+            };
+            let dh = 2.0;
+            let n = hit_normal.as_dvec3();
+            let base = hit_pos + n * (vox * 0.5);
+            let gx = (base.x / vox).floor() * vox - dw * 0.5;
+            let gz = (base.z / vox).floor() * vox - dd * 0.5;
+            let gy = (base.y / vox).floor() * vox;
+            return (
+                DVec3::new(gx, gy, gz),
+                DVec3::new(gx + dw, gy + dh, gz + dd),
+                false,
+            );
+        }
         if self.is_campfire_selected() {
             let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
             let cw = vox * 10.0; // 0.625 m
@@ -1062,6 +1172,17 @@ impl MirugengApp {
             let bmin = DVec3::new(gx, gy, gz);
             let bmax = DVec3::new(gx + tw, gy + th, gz + tw);
             return (bmin, bmax, true);
+        }
+        if self.is_furnace_selected() {
+            let base = hit_pos + hit_normal.as_dvec3() * 0.0625;
+            let gx = base.x.floor();
+            let gy = base.y.floor();
+            let gz = base.z.floor();
+            return (
+                DVec3::new(gx, gy, gz),
+                DVec3::new(gx + 1.0, gy + 1.0, gz + 1.0),
+                false,
+            );
         }
         let (bmin, bmax, snapped) = self.snap_single_box(hit_pos, hit_normal);
         let (bmin, bmax) = self.clamp_build_box_above_ground(bmin, bmax);
@@ -1161,6 +1282,18 @@ impl MirugengApp {
     /// Sağ tık #1: inşa için başlangıç çapasını seçer. Fare serbestçe gezdirilerek bitiş
     /// hedefi canlı önizlenir; sağ tık #2 hacmi inşa eder, Esc/orta tık iptal eder.
     pub(crate) fn begin_build_selection(&mut self) -> bool {
+        if self.is_bed_selected()
+            || self.is_door_selected()
+            || self.is_campfire_selected()
+            || self.is_torch_selected()
+            || self.is_furnace_selected()
+        {
+            self.build.drag_start = None;
+            self.build.drag_start_normal = None;
+            self.build.drag_extra_y = 0;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
+        }
         let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
         else {
             self.build.drag_start = None;
@@ -1180,6 +1313,22 @@ impl MirugengApp {
     fn ensure_build_stock(&mut self, est_voxels: usize, mat: u8) -> bool {
         if self.game_mode == crate::chat::GameMode::Creative {
             return true;
+        }
+        if self.is_bed_selected() {
+            if self.inventory.count_item(crate::catalog::ITEM_BED) >= 1 {
+                return true;
+            }
+            self.build.paint_held = false;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
+        }
+        if self.is_door_selected() {
+            if self.inventory.count_item(crate::catalog::ITEM_DOOR) >= 1 {
+                return true;
+            }
+            self.build.paint_held = false;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            return false;
         }
         if self.is_campfire_selected() {
             if self.inventory.count_item(crate::catalog::ITEM_CAMPFIRE) >= 1 {
@@ -1402,8 +1551,41 @@ impl MirugengApp {
                 .first()
                 .map(|&(_, m)| m)
                 .unwrap_or_else(|| self.build.material());
-            if !self.ensure_build_stock(est_voxels, mat) {
-                return;
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative {
+                let mut req_per_item = [0u64; crate::catalog::CATALOG_ITEMS.len()];
+                for &(_, m) in &bp.voxels {
+                    let Some(idx) = crate::inventory::item_for_material(m) else {
+                        self.build.paint_held = false;
+                        self.toasts.push(
+                            "SABLONDA YERLESTIRILEMEZ MALZEME",
+                            mirugeng_render::hud::HUD_RED,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        return;
+                    };
+                    if !crate::inventory::is_voxel_block_item(idx) {
+                        self.build.paint_held = false;
+                        self.toasts.push(
+                            "SABLONDA OZEL ESYA KOPYALANAMAZ",
+                            mirugeng_render::hud::HUD_RED,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        return;
+                    }
+                    req_per_item[idx] += 1;
+                }
+                for (idx, &need) in req_per_item.iter().enumerate() {
+                    if need > 0 && self.inventory.total_voxels_for_item(idx) < need {
+                        self.build.paint_held = false;
+                        self.toasts.push(
+                            "SABLON ICIN YETERSIZ MALZEME",
+                            mirugeng_render::hud::HUD_GOLD,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        return;
+                    }
+                }
             }
             let exclude = self.player_build_exclude_aabb();
             let (res, undo) = self.world.stamp_blueprint_f64_ex(
@@ -1415,29 +1597,296 @@ impl MirugengApp {
             );
             if res.carved_voxels > 0 {
                 let voxels = res.carved_voxels as u64;
-                let is_creative = self.game_mode == crate::chat::GameMode::Creative;
-                let undo_item_idx = if is_creative {
-                    None
+                let multi_costs: Vec<(usize, u64)> = if is_creative {
+                    Vec::new()
                 } else {
-                    let item_idx = self.build.active_item_idx();
-                    let paid = item_idx
-                        .is_some_and(|idx| self.inventory.consume_voxels_from_item(idx, voxels));
-                    if !paid {
+                    let mut used_per_item = [0u64; crate::catalog::CATALOG_ITEMS.len()];
+                    let mut valid = true;
+                    for &(vx, vy, vz, _) in &undo {
+                        let stamped_mat = self.world.get_voxel(vx, vy, vz);
+                        if let Some(idx) = crate::inventory::item_for_material(stamped_mat) {
+                            if crate::inventory::is_voxel_block_item(idx) {
+                                used_per_item[idx] += 1;
+                            } else {
+                                valid = false;
+                                break;
+                            }
+                        } else {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    let costs: Vec<(usize, u64)> = used_per_item
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, &n)| (n > 0).then_some((idx, n)))
+                        .collect();
+                    let can_pay = valid
+                        && costs
+                            .iter()
+                            .all(|&(idx, need)| self.inventory.total_voxels_for_item(idx) >= need);
+                    if !can_pay {
                         let _ = self.world.apply_undo_edits(&undo);
                         self.build.paint_held = false;
                         self.audio.play(crate::audio::SoundId::UiClick);
                         return;
                     }
-                    item_idx
+                    for &(idx, need) in &costs {
+                        let _ = self.inventory.consume_voxels_from_item(idx, need);
+                    }
+                    costs
                 };
                 let center = (bmin + bmax) * 0.5;
                 self.menu_dirty = true;
                 self.build.last_placed_box = Some((bmin, bmax));
                 self.build.last_paint_pos = Some(center);
-                self.build.paint_cooldown = 0.08;
-                self.build.push_undo(undo, undo_item_idx, voxels, mat);
+                self.build.paint_cooldown = 0.30;
+                if multi_costs.len() > 1 {
+                    self.build.push_multi_undo(undo, multi_costs, voxels, mat);
+                } else {
+                    let undo_item_idx = multi_costs.first().map(|&(idx, _)| idx);
+                    self.build.push_undo(undo, undo_item_idx, voxels, mat);
+                }
                 self.apply_carve_result(res, center.as_vec3());
                 self.play_build_place_sfx(mat);
+                if !is_creative && self.inventory.active_stack().is_none() {
+                    self.apply_active_hotbar_item();
+                }
+            }
+            return;
+        }
+        // Yatak (`ITEM_BED`) yerleştirme: 2m × 1m × 0.56m ahşap çerçeve + kızıl battaniye + kar/beyaz yastık
+        if self.is_bed_selected() {
+            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
+            else {
+                return;
+            };
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative && self.inventory.count_item(crate::catalog::ITEM_BED) < 1 {
+                self.build.paint_held = false;
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
+            let (bmin, bmax, _) = self.resolve_single_build_box(hit_pos, hit_normal);
+            let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+            let exclude = self.player_build_exclude_aabb();
+            let yaw = self.build.ramp_yaw % 4;
+            let mut all_undo = Vec::new();
+            let mut placed_any = 0usize;
+            let center_fx = ((bmin + bmax) * 0.5).as_vec3();
+            let mut pending = Vec::new();
+
+            let mut place_part = |world: &mut mirugeng_voxel::EditableMicroWorld,
+                                  pmin: DVec3,
+                                  pmax: DVec3,
+                                  mat: u8| {
+                let (res, undo) = world.place_box_extents_f64_ex(pmin, pmax, mat, exclude);
+                placed_any += res.carved_voxels;
+                all_undo.extend(undo);
+                res
+            };
+
+            // 1) Ahşap alt çerçeve (tabandan 0.25m yüksekliğe kadar)
+            let frame_top = bmin.y + vox * 4.0;
+            pending.push(place_part(
+                &mut self.world,
+                bmin,
+                DVec3::new(bmax.x, frame_top, bmax.z),
+                material::WOOD,
+            ));
+
+            // 2) Kızıl battaniye (üst 3 katman, yastık tarafı hariç — tam mikro-voksel sınırı 9 * vox = 0.5625m)
+            let blanket_top = bmax.y;
+            let pad = vox;
+            let pillow_len = vox * 9.0;
+            let (bl_min, bl_max, pl_min, pl_max) = match yaw {
+                0 => (
+                    DVec3::new(bmin.x + pad, frame_top, bmin.z + pad),
+                    DVec3::new(bmax.x - pillow_len, blanket_top, bmax.z - pad),
+                    DVec3::new(bmax.x - pillow_len, frame_top, bmin.z + pad),
+                    DVec3::new(bmax.x - pad, blanket_top + vox, bmax.z - pad),
+                ),
+                2 => (
+                    DVec3::new(bmin.x + pillow_len, frame_top, bmin.z + pad),
+                    DVec3::new(bmax.x - pad, blanket_top, bmax.z - pad),
+                    DVec3::new(bmin.x + pad, frame_top, bmin.z + pad),
+                    DVec3::new(bmin.x + pillow_len, blanket_top + vox, bmax.z - pad),
+                ),
+                1 => (
+                    DVec3::new(bmin.x + pad, frame_top, bmin.z + pad),
+                    DVec3::new(bmax.x - pad, blanket_top, bmax.z - pillow_len),
+                    DVec3::new(bmin.x + pad, frame_top, bmax.z - pillow_len),
+                    DVec3::new(bmax.x - pad, blanket_top + vox, bmax.z - pad),
+                ),
+                _ => (
+                    DVec3::new(bmin.x + pad, frame_top, bmin.z + pillow_len),
+                    DVec3::new(bmax.x - pad, blanket_top, bmax.z - pad),
+                    DVec3::new(bmin.x + pad, frame_top, bmin.z + pad),
+                    DVec3::new(bmax.x - pad, blanket_top + vox, bmin.z + pillow_len),
+                ),
+            };
+            pending.push(place_part(&mut self.world, bl_min, bl_max, material::RED_SANDSTONE));
+            pending.push(place_part(&mut self.world, pl_min, pl_max, material::SNOW));
+
+            for res in pending {
+                if res.carved_voxels > 0 {
+                    self.apply_carve_result(res, center_fx);
+                }
+            }
+            if placed_any > 0 {
+                if !is_creative {
+                    let _ = self.inventory.remove_item(crate::catalog::ITEM_BED, 1);
+                }
+                let bed_pos = (bmin + bmax) * 0.5;
+                self.placed_beds.push(PlacedBed {
+                    pos: bed_pos,
+                    aabb_min: bmin,
+                    aabb_max: DVec3::new(bmax.x, bmax.y + vox, bmax.z),
+                    yaw,
+                    undo_edits: all_undo.clone(),
+                });
+                self.menu_dirty = true;
+                self.build.last_placed_box = Some((bmin, bmax));
+                self.build.paint_cooldown = 0.25;
+                self.build.push_discrete_undo(
+                    all_undo,
+                    if is_creative { None } else { Some(crate::catalog::ITEM_BED) },
+                    DiscreteUndoEntity::Bed { pos: bed_pos },
+                    material::WOOD,
+                );
+                self.play_build_place_sfx(material::WOOD);
+                self.toasts.push("YATAK YERLESTIRILDI (E: UYU / DOGMA)", mirugeng_render::hud::HUD_GREEN);
+                if !is_creative && self.inventory.active_stack().is_none() {
+                    self.apply_active_hotbar_item();
+                }
+            }
+            return;
+        }
+        // Kapı (`ITEM_DOOR`) yerleştirme: 1m × 2m × 0.1875m ahşap kapı paneli
+        if self.is_door_selected() {
+            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
+            else {
+                return;
+            };
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative && self.inventory.count_item(crate::catalog::ITEM_DOOR) < 1 {
+                self.build.paint_held = false;
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
+            let (bmin, bmax, _) = self.resolve_single_build_box(hit_pos, hit_normal);
+            let exclude = self.player_build_exclude_aabb();
+            let yaw = self.build.ramp_yaw % 4;
+            let (res, undo) = self.world.place_box_extents_f64_ex(bmin, bmax, material::WOOD, exclude);
+            if res.carved_voxels > 0 {
+                if !is_creative {
+                    let _ = self.inventory.remove_item(crate::catalog::ITEM_DOOR, 1);
+                }
+                let center = (bmin + bmax) * 0.5;
+                self.placed_doors.push(PlacedDoor {
+                    pos: center,
+                    aabb_min: bmin,
+                    aabb_max: bmax,
+                    yaw,
+                    is_open: false,
+                    undo_edits: undo.clone(),
+                });
+                self.apply_carve_result(res, center.as_vec3());
+                self.menu_dirty = true;
+                self.build.last_placed_box = Some((bmin, bmax));
+                self.build.paint_cooldown = 0.25;
+                self.build.push_discrete_undo(
+                    undo,
+                    if is_creative { None } else { Some(crate::catalog::ITEM_DOOR) },
+                    DiscreteUndoEntity::Door { pos: center },
+                    material::WOOD,
+                );
+                self.play_build_place_sfx(material::WOOD);
+                self.toasts.push("KAPI YERLESTIRILDI (E: AC/KAPAT)", mirugeng_render::hud::HUD_GREEN);
+                if !is_creative && self.inventory.active_stack().is_none() {
+                    self.apply_active_hotbar_item();
+                }
+            }
+            return;
+        }
+        // Taş Ocak (`ITEM_FURNACE`) yerleştirme: 1m × 1m × 1m içi oyuk ateş hazneli taş ocak
+        if self.is_furnace_selected() {
+            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
+            else {
+                return;
+            };
+            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+            if !is_creative && self.inventory.count_item(crate::catalog::ITEM_FURNACE) < 1 {
+                self.build.paint_held = false;
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
+            let base = hit_pos + hit_normal.as_dvec3() * 0.0625;
+            let gx = base.x.floor();
+            let gy = base.y.floor();
+            let gz = base.z.floor();
+            let bmin = DVec3::new(gx, gy, gz);
+            let bmax = DVec3::new(gx + 1.0, gy + 1.0, gz + 1.0);
+            let exclude = self.player_build_exclude_aabb();
+            let yaw = self.build.ramp_yaw % 4;
+            let (res_body, undo) =
+                self.world
+                    .place_box_extents_f64_ex(bmin, bmax, material::STONE, exclude);
+            if res_body.carved_voxels > 0 {
+                let mut fmin = DVec3::new(gx + 0.25, gy + 0.1875, gz + 0.25);
+                let mut fmax = DVec3::new(gx + 0.75, gy + 0.75, gz + 0.75);
+                match yaw {
+                    0 => fmax.z = gz + 1.0,
+                    1 => fmax.x = gx + 1.0,
+                    2 => fmin.z = gz,
+                    _ => fmin.x = gx,
+                }
+                let (res_cavity, _undo_cav) =
+                    self.world
+                        .place_box_extents_f64_ex(fmin, fmax, material::AIR, None);
+                let mut emin = DVec3::new(gx + 0.25, gy + 0.125, gz + 0.25);
+                let mut emax = DVec3::new(gx + 0.75, gy + 0.1875, gz + 0.75);
+                match yaw {
+                    0 => emax.z = gz + 0.875,
+                    1 => emax.x = gx + 0.875,
+                    2 => emin.z = gz + 0.125,
+                    _ => emin.x = gx + 0.125,
+                }
+                let (res_ember, _undo_emb) =
+                    self.world
+                        .place_box_extents_f64_ex(emin, emax, material::CAMPFIRE_EMBER, None);
+                if !is_creative {
+                    let _ = self.inventory.remove_item(crate::catalog::ITEM_FURNACE, 1);
+                }
+                let center = (bmin + bmax) * 0.5;
+                self.placed_furnaces.push(crate::furnace::PlacedFurnace::new(
+                    center,
+                    bmin,
+                    bmax,
+                    yaw,
+                    undo.clone(),
+                ));
+                self.apply_carve_result(res_body, center.as_vec3());
+                if res_cavity.carved_voxels > 0 {
+                    self.apply_carve_result(res_cavity, center.as_vec3());
+                }
+                if res_ember.carved_voxels > 0 {
+                    self.apply_carve_result(res_ember, center.as_vec3());
+                }
+                self.menu_dirty = true;
+                self.build.last_placed_box = Some((bmin, bmax));
+                self.build.paint_cooldown = 0.25;
+                self.build.push_discrete_undo(
+                    undo,
+                    if is_creative { None } else { Some(crate::catalog::ITEM_FURNACE) },
+                    DiscreteUndoEntity::Furnace { pos: center },
+                    material::STONE,
+                );
+                self.play_build_place_sfx(material::STONE);
+                self.toasts.push(
+                    "TAS OCAK YERLESTIRILDI (E: KULLAN)",
+                    mirugeng_render::hud::HUD_GOLD,
+                );
                 if !is_creative && self.inventory.active_stack().is_none() {
                     self.apply_active_hotbar_item();
                 }
@@ -1638,10 +2087,10 @@ impl MirugengApp {
                 self.build.last_placed_box = Some((bmin, bmax));
                 self.build.last_paint_pos = Some((bmin + bmax) * 0.5);
                 self.build.paint_cooldown = 0.22;
-                self.build.push_undo(
+                self.build.push_discrete_undo(
                     all_undo,
                     if is_creative { None } else { Some(10) },
-                    placed_any as u64,
+                    DiscreteUndoEntity::Torch { flame_pos: flame_tip },
                     material::CAMPFIRE_EMBER,
                 );
                 self.play_build_place_sfx(material::WOOD);
@@ -1734,7 +2183,7 @@ impl MirugengApp {
             self.menu_dirty = true;
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.last_paint_pos = Some(center);
-            self.build.paint_cooldown = 0.08;
+            self.build.paint_cooldown = 0.22;
             self.build.push_undo(undo, undo_item_idx, voxels, mat);
             self.apply_carve_result(res, center.as_vec3());
             self.play_build_place_sfx(mat);
@@ -1821,6 +2270,315 @@ impl MirugengApp {
         true
     }
 
+    fn raycast_aabb(eye: DVec3, rd: DVec3, bmin: DVec3, bmax: DVec3, max_dist: f64) -> Option<f64> {
+        let mut tmin = 0.0_f64;
+        let mut tmax = max_dist;
+        for axis in 0..3 {
+            let d = rd[axis];
+            if d.abs() < 1e-8 {
+                if eye[axis] < bmin[axis] || eye[axis] > bmax[axis] {
+                    return None;
+                }
+            } else {
+                let inv = 1.0 / d;
+                let mut t0 = (bmin[axis] - eye[axis]) * inv;
+                let mut t1 = (bmax[axis] - eye[axis]) * inv;
+                if t0 > t1 {
+                    std::mem::swap(&mut t0, &mut t1);
+                }
+                tmin = tmin.max(t0);
+                tmax = tmax.min(t1);
+                if tmax < tmin {
+                    return None;
+                }
+            }
+        }
+        Some(tmin)
+    }
+
+    pub(crate) fn raycast_placed_bed(&self, eye: DVec3, rd: DVec3, max_dist: f64) -> Option<(usize, f64)> {
+        let pad = DVec3::splat(0.06);
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, b) in self.placed_beds.iter().enumerate() {
+            if let Some(t) = Self::raycast_aabb(eye, rd, b.aabb_min - pad, b.aabb_max + pad, max_dist) {
+                if best.map_or(true, |(_, bt)| t < bt) {
+                    best = Some((idx, t));
+                }
+            }
+        }
+        best
+    }
+
+    pub(crate) fn raycast_placed_door(&self, eye: DVec3, rd: DVec3, max_dist: f64) -> Option<(usize, f64)> {
+        let pad = DVec3::splat(0.08);
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, d) in self.placed_doors.iter().enumerate() {
+            if let Some(t) = Self::raycast_aabb(eye, rd, d.aabb_min - pad, d.aabb_max + pad, max_dist) {
+                if best.map_or(true, |(_, bt)| t < bt) {
+                    best = Some((idx, t));
+                }
+            }
+        }
+        best
+    }
+
+    pub fn is_looking_at_bed(&self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        self.raycast_placed_bed(eye, fwd.as_dvec3(), 4.5).is_some()
+    }
+
+    pub fn is_looking_at_door(&self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        self.raycast_placed_door(eye, fwd.as_dvec3(), 4.5).is_some()
+    }
+
+    /// Nişangah altındaki yatağı tek vuruşta kırıp envantere düşürür.
+    pub fn try_break_placed_bed_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_bed(eye, fwd.as_dvec3(), 6.5) else {
+            return false;
+        };
+        let bed = self.placed_beds.swap_remove(idx);
+        if let Some(rp) = self.respawn_pos {
+            let expected = bed.pos + DVec3::new(0.0, 0.7, 0.0);
+            if rp.distance_squared(expected) < 1.0 {
+                self.respawn_pos = None;
+            }
+        }
+        let res = self.world.apply_undo_edits(&bed.undo_edits);
+        if res.carved_voxels > 0 {
+            self.apply_carve_result(res, bed.pos.as_vec3());
+        }
+        self.debris
+            .spawn_item_drop(bed.pos.as_vec3(), material::WOOD, crate::catalog::ITEM_BED, 1);
+        self.audio.play(crate::audio::SoundId::HitWood);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// Nişangah altındaki kapıyı tek vuruşta kırıp envantere düşürür.
+    pub fn try_break_placed_door_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_door(eye, fwd.as_dvec3(), 6.5) else {
+            return false;
+        };
+        let door = self.placed_doors.swap_remove(idx);
+        if !door.is_open {
+            let res = self.world.apply_undo_edits(&door.undo_edits);
+            if res.carved_voxels > 0 {
+                self.apply_carve_result(res, door.pos.as_vec3());
+            }
+        }
+        self.debris
+            .spawn_item_drop(door.pos.as_vec3(), material::WOOD, crate::catalog::ITEM_DOOR, 1);
+        self.audio.play(crate::audio::SoundId::HitWood);
+        self.menu_dirty = true;
+        true
+    }
+
+    pub(crate) fn raycast_placed_furnace(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        max_dist: f64,
+    ) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, f) in self.placed_furnaces.iter().enumerate() {
+            if let Some(t) = Self::raycast_aabb(origin, dir, f.aabb_min, f.aabb_max, max_dist) {
+                if best.is_none_or(|(_, bt)| t < bt) {
+                    best = Some((idx, t));
+                }
+            }
+        }
+        best
+    }
+
+    /// Nişangah altındaki taş ocağı tek vuruşta kırar ve ocak + içindeki tüm eşyaları düşürür.
+    pub fn try_break_placed_furnace_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_furnace(eye, fwd.as_dvec3(), 6.5) else {
+            return false;
+        };
+        let mut furnace = self.placed_furnaces.swap_remove(idx);
+        let res = self.world.apply_undo_edits(&furnace.undo_edits);
+        if res.carved_voxels > 0 {
+            self.apply_carve_result(res, furnace.pos.as_vec3());
+        }
+        let drops = furnace.drop_all_items();
+        let drop_pos = furnace.pos.as_vec3();
+        for (item_id, count) in drops {
+            let mat = crate::inventory::material_for_item(item_id);
+            self.debris.spawn_item_drop(drop_pos, mat, item_id, count);
+        }
+        self.audio.play(crate::audio::SoundId::HitStone);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// `E` tuşu: Nişangah altındaki taş ocakla akıllı etkileşim (çıktı al -> yakıt ekle -> girdi ekle -> durum).
+    pub fn try_interact_furnace_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_furnace(eye, fwd.as_dvec3(), 4.5) else {
+            return false;
+        };
+        let active_item = self.inventory.active_stack().map(|s| s.item);
+        let active_count = active_item
+            .map(|id| self.inventory.count_item(id))
+            .unwrap_or(0);
+        let f = &mut self.placed_furnaces[idx];
+        if let Some((out_id, out_cnt)) = f.take_output() {
+            let left = self.inventory.add_item(out_id, out_cnt);
+            let got = out_cnt.saturating_sub(left);
+            if left > 0 {
+                let mat = crate::inventory::material_for_item(out_id);
+                self.debris
+                    .spawn_item_drop(f.pos.as_vec3() + Vec3::Y * 0.5, mat, out_id, left);
+            }
+            let nm = crate::catalog::CATALOG_ITEMS[out_id].short;
+            self.toasts
+                .push(format!("OCAKTAN +{got} {nm}"), mirugeng_render::hud::HUD_GOLD);
+            self.audio.play(crate::audio::SoundId::ItemPickup);
+            self.menu_dirty = true;
+            return true;
+        }
+        if let Some(id) = active_item {
+            if f.can_load_fuel(id) && active_count > 0 && id != crate::furnace::ITEM_WOOD_BLOCK {
+                let used = f.load_fuel(id, 1);
+                if used > 0 {
+                    let _ = self.inventory.remove_item(id, used);
+                    let nm = crate::catalog::CATALOG_ITEMS[id].short;
+                    self.toasts
+                        .push(format!("OCAGA YAKIT: +{used} {nm}"), mirugeng_render::hud::HUD_GOLD);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                    return true;
+                }
+            }
+            if f.can_load_input(id) && active_count > 0 {
+                let used = f.load_input(id, 1);
+                if used > 0 {
+                    let _ = self.inventory.remove_item(id, used);
+                    let nm = crate::catalog::CATALOG_ITEMS[id].short;
+                    self.toasts
+                        .push(format!("OCAGA KONDU: +{used} {nm}"), mirugeng_render::hud::HUD_CYAN);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                    return true;
+                }
+            }
+            if f.can_load_fuel(id) && active_count > 0 {
+                let used = f.load_fuel(id, 1);
+                if used > 0 {
+                    let _ = self.inventory.remove_item(id, used);
+                    let nm = crate::catalog::CATALOG_ITEMS[id].short;
+                    self.toasts
+                        .push(format!("OCAGA YAKIT: +{used} {nm}"), mirugeng_render::hud::HUD_GOLD);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                    return true;
+                }
+            }
+        }
+        let hint = f.smart_interact_hint(active_item);
+        let pct = (f.cook_ratio() * 100.0).round() as u32;
+        let burn_pct = (f.burn_ratio() * 100.0).round() as u32;
+        self.toasts.push(
+            format!("{hint} (IS:{pct}% YAKIT:{burn_pct}%)"),
+            mirugeng_render::hud::HUD_CYAN,
+        );
+        self.audio.play(crate::audio::SoundId::UiClick);
+        true
+    }
+
+    /// `E` tuşu: Nişangah altındaki yatakla etkileşir (doğma noktası ayarlar, geceyse sabaha atlar, can/enerji yeniler).
+    pub fn try_interact_bed_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_bed(eye, fwd.as_dvec3(), 4.5) else {
+            return false;
+        };
+        let bed_pos = self.placed_beds[idx].pos;
+        self.respawn_pos = Some(bed_pos + DVec3::new(0.0, 0.7, 0.0));
+        self.vitals.health = 100.0;
+        self.vitals.energy = 100.0;
+        let is_night = self.sun_angle < 0.0 || self.sun_angle > std::f32::consts::PI;
+        if is_night {
+            self.sun_angle = 0.26; // sabah
+            self.vitals.day_count = self.vitals.day_count.saturating_add(1);
+            self.toasts.push(
+                "GUNAYDIN! DOGMA NOKTASI KAYDEDILDI",
+                mirugeng_render::hud::HUD_GOLD,
+            );
+        } else {
+            self.toasts.push(
+                "DOGMA NOKTASI KAYDEDILDI",
+                mirugeng_render::hud::HUD_GREEN,
+            );
+        }
+        self.audio.play(crate::audio::SoundId::UiClick);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// `E` tuşu: Nişangah altındaki kapıyı açar/kapatır (vokselleri kaldırır veya geri koyar).
+    pub fn try_interact_door_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_placed_door(eye, fwd.as_dvec3(), 4.5) else {
+            return false;
+        };
+        let (bmin, bmax, was_open, pos) = {
+            let d = &self.placed_doors[idx];
+            (d.aabb_min, d.aabb_max, d.is_open, d.pos)
+        };
+        if !was_open {
+            // Aç: kapı paneli voksellerini kaldır
+            let edits = self.placed_doors[idx].undo_edits.clone();
+            let res = self.world.apply_undo_edits(&edits);
+            if res.carved_voxels > 0 {
+                self.apply_carve_result(res, pos.as_vec3());
+            }
+            self.placed_doors[idx].is_open = true;
+            self.toasts.push("KAPI ACILDI", mirugeng_render::hud::HUD_CYAN);
+        } else {
+            // Kapat: oyuncu kapı eşiğindeyse kapatmayı engelle (boşluk/desync önlenir)
+            if let Some((ex_min, ex_max)) = self.player_build_exclude_aabb() {
+                let overlaps_player = bmin.x < ex_max.x
+                    && bmax.x > ex_min.x
+                    && bmin.y < ex_max.y
+                    && bmax.y > ex_min.y
+                    && bmin.z < ex_max.z
+                    && bmax.z > ex_min.z;
+                if overlaps_player {
+                    self.toasts.push("KAPIDAN CEKIL", mirugeng_render::hud::HUD_GOLD);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return true;
+                }
+            }
+            // Kapat: kapı paneli voksellerini yeniden yerleştir
+            let (res, undo) = self.world.place_box_extents_f64_ex(bmin, bmax, material::WOOD, None);
+            if res.carved_voxels > 0 {
+                self.placed_doors[idx].undo_edits = undo;
+                self.apply_carve_result(res, pos.as_vec3());
+                self.placed_doors[idx].is_open = false;
+                self.toasts.push("KAPI KAPANDI", mirugeng_render::hud::HUD_CYAN);
+            } else {
+                self.toasts.push("KAPI KAPATILAMADI", mirugeng_render::hud::HUD_GOLD);
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return true;
+            }
+        }
+        self.audio.play(crate::audio::SoundId::HitWood);
+        self.menu_dirty = true;
+        true
+    }
+
     fn play_build_place_sfx(&mut self, mat: u8) {
         self.audio.play(crate::audio::SoundId::BlockPlace);
         let sfx = if matches!(
@@ -1839,6 +2597,18 @@ impl MirugengApp {
     /// Sağ tık #2: başlangıç çapasından mevcut nişan hedefine kadar olan hacmi inşa eder.
     pub(crate) fn perform_build_drag_click(&mut self) {
         if self.build.drag_start.is_none() {
+            return;
+        }
+        if self.is_bed_selected()
+            || self.is_door_selected()
+            || self.is_campfire_selected()
+            || self.is_torch_selected()
+            || self.is_furnace_selected()
+        {
+            self.build.drag_start = None;
+            self.build.drag_start_normal = None;
+            self.build.drag_extra_y = 0;
+            self.audio.play(crate::audio::SoundId::UiClick);
             return;
         }
         let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
@@ -1941,8 +2711,151 @@ impl MirugengApp {
         let Some(entry) = self.build.undo_stack.pop() else {
             return;
         };
+        if let Some(ref entity) = entry.discrete_entity {
+            match *entity {
+                DiscreteUndoEntity::Bed { pos } => {
+                    let Some(idx) = self
+                        .placed_beds
+                        .iter()
+                        .position(|b| b.pos.distance_squared(pos) < 0.01)
+                    else {
+                        return;
+                    };
+                    let bed = self.placed_beds.swap_remove(idx);
+                    if let Some(rp) = self.respawn_pos {
+                        let expected = bed.pos + DVec3::new(0.0, 0.7, 0.0);
+                        if rp.distance_squared(expected) < 1.0 {
+                            self.respawn_pos = None;
+                        }
+                    }
+                    let res = self.world.apply_undo_edits(&bed.undo_edits);
+                    if res.carved_voxels > 0 {
+                        self.apply_carve_result(res, bed.pos.as_vec3());
+                    }
+                    if let Some(item_idx) = entry.item_idx {
+                        let left = self.inventory.add_item(item_idx, 1);
+                        if left > 0 {
+                            let mat = crate::inventory::material_for_item(item_idx);
+                            self.debris
+                                .spawn_item_drop(bed.pos.as_vec3(), mat, item_idx, left);
+                        }
+                        self.menu_dirty = true;
+                        self.apply_active_hotbar_item();
+                    }
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return;
+                }
+                DiscreteUndoEntity::Door { pos } => {
+                    let Some(idx) = self
+                        .placed_doors
+                        .iter()
+                        .position(|d| d.pos.distance_squared(pos) < 0.01)
+                    else {
+                        return;
+                    };
+                    let door = self.placed_doors.swap_remove(idx);
+                    if !door.is_open {
+                        let res = self.world.apply_undo_edits(&door.undo_edits);
+                        if res.carved_voxels > 0 {
+                            self.apply_carve_result(res, door.pos.as_vec3());
+                        }
+                    }
+                    if let Some(item_idx) = entry.item_idx {
+                        let left = self.inventory.add_item(item_idx, 1);
+                        if left > 0 {
+                            let mat = crate::inventory::material_for_item(item_idx);
+                            self.debris
+                                .spawn_item_drop(door.pos.as_vec3(), mat, item_idx, left);
+                        }
+                        self.menu_dirty = true;
+                        self.apply_active_hotbar_item();
+                    }
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return;
+                }
+                DiscreteUndoEntity::Torch { flame_pos } => {
+                    let Some(idx) = self
+                        .placed_torches
+                        .iter()
+                        .position(|t| !t.is_campfire && t.flame_pos.distance_squared(flame_pos) < 0.01)
+                    else {
+                        return;
+                    };
+                    let torch = self.placed_torches.swap_remove(idx);
+                    self.sync_campfire_instances();
+                    let res = self.world.apply_undo_edits(&torch.undo_edits);
+                    if res.carved_voxels > 0 {
+                        self.apply_carve_result(res, torch.flame_pos);
+                    }
+                    self.gi_dirty = true;
+                    self.gi_sync_cd = 0.0;
+                    self.gi_emissive_cd = 0.0;
+                    if let Some(item_idx) = entry.item_idx {
+                        let left = self.inventory.add_item(item_idx, 1);
+                        if left > 0 {
+                            let mat = crate::inventory::material_for_item(item_idx);
+                            self.debris
+                                .spawn_item_drop(torch.flame_pos, mat, item_idx, left);
+                        }
+                        self.menu_dirty = true;
+                        self.apply_active_hotbar_item();
+                    }
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return;
+                }
+                DiscreteUndoEntity::Furnace { pos } => {
+                    let Some(idx) = self
+                        .placed_furnaces
+                        .iter()
+                        .position(|f| f.pos.distance_squared(pos) < 0.01)
+                    else {
+                        return;
+                    };
+                    let mut furnace = self.placed_furnaces.swap_remove(idx);
+                    let res = self.world.apply_undo_edits(&furnace.undo_edits);
+                    if res.carved_voxels > 0 {
+                        self.apply_carve_result(res, furnace.pos.as_vec3());
+                    }
+                    for (item_id, count) in furnace.drop_all_items() {
+                        if item_id == crate::catalog::ITEM_FURNACE && entry.item_idx.is_none() {
+                            continue;
+                        }
+                        let left = self.inventory.add_item(item_id, count);
+                        if left > 0 {
+                            let mat = crate::inventory::material_for_item(item_id);
+                            self.debris
+                                .spawn_item_drop(furnace.pos.as_vec3(), mat, item_id, left);
+                        }
+                    }
+                    self.menu_dirty = true;
+                    self.apply_active_hotbar_item();
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    return;
+                }
+            }
+        }
         let res = self.world.apply_undo_edits(&entry.edits);
         if res.carved_voxels > 0 {
+            if !entry.multi_item_costs.is_empty() {
+                let carved = res.carved_voxels as u64;
+                let total = entry.voxels.max(1);
+                for &(item_idx, vox) in &entry.multi_item_costs {
+                    let refund = if carved >= total {
+                        vox
+                    } else {
+                        (vox.saturating_mul(carved)) / total
+                    };
+                    if refund > 0 {
+                        let _ = self.inventory.grant_voxels_to_item(item_idx, refund);
+                    }
+                }
+                self.menu_dirty = true;
+                self.apply_active_hotbar_item();
+                let eye = self.player.eye_position();
+                self.apply_carve_result(res, eye);
+                self.audio.play(crate::audio::SoundId::UiClick);
+                return;
+            }
             // Geri alınan voxeller için harcanan malzeme aynen iade edilir (tam simetrik).
             if let Some(item_idx) = entry.item_idx {
                 let refund_voxels = (res.carved_voxels as u64).min(entry.voxels);
@@ -2030,6 +2943,8 @@ impl MirugengApp {
             item_idx: undo_item_idx,
             voxels,
             mat,
+            discrete_entity: None,
+            multi_item_costs: Vec::new(),
         });
         let center = self.player.eye_position();
         self.apply_carve_result(res, center);
@@ -2103,15 +3018,17 @@ mod tests {
     fn test_build_shape_cycle_and_shader_ids() {
         let mut s = BuildShape::Box;
         let mut seen = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..5 {
             seen.push((s, s.shader_id(), s.label()));
             s = s.next();
         }
         assert_eq!(s, BuildShape::Box);
-        assert_eq!(seen.len(), 3);
+        assert_eq!(seen.len(), 5);
         assert_eq!(seen[0].0, BuildShape::Box);
-        assert_eq!(seen[1].0, BuildShape::Sphere);
-        assert_eq!(seen[2].0, BuildShape::Cylinder);
+        assert_eq!(seen[1].0, BuildShape::HollowBox);
+        assert_eq!(seen[2].0, BuildShape::Ramp);
+        assert_eq!(seen[3].0, BuildShape::Sphere);
+        assert_eq!(seen[4].0, BuildShape::Cylinder);
         assert_eq!(BuildShape::HollowCylinder.shader_id(), 5);
         assert_eq!(BuildShape::Cone.shader_id(), 6);
     }

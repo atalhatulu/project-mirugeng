@@ -16,6 +16,32 @@ use mirugeng_voxel::editable_world::{
 };
 use mirugeng_voxel::{EditableMicroWorld, MICRO_VOXEL_M};
 
+struct GiSliceState {
+    staging: Vec<u8>,
+    surf_y_cache: Vec<f32>,
+    origin: Option<Vec3>,
+    cz_cursor: Option<i32>,
+}
+
+thread_local! {
+    static GI_SLICE: std::cell::RefCell<GiSliceState> = std::cell::RefCell::new(GiSliceState {
+        staging: Vec::new(),
+        surf_y_cache: Vec::new(),
+        origin: None,
+        cz_cursor: None,
+    });
+}
+
+/// Dünya sıfırlama veya kayıt yükleme sırasında yarım kalmış GI dilim üretimini iptal eder.
+pub(crate) fn reset_gi_slice_state() {
+    GI_SLICE.with(|cell| {
+        let mut st = cell.borrow_mut();
+        st.origin = None;
+        st.cz_cursor = None;
+        st.surf_y_cache.clear();
+    });
+}
+
 pub(crate) struct GiLightSyncOut {
     pub gi_origin_cell: [f32; 4],
     pub rt_origin_cell: [f32; 4],
@@ -79,20 +105,6 @@ pub(crate) fn sync_voxel_gi_and_lights(
         let need_new_sync = origin_changed_or_ready(gi_last_origin, gi_target_origin)
             || (*gi_dirty && *gi_sync_cd <= 0.0);
         // Kare başına <= 0.45 ms dilimli GI doluluk üretimi (`3.26–4.84 ms` takılmasını keser).
-        struct GiSliceState {
-            staging: Vec<u8>,
-            surf_y_cache: Vec<f32>,
-            origin: Option<Vec3>,
-            cz_cursor: Option<i32>,
-        }
-        thread_local! {
-            static GI_SLICE: std::cell::RefCell<GiSliceState> = std::cell::RefCell::new(GiSliceState {
-                staging: Vec::new(),
-                surf_y_cache: Vec::new(),
-                origin: None,
-                cz_cursor: None,
-            });
-        }
         if gi_last_origin.is_none() && need_new_sync {
             // İlk karede tam doldur ki doğuş anında ışık/oklüzyon hazır olsun.
             world.fill_gi_occupancy_grid(

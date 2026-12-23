@@ -358,7 +358,17 @@ impl MirugengApp {
                     self.mirror_bounces =
                         (self.mirror_bounces as i32 - 1 + step).rem_euclid(4) as u32 + 1;
                 }
-                9 => self.player.fly_mode = !self.player.fly_mode,
+                9 => {
+                    if self.game_mode == crate::chat::GameMode::Creative {
+                        self.player.fly_mode = !self.player.fly_mode;
+                    } else {
+                        self.player.fly_mode = false;
+                        self.toasts.push(
+                            "UCUS SADECE CREATIVE MODDA",
+                            mirugeng_render::hud::HUD_RED,
+                        );
+                    }
+                }
                 10 => event_loop.exit(),
                 _ => {}
             },
@@ -567,12 +577,20 @@ impl MirugengApp {
         ) + warmth_bonus)
             .clamp(-40, 55);
         let has_placed_fire = !self.placed_torches.is_empty();
+        let has_placed_bed = !self.placed_beds.is_empty();
         let near_campfire = self
             .placed_torches
             .iter()
             .any(|t| t.is_campfire && t.flame_pos.distance(player_pos) <= 3.5);
         let starter_checklist = (self.game_mode == crate::chat::GameMode::Survival)
-            .then(|| crate::gameplay_hud::survival_starter_checklist(&self.inventory, has_placed_fire))
+            .then(|| {
+                crate::gameplay_hud::survival_starter_checklist_5(
+                    &self.inventory,
+                    has_placed_fire,
+                    has_placed_bed,
+                )
+                .map(|c| [c[0], c[1], c[2], c[3] && c[4]])
+            })
             .flatten();
         crate::gameplay_hud::draw_clock_weather_hud(
             &mut self.hud_canvas,
@@ -589,6 +607,19 @@ impl MirugengApp {
             &self.inventory,
         );
         self.toasts.draw(&mut self.hud_canvas);
+        if self.water_debug_heatmap {
+            let dbg_line = if self.swe_grid.is_some() {
+                "SU DEBUG (F9): SWE ISI HARITASI".to_string()
+            } else {
+                format!(
+                    "SU DEBUG (F9): FRONTIER={} TRACKED={}",
+                    self.world.active_water_frontier(),
+                    self.world.tracked_water_cell_count()
+                )
+            };
+            self.hud_canvas
+                .draw_crosshair_bar(&dbg_line, mirugeng_render::hud::HUD_CYAN);
+        }
         let active_item = self.inventory.active_stack().map(|s| s.item);
         if active_item != self.last_held_item {
             self.last_held_item = active_item;
@@ -600,10 +631,14 @@ impl MirugengApp {
             && !self.debris.has_held_body()
             && self.inspected_body_info.is_none()
         {
-            if let Some((hint, col)) = crate::gameplay_hud::compute_contextual_hint(
+            let looking_at_bed = self.is_looking_at_bed();
+            let looking_at_door = self.is_looking_at_door();
+            if let Some((hint, col)) = crate::gameplay_hud::compute_contextual_hint_ex(
                 &self.inventory,
                 active_item,
                 near_campfire,
+                looking_at_bed,
+                looking_at_door,
                 warmth_bonus,
             ) {
                 self.hud_canvas.draw_crosshair_bar(hint, col);
@@ -632,6 +667,58 @@ impl MirugengApp {
             self.mining.progress_01()
         };
         crate::gameplay_hud::write_mining_progress_byte(&mut self.hud_canvas, break_prog);
+
+        // #8 Etkileşimli Crosshair & yeni viewmodel kontrol baytları (satır 951):
+        //   498 = crosshair_mode (0=nötr, 1=kırılabilir/bitki, 2=yaban hayatı, 3=etkileşim, 4=inşa/yıkım, 5=yay)
+        //   499 = bow_draw_u8 (0..255)
+        //   509 = eat_phase_u8 (0..255)
+        //   510 = throw_phase_u8 (0..255)
+        let bow_draw_01 = if self.bow_drawing {
+            (self.bow_draw_secs / crate::projectiles::BOW_MAX_DRAW_SECS).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let near_furnace = self
+            .placed_furnaces
+            .iter()
+            .any(|f| f.pos.distance(self.player.feet_pos) <= 4.5);
+        let eye_f64 = self.player.eye_position_f64();
+        let (fwd_f32, _, _) = self.player.basis();
+        let eye = eye_f64.as_vec3();
+        let fwd = fwd_f32;
+        let fwd_f64 = fwd.as_dvec3();
+        let aiming_wildlife = self.creatures_enabled
+            && self.wildlife.raycast_hit(eye, fwd, 5.5).is_some();
+        let looking_interactable = self.is_looking_at_bed() || self.is_looking_at_door();
+        let aiming_breakable = self.tree_chop.is_some()
+            || self.log_chop.is_some()
+            || self.mining.held
+            || self.inspected_body_info.is_some()
+            || self.world.raycast_solid_f64(eye_f64, fwd_f64, 6.0).is_some()
+            || crate::flora_physics::raycast_flora(&self.flora_lists[..], eye_f64, fwd_f64, 6.0)
+                .is_some();
+        let crosshair_mode: u8 = if self.bow_drawing {
+            5
+        } else if self.tool_mode == crate::build_mode::ToolMode::Build
+            || self.area_demolish.active
+        {
+            4
+        } else if aiming_wildlife {
+            2
+        } else if looking_interactable {
+            3
+        } else if aiming_breakable {
+            1
+        } else if near_campfire || near_furnace {
+            3
+        } else {
+            0
+        };
+        let ctrl_y = mirugeng_render::hud::HUD_TOTAL_HEIGHT - 1;
+        self.hud_canvas.set_pixel(498, ctrl_y, crosshair_mode);
+        self.hud_canvas.set_pixel(499, ctrl_y, (bow_draw_01 * 255.0).round() as u8);
+        self.hud_canvas.set_pixel(509, ctrl_y, self.eat_state.phase_u8());
+        self.hud_canvas.set_pixel(510, ctrl_y, (self.vm_throw_t.clamp(0.0, 1.0) * 255.0).round() as u8);
         let vig = self.vitals.low_vitals_vignette_u8(
             self.world_time,
             self.game_mode == crate::chat::GameMode::Creative,
@@ -656,9 +743,9 @@ impl MirugengApp {
             .map(|s| (s.ctx.swapchain.extent.width, s.ctx.swapchain.extent.height))
             .unwrap_or((1280, 720));
         self.hud_canvas.clear();
-        let near_campfire = self.game_mode == crate::chat::GameMode::Creative
-            || self.is_near_campfire();
-        crate::inventory::draw_inventory_menu(
+        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+        let near_campfire = is_creative || self.is_near_campfire();
+        crate::inventory::draw_inventory_menu_ex(
             &mut self.hud_canvas,
             &self.inventory,
             ext_w,
@@ -666,6 +753,7 @@ impl MirugengApp {
             self.cursor_pos.0,
             self.cursor_pos.1,
             near_campfire,
+            is_creative,
         );
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());

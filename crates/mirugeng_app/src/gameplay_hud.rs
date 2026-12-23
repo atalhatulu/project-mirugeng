@@ -266,9 +266,45 @@ pub fn compute_fire_warmth_bonus_ex(player_pos: Vec3, sources: &[(Vec3, bool)]) 
     best.round().clamp(0.0, 26.0) as i32
 }
 
-/// 4 adımlı Survival başlangıç kontrol listesi:
+/// 5 adımlı "Altın 5 Dakika" Survival başlangıç kontrol listesi:
+/// 1) Odun topla, 2) Alet yap, 3) Taş kaz, 4) Ev/Yatak veya Işık, 5) Av & Pişir.
+/// Tümü tamamlandığında `None` döner ve panel otomatik gizlenir.
+pub fn survival_starter_checklist_5(
+    inv: &InventoryState,
+    has_placed_fire: bool,
+    has_placed_bed: bool,
+) -> Option<[bool; 5]> {
+    const ITEM_RAW_MEAT_ID: usize = 32;
+    const ITEM_BED_ID: usize = 33;
+    let has_wood = inv.count_item(2) > 0;
+    let has_tool = inv.count_item(crate::catalog::ITEM_WOOD_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_WOOD_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_WOOD_SWORD) > 0
+        || inv.count_item(crate::catalog::ITEM_STONE_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_STONE_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_STONE_SWORD) > 0
+        || inv.count_item(crate::catalog::ITEM_IRON_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_IRON_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_IRON_SWORD) > 0;
+    let has_stone = inv.count_item(1) > 0;
+    let has_shelter = has_placed_bed
+        || has_placed_fire
+        || inv.count_item(ITEM_BED_ID) > 0
+        || inv.count_item(10) > 0
+        || inv.count_item(crate::catalog::ITEM_CAMPFIRE) > 0;
+    let has_food = inv.count_item(crate::catalog::ITEM_COOKED_FOOD) > 0
+        || inv.count_item(ITEM_RAW_MEAT_ID) > 0;
+    if has_wood && has_tool && has_stone && has_shelter && has_food {
+        None
+    } else {
+        Some([has_wood, has_tool, has_stone, has_shelter, has_food])
+    }
+}
+
+/// 4 adımlı Survival başlangıç kontrol listesi (geriye uyumlu).
 /// 1) Odun topla, 2) Taş topla, 3) Balta veya Kazma üret, 4) Meşale veya Kamp Ateşi üret/kur.
 /// Tümü tamamlandığında `None` döner ve panel otomatik gizlenir.
+#[allow(dead_code)]
 pub fn survival_starter_checklist(inv: &InventoryState, has_placed_fire: bool) -> Option<[bool; 4]> {
     let has_wood = inv.count_item(2) > 0;
     let has_stone = inv.count_item(1) > 0;
@@ -288,27 +324,53 @@ pub fn survival_starter_checklist(inv: &InventoryState, has_placed_fire: bool) -
     }
 }
 
-/// Bağlamsal nişan altı etkileşim ipucu (kamp ateşi pişirme/ısınma, elde yerleştirilebilir/yenebilir eşya).
-pub fn compute_contextual_hint(
+/// Bağlamsal nişan altı etkileşim ipucu (yatak, kapı, kamp ateşi pişirme/ısınma, elde yerleştirilebilir/yenebilir eşya).
+pub fn compute_contextual_hint_ex(
     inv: &InventoryState,
     active_item: Option<usize>,
     near_campfire: bool,
+    looking_at_bed: bool,
+    looking_at_door: bool,
     warmth_bonus_c: i32,
 ) -> Option<(&'static str, u8)> {
+    const ITEM_RAW_MEAT_ID: usize = 32;
+    const ITEM_BED_ID: usize = 33;
+    const ITEM_DOOR_ID: usize = 34;
+    if looking_at_bed {
+        return Some(("E: UYU / DOGMA NOKTASI", HUD_CYAN));
+    }
+    if looking_at_door {
+        return Some(("E: KAPI AC / KAPAT", HUD_CYAN));
+    }
     if near_campfire {
+        if inv.count_item(ITEM_RAW_MEAT_ID) > 0 {
+            return Some(("E: ET PISIR (KAMP ATESI)", HUD_GOLD));
+        }
         if inv.count_item(crate::catalog::ITEM_BERRY) > 0 {
             return Some(("E: YEMEK PISIR (KAMP ATESI)", HUD_GOLD));
         }
         return Some(("KAMP ATESI: ISINIYORSUN", HUD_GOLD));
     }
     if let Some(item) = active_item {
+        if item == crate::catalog::ITEM_WATER_BUCKET {
+            return Some(("SHIFT+SAG TIK: SU IC | SAG TIK: DOK", HUD_CYAN));
+        }
+        if item == ITEM_BED_ID {
+            return Some(("SAG TIK: YATAK YERLESTIR", HUD_CYAN));
+        }
+        if item == ITEM_DOOR_ID {
+            return Some(("SAG TIK: KAPI YERLESTIR", HUD_CYAN));
+        }
         if item == crate::catalog::ITEM_CAMPFIRE {
             return Some(("SAG TIK: KAMP ATESI YERLESTIR", HUD_CYAN));
         }
         if item == 10 {
             return Some(("SAG TIK: MESALE YERLESTIR", HUD_CYAN));
         }
-        if item == crate::catalog::ITEM_BERRY || item == crate::catalog::ITEM_COOKED_FOOD {
+        if item == crate::catalog::ITEM_BERRY
+            || item == crate::catalog::ITEM_COOKED_FOOD
+            || item == ITEM_RAW_MEAT_ID
+        {
             return Some(("SAG TIK: YE (+ACLIK / CAN)", HUD_GREEN));
         }
     }
@@ -316,6 +378,17 @@ pub fn compute_contextual_hint(
         return Some(("ATES YANINDA ISINIYORSUN", HUD_GOLD));
     }
     None
+}
+
+/// Bağlamsal nişan altı etkileşim ipucu (geriye uyumlu).
+#[allow(dead_code)]
+pub fn compute_contextual_hint(
+    inv: &InventoryState,
+    active_item: Option<usize>,
+    near_campfire: bool,
+    warmth_bonus_c: i32,
+) -> Option<(&'static str, u8)> {
+    compute_contextual_hint_ex(inv, active_item, near_campfire, false, false, warmth_bonus_c)
 }
 
 /// Survival 5 dakikalık başlangıç döngüsü rehberi (geriye uyumlu metin sürümü).
@@ -595,7 +668,7 @@ pub fn draw_survival_vitals_hud(
     for st in inv.slots.iter().flatten() {
         total_kg += slot_mass_kg(*st);
     }
-    let max_carry_kg = 500_000.0f32;
+    let max_carry_kg = 120.0f32;
     let weight_frac = (total_kg / max_carry_kg).clamp(0.0, 1.0);
     let weight_col = if weight_frac > 0.85 {
         HUD_RED
@@ -690,10 +763,10 @@ impl MinimapCache {
     pub const MAP_SIZE: usize = 136;
     pub const PANEL_W: usize = 180;
     pub const PANEL_H: usize = 160;
-    /// 4×4 px keskin kare voksel blokları -> 34×34 voksel harita ızgarası.
-    const CELL_PX: usize = 4;
-    /// 5 kademeli yakınlaştırma: blok başına metre (`0.5 m` çok yakın .. `8.0 m` geniş ada görünümü).
-    const ZOOM_METERS_PER_CELL: [f32; 5] = [0.5, 1.0, 2.0, 4.0, 8.0];
+    /// 2×2 px keskin mikro-voksel blokları -> 68×68 yüksek çözünürlüklü voksel harita ızgarası.
+    const CELL_PX: usize = 2;
+    /// 5 kademeli yakınlaştırma: blok başına metre (`0.25 m` çok yakın .. `4.0 m` geniş ada görünümü).
+    const ZOOM_METERS_PER_CELL: [f32; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
     const ZOOM_LABELS: [&'static str; 5] = ["4X", "2X", "1X", ".5", ".2"];
 
     pub fn new() -> Self {
@@ -909,7 +982,7 @@ impl MinimapCache {
             }
         }
 
-        // Her 4×4 voksel karosunu keskin blok + yükseklik basamağı gölgesiyle çiz
+        // Her 2×2 mikro-voksel karosunu gerçek kuzeybatı güneş eğimi (hillshade) + basamak konturuyla çiz
         for gy in 0..grid {
             for gx in 0..grid {
                 let idx = gy * grid + gx;
@@ -922,12 +995,16 @@ impl MinimapCache {
                 let h_dn = if gy + 1 < grid { heights[(gy + 1) * grid + gx] } else { h };
                 let h_rt = if gx + 1 < grid { heights[gy * grid + gx + 1] } else { h };
 
-                let step_up = !is_water && (h - h_up) > step_h_m;
-                let step_left = !is_water && (h - h_left) > step_h_m;
-                let drop_dn = !is_water && (h - h_dn) > step_h_m;
-                let drop_rt = !is_water && (h - h_rt) > step_h_m;
+                // Gerçek voksel eğim/gölgeleme (kuzeybatı ışık)
+                let slope_x = (h_rt - h_left) / (cell_m * 2.0);
+                let slope_z = (h_dn - h_up) / (cell_m * 2.0);
+                let lit = -(slope_x * 0.7 + slope_z * 0.7);
+                let contour = ((h - LANDSCAPE_WATER_Y_M) / step_h_m).floor() as i32;
+                let c_up = if gy > 0 { ((h_up - LANDSCAPE_WATER_Y_M) / step_h_m).floor() as i32 } else { contour };
+                let c_left = if gx > 0 { ((h_left - LANDSCAPE_WATER_Y_M) / step_h_m).floor() as i32 } else { contour };
+                let c_dn = if gy + 1 < grid { ((h_dn - LANDSCAPE_WATER_Y_M) / step_h_m).floor() as i32 } else { contour };
+                let c_rt = if gx + 1 < grid { ((h_rt - LANDSCAPE_WATER_Y_M) / step_h_m).floor() as i32 } else { contour };
 
-                // Yamaç/basamak için aydınlık ve gölge kenar renkleri
                 let hi_c = match base_c {
                     MAP_TEMPERATE => MAP_SAVANNA,
                     MAP_RAINFOREST => MAP_TEMPERATE,
@@ -946,19 +1023,35 @@ impl MinimapCache {
                     _ => base_c,
                 };
 
+                let mut shade_c = base_c;
+                if !is_water {
+                    if lit > 0.16 {
+                        shade_c = hi_c;
+                    } else if lit < -0.16 {
+                        shade_c = sh_c;
+                    }
+                }
+                let step_edge_hi = !is_water && (contour > c_up || contour > c_left);
+                let step_edge_sh = !is_water && (contour > c_dn || contour > c_rt);
+                let shore_foam = is_water
+                    && ((h_up >= LANDSCAPE_WATER_Y_M + 0.3)
+                        || (h_left >= LANDSCAPE_WATER_Y_M + 0.3)
+                        || (h_dn >= LANDSCAPE_WATER_Y_M + 0.3)
+                        || (h_rt >= LANDSCAPE_WATER_Y_M + 0.3));
+
                 let px0 = gx * cp;
                 let py0 = gy * cp;
                 for ly in 0..cp {
                     for lx in 0..cp {
-                        let mut c = base_c;
-                        if (ly == 0 && step_up) || (lx == 0 && step_left) {
-                            c = hi_c;
-                        } else if (ly == cp - 1 && drop_dn) || (lx == cp - 1 && drop_rt) {
-                            c = sh_c;
-                        } else if !is_water && (lx == cp - 1 && ly == cp - 1) && ((gx + gy) & 1) == 0 {
-                            // İnce voksel karo doku kırılımı
-                            c = sh_c;
-                        }
+                        let c = if shore_foam {
+                            MAP_TROPICAL_REEF
+                        } else if step_edge_hi && (lx == 0 || ly == 0) {
+                            hi_c
+                        } else if step_edge_sh && (lx == cp - 1 || ly == cp - 1) {
+                            sh_c
+                        } else {
+                            shade_c
+                        };
                         self.pixels[(py0 + ly) * s + (px0 + lx)] = c;
                     }
                 }

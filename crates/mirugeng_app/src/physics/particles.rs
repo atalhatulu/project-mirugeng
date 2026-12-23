@@ -2,18 +2,23 @@
 
 use glam::{DVec3, Vec3};
 use mirugeng_render::flora::{
-    FloraInstance, FLORA_SPECIES_COUNT, SPECIES_DROP_BASE, SPECIES_DROP_BLOCK, SPECIES_DROP_FOOD,
-    SPECIES_DROP_LOG, SPECIES_DROP_STONE, SPECIES_DROP_TOOL, SPECIES_DROP_TORCH,
+    FloraInstance, DROP_SPECIES_COUNT, FLORA_SPECIES_COUNT, SPECIES_DROP_BASE, SPECIES_DROP_BLOCK,
+    SPECIES_DROP_FOOD, SPECIES_DROP_LOG, SPECIES_DROP_STONE, SPECIES_DROP_TOOL, SPECIES_DROP_TORCH,
     SPECIES_PARTICLE_CUBE,
 };
 use mirugeng_voxel::material;
 
 use crate::catalog::{
     ITEM_BERRY, ITEM_CAMPFIRE, ITEM_COAL, ITEM_COOKED_FOOD, ITEM_IRON_AXE, ITEM_IRON_ORE,
-    ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_STONE_AXE, ITEM_STONE_PICKAXE,
-    ITEM_STONE_SHOVEL, ITEM_STONE_SWORD, ITEM_WOOD_AXE, ITEM_WOOD_PICKAXE, ITEM_WOOD_SHOVEL,
-    ITEM_WOOD_SWORD,
+    ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_RAW_MEAT, ITEM_STONE_AXE,
+    ITEM_STONE_PICKAXE, ITEM_STONE_SHOVEL, ITEM_STONE_SWORD, ITEM_WOOD_AXE, ITEM_WOOD_PICKAXE,
+    ITEM_WOOD_SHOVEL, ITEM_WOOD_SWORD,
 };
+
+const SPECIES_DROP_PICKAXE: usize = 69;
+const SPECIES_DROP_SWORD: usize = 70;
+const SPECIES_DROP_SHOVEL: usize = 71;
+const SPECIES_DROP_MEAT: usize = 72;
 
 use super::{DebrisSystem, GRAVITY_MPS2};
 
@@ -21,6 +26,7 @@ use super::{DebrisSystem, GRAVITY_MPS2};
 const VOXEL_PARTICLE_SCALE: f32 = 0.0625 / 0.14;
 const MAX_DEBRIS_CUBES: usize = 1024;
 const MAX_ITEM_DROPS: usize = 192;
+const ITEM_DROP_MAX_AGE_S: f32 = 300.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct DebrisCube {
@@ -54,24 +60,22 @@ pub(super) struct ItemDrop {
 /// Yerdeki eşyayı (`item` + `mat`) uygun 3B drop flora slotuna yönlendirir.
 /// Önce spesifik eşya rolleri (alet, yiyecek, meşale/kamp ateşi), ardından blok/malzeme türü kontrol edilir.
 pub fn drop_species_for_item(item: usize, mat: u8) -> usize {
-    if matches!(
-        item,
-        0 | ITEM_WOOD_AXE
-            | ITEM_STONE_AXE
-            | ITEM_IRON_AXE
-            | ITEM_WOOD_PICKAXE
-            | ITEM_STONE_PICKAXE
-            | ITEM_IRON_PICKAXE
-            | ITEM_WOOD_SHOVEL
-            | ITEM_STONE_SHOVEL
-            | ITEM_IRON_SHOVEL
-            | ITEM_WOOD_SWORD
-            | ITEM_STONE_SWORD
-            | ITEM_IRON_SWORD
-    ) {
+    if matches!(item, ITEM_WOOD_PICKAXE | ITEM_STONE_PICKAXE | ITEM_IRON_PICKAXE) {
+        return SPECIES_DROP_PICKAXE;
+    }
+    if matches!(item, ITEM_WOOD_SWORD | ITEM_STONE_SWORD | ITEM_IRON_SWORD) {
+        return SPECIES_DROP_SWORD;
+    }
+    if matches!(item, ITEM_WOOD_SHOVEL | ITEM_STONE_SHOVEL | ITEM_IRON_SHOVEL) {
+        return SPECIES_DROP_SHOVEL;
+    }
+    if matches!(item, 0 | ITEM_WOOD_AXE | ITEM_STONE_AXE | ITEM_IRON_AXE) {
         return SPECIES_DROP_TOOL;
     }
-    if matches!(item, ITEM_BERRY | ITEM_COOKED_FOOD) {
+    if matches!(item, ITEM_RAW_MEAT | ITEM_COOKED_FOOD) {
+        return SPECIES_DROP_MEAT;
+    }
+    if item == ITEM_BERRY {
         return SPECIES_DROP_FOOD;
     }
     if matches!(item, 10 | ITEM_CAMPFIRE) {
@@ -119,8 +123,15 @@ impl DebrisSystem {
     #[inline]
     fn push_cube(&mut self, cube: DebrisCube) {
         if self.cubes.len() >= MAX_DEBRIS_CUBES {
-            // En eski parçacığın üstüne yaz (hızlı O(1) swap_remove)
-            self.cubes.swap_remove(0);
+            // En eski (en yüksek age) parçacığı çıkar; swap_remove(0) bir önceki ekleneni silerdi.
+            let oldest = self
+                .cubes
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.age.total_cmp(&b.age))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            self.cubes.swap_remove(oldest);
         }
         self.cubes.push(cube);
         self.dirty_gpu = true;
@@ -171,7 +182,14 @@ impl DebrisSystem {
             pickup_delay: pickup_delay.max(0.0),
         };
         if self.drops.len() >= MAX_ITEM_DROPS {
-            self.drops.swap_remove(0);
+            let oldest = self
+                .drops
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.age.total_cmp(&b.age))
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            self.drops.swap_remove(oldest);
         }
         self.drops.push(drop);
         self.dirty_gpu = true;
@@ -200,44 +218,63 @@ impl DebrisSystem {
             })
         };
         let mut any_moved = false;
-        for d in &mut self.drops {
+        let mut drop_idx = 0;
+        while drop_idx < self.drops.len() {
+            let d = &mut self.drops[drop_idx];
             d.age += step_dt;
+            if d.age >= ITEM_DROP_MAX_AGE_S {
+                self.drops.swap_remove(drop_idx);
+                any_moved = true;
+                continue;
+            }
             let prev_pos = d.pos;
             let prev_yaw = d.yaw;
-            d.vel.y = (d.vel.y + GRAVITY_MPS2 * step_dt).max(-24.0);
-            let nx = d.pos.x + d.vel.x * step_dt;
-            if solid(DVec3::new(nx as f64, d.pos.y as f64, d.pos.z as f64)) {
-                d.vel.x *= -0.2;
-            } else {
-                d.pos.x = nx;
-            }
-            let nz = d.pos.z + d.vel.z * step_dt;
-            if solid(DVec3::new(d.pos.x as f64, d.pos.y as f64, nz as f64)) {
-                d.vel.z *= -0.2;
-            } else {
-                d.pos.z = nz;
-            }
-            let ny = d.pos.y + d.vel.y * step_dt;
-            if d.vel.y <= 0.0
-                && solid(DVec3::new(d.pos.x as f64, (ny - 0.18) as f64, d.pos.z as f64))
-            {
-                if d.vel.y.abs() > 1.8 {
-                    d.vel.y = -d.vel.y * 0.22;
+            // Hızlı düşen eşyaların tek voksel (6.25 cm) zeminlerden tünellememesi için
+            // hareketi en fazla 3 cm'lik alt adımlara böl.
+            let mut rem = step_dt;
+            let mut sub_iters = 0u32;
+            while rem > 1e-6 && sub_iters < 48 {
+                sub_iters += 1;
+                let speed = d.vel.abs().max_element().clamp(0.01, 32.0);
+                let sub_dt = (0.03 / speed).min(rem);
+                d.vel.y = (d.vel.y + GRAVITY_MPS2 * sub_dt).max(-24.0);
+                let nx = d.pos.x + d.vel.x * sub_dt;
+                if solid(DVec3::new(nx as f64, d.pos.y as f64, d.pos.z as f64)) {
+                    d.vel.x *= -0.2;
                 } else {
-                    d.vel.y = 0.0;
+                    d.pos.x = nx;
                 }
-                d.vel.x *= 0.55;
-                d.vel.z *= 0.55;
-                if d.vel.x.abs() < 0.005 {
-                    d.vel.x = 0.0;
+                let nz = d.pos.z + d.vel.z * sub_dt;
+                if solid(DVec3::new(d.pos.x as f64, d.pos.y as f64, nz as f64)) {
+                    d.vel.z *= -0.2;
+                } else {
+                    d.pos.z = nz;
                 }
-                if d.vel.z.abs() < 0.005 {
-                    d.vel.z = 0.0;
+                let ny = d.pos.y + d.vel.y * sub_dt;
+                if d.vel.y <= 0.0
+                    && solid(DVec3::new(d.pos.x as f64, (ny - 0.18) as f64, d.pos.z as f64))
+                {
+                    if d.vel.y.abs() > 1.8 {
+                        d.vel.y = -d.vel.y * 0.22;
+                    } else {
+                        d.vel.y = 0.0;
+                    }
+                    let damp = 0.55f32.powf((sub_dt / step_dt.max(1e-5)).clamp(0.0, 1.0));
+                    d.vel.x *= damp;
+                    d.vel.z *= damp;
+                    if d.vel.x.abs() < 0.005 {
+                        d.vel.x = 0.0;
+                    }
+                    if d.vel.z.abs() < 0.005 {
+                        d.vel.z = 0.0;
+                    }
+                    // Yere inince vitrin hızına (1.45 rad/sn) yumuşak geçiş yap, durma!
+                    let blend = (sub_dt / step_dt.max(1e-5)).clamp(0.0, 1.0) * 0.20;
+                    d.yaw_vel = d.yaw_vel * (1.0 - blend) + 1.45 * blend;
+                } else {
+                    d.pos.y = ny;
                 }
-                // Yere inince vitrin hızına (1.45 rad/sn) yumuşak geçiş yap, durma!
-                d.yaw_vel = d.yaw_vel * 0.80 + 1.45 * 0.20;
-            } else {
-                d.pos.y = ny;
+                rem -= sub_dt;
             }
             // Zeminin altına/içine gömülme koruması: taban noktası katıysa yukarı çıkar
             for _ in 0..4 {
@@ -256,6 +293,7 @@ impl DebrisSystem {
             if (d.pos - prev_pos).length_squared() > 1e-8 || (d.yaw - prev_yaw).abs() > 1e-5 {
                 any_moved = true;
             }
+            drop_idx += 1;
         }
         // Aynı türdeki yakın düşmüş eşyaları birbirine çekip tek yığında birleştir
         const MERGE_DIST: f32 = 0.78;
@@ -816,7 +854,8 @@ impl DebrisSystem {
     pub fn write_flora_instances(&self, flora_lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT]) {
         flora_lists[SPECIES_PARTICLE_CUBE].clear();
         flora_lists[SPECIES_PARTICLE_CUBE].reserve(self.cubes.len());
-        for sp in SPECIES_DROP_BASE..FLORA_SPECIES_COUNT {
+        let drop_end = (SPECIES_DROP_BASE + DROP_SPECIES_COUNT).min(FLORA_SPECIES_COUNT);
+        for sp in SPECIES_DROP_BASE..drop_end {
             flora_lists[sp].clear();
         }
         for c in &self.cubes {
@@ -1058,15 +1097,90 @@ mod tests {
         assert_eq!(drop_species_for_item(2, material::AIR), SPECIES_DROP_LOG);
         assert_eq!(drop_species_for_item(99, material::PINE_WOOD), SPECIES_DROP_LOG);
         assert_eq!(drop_species_for_item(ITEM_WOOD_AXE, material::AIR), SPECIES_DROP_TOOL);
-        assert_eq!(drop_species_for_item(ITEM_IRON_SWORD, material::AIR), SPECIES_DROP_TOOL);
+        assert_eq!(drop_species_for_item(ITEM_WOOD_PICKAXE, material::AIR), SPECIES_DROP_PICKAXE);
+        assert_eq!(drop_species_for_item(ITEM_IRON_SWORD, material::AIR), SPECIES_DROP_SWORD);
+        assert_eq!(drop_species_for_item(ITEM_STONE_SHOVEL, material::AIR), SPECIES_DROP_SHOVEL);
         assert_eq!(drop_species_for_item(0, material::AIR), SPECIES_DROP_TOOL);
         assert_eq!(drop_species_for_item(ITEM_BERRY, material::AIR), SPECIES_DROP_FOOD);
-        assert_eq!(drop_species_for_item(ITEM_COOKED_FOOD, material::AIR), SPECIES_DROP_FOOD);
+        assert_eq!(drop_species_for_item(ITEM_RAW_MEAT, material::AIR), SPECIES_DROP_MEAT);
+        assert_eq!(drop_species_for_item(ITEM_COOKED_FOOD, material::AIR), SPECIES_DROP_MEAT);
         assert_eq!(drop_species_for_item(10, material::AIR), SPECIES_DROP_TORCH);
         assert_eq!(drop_species_for_item(ITEM_CAMPFIRE, material::AIR), SPECIES_DROP_TORCH);
         assert_eq!(drop_species_for_item(ITEM_COAL, material::AIR), SPECIES_DROP_STONE);
         assert_eq!(drop_species_for_item(ITEM_IRON_ORE, material::AIR), SPECIES_DROP_STONE);
         assert_eq!(drop_species_for_item(99, material::BASALT), SPECIES_DROP_STONE);
         assert_eq!(drop_species_for_item(5, material::SAND), SPECIES_DROP_BLOCK);
+    }
+
+    #[test]
+    fn test_write_flora_instances_preserves_wildlife_slots() {
+        let mut sys = DebrisSystem::new(42);
+        sys.spawn_item_drop(Vec3::new(1.0, 2.0, 3.0), material::WOOD, 2, 1);
+        let mut lists: [Vec<FloraInstance>; FLORA_SPECIES_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        let dummy = FloraInstance {
+            pos_scale: [10.0, 20.0, 30.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        };
+        for animal_sp in (SPECIES_DROP_BASE + DROP_SPECIES_COUNT)..FLORA_SPECIES_COUNT {
+            lists[animal_sp].push(dummy);
+        }
+        sys.write_flora_instances(&mut lists);
+        assert_eq!(lists[SPECIES_DROP_LOG].len(), 1);
+        for animal_sp in (SPECIES_DROP_BASE + DROP_SPECIES_COUNT)..FLORA_SPECIES_COUNT {
+            assert_eq!(
+                lists[animal_sp].len(),
+                1,
+                "write_flora_instances yaban hayati slotunu ({animal_sp}) silmemeli"
+            );
+        }
+    }
+
+    #[test]
+    fn test_item_drop_does_not_tunnel_through_single_voxel_slab() {
+        let mut sys = DebrisSystem::new(19);
+        sys.spawn_item_drop_with_delay(
+            Vec3::new(0.0, 0.5, 0.0),
+            Some(Vec3::new(0.0, -24.0, 0.0)),
+            material::STONE,
+            1,
+            1,
+            0.5,
+        );
+        let slab = |p: DVec3| p.x.abs() < 2.0 && p.z.abs() < 2.0 && p.y >= 0.0 && p.y <= 0.0625;
+        sys.update_item_drops(0.05, slab);
+        assert!(
+            sys.drops[0].pos.y > 0.0625,
+            "Hizli dusen esya tek voksellik zeminden tunellememeli, y={}",
+            sys.drops[0].pos.y
+        );
+    }
+
+    #[test]
+    fn test_item_drop_evicts_oldest_and_despawns_after_max_age() {
+        let mut sys = DebrisSystem::new(29);
+        for i in 0..MAX_ITEM_DROPS {
+            sys.spawn_item_drop_with_delay(
+                Vec3::new(i as f32 * 5.0, 1.0, 0.0),
+                Some(Vec3::ZERO),
+                material::WOOD,
+                2,
+                1,
+                0.1,
+            );
+            sys.drops.last_mut().unwrap().age = (MAX_ITEM_DROPS - i) as f32;
+        }
+        // En eski (age = MAX_ITEM_DROPS) ve ikinci en eski (age = MAX_ITEM_DROPS - 1) sirayla atilmali
+        sys.spawn_item_drop_with_delay(Vec3::new(-10.0, 1.0, 0.0), Some(Vec3::ZERO), material::STONE, 1, 1, 0.1);
+        sys.spawn_item_drop_with_delay(Vec3::new(-20.0, 1.0, 0.0), Some(Vec3::ZERO), material::STONE, 1, 1, 0.1);
+        assert_eq!(sys.drops.len(), MAX_ITEM_DROPS);
+        assert_eq!(
+            sys.drops.iter().filter(|d| d.item == 1).count(),
+            2,
+            "Yeni eklenen esya bir onceki ekleneni degil en eski esyayi silmeli"
+        );
+        sys.drops[0].age = ITEM_DROP_MAX_AGE_S;
+        sys.update_item_drops(1.0 / 60.0, |p| p.y <= 0.0);
+        assert_eq!(sys.drops.len(), MAX_ITEM_DROPS - 1, "Yas sinirini asan esya silinmeli");
     }
 }

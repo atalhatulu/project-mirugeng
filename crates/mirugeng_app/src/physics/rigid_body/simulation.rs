@@ -224,8 +224,8 @@ impl DebrisSystem {
             .count();
         let mut i = 0;
         while i < self.falling_bodies.len() {
-            // FIX(B5/NaN): non-finite duruma dusen govde silinir; NaN transform GPU'ya ve
-            // butun carpisma hesaplarina kalici olarak yayilmasin.
+            // FIX(B5/NaN): non-finite duruma dusen govde silinir ve GPU alt-chunk anahtarlari
+            // evict_keys ile temizlenir; NaN transform GPU'ya ve carpisma hesaplarina yayilmasin.
             {
                 let b = &self.falling_bodies[i];
                 if !b.origin.is_finite()
@@ -233,7 +233,30 @@ impl DebrisSystem {
                     || !b.rot.is_finite()
                     || !b.ang_vel.is_finite()
                 {
-                    self.falling_bodies.swap_remove(i);
+                    let dead = self.falling_bodies.swap_remove(i);
+                    let evict_keys: Vec<_> =
+                        dead.sub_chunks.into_iter().map(|(k, _, _)| k).collect();
+                    if !evict_keys.is_empty() {
+                        impacts.push(ClusterImpact {
+                            body_id: dead.id,
+                            evict_keys,
+                            land_origin: Vec3::ZERO,
+                            size_m: Vec3::ZERO,
+                            com_local: Vec3::ZERO,
+                            rot_quat: [0.0, 0.0, 0.0, 1.0],
+                            footprint_occ: None,
+                            impact_center: DVec3::ZERO,
+                            erode_depth_vox: 0,
+                            can_erode_stone: false,
+                            side_impact_dir: None,
+                            side_erode_vox: 0,
+                            shatter_all: false,
+                            remesh_body: false,
+                            dominant_material: dead.dominant_material,
+                            shatter_shards: Vec::new(),
+                            granular_pile: None,
+                        });
+                    }
                     continue;
                 }
             }
@@ -313,8 +336,8 @@ impl DebrisSystem {
                                 && !is_solid_ext((cand + body.com_local).as_dvec3())
                         }
                     };
-                    // Yukarı doğru ikili arama: 0.0625 m'lik onlarca kare kontrolü yerine
-                    // log2 adımda ilk temiz yüksekliği bulur (büyük gövdelerde hızlı ve güvenli).
+                    // Yukarı doğru kademeli arama + ikili arama: kapalı tavan/mağara altında
+                    // `base.y + max_lift` tavan içine girse bile alttaki ilk temiz boşluğu bulur.
                     let lift_clear = |base: Vec3,
                                       max_lift: f32,
                                       body: &FallingClusterBody|
@@ -322,13 +345,23 @@ impl DebrisSystem {
                         if cand_ok(base, body) {
                             return Some(base);
                         }
-                        let top = base.y + max_lift;
-                        if !cand_ok(Vec3::new(base.x, top, base.z), body) {
-                            return None;
-                        }
                         let mut lo = base.y;
-                        let mut hi = top;
-                        for _ in 0..9 {
+                        let mut found_hi: Option<f32> = None;
+                        let mut off = 0.0625f32;
+                        loop {
+                            let y = base.y + off.min(max_lift);
+                            if cand_ok(Vec3::new(base.x, y, base.z), body) {
+                                found_hi = Some(y);
+                                break;
+                            }
+                            lo = y;
+                            if off >= max_lift {
+                                break;
+                            }
+                            off = (off * 1.75).min(max_lift);
+                        }
+                        let mut hi = found_hi?;
+                        for _ in 0..7 {
                             let mid = (lo + hi) * 0.5;
                             if cand_ok(Vec3::new(base.x, mid, base.z), body) {
                                 hi = mid;
@@ -796,19 +829,40 @@ impl DebrisSystem {
                 continue;
             }
 
-            // Bölünmüş kütük parçaları en geç 0.80 sn sonra kesinlikle uykuya geçip kilitlensin (hiçbiri aktif kalmaz).
+            // Bölünmüş kütük parçaları zemine/desteğe temas ettikten sonra en geç 0.80 sn içinde
+            // uykuya geçip kilitlensin; havadayken (uçurumdan düşerken/fırlatıldığında) donmasın.
             if self.falling_bodies[i].break_drop_items > 0
                 && !self.falling_bodies[i].is_felled_tree
                 && !self.falling_bodies[i].resting
                 && self.falling_bodies[i].age >= 0.80
             {
-                let b = &mut self.falling_bodies[i];
-                b.vel = Vec3::ZERO;
-                b.ang_vel = Vec3::ZERO;
-                b.resting = true;
-                b.anchored = true;
-                i += 1;
-                continue;
+                let supported_now = {
+                    let (left, right) = self.falling_bodies.split_at(i);
+                    let (b, right_rest) = right.split_first().unwrap();
+                    let b_min_y = b.world_aabb().0.y;
+                    let is_solid_ext = |p: DVec3| -> bool {
+                        if is_solid_at(p) {
+                            return true;
+                        }
+                        left.iter().chain(right_rest.iter()).any(|o| {
+                            o.resting
+                                && !o.held
+                                && o.crumble_stage == 0
+                                && o.world_aabb().1.y <= b_min_y + 0.14
+                                && o.contains_world_point(p.x, p.y, p.z)
+                        })
+                    };
+                    b.ground_contact_prev || b.bottom_supported_at(b.origin, &is_solid_ext)
+                };
+                if supported_now {
+                    let b = &mut self.falling_bodies[i];
+                    b.vel = Vec3::ZERO;
+                    b.ang_vel = Vec3::ZERO;
+                    b.resting = true;
+                    b.anchored = true;
+                    i += 1;
+                    continue;
+                }
             }
 
             let (hit_bot, hit_front, next_origin, body_age_over) = {
@@ -1130,7 +1184,11 @@ impl DebrisSystem {
                             let com = b.com_local;
                             let rot = b.rot;
                             let chip_band = self_chip_layers as f32;
+                            let mut keep = b.voxels.len();
                             b.voxels.retain(|&([lx, ly, lz], mat)| {
+                                if keep <= 24 {
+                                    return true;
+                                }
                                 let proj = (lx as f32) * local_down.x
                                     + (ly as f32) * local_down.y
                                     + (lz as f32) * local_down.z;
@@ -1154,6 +1212,7 @@ impl DebrisSystem {
                                         let wp = orig + com + rot * (lp - com);
                                         chipped_world.push((wp.to_array(), mat));
                                     }
+                                    keep -= 1;
                                     false
                                 } else {
                                     true
@@ -1223,6 +1282,13 @@ impl DebrisSystem {
                                     if vn.abs() > 0.65 {
                                         b.sleep_timer = 0.0;
                                     }
+                                }
+                                // Zeminde kayarken dikey duvara çarpıldığında (`hit_bot && hit_front`),
+                                // yukarıdaki normal zemin normali olduğu için yatay duvar sekmesini ayrıca uygula.
+                                if hit_front && surface_n.y > 0.7 {
+                                    b.vel.x *= -0.22;
+                                    b.vel.z *= -0.22;
+                                    b.push_out_of_wall(&is_solid_ext);
                                 }
                             } else if hit_front {
                                 b.vel.x *= -0.22;

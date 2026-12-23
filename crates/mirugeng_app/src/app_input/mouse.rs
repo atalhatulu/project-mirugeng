@@ -17,7 +17,39 @@ impl MirugengApp {
         // Fiziksel tuş durumlarını her zaman izle (bırakma olayı arayüz açıkken gelse bile).
         match button {
             MouseButton::Left => self.mouse_left_held = state == ElementState::Pressed,
-            MouseButton::Right => self.mouse_right_held = state == ElementState::Pressed,
+            MouseButton::Right => {
+                self.mouse_right_held = state == ElementState::Pressed;
+                if state == ElementState::Released {
+                    self.right_mouse_looking = false;
+                    if self.bow_drawing {
+                        let charge = (self.bow_draw_secs / crate::projectiles::BOW_MAX_DRAW_SECS)
+                            .clamp(0.0, 1.0);
+                        self.bow_drawing = false;
+                        self.bow_draw_secs = 0.0;
+                        let ui_blocking = self.inventory.open
+                            || self.menu_open
+                            || self.chat.open
+                            || self.mode_wheel.open;
+                        if !ui_blocking && charge > 0.1 {
+                            let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                            let has_arrow = is_creative
+                                || self.inventory.remove_item(crate::catalog::ITEM_ARROW, 1);
+                            if has_arrow {
+                                let (fwd, _, _) = self.player.basis();
+                                let origin = self.player.eye_position() + fwd * 0.45;
+                                self.projectiles.spawn_arrow(origin, fwd, charge);
+                                self.vm_throw_t = 0.65;
+                                self.audio.play(crate::audio::SoundId::Jump);
+                                self.menu_dirty = true;
+                            } else {
+                                self.toasts.push("OK GEREKLI!", mirugeng_render::hud::HUD_RED);
+                            }
+                        } else {
+                            self.menu_dirty = true;
+                        }
+                    }
+                }
+            }
             _ => {}
         }
         if self.chat.open || self.mode_wheel.open {
@@ -68,6 +100,41 @@ impl MirugengApp {
                         self.build.last_paint_pos = None;
                         match self.tool_mode {
                             crate::build_mode::ToolMode::DestroyPhysics => {
+                                // Alan yıkım modu aktifse sağ tık başlangıç noktası seçer / iptal eder.
+                                if self.area_demolish.active {
+                                    if self.area_demolish.start.is_some() {
+                                        self.area_demolish.cancel();
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                    } else {
+                                        let (start_pos, start_normal) =
+                                            if let Some((p, n, _)) = self.raycast_break_target() {
+                                                (p, n)
+                                            } else {
+                                                let (fwd, _, _) = self.player.basis();
+                                                let eye = self.player.eye_position();
+                                                ((eye + fwd * 4.0).as_dvec3(), glam::Vec3::Y)
+                                            };
+                                        self.area_demolish.set_start(start_pos, start_normal);
+                                        self.toasts.push("BASLANGIC SECILDI (SOL: YIK)", mirugeng_render::hud::HUD_CYAN);
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                    }
+                                    return;
+                                }
+                                // Yay tutuluysa sağ tık germe başlatır.
+                                if !self.debris.has_held_body()
+                                    && self.inventory.active_stack().is_some_and(|s| {
+                                        s.item == crate::catalog::ITEM_BOW
+                                    })
+                                {
+                                    let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                                    if is_creative || self.inventory.count_item(crate::catalog::ITEM_ARROW) > 0 {
+                                        self.bow_drawing = true;
+                                        self.bow_draw_secs = 0.0;
+                                    } else {
+                                        self.toasts.push("OK GEREKLI!", mirugeng_render::hud::HUD_RED);
+                                    }
+                                    return;
+                                }
                                 // Elde yiyecek varsa sağ tıkla tüket; meşale varsa inşa moduna geçmeden direkt dik!
                                 if !self.debris.has_held_body() {
                                     if self.try_consume_active_food() {
@@ -93,8 +160,15 @@ impl MirugengApp {
                                         self.perform_water_bucket_pour();
                                         return;
                                     }
-                                    if self.is_torch_selected() || self.is_campfire_selected() {
+                                    if self.is_torch_selected()
+                                        || self.is_campfire_selected()
+                                        || self.is_bed_selected()
+                                        || self.is_door_selected()
+                                        || self.is_furnace_selected()
+                                    {
+                                    if self.build.paint_cooldown <= 0.0 {
                                         self.perform_build_single_place();
+                                    }
                                         return;
                                     }
                                 }
@@ -150,6 +224,9 @@ impl MirugengApp {
                                 self.menu_tab,
                             ) {
                                 self.activate_menu_item(idx, 1, event_loop);
+                                if !self.menu_open {
+                                    self.mouse_left_held = false;
+                                }
                             }
                         }
                     }
@@ -180,6 +257,16 @@ impl MirugengApp {
                         if !self.mouse_right_held {
                             match self.tool_mode {
                                 crate::build_mode::ToolMode::DestroyPhysics => {
+                                    if self.area_demolish.active && self.area_demolish.start.is_some() {
+                                        let active_item = self.inventory.active_stack().map(|s| s.item);
+                                        let soft_only = crate::mining::is_shovel_item(active_item);
+                                        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                                        if self.area_demolish.confirm(soft_only, is_creative).is_some() {
+                                            self.toasts.push("ALAN YIKIM BASLADI", mirugeng_render::hud::HUD_GOLD);
+                                            self.audio.play(crate::audio::SoundId::HitStone);
+                                        }
+                                        return;
+                                    }
                                     if self.debris.has_held_body() {
                                         self.stop_hold_mining();
                                         if self.game_mode == crate::chat::GameMode::Creative {
@@ -188,7 +275,14 @@ impl MirugengApp {
                                             let _ = self.debris.release_held_body();
                                         }
                                     } else {
-                                        if self.try_break_placed_torch_under_crosshair() {
+                                        if self.try_break_placed_torch_under_crosshair()
+                                            || self.try_break_placed_bed_under_crosshair()
+                                            || self.try_break_placed_door_under_crosshair()
+                                            || self.try_break_placed_furnace_under_crosshair()
+                                        {
+                                            return;
+                                        }
+                                        if self.try_attack_wildlife() {
                                             return;
                                         }
                                         let is_sword = self.inventory.active_stack().is_some_and(|s| {
@@ -200,9 +294,10 @@ impl MirugengApp {
                                             )
                                         });
                                         if is_sword {
-                                            self.vm_combo ^= 1;
-                                            self.swing_anim_t = 0.001;
-                                            return;
+                                            if self.swing_anim_t <= 0.0 {
+                                                self.vm_combo ^= 1;
+                                                self.swing_anim_t = 0.001;
+                                            }
                                         }
                                         self.begin_hold_mining();
                                     }
@@ -213,9 +308,11 @@ impl MirugengApp {
                                     self.build.drag_start = None;
                                     self.build.drag_start_normal = None;
                                     self.build.drag_extra_y = 0;
-                                    self.build.paint_held = !was_locked;
-                                    self.build.last_paint_pos = None;
-                                    self.perform_build_single_place();
+                                    if self.build.paint_cooldown <= 0.0 {
+                                        self.build.paint_held = !was_locked;
+                                        self.build.last_paint_pos = None;
+                                        self.perform_build_single_place();
+                                    }
                                 }
                             }
                         }
@@ -267,25 +364,18 @@ impl MirugengApp {
                                 .find(|&i| self.inventory.slots[i].is_some_and(|s| s.item == item_id))
                             {
                                 self.inventory.active_slot = slot;
-                            } else if let Some(empty_slot) =
-                                (0..9).find(|&i| self.inventory.slots[i].is_none())
-                            {
-                                let count = if item_id == crate::catalog::ITEM_WATER_BUCKET {
-                                    1
-                                } else {
-                                    crate::inventory::max_stack_for(item_id)
-                                };
-                                self.inventory.slots[empty_slot] =
-                                    Some(crate::inventory::ItemStack::new(item_id, count));
-                                self.inventory.active_slot = empty_slot;
                             } else if self.game_mode == crate::chat::GameMode::Creative {
                                 let count = if item_id == crate::catalog::ITEM_WATER_BUCKET {
                                     1
                                 } else {
                                     crate::inventory::max_stack_for(item_id)
                                 };
-                                self.inventory.slots[self.inventory.active_slot] =
+                                let target_slot = (0..9)
+                                    .find(|&i| self.inventory.slots[i].is_none())
+                                    .unwrap_or(self.inventory.active_slot);
+                                self.inventory.slots[target_slot] =
                                     Some(crate::inventory::ItemStack::new(item_id, count));
+                                self.inventory.active_slot = target_slot;
                             }
                             self.apply_active_hotbar_item();
                             self.menu_dirty = true;

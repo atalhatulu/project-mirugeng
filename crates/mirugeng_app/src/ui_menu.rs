@@ -8,6 +8,7 @@ use mirugeng_render::{
 };
 
 pub const HUD_BADGE_GREEN: u8 = 53;
+#[allow(dead_code)]
 pub const HUD_BADGE_MUTED: u8 = 54;
 pub const HUD_TAB_AMBER: u8 = 55;
 
@@ -707,13 +708,13 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     canvas.draw_hud_bar_left_small(50, &l_time, HUD_WHITE);
 
     let context_hint = if h.build_hud_label.is_some() {
-        "SAG:BASLAT/BITIR | TEKER:BOYUT | ORTA:IPTAL | ESC:CIK"
+        "B:SEKIL (KUTU/ODA/CATI) | SAG:BASLAT/BITIR | E:KILIT | ESC:CIK"
     } else if h.holding_body {
         "SAG:BIRAK SOL:AT TEKER:MESAFE Q+FARE:DONDUR K:KAYNAT"
     } else if h.creative_mode {
         "SOL:KAZ SAG:AL B:SEKIL TEKER:BOYUT Z:ZOOM ENTER:KONSOL"
     } else {
-        "SOL:KAZ/KES I:INSA F:MOD Z:ZOOM TAB:ENV ENTER:KONSOL"
+        "SOL:KAZ/AV I:INSA E:ETKILESIM TAB:ENV/URETIM F:MOD"
     };
     canvas.draw_hud_bar_left_small(66, context_hint, HUD_MUTED);
 
@@ -901,99 +902,141 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
 }
 
 
-/// GTA tarzı basılı tutulan döner mod çarkı: `F` basılıyken fare yönüyle mod seçilir.
+/// `F3` HUD teknik görsel diliyle uyumlu, sade ve keskin `F` mod seçici paneli.
 pub fn draw_mode_wheel(
     canvas: &mut DebugHudCanvas,
     current: crate::build_mode::ToolMode,
     selected: usize,
 ) {
     canvas.clear();
-    let cx = 256i32;
-    let cy = 240i32;
-    let outer_r = 168i32;
-    let inner_r = 150i32;
-    let outer_r2 = outer_r * outer_r;
-    let inner_r2 = inner_r * inner_r;
-    let cx0 = (cx - outer_r).max(0) as usize;
-    let cx1 = (cx + outer_r).min(HUD_WIDTH as i32 - 1) as usize;
-    let cy0 = (cy - outer_r).max(0) as usize;
-    let cy1 = (cy + outer_r).min(HUD_HEIGHT as i32 - 1) as usize;
-    for y in cy0..=cy1 {
-        for x in cx0..=cx1 {
-            let dx = x as i32 - cx;
-            let dy = y as i32 - cy;
-            let d2 = dx * dx + dy * dy;
-            if d2 <= inner_r2 {
-                canvas.set_pixel(x, y, HUD_BG);
-            } else if d2 <= outer_r2 {
-                canvas.set_pixel(x, y, HUD_BORDER);
-            }
-        }
-    }
-    let title = "MOD SEC";
-    let tx = (HUD_WIDTH - title.chars().count() * 12) / 2;
-    canvas.draw_text_at(tx, 108, title, HUD_WHITE, 2);
-    let sub = "FARE YONU = SECIM  |  F BIRAK = UYGULA";
-    let sx = (HUD_WIDTH - sub.chars().count() * 6) / 2;
-    canvas.draw_text_at(sx, 136, sub, HUD_MUTED, 1);
+    // hud.frag center_overlay_open durumunda 512x480 dış gölge çizer; kopuk dış koyu
+    // çerçeve oluşmaması için tüm 512x480 tuvali temiz koyu arka planla doldur.
+    canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_SHADOW);
+    canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 1, HUD_BORDER);
 
+    let px = 56usize;
+    let py = 148usize;
+    let pw = 400usize;
+    let ph = 184usize;
+    let cx = (px + pw / 2) as i32;
+    let cy = (py + 96) as i32;
+
+    // İnce koyu yarı saydam ana çerçeve + 1px kenarlık
+    canvas.fill_rect(px, py, pw, ph, HUD_BG);
+    canvas.draw_rect_border(px, py, pw, ph, 1, HUD_BORDER);
+
+    // F3 / panel diliyle uyumlu köşe L-braketleri (altın vurgu)
+    let arm = 8usize;
+    canvas.fill_rect(px, py, arm, 1, HUD_GOLD);
+    canvas.fill_rect(px, py, 1, arm, HUD_GOLD);
+    canvas.fill_rect(px + pw - arm, py, arm, 1, HUD_GOLD);
+    canvas.fill_rect(px + pw - 1, py, 1, arm, HUD_GOLD);
+    canvas.fill_rect(px, py + ph - 1, arm, 1, HUD_GOLD);
+    canvas.fill_rect(px, py + ph - arm, 1, arm, HUD_GOLD);
+    canvas.fill_rect(px + pw - arm, py + ph - 1, arm, 1, HUD_GOLD);
+    canvas.fill_rect(px + pw - 1, py + ph - arm, 1, arm, HUD_GOLD);
+
+    // Üst başlık şeridi
+    canvas.draw_text_at(px + 12, py + 10, "MOD SECICI [F]", HUD_WHITE, 1);
+    let cur_badge = format!("AKTIF: {}", current.label());
+    let cur_w = cur_badge.chars().count() * 6 + 10;
+    let cb_x = px + pw - cur_w - 10;
+    canvas.fill_rect(cb_x, py + 7, cur_w, 13, HUD_SHADOW);
+    canvas.draw_rect_border(cb_x, py + 7, cur_w, 13, 1, HUD_GREEN);
+    canvas.draw_text_at(cb_x + 5, py + 10, &cur_badge, HUD_GREEN, 1);
+    canvas.fill_rect(px + 10, py + 25, pw - 20, 1, HUD_BORDER);
+
+    // Merkez teknik nişangah ve ince yön halkası
+    for step in 0..24 {
+        let ang = (step as f32) * std::f32::consts::TAU / 24.0;
+        let rx = (cx as f32 + ang.cos() * 20.0).round() as usize;
+        let ry = (cy as f32 + ang.sin() * 20.0).round() as usize;
+        canvas.set_pixel(rx, ry, HUD_BORDER);
+    }
+    canvas.fill_rect((cx - 10) as usize, cy as usize, 7, 1, HUD_MUTED);
+    canvas.fill_rect((cx + 4) as usize, cy as usize, 7, 1, HUD_MUTED);
+    canvas.fill_rect(cx as usize, (cy - 10) as usize, 1, 7, HUD_MUTED);
+    canvas.fill_rect(cx as usize, (cy + 4) as usize, 1, 7, HUD_MUTED);
+    canvas.fill_rect((cx - 1) as usize, (cy - 1) as usize, 3, 3, HUD_CYAN);
+
+    // Seçili yön göstergesi oku (sol veya sağ)
     let modes = crate::build_mode::ToolMode::ALL;
     let n = modes.len().max(1);
-    let orbit = 98.0f32;
+    if n > 0 {
+        let sel_ang = std::f32::consts::PI + (selected as f32) * std::f32::consts::TAU / (n as f32);
+        let dir_x = sel_ang.cos();
+        let dir_y = sel_ang.sin();
+        for t in 10..=26 {
+            let ax = (cx as f32 + dir_x * t as f32).round() as usize;
+            let ay = (cy as f32 + dir_y * t as f32).round() as usize;
+            canvas.set_pixel(ax, ay, HUD_CYAN);
+        }
+        let tip_x = (cx as f32 + dir_x * 27.0).round() as usize;
+        let tip_y = (cy as f32 + dir_y * 27.0).round() as usize;
+        canvas.fill_rect(tip_x.saturating_sub(1), tip_y.saturating_sub(1), 3, 3, HUD_CYAN);
+    }
+
+    // Düz, keskin teknik mod kartları
+    let card_w = 152usize;
+    let card_h = 62usize;
     for (i, mode) in modes.iter().enumerate() {
         let ang = std::f32::consts::PI + (i as f32) * std::f32::consts::TAU / (n as f32);
-        let card_cx = (cx as f32 + ang.cos() * orbit).round() as i32;
-        let card_cy = (cy as f32 + ang.sin() * orbit).round() as i32;
-        let w = 168usize;
-        let h = 54usize;
-        let x = (card_cx - w as i32 / 2).clamp(8, HUD_WIDTH as i32 - w as i32 - 8) as usize;
-        let y = (card_cy - h as i32 / 2).clamp(80, 384) as usize;
+        let card_cx = (cx as f32 + ang.cos() * 112.0).round() as i32;
+        let card_cy = (cy as f32 + ang.sin() * 112.0).round() as i32;
+        let x = (card_cx - card_w as i32 / 2).clamp(px as i32 + 12, (px + pw - card_w - 12) as i32) as usize;
+        let y = (card_cy - card_h as i32 / 2).clamp(py as i32 + 34, (py + ph - card_h - 32) as i32) as usize;
         let is_sel = i == selected;
         let is_cur = *mode == current;
-        canvas.fill_rect(x, y, w, h, if is_sel { HUD_BTN_HOVER } else { HUD_BTN });
-        canvas.draw_rect_border(
-            x,
-            y,
-            w,
-            h,
-            if is_sel { 2 } else { 1 },
-            if is_sel {
-                HUD_CYAN
-            } else if is_cur {
-                HUD_GREEN
-            } else {
-                HUD_BORDER
-            },
-        );
-        let lbl = mode.label();
-        let lbl_x = x + (w - lbl.chars().count() * 12) / 2;
+        let border_col = if is_sel {
+            HUD_CYAN
+        } else if is_cur {
+            HUD_GREEN
+        } else {
+            HUD_BORDER
+        };
+        canvas.fill_rect(x, y, card_w, card_h, if is_sel { HUD_BTN_HOVER } else { HUD_BTN });
+        canvas.draw_rect_border(x, y, card_w, card_h, 1, border_col);
+        // Sol 3px durum şeridi (F3 kart stili)
+        canvas.fill_rect(x + 1, y + 1, 3, card_h - 2, border_col);
+
+        let key_tag = if i == 0 { "SOL" } else { "SAG" };
+        canvas.draw_text_at(x + 10, y + 9, mode.label(), if is_sel { HUD_WHITE } else { HUD_MUTED }, 1);
+        let kw = key_tag.len() * 6 + 6;
+        let kx = x + card_w - kw - 6;
+        canvas.fill_rect(kx, y + 7, kw, 11, HUD_SHADOW);
+        canvas.draw_text_at(kx + 3, y + 9, key_tag, if is_sel { HUD_CYAN } else { HUD_MUTED }, 1);
+
+        canvas.fill_rect(x + 10, y + 23, card_w - 18, 1, HUD_BORDER);
         canvas.draw_text_at(
-            lbl_x,
-            y + 8,
-            lbl,
-            if is_sel { HUD_WHITE } else { HUD_MUTED },
-            2,
-        );
-        let desc = mode.desc();
-        let d_x = x + (w - desc.chars().count() * 6) / 2;
-        canvas.draw_text_at(
-            d_x,
-            y + 35,
-            desc,
+            x + 10,
+            y + 30,
+            mode.desc(),
             if is_sel { HUD_CYAN } else { HUD_MUTED },
+            1,
+        );
+        let state_txt = if is_sel && is_cur {
+            "MEVCUT + SECILI"
+        } else if is_sel {
+            "BIRAK: GEC"
+        } else if is_cur {
+            "MEVCUT MOD"
+        } else {
+            "SECMEK ICIN KAYDIR"
+        };
+        canvas.draw_text_at(
+            x + 10,
+            y + 45,
+            state_txt,
+            if is_sel { HUD_GOLD } else if is_cur { HUD_GREEN } else { HUD_MUTED },
             1,
         );
     }
 
-    let cur_txt = format!("SIMDI: {}", current.label());
-    let cur_x = (HUD_WIDTH - cur_txt.chars().count() * 6) / 2;
-    canvas.draw_text_at(cur_x, 316, &cur_txt, HUD_GREEN, 1);
-    let help = "I = HIZLI INSA/NORMAL GECISI  |  F = MOD CARKI";
-    let help_x = (HUD_WIDTH - help.chars().count() * 6) / 2;
-    canvas.draw_text_at(help_x, 332, help, HUD_MUTED, 1);
-    let esc = "ESC = IPTAL";
-    let esc_x = (HUD_WIDTH - esc.chars().count() * 6) / 2;
-    canvas.draw_text_at(esc_x, 348, esc, HUD_MUTED, 1);
+    // Alt kılavuz şeridi
+    canvas.fill_rect(px + 10, py + ph - 24, pw - 20, 1, HUD_BORDER);
+    let help = "FARE: SEC  |  F BIRAK: UYGULA  |  I: HIZLI  |  ESC: IPTAL";
+    let help_x = px + pw.saturating_sub(help.chars().count() * 6) / 2;
+    canvas.draw_text_at(help_x, py + ph - 16, help, HUD_MUTED, 1);
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use glam::Vec3;
 use mirugeng_render::flora::{FloraMeshRange, FloraVertex, TREE_ATLAS_SLOTS, TREE_LOD_COUNT};
 
 pub const SPACE_TREE_VARIANTS: usize = 10;
-const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.28, 0.65];
+const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.25, 0.625]; // Tüm ağaç LOD'ları tam 6.25 cm katı (2x, 4x, 10x)
 
 /// Ağaç varyasyonunun ölçekli taç başlangıç yüksekliği (m); alt gövde kesim hedefidir.
 pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {
@@ -232,10 +232,10 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
 
     let trunk_node_count = nodes.len();
 
-    // 2. Kuru/yıldırım çarpmış ölü ağaçlar için çıplak kırık dallar, canlı ladinler için dal çelenkleri
+    // 2. Arketipe göre benzersiz ağaç iskeleti üretimi (kopya koni görüntüsü biter!)
+    let golden_angle = 2.399_963_2f32;
     if is_dead_snag {
         let limb_count = if is_charred_snag { 7usize } else { 9usize };
-        let golden_angle = 2.399_963_2f32;
         let mut limb_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
         for li in 0..limb_count {
             let t = (li as f32 + 0.3) / limb_count as f32;
@@ -274,7 +274,6 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
                 radius: (br_r * 0.58).max(0.052),
                 depth: nodes[trunk_i].depth + 2,
             });
-            // Çatallanan kırık yan dal (kuru ağaç silüetini belirginleştirir)
             if li % 2 == 0 {
                 let fork_ang = ang + if li % 4 == 0 { 0.72 } else { -0.72 };
                 let fork_dir = Vec3::new(fork_ang.cos(), rise + 0.38, fork_ang.sin()).normalize();
@@ -287,52 +286,43 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
             }
             limb_phase += golden_angle;
         }
-    } else {
-    let golden_angle = 2.399_963_2f32;
-    let mut whorl_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
-    let mut y_cur = crown_y0;
-    let crown_span = (tree_h - 0.55 - crown_y0).max(2.0);
-    let mut tier_i = 0usize;
-    while y_cur < tree_h - 0.55 {
-        let t = ((y_cur - crown_y0) / crown_span).clamp(0.0, 1.0);
-        // En yakın gövde düğümünü bul
-        let trunk_i = trunk_indices
-            .iter()
-            .copied()
-            .min_by(|&a, &b| {
-                (nodes[a].pos.y - y_cur)
-                    .abs()
-                    .partial_cmp(&(nodes[b].pos.y - y_cur).abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap_or(0);
-        let origin = Vec3::new(nodes[trunk_i].pos.x, y_cur, nodes[trunk_i].pos.z);
-
-        // Konik ladin zarfı: altta dolgun geniş, yukarıda jilet gibi daralan sivri uç!
-        let profile = (1.0 - t).powf(0.86);
-        let tier_jitter = rng_range(&mut rng, 0.84, 1.16);
-        let bough_len = (base_r * profile * tier_jitter).max(0.28);
-        let n_boughs: usize = if t > 0.78 {
-            3
-        } else if t > 0.42 {
-            4
-        } else {
-            5
+    } else if archetype == TreeArchetype::Oak {
+        // Meşe / Geniş yapraklı: kalın gövdeden yukarı açılan asimetrik çatallı ana dallar + katmanlı kubbeli taç!
+        let limb_count = match variant_idx {
+            0 => 6usize,
+            1 => 7usize,
+            _ => 5usize,
         };
+        let mut limb_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+        let spread_mult = match variant_idx {
+            0 => 1.48f32,
+            1 => 1.62f32,
+            _ => 1.28f32,
+        };
+        for li in 0..limb_count {
+            let t = li as f32 / limb_count.max(1) as f32;
+            let y_limb = crown_y0 + 0.8 + t * (tree_h * 0.42);
+            let trunk_i = trunk_indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    (nodes[a].pos.y - y_limb)
+                        .abs()
+                        .partial_cmp(&(nodes[b].pos.y - y_limb).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let origin = Vec3::new(nodes[trunk_i].pos.x, y_limb, nodes[trunk_i].pos.z);
+            let ang = limb_phase + rng_range(&mut rng, -0.32, 0.32);
+            let len_b = base_r * spread_mult * rng_range(&mut rng, 0.82, 1.22);
+            let rise = rng_range(&mut rng, 0.36, 0.72);
+            let dir1 = Vec3::new(ang.cos(), rise, ang.sin()).normalize();
+            let mid_pos = origin + dir1 * (len_b * 0.52);
+            let ang2 = ang + rng_range(&mut rng, -0.45, 0.45);
+            let dir2 = Vec3::new(ang2.cos(), rise * 0.55 + 0.14, ang2.sin()).normalize();
+            let tip_pos = mid_pos + dir2 * (len_b * 0.56);
 
-        for bi in 0..n_boughs {
-            let ang = whorl_phase
-                + (bi as f32 / n_boughs as f32) * std::f32::consts::TAU
-                + rng_range(&mut rng, -0.26, 0.26);
-            let len_b = bough_len * rng_range(&mut rng, 0.82, 1.18);
-            // Alt dallar zarifçe aşağı sarkar, üst dallar yatay/hafif yukarı açılır
-            let droop = -0.34 * (1.0 - t * 1.15);
-            let dir1 = Vec3::new(ang.cos(), droop, ang.sin()).normalize();
-            let mid_pos = origin + dir1 * (len_b * 0.56);
-            let dir2 = Vec3::new(ang.cos(), droop * 0.35 + 0.10, ang.sin()).normalize();
-            let tip_pos = mid_pos + dir2 * (len_b * 0.46);
-
-            let br_r = (0.095 * (1.0 - t * 0.55)).max(0.048);
+            let br_r = (trunk_base_r * 0.40 * (1.0 - t * 0.30)).max(0.085);
             let mid_idx = nodes.len();
             nodes.push(BranchNode {
                 pos: mid_pos,
@@ -343,59 +333,271 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
             nodes.push(BranchNode {
                 pos: tip_pos,
                 parent: Some(mid_idx),
-                radius: (br_r * 0.65).max(0.045),
+                radius: (br_r * 0.60).max(0.055),
                 depth: nodes[trunk_i].depth + 2,
             });
 
-            // Dal boyunca 2 katmanlı iğne yaprak öbeği (gövdeye yakın dolgun + uçta sivri dal ucu)
-            let rad_mid = (0.34 + 0.42 * profile) * rng_range(&mut rng, 0.88, 1.14);
-            let rad_tip = (0.26 + 0.32 * profile) * rng_range(&mut rng, 0.86, 1.14);
+            // Yan çatal dal + geniş kubbeli yaprak öbekleri
+            let fork_ang = ang + if li % 2 == 0 { 0.68 } else { -0.68 };
+            let fork_dir = Vec3::new(fork_ang.cos(), rise * 0.65 + 0.25, fork_ang.sin()).normalize();
+            let fork_tip = mid_pos + fork_dir * (len_b * 0.48);
+            nodes.push(BranchNode {
+                pos: fork_tip,
+                parent: Some(mid_idx),
+                radius: (br_r * 0.52).max(0.052),
+                depth: nodes[trunk_i].depth + 2,
+            });
+
+            let r_main = rng_range(&mut rng, 1.35, 1.95);
+            let r_sub = rng_range(&mut rng, 1.05, 1.55);
             clusters.push(LeafCluster {
-                center: mid_pos + Vec3::new(0.0, 0.08, 0.0),
-                rad: Vec3::new(rad_mid, rad_mid * 0.50, rad_mid),
-                alt_tone: t > 0.52,
+                center: tip_pos + Vec3::new(0.0, 0.32, 0.0),
+                rad: Vec3::new(r_main, r_main * 0.56, r_main),
+                alt_tone: li % 2 == 0 || t > 0.45,
                 hang_len: 0.0,
             });
             clusters.push(LeafCluster {
-                center: tip_pos + Vec3::new(dir2.x * 0.10, 0.04, dir2.z * 0.10),
-                rad: Vec3::new(rad_tip, rad_tip * 0.44, rad_tip),
-                alt_tone: t > 0.38 || (bi % 2 == 0 && t > 0.22),
+                center: fork_tip + Vec3::new(0.0, 0.24, 0.0),
+                rad: Vec3::new(r_sub, r_sub * 0.54, r_sub),
+                alt_tone: li % 2 == 1,
                 hang_len: 0.0,
             });
+            limb_phase += golden_angle;
+        }
+        // Tepeye geniş taç kubbesi (keskin ladin sivrisi yerine yuvarlak katmanlı meşe tepesi)
+        let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
+        clusters.push(LeafCluster {
+            center: top_pos - Vec3::new(0.0, 0.9, 0.0),
+            rad: Vec3::new(2.25, 1.15, 2.25),
+            alt_tone: true,
+            hang_len: 0.0,
+        });
+        clusters.push(LeafCluster {
+            center: top_pos - Vec3::new(0.45, 0.3, -0.35),
+            rad: Vec3::new(1.55, 0.95, 1.55),
+            alt_tone: false,
+            hang_len: 0.0,
+        });
+    } else if archetype == TreeArchetype::Birch {
+        // Huş: zarif ince gövde, yüksekte açılan dik çatallar ve aydınlık havalı yaprak kümeleri
+        let limb_count = 5usize;
+        let mut limb_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+        for li in 0..limb_count {
+            let t = li as f32 / limb_count as f32;
+            let y_limb = crown_y0 + 1.4 + t * (tree_h * 0.45);
+            let trunk_i = trunk_indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    (nodes[a].pos.y - y_limb)
+                        .abs()
+                        .partial_cmp(&(nodes[b].pos.y - y_limb).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let origin = Vec3::new(nodes[trunk_i].pos.x, y_limb, nodes[trunk_i].pos.z);
+            let ang = limb_phase + rng_range(&mut rng, -0.28, 0.28);
+            let len_b = base_r * rng_range(&mut rng, 0.78, 1.18);
+            let rise = rng_range(&mut rng, 0.65, 1.05);
+            let dir = Vec3::new(ang.cos(), rise, ang.sin()).normalize();
+            let tip_pos = origin + dir * len_b;
+            nodes.push(BranchNode {
+                pos: tip_pos,
+                parent: Some(trunk_i),
+                radius: (trunk_base_r * 0.26).max(0.055),
+                depth: nodes[trunk_i].depth + 1,
+            });
+            let rad_xy = rng_range(&mut rng, 0.85, 1.32);
+            let rad_y = rad_xy * rng_range(&mut rng, 0.85, 1.12);
+            clusters.push(LeafCluster {
+                center: tip_pos + Vec3::new(0.0, 0.28, 0.0),
+                rad: Vec3::new(rad_xy, rad_y, rad_xy),
+                alt_tone: li % 2 == 0,
+                hang_len: 0.0,
+            });
+            limb_phase += golden_angle;
+        }
+        let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
+        clusters.push(LeafCluster {
+            center: top_pos - Vec3::new(0.0, 0.4, 0.0),
+            rad: Vec3::new(1.18, 1.55, 1.18),
+            alt_tone: true,
+            hang_len: 0.0,
+        });
+    } else if archetype == TreeArchetype::Willow {
+        // Söğüt / Yaşlı Dev: kalın gövdeden şemsiye gibi yayılan kemer dallar ve sarkan yaprak perdeleri!
+        let limb_count = 7usize;
+        let mut limb_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+        for li in 0..limb_count {
+            let t = li as f32 / limb_count as f32;
+            let y_limb = (tree_h * 0.56) + t * (tree_h * 0.28);
+            let trunk_i = trunk_indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    (nodes[a].pos.y - y_limb)
+                        .abs()
+                        .partial_cmp(&(nodes[b].pos.y - y_limb).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let origin = Vec3::new(nodes[trunk_i].pos.x, y_limb, nodes[trunk_i].pos.z);
+            let ang = limb_phase + rng_range(&mut rng, -0.25, 0.25);
+            let len_b = base_r * rng_range(&mut rng, 1.25, 1.72);
+            let dir1 = Vec3::new(ang.cos(), rng_range(&mut rng, 0.35, 0.58), ang.sin()).normalize();
+            let mid_pos = origin + dir1 * (len_b * 0.54);
+            let dir2 = Vec3::new(ang.cos(), -0.18, ang.sin()).normalize();
+            let tip_pos = mid_pos + dir2 * (len_b * 0.52);
+
+            let br_r = (trunk_base_r * 0.34).max(0.075);
+            let mid_idx = nodes.len();
+            nodes.push(BranchNode {
+                pos: mid_pos,
+                parent: Some(trunk_i),
+                radius: br_r,
+                depth: nodes[trunk_i].depth + 1,
+            });
+            nodes.push(BranchNode {
+                pos: tip_pos,
+                parent: Some(mid_idx),
+                radius: (br_r * 0.58).max(0.055),
+                depth: nodes[trunk_i].depth + 2,
+            });
+
+            let r_pad = rng_range(&mut rng, 1.25, 1.75);
+            clusters.push(LeafCluster {
+                center: mid_pos + Vec3::new(0.0, 0.36, 0.0),
+                rad: Vec3::new(r_pad, r_pad * 0.52, r_pad),
+                alt_tone: li % 2 == 0,
+                hang_len: 0.0,
+            });
+            // Sarkan yaprak perdesi (`hang_len > 0.2` rasterizer tarafından otomatik çizilir)
+            clusters.push(LeafCluster {
+                center: tip_pos + Vec3::new(0.0, 0.22, 0.0),
+                rad: Vec3::new(r_pad * 0.85, r_pad * 0.48, r_pad * 0.85),
+                alt_tone: li % 2 == 1,
+                hang_len: rng_range(&mut rng, 1.8, 3.8),
+            });
+            limb_phase += golden_angle;
+        }
+        let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
+        clusters.push(LeafCluster {
+            center: top_pos - Vec3::new(0.0, 0.8, 0.0),
+            rad: Vec3::new(2.15, 1.05, 2.15),
+            alt_tone: true,
+            hang_len: 0.0,
+        });
+    } else {
+        // Varyasyonlu Alp Çamı / Ladin (`3..=5`): her varyantta farklı etek aralığı, sarkma ve asimetri
+        let mut whorl_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+        let mut y_cur = crown_y0;
+        let crown_span = (tree_h - 0.55 - crown_y0).max(2.0);
+        let mut tier_i = 0usize;
+        let (tier_step_base, droop_base, bough_pow) = match variant_idx {
+            3 => (0.76f32, -0.36f32, 0.86f32),
+            4 => (0.64f32, -0.46f32, 1.02f32),
+            _ => (0.92f32, -0.22f32, 0.74f32),
+        };
+        while y_cur < tree_h - 0.55 {
+            let t = ((y_cur - crown_y0) / crown_span).clamp(0.0, 1.0);
+            let trunk_i = trunk_indices
+                .iter()
+                .copied()
+                .min_by(|&a, &b| {
+                    (nodes[a].pos.y - y_cur)
+                        .abs()
+                        .partial_cmp(&(nodes[b].pos.y - y_cur).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let origin = Vec3::new(nodes[trunk_i].pos.x, y_cur, nodes[trunk_i].pos.z);
+
+            let profile = (1.0 - t).powf(bough_pow);
+            let tier_jitter = rng_range(&mut rng, 0.80, 1.22);
+            let bough_len = (base_r * profile * tier_jitter).max(0.28);
+            let n_boughs: usize = if t > 0.78 {
+                3
+            } else if t > 0.42 {
+                4
+            } else if variant_idx == 5 && tier_i % 2 == 1 {
+                3
+            } else {
+                5
+            };
+
+            for bi in 0..n_boughs {
+                let ang = whorl_phase
+                    + (bi as f32 / n_boughs as f32) * std::f32::consts::TAU
+                    + rng_range(&mut rng, -0.30, 0.30);
+                let len_b = bough_len * rng_range(&mut rng, 0.78, 1.22);
+                let droop = droop_base * (1.0 - t * 1.15);
+                let dir1 = Vec3::new(ang.cos(), droop, ang.sin()).normalize();
+                let mid_pos = origin + dir1 * (len_b * 0.56);
+                let dir2 = Vec3::new(ang.cos(), droop * 0.35 + 0.10, ang.sin()).normalize();
+                let tip_pos = mid_pos + dir2 * (len_b * 0.46);
+
+                let br_r = (0.095 * (1.0 - t * 0.55)).max(0.048);
+                let mid_idx = nodes.len();
+                nodes.push(BranchNode {
+                    pos: mid_pos,
+                    parent: Some(trunk_i),
+                    radius: br_r,
+                    depth: nodes[trunk_i].depth + 1,
+                });
+                nodes.push(BranchNode {
+                    pos: tip_pos,
+                    parent: Some(mid_idx),
+                    radius: (br_r * 0.65).max(0.045),
+                    depth: nodes[trunk_i].depth + 2,
+                });
+
+                let rad_mid = (0.34 + 0.42 * profile) * rng_range(&mut rng, 0.86, 1.16);
+                let rad_tip = (0.26 + 0.32 * profile) * rng_range(&mut rng, 0.84, 1.16);
+                clusters.push(LeafCluster {
+                    center: mid_pos + Vec3::new(0.0, 0.08, 0.0),
+                    rad: Vec3::new(rad_mid, rad_mid * 0.50, rad_mid),
+                    alt_tone: t > 0.52,
+                    hang_len: 0.0,
+                });
+                clusters.push(LeafCluster {
+                    center: tip_pos + Vec3::new(dir2.x * 0.10, 0.04, dir2.z * 0.10),
+                    rad: Vec3::new(rad_tip, rad_tip * 0.44, rad_tip),
+                    alt_tone: t > 0.38 || (bi % 2 == 0 && t > 0.22),
+                    hang_len: 0.0,
+                });
+            }
+
+            whorl_phase += golden_angle;
+            tier_i += 1;
+            let dy_step = (tier_step_base - t * 0.18) * rng_range(&mut rng, 0.86, 1.16);
+            y_cur += dy_step;
         }
 
-        whorl_phase += golden_angle;
-        tier_i += 1;
-        let _ = tier_i;
-        let dy_step = (0.72 - t * 0.18) * rng_range(&mut rng, 0.88, 1.12);
-        y_cur += dy_step;
-    }
-
-    // 3. Sivri Alp ladini zirve iğnesi (üst dal çelengine kesintisiz kaynaşan konik tepe — kuru ağaçta atlanır)
-    let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
-    clusters.push(LeafCluster {
-        center: top_pos - Vec3::new(0.0, 0.15, 0.0),
-        rad: Vec3::new(0.32, 0.58, 0.32),
-        alt_tone: true,
-        hang_len: 0.0,
-    });
-    clusters.push(LeafCluster {
-        center: top_pos + Vec3::new(0.0, 0.32, 0.0),
-        rad: Vec3::new(0.16, 0.48, 0.16),
-        alt_tone: true,
-        hang_len: 0.0,
-    });
+        // Sivri Alp ladini zirve iğnesi
+        let top_pos = nodes[*trunk_indices.last().unwrap_or(&0)].pos;
+        clusters.push(LeafCluster {
+            center: top_pos - Vec3::new(0.0, 0.15, 0.0),
+            rad: Vec3::new(0.32, 0.58, 0.32),
+            alt_tone: true,
+            hang_len: 0.0,
+        });
+        clusters.push(LeafCluster {
+            center: top_pos + Vec3::new(0.0, 0.32, 0.0),
+            rad: Vec3::new(0.16, 0.48, 0.16),
+            alt_tone: true,
+            hang_len: 0.0,
+        });
     }
 
     let mut max_r = 2.0f32;
     let mut max_y = 6.0f32;
     for cl in &clusters {
-        let r = (cl.center.x.abs() + cl.rad.x).max(cl.center.z.abs() + cl.rad.z);
+        let r = cl.center.x.hypot(cl.center.z) + cl.rad.x.max(cl.rad.z);
         max_r = max_r.max(r);
         max_y = max_y.max(cl.center.y + cl.rad.y);
     }
     for nd in &nodes {
-        let r = nd.pos.x.abs().max(nd.pos.z.abs()) + nd.radius;
+        let r = nd.pos.x.hypot(nd.pos.z) + nd.radius;
         max_r = max_r.max(r);
         max_y = max_y.max(nd.pos.y + nd.radius);
     }
@@ -1350,6 +1552,33 @@ mod tests {
                 "Govde y katmanlari kesintisiz olmali (varyant={variant}, olcek={scale})"
             );
         }
+    }
+
+    #[test]
+    fn test_tree_archetypes_have_distinct_silhouettes() {
+        let oak = grow_space_colonization_tree(0);
+        let pine = grow_space_colonization_tree(3);
+        let birch = grow_space_colonization_tree(6);
+        let willow = grow_space_colonization_tree(8);
+        let snag = grow_space_colonization_tree(7);
+
+        assert!(snag.clusters.is_empty(), "kuru agacta yaprak kumesi olmamali");
+        assert!(
+            willow.clusters.iter().any(|c| c.hang_len > 1.0),
+            "sogut agacinda sarkan yaprak perdesi olmali"
+        );
+        assert!(
+            oak.max_r > pine.max_r,
+            "mese taci ladinden daha genis olmali: oak={} pine={}",
+            oak.max_r,
+            pine.max_r
+        );
+        assert!(
+            birch.clusters.len() < pine.clusters.len(),
+            "hus taci ladinden daha havali/seyrek kumeli olmali: birch={} pine={}",
+            birch.clusters.len(),
+            pine.clusters.len()
+        );
     }
 
 }

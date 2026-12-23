@@ -34,6 +34,7 @@ pub struct PlayerController {
     pub fly_mode: bool,
     pub glide_mode: bool,
     pub crouching: bool,
+    pub sprint_exhausted: bool,
     pub eye_height: f32,
     pub fly_speed_mult: f32,
     pub fly_ramp: f32,
@@ -73,6 +74,7 @@ impl PlayerController {
             fly_mode: false,
             glide_mode: false,
             crouching: false,
+            sprint_exhausted: false,
             eye_height: PLAYER_EYE_HEIGHT,
             fly_speed_mult: 1.0,
             fly_ramp: 1.0,
@@ -134,6 +136,31 @@ impl PlayerController {
         self.bob_amp
     }
 
+    /// Kayıt yükleme veya ışınlanma sonrası eski hareket/düşüş/çarpışma durumunu temizler.
+    pub fn reset_physics_state(&mut self) {
+        self.vel_y = 0.0;
+        self.glide_vel = Vec3::ZERO;
+        self.roll = 0.0;
+        self.yaw_rate = 0.0;
+        self.grounded = false;
+        self.fly_mode = false;
+        self.glide_mode = false;
+        self.crouching = false;
+        self.sprint_exhausted = false;
+        self.eye_height = PLAYER_EYE_HEIGHT;
+        self.bob_amp = 0.0;
+        self.water_vel = Vec3::ZERO;
+        self.landing_dip = 0.0;
+        self.step_smooth_y = 0.0;
+        self.water_splash_timer = 0.0;
+        self.coyote_timer = 0.0;
+        self.was_grounded = false;
+        self.was_in_water = false;
+        self.prev_vel_y = 0.0;
+        self.last_fall_impact_mps = 0.0;
+        self.hit_recoil = 0.0;
+    }
+
     /// Yere sert iniş hızını (m/s, pozitif) okuyup sıfırlar; Survival düşüş hasarı için kullanılır.
     #[inline]
     pub fn take_fall_impact_mps(&mut self) -> f32 {
@@ -168,6 +195,17 @@ impl PlayerController {
     #[inline]
     pub fn feet_position_f32(&self) -> Vec3 {
         self.feet_pos.as_vec3()
+    }
+
+    /// Dayanıklılık (energy) tükendiğinde koşmayı yürümeye düşürür.
+    /// `energy <= 2.0` -> yorgun (`true`), `energy >= 15.0` -> tekrar koşabilir (`false`).
+    #[inline]
+    pub fn update_sprint_exhaustion(&mut self, energy: f32) {
+        if energy <= 2.0 {
+            self.sprint_exhausted = true;
+        } else if energy >= 15.0 {
+            self.sprint_exhausted = false;
+        }
     }
 
     /// Darbe anında (ağaç kesme, taş/cevher kırma) hafif kamera tepkisi uygular.
@@ -466,7 +504,8 @@ impl PlayerController {
             if keys.contains(&KeyCode::KeyA) {
                 swim -= right;
             }
-            let sprint = keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
+            let sprint = !self.sprint_exhausted
+                && (keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight));
             let swim_speed = if sprint { 7.4 } else { 4.4 };
             let horiz = Vec3::new(swim.x, 0.0, swim.z);
             let swim_horiz = if horiz.length_squared() > 0.0 {
@@ -603,6 +642,7 @@ impl PlayerController {
             wish -= right_flat;
         }
         let sprint = !self.crouching
+            && !self.sprint_exhausted
             && (keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight));
         let speed = if self.crouching {
             2.6
@@ -779,8 +819,15 @@ impl PlayerController {
             if !Self::collides(is_solid, next_pos, h) {
                 self.feet_pos = next_pos;
             } else {
+                let impact = (-self.glide_vel.y).max(self.glide_vel.length() * 0.65);
+                if impact > 2.5 {
+                    self.last_fall_impact_mps = self.last_fall_impact_mps.max(impact);
+                    self.landing_dip = (-impact * 0.018).clamp(-0.24, -0.04);
+                }
+                let floor_probe = DVec3::new(self.feet_pos.x, self.feet_pos.y - 0.12, self.feet_pos.z);
                 self.glide_mode = false;
-                self.grounded = true;
+                self.grounded = Self::collides(is_solid, floor_probe, h);
+                self.was_grounded = self.grounded;
                 self.vel_y = 0.0;
                 self.glide_vel = Vec3::ZERO;
                 break;

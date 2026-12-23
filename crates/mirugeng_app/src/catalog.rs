@@ -27,6 +27,18 @@ pub const ITEM_IRON_SHOVEL: usize = 28;
 pub const ITEM_IRON_SWORD: usize = 29;
 pub const ITEM_COOKED_FOOD: usize = 30;
 pub const ITEM_WATER_BUCKET: usize = 31;
+pub const ITEM_RAW_MEAT: usize = 32;
+pub const ITEM_BED: usize = 33;
+pub const ITEM_DOOR: usize = 34;
+pub const ITEM_FURNACE: usize = 35;
+pub const ITEM_FIBER: usize = 36;
+pub const ITEM_SEEDS: usize = 37;
+pub const ITEM_PETAL: usize = 38;
+pub const ITEM_STICK: usize = 39;
+pub const ITEM_LEATHER: usize = 40;
+pub const ITEM_WOOL: usize = 41;
+pub const ITEM_BOW: usize = 42;
+pub const ITEM_ARROW: usize = 43;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogKind {
@@ -53,6 +65,7 @@ pub enum ItemRole {
     IronSword,
     ConsumableFood,
     WaterBucket,
+    Bow,
 }
 
 /// Alet/eşya rolüne göre maksimum dayanıklılık (`0`: aşınmaz).
@@ -62,7 +75,8 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         ItemRole::StoneAxe
         | ItemRole::StonePickaxe
         | ItemRole::StoneShovel
-        | ItemRole::StoneSword => 96,
+        | ItemRole::StoneSword
+        | ItemRole::Bow => 96,
         ItemRole::IronAxe
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
@@ -91,7 +105,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 32] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 44] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -412,6 +426,126 @@ pub const CATALOG_ITEMS: [CatalogEntry; 32] = [
         primary_col: HUD_CYAN,
         accent_col: HUD_ICON_STEEL,
     },
+    CatalogEntry {
+        name: "CIG ET",
+        short: "C.ET",
+        subtitle: "+12 ACLIK +2 CAN",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::ConsumableFood,
+        category: CatalogCategory::Consumables,
+        primary_col: HUD_RED,
+        accent_col: HUD_ICON_BARK,
+    },
+    CatalogEntry {
+        name: "YATAK",
+        short: "YATAK",
+        subtitle: "UYU / DOGUS NOKTASI",
+        kind: CatalogKind::Block(material::WOOD),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_RED,
+        accent_col: HUD_ICON_WOOD,
+    },
+    CatalogEntry {
+        name: "KAPI",
+        short: "KAPI",
+        subtitle: "AHSAP KAPI AC/KAPA",
+        kind: CatalogKind::Block(material::WOOD),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_ICON_BARK,
+    },
+    CatalogEntry {
+        name: "TAS OCAK",
+        short: "OCAK",
+        subtitle: "PISIRME + ERITME",
+        kind: CatalogKind::Block(material::STONE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_STONE,
+        accent_col: HUD_ICON_FLAME,
+    },
+    CatalogEntry {
+        name: "BITKI LIFI",
+        short: "LIF",
+        subtitle: "IP / YAY MALZEMESI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_GRASS,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "TOHUM",
+        short: "TOHUM",
+        subtitle: "BITKI TOHUMU",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_YELLOW,
+        accent_col: HUD_ICON_BARK,
+    },
+    CatalogEntry {
+        name: "CICEK YAPRAGI",
+        short: "YAPRAK",
+        subtitle: "RENKLI BOYA / OT",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_RED,
+        accent_col: HUD_ICON_YELLOW,
+    },
+    CatalogEntry {
+        name: "CUBUK",
+        short: "CUBUK",
+        subtitle: "ALET / OK SAPI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_WOOD,
+    },
+    CatalogEntry {
+        name: "DERI",
+        short: "DERI",
+        subtitle: "HAYVAN DERISI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "YUN",
+        short: "YUN",
+        subtitle: "KOYUN YUNU",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_WHITE,
+        accent_col: HUD_ICON_SNOW,
+    },
+    CatalogEntry {
+        name: "YAY",
+        short: "YAY",
+        subtitle: "SAG TIK GER / AT",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Bow,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "OK",
+        short: "OK",
+        subtitle: "YAY CEPHANESI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_WOOD,
+        accent_col: HUD_WHITE,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç veya meyve).
@@ -610,6 +744,23 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             let water_h = (bh * 45 / 100).max(3);
             canvas.fill_rect(bx + 2, by + 1, bw.saturating_sub(4), water_h, HUD_CYAN);
             canvas.fill_rect(bx + 3, by + 1, bw.saturating_sub(6), 1, HUD_WHITE);
+            return;
+        }
+        ItemRole::Bow => {
+            let mid_y = y + size / 2;
+            let bow_x = x + size * 36 / 100;
+            // Ahşap yay gövdesi (kavis)
+            canvas.fill_rect(bow_x + 3, y + 2, 2, 4, HUD_ICON_WOOD);
+            canvas.fill_rect(bow_x + 1, y + 5, 2, 4, HUD_ICON_WOOD);
+            canvas.fill_rect(bow_x, mid_y.saturating_sub(3), 2, 6, HUD_ICON_BARK);
+            canvas.fill_rect(bow_x + 1, y + size.saturating_sub(9), 2, 4, HUD_ICON_WOOD);
+            canvas.fill_rect(bow_x + 3, y + size.saturating_sub(6), 2, 4, HUD_ICON_WOOD);
+            // Gergin kiriş
+            let str_x = x + size * 68 / 100;
+            canvas.fill_rect(str_x, y + 3, 1, size.saturating_sub(6), HUD_WHITE);
+            // Hazır ok
+            canvas.fill_rect(bow_x + 1, mid_y, size.saturating_sub(size * 38 / 100), 1, HUD_ICON_SAND);
+            canvas.fill_rect(x + size.saturating_sub(5), mid_y.saturating_sub(1), 3, 3, HUD_ICON_STONE);
             return;
         }
         ItemRole::Standard => {}

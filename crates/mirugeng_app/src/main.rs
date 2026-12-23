@@ -15,6 +15,7 @@ mod catalog;
 mod chat;
 mod crafting;
 mod damage;
+mod furnace;
 mod gameplay_hud;
 mod inventory;
 mod mining;
@@ -24,11 +25,13 @@ mod gi_sync;
 mod physics;
 mod island_trees;
 mod player;
+mod projectiles;
 mod space_trees;
 mod spawn;
 mod ui_menu;
 mod save_system;
 mod weather;
+mod wildlife;
 mod world_gen;
 
 use std::collections::HashSet;
@@ -86,9 +89,11 @@ pub(crate) struct MirugengApp {
         f32,
         mirugeng_voxel::GreedyChunkMesh,
     )>,
+    pub(crate) pending_lod0_remesh: std::collections::VecDeque<(i32, i32, i32)>,
+    pub(crate) pending_impact_remeshes: std::collections::VecDeque<(i32, Vec3, Vec<ChunkKey>)>,
     pub(crate) coarse_remesh_timer: f32,
     pub(crate) water_flow_accum: f32,
-    pub(crate) swe_grid: Option<mirugeng_voxel::FluidSweGrid>,
+    pub(crate) swe_grid: Option<mirugeng_voxel::SparseSweGrid>,
     pub(crate) swe_sync_accum: f32,
     pub(crate) swe_baked_after_sleep: bool,
     pub(crate) swe_last_step_ms: f32,
@@ -193,9 +198,14 @@ pub(crate) struct MirugengApp {
     pub(crate) vm_combo: u8,
     pub(crate) vm_hitstop: f32,
     pub(crate) vm_hit_flash: f32,
+    pub(crate) vm_throw_t: f32,
+    pub(crate) eat_state: furnace::EatingState,
+    pub(crate) bow_drawing: bool,
+    pub(crate) bow_draw_secs: f32,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
     pub(crate) mining: mining::MiningState,
+    pub(crate) area_demolish: mining::AreaDemolishState,
     pub(crate) windowed_mode: bool,
     pub(crate) window_res_idx: usize,
     pub(crate) inspected_body_info: Option<(usize, f32, u8)>,
@@ -232,6 +242,12 @@ pub(crate) struct MirugengApp {
     /// Emissive ışık kürelerinden çıkarılan yönlü nokta ışık önbelleği: `(world_pos, radius_m, intensity, occ_6dir)`
     pub(crate) cached_emissive_lights: Vec<(Vec3, f32, f32, [f32; 6])>,
     pub(crate) placed_torches: Vec<build_mode::PlacedTorch>,
+    pub(crate) placed_beds: Vec<build_mode::PlacedBed>,
+    pub(crate) placed_doors: Vec<build_mode::PlacedDoor>,
+    pub(crate) placed_furnaces: Vec<furnace::PlacedFurnace>,
+    pub(crate) respawn_pos: Option<DVec3>,
+    pub(crate) wildlife: wildlife::WildlifeSystem,
+    pub(crate) projectiles: projectiles::ProjectileSystem,
     pub(crate) torch_fx_accum: f32,
     /// En son bakılan / yakındaki aktif planar ayna yüzeyi: `(plane_world_pos, plane_normal)`
     pub(crate) last_mirror_plane: Option<(glam::DVec3, Vec3)>,
@@ -398,6 +414,8 @@ impl MirugengApp {
             pending_cluster_extracts: std::collections::HashMap::new(),
             next_cluster_job_id: 1,
             pending_gpu_chunk_uploads: startup_uploads,
+            pending_lod0_remesh: std::collections::VecDeque::new(),
+            pending_impact_remeshes: std::collections::VecDeque::new(),
             coarse_remesh_timer: 0.0,
             water_flow_accum: 0.0,
             swe_grid: None,
@@ -441,7 +459,7 @@ impl MirugengApp {
             trees_enabled: true,      // 2 km Ada GPU-instanced 3-LOD orman agaclari
             plants_enabled: true,
             props_enabled: true,
-            creatures_enabled: false,
+            creatures_enabled: true,
             water_enabled: true,
             lod_quality: 2, // Varsayilan YUKSEK (2 km Ada, 12.5 cm .. 1.0 m)
             render_chunks: 256,
@@ -508,9 +526,14 @@ impl MirugengApp {
             vm_combo: 0,
             vm_hitstop: 0.0,
             vm_hit_flash: 0.0,
+            vm_throw_t: 0.0,
+            eat_state: furnace::EatingState::new(),
+            bow_drawing: false,
+            bow_draw_secs: 0.0,
             carve_size_idx: crate::mining::SURVIVAL_MAX_CARVE_IDX, // Varsayılan: 0.50 m (Survival max; Creative'de 5.00 m'ye kadar)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             mining: mining::MiningState::default(),
+            area_demolish: mining::AreaDemolishState::default(),
             windowed_mode,
             window_res_idx,
             inspected_body_info: None,
@@ -545,6 +568,12 @@ impl MirugengApp {
             gi_quality: 2, // Varsayılan: ORTA (4.5m kayma, 10 adım)
             cached_emissive_lights: Vec::new(),
             placed_torches: Vec::new(),
+            placed_beds: Vec::new(),
+            placed_doors: Vec::new(),
+            placed_furnaces: Vec::new(),
+            respawn_pos: None,
+            wildlife: wildlife::WildlifeSystem::new(),
+            projectiles: projectiles::ProjectileSystem::new(),
             torch_fx_accum: 0.0,
             last_mirror_plane: None,
             rt_grid_buf: vec![0u32; mirugeng_voxel::editable_world::RT_GRID_COUNT],
@@ -563,6 +592,7 @@ impl MirugengApp {
             app.player.pitch = s.pitch;
             app.player.vel_y = 0.0;
             app.player.grounded = false;
+            app.inventory = s.inventory;
             app.game_mode = s.game_mode;
             app.sun_angle = s.sun_angle;
             app.auto_sun = s.auto_sun;
@@ -575,12 +605,21 @@ impl MirugengApp {
             app.vitals.thirst = s.thirst;
             app.vitals.day_count = s.day_count.max(1);
             app.weather.mode = save_system::weather_mode_from_u8(s.weather_mode);
+            app.respawn_pos = s.respawn_pos;
+            app.placed_torches = s.placed_torches;
+            app.placed_beds = s.placed_beds;
+            app.placed_doors = s.placed_doors;
+            app.placed_furnaces = s.placed_furnaces;
             app.inventory.open = false;
             app.inventory.ui_tab = 0;
             app.inventory.hover_slot = None;
             app.inventory.craft_hover = None;
             app.inventory.cursor_stack = None;
+            if app.game_mode == chat::GameMode::Survival {
+                app.tool_mode = build_mode::ToolMode::DestroyPhysics;
+            }
             app.apply_active_hotbar_item();
+            app.sync_campfire_instances();
             println!("[Mirugeng] Kayit yuklendi: SEED {} ({} degisiklik).", s.seed, app.world.export_deltas().len());
         } else {
             println!("[Mirugeng] Yeni dunya olusturuldu (henuz kaydedilmedi; Esc > KAYIT).");
@@ -607,9 +646,9 @@ impl MirugengApp {
             CARVE_BOX_SIZES_M.len() - 1
         } else {
             let base = match self.inventory.active_stack().map(|s| s.item) {
-                Some(crate::catalog::ITEM_IRON_SHOVEL) => 6,  // 2.00 m geniş kazı
-                Some(crate::catalog::ITEM_STONE_SHOVEL) => 5, // 1.50 m geniş kazı
-                Some(crate::catalog::ITEM_WOOD_SHOVEL) => 4,  // 1.00 m geniş kazı
+                Some(crate::catalog::ITEM_IRON_SHOVEL) => 5,  // 1.50 m (32k-voxel takılmayı önler)
+                Some(crate::catalog::ITEM_STONE_SHOVEL) => 4, // 1.00 m
+                Some(crate::catalog::ITEM_WOOD_SHOVEL) => 4,  // 1.00 m
                 _ => crate::mining::SURVIVAL_MAX_CARVE_IDX,   // 0.50 m
             };
             base.min(CARVE_BOX_SIZES_M.len() - 1)
@@ -754,6 +793,7 @@ impl ApplicationHandler for MirugengApp {
             ctx,
             window,
         });
+        self.sync_campfire_instances();
     }
 
     fn window_event(

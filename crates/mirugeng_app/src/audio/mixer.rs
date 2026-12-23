@@ -220,9 +220,12 @@ impl MixerState {
         }
         let r_p = self.next_rand01() * 2.0 - 1.0;
         let r_g = self.next_rand01() * 2.0 - 1.0;
-        let rate = (1.0 + r_p * pitch_jitter).clamp(0.5, 2.0) as f64;
-        let gain = (base_gain * (1.0 + r_g * gain_jitter)).clamp(0.0, 2.0);
-        let p = pan.clamp(-1.0, 1.0);
+        let pj = if pitch_jitter.is_finite() { pitch_jitter } else { 0.0 };
+        let gj = if gain_jitter.is_finite() { gain_jitter } else { 0.0 };
+        let bg = if base_gain.is_finite() { base_gain } else { 0.0 };
+        let rate = (1.0 + r_p * pj).clamp(0.5, 2.0) as f64;
+        let gain = (bg * (1.0 + r_g * gj)).clamp(0.0, 2.0);
+        let p = if pan.is_finite() { pan.clamp(-1.0, 1.0) } else { 0.0 };
         let gain_l = gain * ((1.0 - p) * 0.5).sqrt();
         let gain_r = gain * ((1.0 + p) * 0.5).sqrt();
 
@@ -254,7 +257,7 @@ impl MixerState {
         {
             self.voices[oldest_i] = voice;
         }
-        if duck_strength > self.duck_target {
+        if duck_strength.is_finite() && duck_strength > self.duck_target {
             self.duck_target = duck_strength.clamp(0.0, 0.75);
         }
     }
@@ -308,8 +311,10 @@ impl MixerState {
                 vi += 1;
             }
 
-            let out_l = (sum_l * master * MASTER_HEADROOM).tanh();
-            let out_r = (sum_r * master * MASTER_HEADROOM).tanh();
+            let raw_l = (sum_l * master * MASTER_HEADROOM).tanh();
+            let raw_r = (sum_r * master * MASTER_HEADROOM).tanh();
+            let out_l = if raw_l.is_finite() { raw_l } else { 0.0 };
+            let out_r = if raw_r.is_finite() { raw_r } else { 0.0 };
             let base = f * ch;
             if ch == 1 {
                 out[base] = 0.5 * (out_l + out_r);

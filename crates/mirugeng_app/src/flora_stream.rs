@@ -13,9 +13,9 @@ use glam::Vec3;
 use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS,
     PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS,
-    SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_CACTUS_BASE, SPECIES_PROP_LOG_BASE,
-    SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE, SPECIES_TULIP_CLUSTER,
-    TREE_LOD_COUNT,
+    SPECIES_LILYPAD, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_CACTUS_BASE,
+    SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE,
+    SPECIES_TULIP_CLUSTER, TREE_LOD_COUNT,
 };
 use mirugeng_voxel::biome_gen::BiomeId;
 use mirugeng_voxel::terrain_noise::sample_biome_at;
@@ -32,8 +32,8 @@ pub const MAX_MACRO_CELLS_PER_FRAME: usize = 2;
 pub const MAX_DETAIL_CELLS_PER_FRAME: usize = 2;
 
 const TREE_STRIDE_M: f32 = 9.2;
-const PROP_STRIDE_M: f32 = 10.5;
-const DETAIL_STRIDE_M: f32 = 3.2;
+const PROP_STRIDE_M: f32 = 9.2;
+const DETAIL_STRIDE_M: f32 = 2.45;
 const MAX_FLORA_HEIGHT_M: f32 = 134.0;
 const SPAWN_CLEAR_RADIUS_M: f32 = 16.0;
 
@@ -294,7 +294,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
 
             let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
             let inst = FloraInstance {
-                pos_scale: [wx, h - 0.06, wz, scale],
+                pos_scale: [wx, h - 0.0625, wz, scale],
                 rot_color: [yaw, tint_r, tint_g, tint_b],
             };
             for lod in 0..TREE_LOD_COUNT {
@@ -345,6 +345,9 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                 let s = 0.62 + (((ht >> 40) & 0xFF) as f32 / 255.0) * 0.33;
                                 (gcx + ang.cos() * dist, gcz + ang.sin() * dist, s)
                             };
+                            if wx < x0 || wx >= x1 || wz < z0 || wz >= z1 {
+                                continue;
+                            }
                             let tdx = wx - spawn_pos.x;
                             let tdz = wz - spawn_pos.z;
                             if tdx * tdx + tdz * tdz < clear_r2 {
@@ -360,10 +363,33 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                 BiomeId::Taiga => 3 + (((ht >> 48) as usize) % 3),
                                 _ => ((ht >> 48) as usize) % 6,
                             };
+                            let my_r = 2.4 * scale;
+                            let sx = (wx / SPATIAL_CELL_M).floor() as i32;
+                            let sz = (wz / SPATIAL_CELL_M).floor() as i32;
+                            let mut overlaps = false;
+                            'check_grove_nb: for dz in -1..=1 {
+                                for dx in -1..=1 {
+                                    if let Some(bucket) = placed_grid.get(&(sx + dx, sz + dz)) {
+                                        for &(ox, oz, orad) in bucket {
+                                            let min_d = ((my_r + orad) * 0.84).max(3.8);
+                                            let ddx = wx - ox;
+                                            let ddz = wz - oz;
+                                            if ddx * ddx + ddz * ddz < min_d * min_d {
+                                                overlaps = true;
+                                                break 'check_grove_nb;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if overlaps {
+                                continue;
+                            }
+                            placed_grid.entry((sx, sz)).or_default().push((wx, wz, my_r));
                             let yaw = (((ht >> 16) & 0xFFFF) as f32 / 65535.0)
                                 * std::f32::consts::TAU;
                             let inst = FloraInstance {
-                                pos_scale: [wx, th - 0.06, wz, scale],
+                                pos_scale: [wx, th - 0.0625, wz, scale],
                                 rot_color: [yaw, 0.94, 0.97, 0.92],
                             };
                             let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
@@ -453,15 +479,24 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Çöl / Kötütoprak kaktüsleri
+            // Çöl / Kötütoprak çakıl öbekleri ve çok nadir eski taş harabeler
+            // (SPECIES_PROP_CACTUS_BASE + 0..1 yosunlu harabe/anıt, +3 çakıl öbeğidir).
             if matches!(biome, BiomeId::Desert | BiomeId::Badlands) {
-                if slope < 0.42 && r1 > 0.74 {
+                if slope < 0.42 && r1 > 0.992 {
                     let c_vi = ((h0 >> 20) as usize) % 2;
                     out.entries.push((
                         SPECIES_PROP_CACTUS_BASE + c_vi,
                         FloraInstance {
-                            pos_scale: [wx, h - 0.0625, wz, 0.85 + r0 * 0.45],
-                            rot_color: [yaw, 0.86 + r1 * 0.14, 0.90 + r0 * 0.12, 0.78 + r1 * 0.14],
+                            pos_scale: [wx, h - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 0.86 + r1 * 0.14, 0.82 + r0 * 0.12, 0.72 + r1 * 0.14],
+                        },
+                    ));
+                } else if slope < 0.65 && r1 > 0.78 && r1 <= 0.88 {
+                    out.entries.push((
+                        SPECIES_PROP_CACTUS_BASE + 3,
+                        FloraInstance {
+                            pos_scale: [wx, h - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 0.90 + r0 * 0.10, 0.76 + r0 * 0.12, 0.58 + r1 * 0.12],
                         },
                     ));
                 }
@@ -500,9 +535,9 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Çalı / eğrelti
-            if slope < 0.50 && forest_d > 0.38 && r1 > 0.58 {
-                if r0 > 0.58 {
+            // Çalı / eğrelti (orman kenarı, gölge ve çayır geçişlerinde zengin doku)
+            if slope < 0.54 && forest_d > 0.24 && r1 > 0.42 {
+                if r0 > 0.56 {
                     out.entries.push((
                         SPECIES_PROP_CACTUS_BASE + 2,
                         FloraInstance {
@@ -523,7 +558,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             }
 
             // Orman mantarları
-            if forest_d > 0.53 && slope < 0.34 && r1 > 0.38 && r1 < 0.46 {
+            if forest_d > 0.42 && slope < 0.38 && r1 > 0.28 && r1 < 0.40 {
                 let vi = ((h0 >> 28) as usize) % PROP_MUSHROOM_VARIANTS;
                 let (tr, tg, tb) = match vi {
                     0 => (0.82, 0.46, 0.30),
@@ -595,13 +630,9 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            if h < LANDSCAPE_WATER_Y_M - 0.25 || h > 132.0 {
+            if h < LANDSCAPE_WATER_Y_M - 3.2 || h > 132.0 {
                 continue;
             }
-            let hx = sample_landscape_height_m(wx + 1.2, wz, seed);
-            let hz = sample_landscape_height_m(wx, wz + 1.2, seed);
-            let slope = ((hx - h).abs() + (hz - h).abs()) / 1.2;
-
             let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
             let r1 = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
             let yaw = r0 * std::f32::consts::TAU;
@@ -613,18 +644,47 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 continue;
             }
 
+            // Göl ve durgun sığ sular üzerinde nilüfer / lotus kümeleri
+            if h < LANDSCAPE_WATER_Y_M - 0.20 {
+                let depth = LANDSCAPE_WATER_Y_M - h;
+                if depth <= 2.6 {
+                    let lily_patch = smooth_noise2(wx * 0.055 - 4.3, wz * 0.055 + 6.7, seed ^ 0x1117);
+                    let lily_prob = if matches!(biome, BiomeId::Swamp) { 0.48 } else { 0.26 };
+                    if lily_patch > 0.58 && r1 < lily_prob {
+                        let (lr, lg, lb) = match (h0 >> 24) & 3 {
+                            0 => (0.98, 0.72, 0.82), // Pembe lotus
+                            1 => (0.98, 0.96, 0.90), // Beyaz nilüfer
+                            2 => (0.86, 0.70, 0.96), // Lila lotus
+                            _ => (0.98, 0.84, 0.48), // Altın sarı nilüfer
+                        };
+                        out.entries.push((
+                            SPECIES_LILYPAD,
+                            FloraInstance {
+                                pos_scale: [wx, LANDSCAPE_WATER_Y_M, wz, 1.0],
+                                rot_color: [yaw, lr, lg, lb],
+                            },
+                        ));
+                    }
+                }
+                continue;
+            }
+
+            let hx = sample_landscape_height_m(wx + 1.2, wz, seed);
+            let hz = sample_landscape_height_m(wx, wz + 1.2, seed);
+            let slope = ((hx - h).abs() + (hz - h).abs()) / 1.2;
+
             // Kıyı sazlıkları
             if h >= LANDSCAPE_WATER_Y_M - 0.15
-                && h <= LANDSCAPE_WATER_Y_M + 1.15
-                && slope < 0.42
+                && h <= LANDSCAPE_WATER_Y_M + 1.25
+                && slope < 0.46
             {
                 let reed_patch = smooth_noise2(wx * 0.045 + 3.1, wz * 0.045 - 8.2, seed ^ 0x5A21);
                 let reed_prob = if matches!(biome, BiomeId::Swamp) {
-                    0.72
+                    0.82
                 } else {
-                    0.42
+                    0.58
                 };
-                if reed_patch > 0.52 && r1 < reed_prob {
+                if reed_patch > 0.44 && r1 < reed_prob {
                     out.entries.push((
                         SPECIES_OAK,
                         FloraInstance {
@@ -636,43 +696,68 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 continue;
             }
 
-            if h < LANDSCAPE_WATER_Y_M + 1.4 || slope > 0.56 {
+            if h < LANDSCAPE_WATER_Y_M + 1.25 || slope > 0.58 {
                 continue;
             }
 
-            let patch = fbm2(wx * 0.028 + 9.4, wz * 0.028 - 4.7, seed ^ 0x6A55);
+            let patch = fbm2(wx * 0.026 + 9.4, wz * 0.026 - 4.7, seed ^ 0x6A55);
+            let flower_bed = smooth_noise2(wx * 0.042 - 12.3, wz * 0.042 + 7.9, seed ^ 0xF10E);
             let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
 
-            // Kır çiçekleri ve laleler
-            let flower_thresh = match biome {
-                BiomeId::Plains | BiomeId::Jungle => 0.78,
-                BiomeId::Taiga => 0.94,
-                BiomeId::Tundra | BiomeId::Savanna => 1.01,
-                _ => 0.86,
+            // Doğal kümelenmiş canlı kır çiçeği yatakları (papatya, karahindiba, gelincik, lavanta, turuncu/pembe)
+            let flower_thresh: f32 = match biome {
+                BiomeId::Plains | BiomeId::Jungle => 0.58,
+                BiomeId::TemperateForest | BiomeId::Swamp => 0.66,
+                BiomeId::Taiga => 0.82,
+                BiomeId::Tundra | BiomeId::Savanna => 0.94,
+                _ => 0.72,
             };
-            if forest_d < 0.56
-                && slope < 0.38
-                && h < 118.0
-                && patch > 0.50
-                && r1 > flower_thresh
+            let in_flower_bed = flower_bed > 0.54;
+            let eff_flower_thresh = if in_flower_bed {
+                (flower_thresh - 0.26).max(0.28)
+            } else {
+                flower_thresh + 0.18
+            };
+            if forest_d < 0.64
+                && slope < 0.44
+                && h < 120.0
+                && patch > 0.30
+                && r1 > eff_flower_thresh
             {
-                let fl_pick = (h0 >> 24) & 3;
+                let fl_pick = (h0 >> 24) % 7;
                 let (cr, cg, cb) = match fl_pick {
-                    0 => (0.94, 0.93, 0.86),
-                    1 => (0.92, 0.80, 0.34),
-                    2 => (0.62, 0.68, 0.92),
-                    _ => (0.88, 0.76, 0.82),
+                    0 => (0.98, 0.96, 0.88), // Beyaz papatya
+                    1 => (0.98, 0.84, 0.20), // Sarı karahindiba
+                    2 => (0.92, 0.24, 0.22), // Kırmızı gelincik
+                    3 => (0.48, 0.56, 0.96), // Mavi çan çiçeği
+                    4 => (0.76, 0.48, 0.94), // Lavanta / mor kır çiçeği
+                    5 => (0.98, 0.56, 0.24), // Sıcak turuncu kadife
+                    _ => (0.96, 0.58, 0.76), // Pembe yaban çiçeği
                 };
                 let sp = if (h0 & (1 << 40)) == 0 {
                     SPECIES_FLOWER
                 } else {
                     SPECIES_TULIP_CLUSTER
                 };
+                let f_scale = 1.0f32;
                 out.entries.push((
                     sp,
                     FloraInstance {
-                        pos_scale: [wx, h - 0.0625, wz, 1.0],
+                        pos_scale: [wx, h - 0.0625, wz, f_scale],
                         rot_color: [yaw, cr, cg, cb],
+                    },
+                ));
+                continue;
+            }
+
+            // Orman altı ve gölge eğrelti öbekleri
+            let fern_n = smooth_noise2(wx * 0.038 + 14.2, wz * 0.038 - 6.1, seed ^ 0xFE41);
+            if forest_d > 0.34 && slope < 0.48 && fern_n > 0.54 && r1 > 0.74 && r1 <= 0.88 {
+                out.entries.push((
+                    SPECIES_BUSH,
+                    FloraInstance {
+                        pos_scale: [wx, h - 0.0625, wz, 1.0],
+                        rot_color: [yaw, 0.82 + r1 * 0.22, 0.88 + r0 * 0.18, 0.80 + r1 * 0.16],
                     },
                 ));
                 continue;
@@ -680,7 +765,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
 
             // Küçük çakıl taşları
             let pebble_n = smooth_noise2(wx * 0.036 + 5.1, wz * 0.036 - 9.2, seed ^ 0x9EBB);
-            if slope < 0.72 && pebble_n > 0.56 && r1 > 0.82 && r1 <= 0.87 {
+            if slope < 0.72 && pebble_n > 0.56 && r1 > 0.88 && r1 <= 0.92 {
                 out.entries.push((
                     SPECIES_PROP_CACTUS_BASE + 3,
                     FloraInstance {
@@ -691,30 +776,32 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 continue;
             }
 
-            // 3 boy çayır otu
+            // Gür 3 boy çayır otu halısı (doğal açıklık patikaları hariç geniş yeşil örtü)
             let grass_prob = match biome {
-                BiomeId::Tundra => 0.18,
-                BiomeId::Plains | BiomeId::Jungle => 0.50,
-                _ => 0.42,
+                BiomeId::Tundra => 0.32,
+                BiomeId::Plains | BiomeId::Jungle => 0.84,
+                BiomeId::TemperateForest | BiomeId::Swamp => 0.78,
+                _ => 0.70,
             };
-            if patch > 0.42 && r1 < grass_prob {
+            if patch > 0.24 && r1 < grass_prob {
                 let meadow_n = smooth_noise2(wx * 0.016 - 7.3, wz * 0.016 + 11.2, seed ^ 0xAEAD);
-                let sp_grass = if forest_d < 0.48 && meadow_n > 0.56 {
+                let sp_grass = if forest_d < 0.52 && meadow_n > 0.54 {
                     SPECIES_PINE
-                } else if meadow_n < 0.44 {
+                } else if meadow_n < 0.42 {
                     SPECIES_BOULDER
                 } else {
                     SPECIES_GRASS
                 };
                 let (gr, gg, gb) = match biome {
-                    BiomeId::Savanna => (1.02 + r1 * 0.16, 0.92 + r0 * 0.14, 0.56 + r1 * 0.12),
-                    BiomeId::Taiga => (0.76 + r1 * 0.16, 0.88 + r0 * 0.16, 0.86 + r1 * 0.14),
-                    _ => (0.88 + r1 * 0.22, 0.92 + r0 * 0.18, 0.84 + r1 * 0.16),
+                    BiomeId::Savanna => (1.04 + r1 * 0.16, 0.94 + r0 * 0.14, 0.56 + r1 * 0.12),
+                    BiomeId::Taiga => (0.78 + r1 * 0.16, 0.90 + r0 * 0.16, 0.84 + r1 * 0.14),
+                    _ => (0.86 + r1 * 0.24, 0.94 + r0 * 0.18, 0.80 + r1 * 0.18),
                 };
+                let g_scale = 1.0f32;
                 out.entries.push((
                     sp_grass,
                     FloraInstance {
-                        pos_scale: [wx, h - 0.0625, wz, 1.0],
+                        pos_scale: [wx, h - 0.0625, wz, g_scale],
                         rot_color: [yaw, gr, gg, gb],
                     },
                 ));
@@ -953,9 +1040,11 @@ impl FloraCellStreamer {
         for slot in &mut flora_lists[..SPECIES_OBJ_BASE] {
             slot.clear();
         }
+        flora_lists[SPECIES_LILYPAD].clear();
+        flora_lists[SPECIES_TULIP_CLUSTER].clear();
         for cell in self.macro_cells.values() {
             for &(sp, inst) in &cell.entries {
-                if sp >= SPECIES_OBJ_BASE {
+                if sp >= SPECIES_OBJ_BASE && sp != SPECIES_LILYPAD && sp != SPECIES_TULIP_CLUSTER {
                     continue;
                 }
                 let key = flora_remove_key(Vec3::new(
@@ -970,7 +1059,7 @@ impl FloraCellStreamer {
         }
         for cell in self.detail_cells.values() {
             for &(sp, inst) in &cell.entries {
-                if sp >= SPECIES_OBJ_BASE {
+                if sp >= SPECIES_OBJ_BASE && sp != SPECIES_LILYPAD && sp != SPECIES_TULIP_CLUSTER {
                     continue;
                 }
                 let key = flora_remove_key(Vec3::new(

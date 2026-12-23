@@ -455,6 +455,15 @@ impl FallingClusterBody {
             let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
             max_proj = max_proj.max(pr);
         }
+        let mut has_even_in_band = false;
+        for &([lx, ly, lz], _) in &self.voxels {
+            let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
+            if pr >= max_proj - 1.1 && ((lx + ly + lz) & 1) == 0 {
+                has_even_in_band = true;
+                break;
+            }
+        }
+        let target_parity: u16 = if has_even_in_band { 0 } else { 1 };
         let orig = self.origin;
         let com = self.com_local;
         let rot = self.rot;
@@ -465,7 +474,7 @@ impl FallingClusterBody {
                 return true;
             }
             let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
-            if pr >= max_proj - 1.1 && ((lx + ly + lz) & 1) == 0 {
+            if pr >= max_proj - 1.1 && ((lx + ly + lz) & 1) == target_parity {
                 let lp = Vec3::new(
                     (lx as f32 + 0.5) * MICRO_VOXEL_M,
                     (ly as f32 + 0.5) * MICRO_VOXEL_M,
@@ -1145,8 +1154,42 @@ impl FallingClusterBody {
                 self.ang_vel *= roll_damp;
             }
 
-            self.origin.x += self.vel.x * step_dt;
-            self.origin.z += self.vel.z * step_dt;
+            let cand_x = self.origin.x + self.vel.x * step_dt;
+            let cand_z = self.origin.z + self.vel.z * step_dt;
+            let move_xz = Vec3::new(self.vel.x, 0.0, self.vel.z);
+            if move_xz.length_squared() > 1e-4
+                && self.front_hull_hits_solid(
+                    Vec3::new(cand_x, self.origin.y, cand_z),
+                    move_xz,
+                    is_solid_at,
+                )
+            {
+                let x_ok = self.vel.x.abs() > 1e-4
+                    && !self.front_hull_hits_solid(
+                        Vec3::new(cand_x, self.origin.y, self.origin.z),
+                        Vec3::new(self.vel.x, 0.0, 0.0),
+                        is_solid_at,
+                    );
+                let z_ok = self.vel.z.abs() > 1e-4
+                    && !self.front_hull_hits_solid(
+                        Vec3::new(self.origin.x, self.origin.y, cand_z),
+                        Vec3::new(0.0, 0.0, self.vel.z),
+                        is_solid_at,
+                    );
+                if x_ok {
+                    self.origin.x = cand_x;
+                    self.vel.z *= -0.22;
+                } else if z_ok {
+                    self.origin.z = cand_z;
+                    self.vel.x *= -0.22;
+                } else {
+                    self.vel.x *= -0.22;
+                    self.vel.z *= -0.22;
+                }
+            } else {
+                self.origin.x = cand_x;
+                self.origin.z = cand_z;
+            }
             // Yalnızca küçük zemin pürüzlerinden çıkar (en fazla 0.08 m); yandaki blokların tepesine ışınlama
             for _ in 0..4 {
                 if !self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
@@ -1165,9 +1208,9 @@ impl FallingClusterBody {
                 let dq = Quat::from_scaled_axis(self.ang_vel * step_dt);
                 self.rot = (dq * self.rot).normalize();
                 self.lift_out_of_solid(is_solid_at);
-                if self.push_out_of_wall(is_solid_at).is_some() {
-                    self.ang_vel *= 0.65;
-                }
+            }
+            if self.push_out_of_wall(is_solid_at).is_some() {
+                self.ang_vel *= 0.65;
             }
             self.sleep_timer = 0.0;
             self.resting = false;

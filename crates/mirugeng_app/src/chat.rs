@@ -604,7 +604,12 @@ impl crate::MirugengApp {
                 self.inventory.ui_tab = 0;
                 self.inventory.hover_slot = None;
                 self.inventory.craft_hover = None;
-                // Yıkım/Fizik ve İnşa modları Creative'e özeldir.
+                // Yıkım/Fizik, İnşa ve Uçuş/Süzülme modları Creative'e özeldir.
+                self.player.fly_mode = false;
+                self.player.glide_mode = false;
+                self.player.glide_vel = glam::Vec3::ZERO;
+                self.build.locked_preview = None;
+                self.build.blueprint_active = false;
                 if self.debris.has_held_body() {
                     let _ = self.debris.release_held_body();
                 }

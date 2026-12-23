@@ -4,7 +4,7 @@
 //! voxel parçaları kıra kıra ilerlenir; yumuşak malzemeler daha büyük ve sık, sert
 //! kayalar daha küçük ve seyrek parçalar hâlinde oyulur.
 
-use glam::DVec3;
+use glam::{DVec3, Vec3};
 use mirugeng_voxel::material;
 
 /// Dikili bir ağacı devirmek için sol tık basılı tutularak gereken süre (aletsiz ~4.5 sn,
@@ -21,6 +21,466 @@ pub const LOG_CHOP_STEPS: u8 = 3;
 /// Survival modda oyuncunun elle/aletle kırabileceği maksimum alan indeksi (`CARVE_BOX_SIZES_M[3] = 0.50 m`).
 pub const SURVIVAL_MAX_CARVE_IDX: usize = 3;
 pub const SURVIVAL_MAX_CARVE_M: f32 = 0.50;
+
+/// 2-nokta Alan Yıkma modu sınırları ve kare başına voksel bütçesi.
+pub const AREA_DEMOLISH_MAX_SPAN_SURVIVAL_M: f64 = 16.0;
+pub const AREA_DEMOLISH_MAX_SPAN_CREATIVE_M: f64 = 32.0;
+pub const AREA_DEMOLISH_VOXELS_PER_STEP: usize = 3_500;
+
+/// Malzeme hasat sınıfı (#17 Alet Hasat Matrisi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HarvestClass {
+    /// Toprak, çimen, kum, kar, çakıl — Kürek ideal.
+    SoftSoil,
+    /// Odun, kütük, ağaç gövdesi, dal — Balta ideal.
+    Wood,
+    /// Taş, yosunlu taş, kızıl kumtaşı, sıkı buz, kömür — Kazma ideal, kürek kıramaz.
+    SoftRock,
+    /// Bazalt, kristal, prizma, buz çekirdeği, demir cevheri — Taş/Demir Kazma gerekli.
+    HardRock,
+    /// Yaprak, çiçek, ot, kamış — Kılıç veya el hızlı.
+    Foliage,
+    /// Diğer malzemeler.
+    Other,
+}
+
+/// Alet seviyesi (tier).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ToolHarvestTier {
+    Hand = 0,
+    Wood = 1,
+    Stone = 2,
+    Iron = 3,
+}
+
+/// Belirli bir alet + malzeme çifti için tek doğruluk kaynağı değerlendirmesi.
+/// Hem `damage.rs` hem de `#8` etkileşimli nişangâh aynı sonucu kullanır.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HarvestEval {
+    pub speed_mult: f32,
+    pub can_harvest: bool,
+    pub wrong_tool_penalty: bool,
+    pub blocked_by_tool: bool,
+    pub class: HarvestClass,
+}
+
+/// Aktif araçtaki eşyanın kürek olup olmadığını döndürür (#16 yumuşak malzeme filtresi için).
+pub fn is_shovel_item(active_item: Option<usize>) -> bool {
+    matches!(
+        active_item,
+        Some(
+            crate::catalog::ITEM_WOOD_SHOVEL
+                | crate::catalog::ITEM_STONE_SHOVEL
+                | crate::catalog::ITEM_IRON_SHOVEL
+        )
+    )
+}
+
+/// Aktif araçtaki eşyanın kılıç olup olmadığını döndürür.
+pub fn is_sword_item(active_item: Option<usize>) -> bool {
+    matches!(
+        active_item,
+        Some(
+            crate::catalog::ITEM_WOOD_SWORD
+                | crate::catalog::ITEM_STONE_SWORD
+                | crate::catalog::ITEM_IRON_SWORD
+        )
+    )
+}
+
+/// Aktif araçtaki eşyanın seviyesini döndürür.
+pub fn tool_tier(active_item: Option<usize>) -> ToolHarvestTier {
+    match active_item {
+        Some(
+            crate::catalog::ITEM_IRON_AXE
+                | crate::catalog::ITEM_IRON_PICKAXE
+                | crate::catalog::ITEM_IRON_SHOVEL
+                | crate::catalog::ITEM_IRON_SWORD,
+        ) => ToolHarvestTier::Iron,
+        Some(
+            crate::catalog::ITEM_STONE_AXE
+                | crate::catalog::ITEM_STONE_PICKAXE
+                | crate::catalog::ITEM_STONE_SHOVEL
+                | crate::catalog::ITEM_STONE_SWORD,
+        ) => ToolHarvestTier::Stone,
+        Some(
+            crate::catalog::ITEM_WOOD_AXE
+                | crate::catalog::ITEM_WOOD_PICKAXE
+                | crate::catalog::ITEM_WOOD_SHOVEL
+                | crate::catalog::ITEM_WOOD_SWORD,
+        ) => ToolHarvestTier::Wood,
+        _ => ToolHarvestTier::Hand,
+    }
+}
+
+/// Malzemenin hasat sınıfını belirler.
+pub fn harvest_class_of(mat: u8) -> HarvestClass {
+    if is_shovel_material(mat) {
+        HarvestClass::SoftSoil
+    } else if material::is_wood(mat) {
+        HarvestClass::Wood
+    } else if matches!(
+        mat,
+        material::BASALT
+            | material::CRYSTAL
+            | material::PRISM
+            | material::ICE_CORE
+            | material::IRON_ORE
+    ) {
+        HarvestClass::HardRock
+    } else if matches!(
+        mat,
+        material::STONE
+            | material::MOSS_STONE
+            | material::RED_SANDSTONE
+            | material::PACKED_ICE
+            | material::COAL_ORE
+    ) {
+        HarvestClass::SoftRock
+    } else if material::is_leaves(mat)
+        || matches!(
+            mat,
+            material::RED_FLOWER
+                | material::YELLOW_FLOWER
+                | material::PURPLE_FLOWER
+                | material::REED_LILY
+                | material::MUSHROOM_CAP
+                | material::CACTUS
+        )
+    {
+        HarvestClass::Foliage
+    } else {
+        HarvestClass::Other
+    }
+}
+
+/// Alet + malzeme hasat matrisi değerlendirmesi (#17).
+pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
+    let class = harvest_class_of(mat);
+    let tier = tool_tier(active_item);
+    let is_axe = matches!(
+        active_item,
+        Some(
+            crate::catalog::ITEM_WOOD_AXE
+                | crate::catalog::ITEM_STONE_AXE
+                | crate::catalog::ITEM_IRON_AXE
+        )
+    );
+    let is_pick = matches!(
+        active_item,
+        Some(
+            crate::catalog::ITEM_WOOD_PICKAXE
+                | crate::catalog::ITEM_STONE_PICKAXE
+                | crate::catalog::ITEM_IRON_PICKAXE
+        )
+    );
+    let is_shovel = is_shovel_item(active_item);
+    let is_sword = is_sword_item(active_item);
+
+    match class {
+        HarvestClass::SoftSoil => {
+            let speed_mult = if is_shovel {
+                match tier {
+                    ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Stone => 3.8,
+                    ToolHarvestTier::Wood => 2.6,
+                    ToolHarvestTier::Hand => 1.0,
+                }
+            } else {
+                1.0
+            };
+            HarvestEval {
+                speed_mult,
+                can_harvest: true,
+                wrong_tool_penalty: false,
+                blocked_by_tool: false,
+                class,
+            }
+        }
+        HarvestClass::Wood => {
+            if is_axe {
+                let speed_mult = match tier {
+                    ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Stone => 3.4,
+                    ToolHarvestTier::Wood => 2.1,
+                    ToolHarvestTier::Hand => 1.0,
+                };
+                HarvestEval {
+                    speed_mult,
+                    can_harvest: true,
+                    wrong_tool_penalty: false,
+                    blocked_by_tool: false,
+                    class,
+                }
+            } else if is_pick || is_shovel || is_sword {
+                HarvestEval {
+                    speed_mult: 0.65,
+                    can_harvest: true,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: false,
+                    class,
+                }
+            } else {
+                HarvestEval {
+                    speed_mult: 1.0,
+                    can_harvest: true,
+                    wrong_tool_penalty: false,
+                    blocked_by_tool: false,
+                    class,
+                }
+            }
+        }
+        HarvestClass::SoftRock => {
+            if is_pick {
+                let speed_mult = match tier {
+                    ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Stone => 3.2,
+                    ToolHarvestTier::Wood => 2.2,
+                    ToolHarvestTier::Hand => 1.0,
+                };
+                HarvestEval {
+                    speed_mult,
+                    can_harvest: true,
+                    wrong_tool_penalty: false,
+                    blocked_by_tool: false,
+                    class,
+                }
+            } else if is_shovel {
+                // #16: Kürek sert taşı kıramaz / envantere doldurmaz.
+                HarvestEval {
+                    speed_mult: 0.25,
+                    can_harvest: false,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: true,
+                    class,
+                }
+            } else {
+                HarvestEval {
+                    speed_mult: 1.0,
+                    can_harvest: true,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: false,
+                    class,
+                }
+            }
+        }
+        HarvestClass::HardRock => {
+            if is_pick && tier >= ToolHarvestTier::Stone {
+                let speed_mult = if tier == ToolHarvestTier::Iron {
+                    4.6
+                } else {
+                    3.2
+                };
+                HarvestEval {
+                    speed_mult,
+                    can_harvest: true,
+                    wrong_tool_penalty: false,
+                    blocked_by_tool: false,
+                    class,
+                }
+            } else if is_pick {
+                HarvestEval {
+                    speed_mult: 0.45,
+                    can_harvest: false,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: true,
+                    class,
+                }
+            } else if is_shovel {
+                HarvestEval {
+                    speed_mult: 0.25,
+                    can_harvest: false,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: true,
+                    class,
+                }
+            } else {
+                HarvestEval {
+                    speed_mult: 0.35,
+                    can_harvest: false,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: true,
+                    class,
+                }
+            }
+        }
+        HarvestClass::Foliage => {
+            let speed_mult = if is_sword {
+                match tier {
+                    ToolHarvestTier::Iron => 2.6,
+                    ToolHarvestTier::Stone => 2.2,
+                    ToolHarvestTier::Wood => 1.8,
+                    ToolHarvestTier::Hand => 1.3,
+                }
+            } else {
+                1.3
+            };
+            HarvestEval {
+                speed_mult,
+                can_harvest: true,
+                wrong_tool_penalty: false,
+                blocked_by_tool: false,
+                class,
+            }
+        }
+        HarvestClass::Other => HarvestEval {
+            speed_mult: 1.0,
+            can_harvest: true,
+            wrong_tool_penalty: false,
+            blocked_by_tool: false,
+            class,
+        },
+    }
+}
+
+/// Bütçeli 2-nokta alan yıkma işi (#4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaCarveJob {
+    pub min_v: [i32; 3],
+    pub max_v: [i32; 3],
+    pub cursor_vz: i32,
+    pub soft_only: bool,
+    pub carved_total: usize,
+    pub hit_hard_rock: bool,
+}
+
+/// `DestroyPhysics` içinde 2-nokta Alan Seçip Yıkma modu (#4).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AreaDemolishState {
+    pub active: bool,
+    pub start: Option<DVec3>,
+    pub start_normal: Option<Vec3>,
+    pub end: Option<DVec3>,
+    pub extra_y: i32,
+    pub creative: bool,
+    pub pending_job: Option<AreaCarveJob>,
+}
+
+impl AreaDemolishState {
+    pub fn toggle(&mut self) -> bool {
+        self.active = !self.active;
+        if !self.active {
+            self.start = None;
+            self.start_normal = None;
+            self.end = None;
+            self.extra_y = 0;
+        }
+        self.active
+    }
+
+    pub fn cancel(&mut self) {
+        self.start = None;
+        self.start_normal = None;
+        self.end = None;
+        self.extra_y = 0;
+    }
+
+    pub fn set_start(&mut self, pos: DVec3, normal: glam::Vec3) {
+        self.start = Some(pos);
+        self.start_normal = Some(normal);
+        self.end = Some(pos);
+        self.extra_y = 0;
+    }
+
+    pub fn update_end(&mut self, raw_end: DVec3, creative: bool) {
+        self.creative = creative;
+        let Some(s) = self.start else {
+            return;
+        };
+        let max_span = if creative {
+            AREA_DEMOLISH_MAX_SPAN_CREATIVE_M
+        } else {
+            AREA_DEMOLISH_MAX_SPAN_SURVIVAL_M
+        };
+        let d = raw_end - s;
+        let clamped = DVec3::new(
+            s.x + d.x.clamp(-max_span, max_span),
+            s.y + d.y.clamp(-max_span, max_span),
+            s.z + d.z.clamp(-max_span, max_span),
+        );
+        self.end = Some(clamped);
+    }
+
+    pub fn adjust_extra_y(&mut self, delta: i32) {
+        self.extra_y = (self.extra_y + delta).clamp(-16, 32);
+    }
+
+    /// Normalleştirilmiş `(min, max)` dünya koordinatları (önizleme kutusu için).
+    pub fn preview_bounds(&self) -> Option<(DVec3, DVec3)> {
+        let s = self.start?;
+        let e = self.end.unwrap_or(s);
+        let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+        let step_y = 0.25_f64;
+        let mut bmin = DVec3::new(s.x.min(e.x), s.y.min(e.y), s.z.min(e.z));
+        let mut bmax = DVec3::new(s.x.max(e.x), s.y.max(e.y), s.z.max(e.z));
+        let max_span = if self.creative {
+            AREA_DEMOLISH_MAX_SPAN_CREATIVE_M
+        } else {
+            AREA_DEMOLISH_MAX_SPAN_SURVIVAL_M
+        };
+        if self.extra_y > 0 {
+            bmax.y = (bmax.y + self.extra_y as f64 * step_y).min(bmin.y + max_span);
+        } else if self.extra_y < 0 {
+            bmin.y = (bmin.y + self.extra_y as f64 * step_y).max(bmax.y - max_span);
+        }
+        if (bmax.x - bmin.x) < vox {
+            bmax.x = bmin.x + vox;
+        }
+        if (bmax.y - bmin.y) < vox {
+            bmax.y = bmin.y + vox;
+        }
+        if (bmax.z - bmin.z) < vox {
+            bmax.z = bmin.z + vox;
+        }
+        Some((bmin, bmax))
+    }
+
+    /// Seçimi bütçeli `AreaCarveJob` olarak onaylar ve seçimi sıfırlar.
+    pub fn confirm(&mut self, soft_only: bool, creative: bool) -> Option<AreaCarveJob> {
+        if self.pending_job.is_some() {
+            return None;
+        }
+        self.creative = creative;
+        let (bmin, bmax) = self.preview_bounds()?;
+        let max_span = if creative {
+            AREA_DEMOLISH_MAX_SPAN_CREATIVE_M
+        } else {
+            AREA_DEMOLISH_MAX_SPAN_SURVIVAL_M
+        };
+        let clamped_max = DVec3::new(
+            bmin.x + (bmax.x - bmin.x).min(max_span),
+            bmin.y + (bmax.y - bmin.y).min(max_span),
+            bmin.z + (bmax.z - bmin.z).min(max_span),
+        );
+        let inv_vox = 1.0 / mirugeng_voxel::MICRO_VOXEL_M as f64;
+        let min_v = [
+            (bmin.x * inv_vox).floor() as i32,
+            ((bmin.y * inv_vox).floor() as i32).max(1),
+            (bmin.z * inv_vox).floor() as i32,
+        ];
+        let max_v = [
+            ((clamped_max.x * inv_vox).ceil() as i32 - 1).max(min_v[0]),
+            ((clamped_max.y * inv_vox).ceil() as i32 - 1).max(min_v[1]),
+            ((clamped_max.z * inv_vox).ceil() as i32 - 1).max(min_v[2]),
+        ];
+        let job = AreaCarveJob {
+            min_v,
+            max_v,
+            cursor_vz: min_v[2],
+            soft_only,
+            carved_total: 0,
+            hit_hard_rock: false,
+        };
+        self.pending_job = Some(job);
+        self.cancel();
+        Some(job)
+    }
+
+    #[allow(dead_code)]
+    pub fn is_busy(&self) -> bool {
+        self.pending_job.is_some()
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct MiningState {
@@ -88,6 +548,7 @@ pub fn hardness_interval(mat: u8) -> f32 {
 }
 
 /// Kazma (Stone Pickaxe) bonusu alan kaya/sert mineral malzemeleri.
+#[allow(dead_code)]
 pub fn is_pickaxe_material(mat: u8) -> bool {
     matches!(
         mat,
@@ -125,22 +586,16 @@ pub fn is_shovel_material(mat: u8) -> bool {
 }
 
 /// Aktif hotbar aletine ve hedef malzemeye göre kazma/kesme hız çarpanı.
-/// - Ahşap Balta: odun/ağaç/kütük üzerinde `2.1x`, Taş Balta: `3.4x`
-/// - Ahşap Kazma: taş/bazalt/sert kaya üzerinde `2.2x`, Taş Kazma: `3.2x`
-/// - Ahşap Kürek: toprak/çimen/kum/kar üzerinde `2.6x`, Taş Kürek: `3.8x`
-/// - Diğer durumlar: `1.0x`
+/// - Ahşap Balta: odun/ağaç/kütük üzerinde `2.1x`, Taş Balta: `3.4x`, Demir Balta: `4.6x`
+/// - Ahşap Kazma: taş/bazalt/sert kaya üzerinde `2.2x`, Taş Kazma: `3.2x`, Demir Kazma: `4.6x`
+/// - Ahşap Kürek: toprak/çimen/kum/kar üzerinde `2.6x`, Taş Kürek: `3.8x`, Demir Kürek: `4.6x`
+/// - Diğer durumlar: `evaluate_harvest` matrisine göre hesaplanır.
 pub fn tool_speed_multiplier(active_item: Option<usize>, mat: u8) -> f32 {
-    match active_item {
-        Some(crate::catalog::ITEM_IRON_AXE) if material::is_wood(mat) => 4.6,
-        Some(crate::catalog::ITEM_STONE_AXE) if material::is_wood(mat) => 3.4,
-        Some(crate::catalog::ITEM_WOOD_AXE) if material::is_wood(mat) => 2.1,
-        Some(crate::catalog::ITEM_IRON_PICKAXE) if is_pickaxe_material(mat) => 4.6,
-        Some(crate::catalog::ITEM_STONE_PICKAXE) if is_pickaxe_material(mat) => 3.2,
-        Some(crate::catalog::ITEM_WOOD_PICKAXE) if is_pickaxe_material(mat) => 2.2,
-        Some(crate::catalog::ITEM_IRON_SHOVEL) if is_shovel_material(mat) => 4.6,
-        Some(crate::catalog::ITEM_STONE_SHOVEL) if is_shovel_material(mat) => 3.8,
-        Some(crate::catalog::ITEM_WOOD_SHOVEL) if is_shovel_material(mat) => 2.6,
-        _ => 1.0,
+    let ev = evaluate_harvest(active_item, mat);
+    if ev.wrong_tool_penalty || ev.blocked_by_tool {
+        1.0
+    } else {
+        ev.speed_mult.max(1.0)
     }
 }
 
@@ -154,6 +609,7 @@ pub fn effective_hardness_interval(mat: u8, active_item: Option<usize>) -> f32 {
 /// basılı tutarak kırma süresi (saniye).
 /// - Sert taş/kaya malzemelerinde kazma kullanılmazsa `2.3x` sertlik cezası uygulanır;
 ///   böylece Ahşap Kazma ilk yapıldığında taş kazımında ~5 kat hız sıçraması hissedilir.
+/// - Demir cevheri ve sert kayalarda Taş/Demir Kazma yoksa `3.5x` ceza uygulanır.
 /// - 1 mikro-voksel (`0.0625 m`) boyuta orantılı olarak çok daha hızlı kırılır.
 pub fn break_duration_s(mat: u8, size_m: f32, active_item: Option<usize>) -> f32 {
     let h = material::props(mat).hardness.max(0.4);
@@ -164,15 +620,13 @@ pub fn break_duration_s(mat: u8, size_m: f32, active_item: Option<usize>) -> f32
     } else {
         1.0 + (size_ratio - 1.0) * 0.35
     };
-    let mult = tool_speed_multiplier(active_item, mat).max(1.0);
-    let bare_rock_penalty = if mat == material::IRON_ORE
-        && !matches!(
-            active_item,
-            Some(crate::catalog::ITEM_STONE_PICKAXE | crate::catalog::ITEM_IRON_PICKAXE)
-        )
-    {
+    let ev = evaluate_harvest(active_item, mat);
+    let mult = ev.speed_mult.max(0.25);
+    let bare_rock_penalty = if ev.blocked_by_tool {
         3.5
-    } else if is_pickaxe_material(mat) && mult <= 1.01 {
+    } else if matches!(ev.class, HarvestClass::SoftRock | HarvestClass::HardRock)
+        && ev.wrong_tool_penalty
+    {
         2.3
     } else {
         1.0
@@ -264,5 +718,57 @@ mod tests {
         m.target_sphere = true;
         assert!(m.is_point_inside_target(DVec3::new(10.15, 5.15, 10.0)));
         assert!(!m.is_point_inside_target(DVec3::new(10.40, 5.40, 10.0)));
+    }
+
+    #[test]
+    fn test_harvest_matrix_blocks_shovel_on_rock_and_requires_tier_for_hard_rock() {
+        let shovel = Some(crate::catalog::ITEM_STONE_SHOVEL);
+        let wood_pick = Some(crate::catalog::ITEM_WOOD_PICKAXE);
+        let stone_pick = Some(crate::catalog::ITEM_STONE_PICKAXE);
+        let iron_pick = Some(crate::catalog::ITEM_IRON_PICKAXE);
+        let iron_axe = Some(crate::catalog::ITEM_IRON_AXE);
+        let stone_sword = Some(crate::catalog::ITEM_STONE_SWORD);
+
+        // Kürek yumuşak toprakta hızlı, taş ve sert kayada engelli (#16, #17)
+        let sh_dirt = evaluate_harvest(shovel, material::DIRT);
+        assert!(sh_dirt.can_harvest && !sh_dirt.blocked_by_tool && sh_dirt.speed_mult > 3.0);
+        let sh_gravel = evaluate_harvest(shovel, material::WET_GRAVEL);
+        assert!(sh_gravel.can_harvest && !sh_gravel.blocked_by_tool);
+        let sh_stone = evaluate_harvest(shovel, material::STONE);
+        assert!(!sh_stone.can_harvest && sh_stone.blocked_by_tool);
+        let sh_iron = evaluate_harvest(shovel, material::IRON_ORE);
+        assert!(!sh_iron.can_harvest && sh_iron.blocked_by_tool);
+
+        // Sert kaya ve demir cevheri: Ahşap Kazma/El hasat edemez, Taş/Demir Kazma edebilir
+        assert!(evaluate_harvest(None, material::IRON_ORE).blocked_by_tool);
+        assert!(evaluate_harvest(wood_pick, material::IRON_ORE).blocked_by_tool);
+        assert!(evaluate_harvest(stone_pick, material::IRON_ORE).can_harvest);
+        assert!(evaluate_harvest(iron_pick, material::BASALT).can_harvest);
+
+        // Balta odunda hızlı, kılıç yapraklarda hızlı
+        assert!(evaluate_harvest(iron_axe, material::WOOD).speed_mult > 4.0);
+        assert!(evaluate_harvest(stone_sword, material::LEAVES).speed_mult > 2.0);
+    }
+
+    #[test]
+    fn test_area_demolish_bounds_and_confirm_job() {
+        let mut st = AreaDemolishState::default();
+        assert!(st.toggle());
+        st.set_start(DVec3::new(0.0, 10.0, 0.0), Vec3::Y);
+        st.update_end(DVec3::new(40.0, 10.0, -40.0), false);
+        let (bmin, bmax) = st.preview_bounds().unwrap();
+        assert!((bmax.x - bmin.x - AREA_DEMOLISH_MAX_SPAN_SURVIVAL_M).abs() < 1e-6);
+        assert!((bmax.z - bmin.z - AREA_DEMOLISH_MAX_SPAN_SURVIVAL_M).abs() < 1e-6);
+
+        st.adjust_extra_y(4);
+        let (_bmin2, bmax2) = st.preview_bounds().unwrap();
+        assert!(bmax2.y > bmax.y);
+
+        let job = st.confirm(true, false).expect("job created");
+        assert!(job.soft_only);
+        assert!(job.min_v[1] >= 1);
+        assert_eq!(job.cursor_vz, job.min_v[2]);
+        assert!(st.is_busy());
+        assert!(st.start.is_none());
     }
 }

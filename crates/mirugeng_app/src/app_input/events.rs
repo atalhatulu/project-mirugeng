@@ -26,6 +26,8 @@ impl MirugengApp {
                 self.right_mouse_looking = false;
                 self.mouse_left_held = false;
                 self.mouse_right_held = false;
+                self.bow_drawing = false;
+                self.bow_draw_secs = 0.0;
                 self.mode_wheel.open = false;
                 self.build.paint_held = false;
                 self.build.last_paint_pos = None;
@@ -56,9 +58,13 @@ impl MirugengApp {
                                 self.inventory.hover_slot = hit;
                                 self.menu_dirty = true;
                             }
-                        } else {
+                        } else if self.inventory.ui_tab == 1 {
                             let indices =
                                 crate::inventory::filtered_recipe_indices(self.inventory.craft_filter);
+                            let max_scroll = indices
+                                .len()
+                                .saturating_sub(crate::inventory::CRAFT_VISIBLE_ROWS);
+                            let scroll = self.inventory.craft_scroll.min(max_scroll);
                             let hit = crate::inventory::craft_recipe_hit_test(
                                 self.cursor_pos.0,
                                 self.cursor_pos.1,
@@ -66,9 +72,20 @@ impl MirugengApp {
                                 ext.height,
                                 indices.len(),
                             )
-                            .and_then(|vis_idx| indices.get(vis_idx).copied());
+                            .and_then(|vis_idx| indices.get(scroll + vis_idx).copied());
                             if hit != self.inventory.craft_hover {
                                 self.inventory.craft_hover = hit;
+                                self.menu_dirty = true;
+                            }
+                        } else if self.inventory.ui_tab == 2 {
+                            let hit = crate::inventory::creative_catalog_hit_test(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                            );
+                            if hit != self.inventory.hover_slot {
+                                self.inventory.hover_slot = hit;
                                 self.menu_dirty = true;
                             }
                         }
@@ -153,6 +170,10 @@ impl MirugengApp {
                                 self.menu_dirty = true;
                             }
                         }
+                    } else if self.area_demolish.active && self.area_demolish.start.is_some() {
+                        if dy.abs() > 0.05 {
+                            self.area_demolish.adjust_extra_y(if dy > 0.0 { 1 } else { -1 });
+                        }
                     } else if self.debris.has_held_body() {
                         // Tutulan nesnenin mesafesini fare tekerleğiyle ayarla (Survival + Creative).
                         if dy.abs() > 0.05 {
@@ -191,8 +212,8 @@ impl MirugengApp {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
             if self.mode_wheel.open {
                 // GTA tarzı mod çarkı: fare yönü seçili mod dilimini belirler, kamera dönmez.
-                self.mode_wheel.accum_x += dx as f32;
-                self.mode_wheel.accum_y += dy as f32;
+                self.mode_wheel.accum_x = (self.mode_wheel.accum_x + dx as f32).clamp(-80.0, 80.0);
+                self.mode_wheel.accum_y = (self.mode_wheel.accum_y + dy as f32).clamp(-80.0, 80.0);
                 self.update_mode_wheel_selection();
                 return;
             }

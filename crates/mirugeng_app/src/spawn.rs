@@ -14,7 +14,8 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
     let (lk_x, lk_z) = bp.to_world(bp.lake.0, bp.lake.1);
     let mut best_score = f32::NEG_INFINITY;
     let (def_x, def_z) = bp.to_world(90.0, 310.0);
-    let mut best_pos = Vec3::new(def_x, LANDSCAPE_WATER_Y_M + 12.0, def_z);
+    let def_h = sample_landscape_height_m(def_x, def_z, seed).max(LANDSCAPE_WATER_Y_M + 2.0);
+    let mut best_pos = Vec3::new(def_x, def_h + 1.6, def_z);
     for gz in -18..=20 {
         for gx in -18..=18 {
             let lx = gx as f32 * 22.0;
@@ -80,24 +81,47 @@ pub fn find_scenic_spawn(seed: u64) -> (Vec3, Vec3) {
     (best_pos, Vec3::new(mx, mtn_y * 0.62, mz))
 }
 
-/// Oyuncunun gerçek LOD 0 voksellerinde blok içine gömülü başlamamasını garanti eder.
-pub fn ensure_safe_spawn_above_world(world: &EditableMicroWorld, mut feet: Vec3) -> Vec3 {
-    let mut y = feet.y + 4.0;
-    let min_y = (feet.y - 6.0).max(LANDSCAPE_WATER_Y_M);
-    while y >= min_y {
-        if world.is_solid_at(Vec3::new(feet.x, y, feet.z)) {
-            feet.y = y + 0.35;
-            break;
+/// Oyuncu gövde hacminin (`r = 0.28 m`, `y = 0.20..1.62 m`) katı vokselle çakışmadığını kontrol eder.
+fn is_player_space_clear(world: &EditableMicroWorld, feet: Vec3) -> bool {
+    const R: f32 = 0.28;
+    const OFFSETS: [(f32, f32); 5] = [(0.0, 0.0), (R, 0.0), (-R, 0.0), (0.0, R), (0.0, -R)];
+    const HEIGHTS: [f32; 4] = [0.20, 0.70, 1.20, 1.62];
+    for &dy in &HEIGHTS {
+        for &(ox, oz) in &OFFSETS {
+            if world.is_solid_at(Vec3::new(feet.x + ox, feet.y + dy, feet.z + oz)) {
+                return false;
+            }
         }
-        y -= mirugeng_voxel::MICRO_VOXEL_M;
     }
-    for _ in 0..48 {
-        let low_solid = world.is_solid_at(feet + Vec3::Y * 0.25);
-        let head_solid = world.is_solid_at(feet + Vec3::Y * 1.55);
-        if !low_solid && !head_solid {
+    true
+}
+
+/// Oyuncunun gerçek LOD 0 voksellerinde blok içine gömülü başlamamasını garanti eder;
+/// çatı/mağara tavanı altındaki iç mekan doğuşlarını tavana ışınlamaz.
+pub fn ensure_safe_spawn_above_world(world: &EditableMicroWorld, mut feet: Vec3) -> Vec3 {
+    if is_player_space_clear(world, feet) {
+        // Yalnızca `feet.y` hizasından aşağıya doğru zemin ara (üstteki tavan/çatıyı asla yakalama).
+        let mut y = feet.y;
+        let min_y = (feet.y - 6.0).max(LANDSCAPE_WATER_Y_M);
+        while y >= min_y {
+            if world.is_solid_at(Vec3::new(feet.x, y, feet.z)) {
+                let candidate = Vec3::new(feet.x, y + 0.15, feet.z);
+                if is_player_space_clear(world, candidate) {
+                    feet.y = candidate.y;
+                }
+                break;
+            }
+            y -= mirugeng_voxel::MICRO_VOXEL_M;
+        }
+        return feet;
+    }
+
+    // Oyuncu gömülüyse tam hacmi serbest kalana kadar yukarı çıkar.
+    for _ in 0..96 {
+        feet.y += 0.25;
+        if is_player_space_clear(world, feet) {
             break;
         }
-        feet.y += 0.5;
     }
     feet
 }

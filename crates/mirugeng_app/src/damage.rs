@@ -118,8 +118,8 @@ impl MirugengApp {
         self.debris.spawn_falling_leaves(&leaves);
         let gain = (0.76 + 0.05 * beat as f32).min(1.18);
         self.player.trigger_hit_recoil(0.28);
-        self.swing_anim_t = 0.46;
-        self.vm_hitstop = 0.032;
+        // Yumuşak darbe darbesi: mid-swing sert atlama (`swing_anim_t = 0.46`) kaldırıldı (#2/#15).
+        self.vm_hitstop = 0.014;
         self.vm_hit_flash = 1.0;
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
@@ -211,6 +211,7 @@ impl MirugengApp {
         self.debris
             .spawn_mining_burst(base_center, mirugeng_voxel::material::WOOD, 18, fall_dir);
         self.audio.play(crate::audio::SoundId::TreeFall);
+        self.wear_active_tool_in_survival();
         true
     }
 
@@ -225,8 +226,8 @@ impl MirugengApp {
         );
         let gain = 0.80 + 0.10 * beat as f32;
         self.player.trigger_hit_recoil(0.20);
-        self.swing_anim_t = 0.46;
-        self.vm_hitstop = 0.028;
+        // Yumuşak darbe darbesi: mid-swing sert atlama kaldırıldı.
+        self.vm_hitstop = 0.012;
         self.vm_hit_flash = 0.85;
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
@@ -250,9 +251,9 @@ const TREE_CHOPS_TO_FELL: u8 = 4;
 impl MirugengApp {
     pub(crate) fn emit_damage_crack(&mut self, center: Vec3, mat: u8, dir: Vec3) {
         let active_item = self.active_hotbar_item_idx();
-        let mult = crate::mining::tool_speed_multiplier(active_item, mat);
-        let good_match = mult > 1.5;
-        let wrong_hard = crate::mining::is_pickaxe_material(mat) && mult <= 1.01;
+        let eval = crate::mining::evaluate_harvest(active_item, mat);
+        let good_match = eval.speed_mult > 1.5;
+        let wrong_hard = eval.wrong_tool_penalty || eval.blocked_by_tool;
         let base_count = if self.mining_carve_size_m() <= mirugeng_voxel::MICRO_VOXEL_M * 2.1 {
             1usize
         } else {
@@ -280,7 +281,7 @@ impl MirugengApp {
             .trigger_hit_recoil(if good_match { 0.22 } else if wrong_hard { 0.08 } else { 0.14 });
         self.vm_hit_flash = if good_match { 0.85 } else if wrong_hard { 0.25 } else { 0.50 };
         if good_match {
-            self.vm_hitstop = 0.024;
+            self.vm_hitstop = 0.014;
         }
         self.audio.play_scaled(sfx, gain, 0.0);
     }
@@ -385,39 +386,48 @@ impl MirugengApp {
                 size_m,
                 sphere,
             } => {
+                let active_item = self.active_hotbar_item_idx();
+                // #16: Kürek yalnızca yumuşak malzemeleri (toprak/çimen/kum/kar/çakıl) kazar, sert taşı bırakır.
+                let shovel_active = crate::mining::is_shovel_item(active_item);
+                let can_carve_stone = !shovel_active;
                 let res = if sphere {
-                    self.world.carve_sphere_async_f64(center, size_m * 0.5, true)
+                    self.world
+                        .carve_sphere_async_f64(center, size_m * 0.5, can_carve_stone)
                 } else {
-                    self.world.carve_box_async_f64(center, size_m, true)
+                    self.world
+                        .carve_box_async_f64(center, size_m, can_carve_stone)
                 };
                 if res.carved_voxels == 0 {
+                    if shovel_active && res.hit_hard_rock {
+                        self.audio
+                            .play_scaled(crate::audio::SoundId::HitStone, 0.72, 0.0);
+                        self.toasts.push(
+                            "KUREK SERT TASI KAZAMAZ",
+                            mirugeng_render::hud::HUD_GOLD,
+                        );
+                    }
                     return;
                 }
                 let mat = res.dominant_material;
                 let voxels = res.carved_voxels;
                 let pos = center.as_vec3();
-                self.grant_break_drops(mat, voxels);
-                self.wear_active_tool_in_survival();
-                if self.game_mode == crate::chat::GameMode::Survival
-                    && mat == mirugeng_voxel::material::IRON_ORE
-                    && !matches!(
-                        self.active_hotbar_item_idx(),
-                        Some(crate::catalog::ITEM_STONE_PICKAXE | crate::catalog::ITEM_IRON_PICKAXE)
-                    )
-                {
+                let eval = crate::mining::evaluate_harvest(active_item, mat);
+                let missing_required_tool =
+                    self.game_mode == crate::chat::GameMode::Survival && !eval.can_harvest;
+                if missing_required_tool {
                     self.toasts.push(
-                        "DEMIR ICIN TAS/DEMIR KAZMA GEREKLI",
+                        "BU MALZEME ICIN TAS/DEMIR KAZMA GEREKLI",
                         mirugeng_render::hud::HUD_GOLD,
                     );
+                } else {
+                    self.grant_break_drops(mat, voxels);
                 }
+                self.wear_active_tool_in_survival();
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::break_duration_s(
-                    mat,
-                    size_m,
-                    self.active_hotbar_item_idx(),
-                );
+                self.mining.interval =
+                    crate::mining::break_duration_s(mat, size_m, active_item);
                 // Not: `apply_carve_result` içindeki `spawn_carve_debris(&res.debris_samples, pos)`
-                // gerçekten kırılan her vokselin kendi konumu ve kendi maddesiyle tam sayıda parçacık üretir.
+                // gerçekten kırılan her vokselin kendi konumu ve kendi maddesiyle sınırlandırılmış parçacık üretir.
                 self.apply_carve_result(res, pos);
             }
             DamageTarget::Body {
@@ -431,6 +441,21 @@ impl MirugengApp {
                 // Daha önce çözülen gecikmeli bir vuruş ağacı zaten devirdiyse eski hedefi atla.
                 if standing_tree && !self.standing_tree_bodies.contains_key(&body_id) {
                     return;
+                }
+                let active_item = self.active_hotbar_item_idx();
+                if crate::mining::is_shovel_item(active_item) {
+                    let body_mat = self.debris.body_dominant_material(body_id);
+                    if mirugeng_voxel::editable_world::EditableMicroWorld::is_hard_rock_material(
+                        body_mat,
+                    ) {
+                        self.audio
+                            .play_scaled(crate::audio::SoundId::HitStone, 0.72, 0.0);
+                        self.toasts.push(
+                            "KUREK SERT TASI KAZAMAZ",
+                            mirugeng_render::hud::HUD_GOLD,
+                        );
+                        return;
+                    }
                 }
                 let tree_info = if standing_tree {
                     self.standing_tree_bodies.get(&body_id).copied()
@@ -452,26 +477,22 @@ impl MirugengApp {
                 let split_shards = res.split_shards;
                 let evict_keys = res.evict_keys;
                 let voxels = res.removed_voxels;
-                self.grant_break_drops(mat, voxels);
-                self.wear_active_tool_in_survival();
-                if self.game_mode == crate::chat::GameMode::Survival
-                    && mat == mirugeng_voxel::material::IRON_ORE
-                    && !matches!(
-                        self.active_hotbar_item_idx(),
-                        Some(crate::catalog::ITEM_STONE_PICKAXE | crate::catalog::ITEM_IRON_PICKAXE)
-                    )
-                {
+                let active_item = self.active_hotbar_item_idx();
+                let eval = crate::mining::evaluate_harvest(active_item, mat);
+                let missing_required_tool =
+                    self.game_mode == crate::chat::GameMode::Survival && !eval.can_harvest;
+                if missing_required_tool {
                     self.toasts.push(
-                        "DEMIR ICIN TAS/DEMIR KAZMA GEREKLI",
+                        "BU MALZEME ICIN TAS/DEMIR KAZMA GEREKLI",
                         mirugeng_render::hud::HUD_GOLD,
                     );
+                } else {
+                    self.grant_break_drops(mat, voxels);
                 }
+                self.wear_active_tool_in_survival();
                 self.mining.last_mat = mat;
-                self.mining.interval = crate::mining::break_duration_s(
-                    mat,
-                    size_m,
-                    self.active_hotbar_item_idx(),
-                );
+                self.mining.interval =
+                    crate::mining::break_duration_s(mat, size_m, active_item);
                 // Not: `carve_resting_body` gerçek silinen vokseller için `spawn_carve_debris` üretir.
                 let sfx = self.material_hit_sfx(mat);
                 self.audio.play(sfx);

@@ -98,6 +98,11 @@ impl MirugengApp {
                                 return;
                             }
                             if self.inventory.open {
+                                if self.inventory.ui_tab == 2 && self.inventory.creative_search_focused {
+                                    self.inventory.creative_search_focused = false;
+                                    self.menu_dirty = true;
+                                    return;
+                                }
                                 if !self.close_inventory() {
                                     return;
                                 }
@@ -107,6 +112,10 @@ impl MirugengApp {
                                 self.menu_open = true;
                                 self.hovered_menu_idx = None;
                                 self.pressed_keys.clear();
+                                self.right_mouse_looking = false;
+                                self.bow_drawing = false;
+                                self.bow_draw_secs = 0.0;
+                                self.stop_hold_mining();
                                 self.build.paint_held = false;
                                 self.build.last_paint_pos = None;
                                 self.set_cursor_lock(false);
@@ -120,6 +129,8 @@ impl MirugengApp {
                     }
                     if !event.repeat {
                         if code == KeyCode::KeyF && !self.menu_open && !self.inventory.open {
+                            self.bow_drawing = false;
+                            self.bow_draw_secs = 0.0;
                             self.open_mode_wheel();
                             return;
                         }
@@ -127,10 +138,37 @@ impl MirugengApp {
                             return;
                         }
                         if code == KeyCode::Tab && !self.menu_open {
+                            self.bow_drawing = false;
+                            self.bow_draw_secs = 0.0;
                             self.toggle_inventory();
                             return;
                         }
                         if self.inventory.open {
+                            if self.inventory.ui_tab == 2 && self.inventory.creative_search_focused {
+                                if code == KeyCode::Backspace {
+                                    self.inventory.pop_creative_search_char();
+                                    self.menu_dirty = true;
+                                    return;
+                                }
+                                if code == KeyCode::Enter {
+                                    self.inventory.creative_search_focused = false;
+                                    self.menu_dirty = true;
+                                    return;
+                                }
+                                if let Some(text) = event.text.as_ref() {
+                                    let mut changed = false;
+                                    for ch in text.chars() {
+                                        if !ch.is_control() && ch.is_ascii() {
+                                            self.inventory.push_creative_search_char(ch);
+                                            changed = true;
+                                        }
+                                    }
+                                    if changed {
+                                        self.menu_dirty = true;
+                                    }
+                                    return;
+                                }
+                            }
                             if code == KeyCode::ShiftLeft || code == KeyCode::ShiftRight {
                                 self.pressed_keys.insert(code);
                                 return;
@@ -148,6 +186,8 @@ impl MirugengApp {
                                 _ => None,
                             };
                             if let Some(s) = slot_opt {
+                                self.bow_drawing = false;
+                                self.bow_draw_secs = 0.0;
                                 self.select_hotbar_slot(s);
                                 self.audio.play(crate::audio::SoundId::UiClick);
                             }
@@ -172,39 +212,61 @@ impl MirugengApp {
                                 {
                                     self.audio.play(crate::audio::SoundId::Jump);
                                 }
-                                if !self.player.grounded
-                                    && !self.player.fly_mode
-                                    && !self.player.glide_mode
-                                    && self.player.vel_y < -2.0
-                                {
-                                    self.player.toggle_glide();
-                                    // Ilk dokunus suzulmeyi acar; cift dokunus ayni pencerede
-                                    // ucusu (FLY) acabilmeli diye zaman damgasini koruyoruz.
-                                    self.last_space_press = Some(now);
-                                } else if let Some(prev) = self.last_space_press {
-                                    if now.duration_since(prev).as_secs_f32()
-                                        <= DOUBLE_TAP_WINDOW_SECS
+                                if self.game_mode == crate::chat::GameMode::Creative {
+                                    if !self.player.grounded
+                                        && !self.player.fly_mode
+                                        && !self.player.glide_mode
+                                        && self.player.vel_y < -2.0
                                     {
-                                        self.player.glide_mode = false;
-                                        self.player.fly_mode = !self.player.fly_mode;
-                                        self.player.vel_y = 0.0;
-                                        self.last_space_press = None;
+                                        self.player.toggle_glide();
+                                        // Ilk dokunus suzulmeyi acar; cift dokunus ayni pencerede
+                                        // ucusu (FLY) acabilmeli diye zaman damgasini koruyoruz.
+                                        self.last_space_press = Some(now);
+                                    } else if let Some(prev) = self.last_space_press {
+                                        if now.duration_since(prev).as_secs_f32()
+                                            <= DOUBLE_TAP_WINDOW_SECS
+                                        {
+                                            self.player.glide_mode = false;
+                                            self.player.fly_mode = !self.player.fly_mode;
+                                            self.player.vel_y = 0.0;
+                                            self.last_space_press = None;
+                                        } else {
+                                            self.last_space_press = Some(now);
+                                        }
                                     } else {
                                         self.last_space_press = Some(now);
                                     }
-                                } else {
-                                    self.last_space_press = Some(now);
                                 }
                             }
                             KeyCode::Enter => {
+                                self.bow_drawing = false;
+                                self.bow_draw_secs = 0.0;
                                 self.open_chat();
                             }
                             KeyCode::KeyG => {
-                                self.player.toggle_glide();
-                                self.menu_dirty = true;
+                                if self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
+                                    && (self.area_demolish.active
+                                        || self.player.grounded
+                                        || self.game_mode == crate::chat::GameMode::Survival)
+                                {
+                                    self.area_demolish.toggle();
+                                    let msg = if self.area_demolish.active {
+                                        "ALAN YIKIM MODU: ACIK (SAG: BASLA / SOL: ONAYLA)"
+                                    } else {
+                                        "ALAN YIKIM MODU: KAPALI"
+                                    };
+                                    self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                    self.menu_dirty = true;
+                                } else if self.game_mode == crate::chat::GameMode::Creative {
+                                    self.player.toggle_glide();
+                                    self.menu_dirty = true;
+                                }
                             }
                             KeyCode::KeyI => {
                                 // Ayrı inşa tuşu: Normal ↔ İnşa modu.
+                                self.bow_drawing = false;
+                                self.bow_draw_secs = 0.0;
                                 self.toggle_build_mode();
                             }
                             KeyCode::KeyB => {
@@ -215,38 +277,62 @@ impl MirugengApp {
                                 }
                             }
                             KeyCode::KeyE => {
-                                let ppos = self.player.feet_position_f32();
-                                let near_campfire = self
-                                    .placed_torches
-                                    .iter()
-                                    .any(|t| t.is_campfire && t.flame_pos.distance(ppos) <= 3.5);
-                                if near_campfire {
-                                    let is_creative = self.game_mode == crate::chat::GameMode::Creative;
-                                    if is_creative || self.inventory.count_item(crate::catalog::ITEM_BERRY) > 0 {
-                                        if self.inventory.room_for_item(crate::catalog::ITEM_COOKED_FOOD) > 0
-                                            && (is_creative || self.inventory.remove_item(crate::catalog::ITEM_BERRY, 1))
+                                if self.try_interact_bed_under_crosshair() {
+                                    self.menu_dirty = true;
+                                } else if self.try_interact_door_under_crosshair() {
+                                    self.menu_dirty = true;
+                                } else if self.try_interact_furnace_under_crosshair() {
+                                    self.menu_dirty = true;
+                                } else {
+                                    let ppos = self.player.feet_position_f32();
+                                    let near_campfire = self
+                                        .placed_torches
+                                        .iter()
+                                        .any(|t| t.is_campfire && t.flame_pos.distance(ppos) <= 3.5);
+                                    if near_campfire {
+                                        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                                        let raw_meat_count = self.inventory.count_item(crate::catalog::ITEM_RAW_MEAT);
+                                        let berry_count = self.inventory.count_item(crate::catalog::ITEM_BERRY);
+                                        if self.tool_mode == crate::build_mode::ToolMode::Build
+                                            && raw_meat_count == 0
+                                            && berry_count == 0
                                         {
-                                            let _ = self.inventory.add_item(crate::catalog::ITEM_COOKED_FOOD, 1);
-                                            self.audio.play(crate::audio::SoundId::CraftSuccess);
-                                            self.toasts.push(
-                                                "PISMIS YEMEK +1",
-                                                mirugeng_render::hud::HUD_GOLD,
-                                            );
-                                            self.menu_dirty = true;
+                                            self.toggle_build_lock_preview();
+                                        } else if raw_meat_count > 0 || is_creative || berry_count > 0 {
+                                            if self.inventory.room_for_item(crate::catalog::ITEM_COOKED_FOOD) > 0 {
+                                                let cooked_meat = if raw_meat_count > 0 {
+                                                    self.inventory.remove_item(crate::catalog::ITEM_RAW_MEAT, 1)
+                                                } else if is_creative {
+                                                    true
+                                                } else {
+                                                    false
+                                                };
+                                                let cooked_ok = cooked_meat
+                                                    || self.inventory.remove_item(crate::catalog::ITEM_BERRY, 1);
+                                                if cooked_ok {
+                                                    let _ = self.inventory.add_item(crate::catalog::ITEM_COOKED_FOOD, 1);
+                                                    self.audio.play(crate::audio::SoundId::CraftSuccess);
+                                                    self.toasts.push(
+                                                        "PISMIS YEMEK +1",
+                                                        mirugeng_render::hud::HUD_GOLD,
+                                                    );
+                                                    self.menu_dirty = true;
+                                                }
+                                            } else {
+                                                self.toasts.push(
+                                                    "ENVANTER DOLU",
+                                                    mirugeng_render::hud::HUD_RED,
+                                                );
+                                            }
                                         } else {
                                             self.toasts.push(
-                                                "ENVANTER DOLU",
-                                                mirugeng_render::hud::HUD_RED,
+                                                "PISIRMEK ICIN ET/MEYVE GEREKLI",
+                                                mirugeng_render::hud::HUD_MUTED,
                                             );
                                         }
-                                    } else {
-                                        self.toasts.push(
-                                            "PISIRMEK ICIN MEYVE GEREKLI",
-                                            mirugeng_render::hud::HUD_MUTED,
-                                        );
+                                    } else if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                        self.toggle_build_lock_preview();
                                     }
-                                } else if self.tool_mode == crate::build_mode::ToolMode::Build {
-                                    self.toggle_build_lock_preview();
                                 }
                             }
                             KeyCode::KeyX => {
@@ -363,6 +449,8 @@ impl MirugengApp {
                                 if slot != 0 && self.debris.has_held_body() {
                                     let _ = self.debris.release_held_body();
                                 }
+                                self.bow_drawing = false;
+                                self.bow_draw_secs = 0.0;
                                 self.select_hotbar_slot(slot);
                                 self.audio.play(crate::audio::SoundId::UiClick);
                             }
@@ -398,12 +486,23 @@ impl MirugengApp {
                             }
                             KeyCode::F9 => {
                                 self.water_debug_heatmap = !self.water_debug_heatmap;
-                                let msg = if self.water_debug_heatmap {
-                                    "SU: DEBUG ISI HARITASI (F9)"
+                                if self.water_debug_heatmap {
+                                    let msg = if self.swe_grid.is_some() {
+                                        "SU: DEBUG ISI HARITASI (F9)".to_string()
+                                    } else {
+                                        format!(
+                                            "SU DEBUG (F9): frontier={} tracked={}",
+                                            self.world.active_water_frontier(),
+                                            self.world.tracked_water_cell_count()
+                                        )
+                                    };
+                                    self.toasts.push(&msg, mirugeng_render::hud::HUD_CYAN);
+                                    println!("[WATER-DEBUG] {msg}");
                                 } else {
-                                    "SU: GERCEK SU (F9)"
-                                };
-                                self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+                                    self.toasts.push("SU: GERCEK SU (F9)", mirugeng_render::hud::HUD_CYAN);
+                                    println!("[WATER-DEBUG] SU: GERCEK SU (F9)");
+                                }
+                                self.menu_dirty = true;
                                 self.audio.play(crate::audio::SoundId::UiClick);
                             }
                             KeyCode::F11 => self.toggle_fullscreen(),
@@ -477,6 +576,8 @@ impl MirugengApp {
                 }
                 ElementState::Released => {
                     if code == KeyCode::KeyF && self.mode_wheel.open {
+                        self.bow_drawing = false;
+                        self.bow_draw_secs = 0.0;
                         self.close_mode_wheel(true);
                     }
                     if code == KeyCode::KeyX {

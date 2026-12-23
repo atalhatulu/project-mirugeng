@@ -36,6 +36,7 @@ impl MirugengApp {
         let mut streamer = InfiniteChunkStreamer::new(new_seed, initial_keys);
         streamer.set_lod_quality(self.lod_quality);
         streamer.set_forward_shift_ratio(self.forward_shift_ratio);
+        streamer.set_render_chunks(self.render_chunks);
 
         self.seed = new_seed;
         self.world = world;
@@ -69,7 +70,7 @@ impl MirugengApp {
             ) {
                 eprintln!("[Mirugeng] GPU yeni seed sifirlama hatasi: {e}");
             }
-            if self.trees_enabled {
+            if self.trees_enabled || self.plants_enabled || self.props_enabled {
                 let tree_count = self.flora_streamer.reset(
                     new_seed,
                     safe_feet,
@@ -97,6 +98,8 @@ impl MirugengApp {
         self.debris = crate::physics::DebrisSystem::new(new_seed);
         self.pending_coarse_lod0.clear();
         self.pending_coarse_tasks.clear();
+        self.pending_lod0_remesh.clear();
+        self.pending_impact_remeshes.clear();
         self.pending_cluster_extracts.clear();
         self.pending_gpu_chunk_uploads.clear();
         self.static_flora_colliders = crate::flora_physics::StaticFloraColliders::new();
@@ -116,7 +119,17 @@ impl MirugengApp {
         self.gi_nearby_trees.clear();
         self.gi_trees_eye = None;
         self.gi_trees_count = 0;
+        self.gi_last_origin = None;
+        self.gi_dirty = true;
+        self.gi_sync_cd = 0.0;
+        self.gi_emissive_cd = 0.0;
+        self.gi_last_sun_y = -99.0;
+        self.gi_last_lod0_gen = 0;
+        self.cached_emissive_lights.clear();
+        self.rt_last_origin = None;
+        self.last_mirror_plane = None;
         self.rt_pending_dirty = true;
+        crate::gi_sync::reset_gi_slice_state();
         self.build.undo_stack.clear();
         self.build.redo_stack.clear();
         self.build.drag_extra_y = 0;
@@ -129,14 +142,24 @@ impl MirugengApp {
         self.vitals.reset(self.sun_angle);
         self.toasts.clear();
         self.placed_torches.clear();
+        self.placed_beds.clear();
+        self.placed_doors.clear();
+        self.placed_furnaces.clear();
+        self.projectiles.clear();
+        self.area_demolish.cancel();
+        self.area_demolish.active = false;
+        self.area_demolish.pending_job = None;
+        self.eat_state.cancel();
+        self.bow_drawing = false;
+        self.bow_draw_secs = 0.0;
+        self.respawn_pos = None;
+        self.wildlife.clear();
         self.sync_campfire_instances();
         self.minimap.invalidate();
         self.pending_voxel_damages.clear();
         self.standing_tree_bodies.clear();
         if self.game_mode == crate::chat::GameMode::Survival {
-            self.inventory.clear();
-            self.inventory.cursor_stack = None;
-            self.inventory.active_slot = 0;
+            self.inventory = crate::inventory::InventoryState::new_survival();
         }
         self.build.last_paint_pos = None;
         self.build.drag_start = None;
@@ -211,6 +234,68 @@ impl MirugengApp {
             }
         }
         world_hit.map(|(hp, hn)| (hp, hn, None))
+    }
+
+    /// Nişangahın baktığı yaban hayvanına saldırır; öldürülürse çiğ et düşürür.
+    pub(crate) fn try_attack_wildlife(&mut self) -> bool {
+        if !self.creatures_enabled {
+            return false;
+        }
+        let eye_f64 = self.player.eye_position_f64();
+        let eye = eye_f64.as_vec3();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, dist)) = self.wildlife.raycast_hit(eye, fwd, 4.5) else {
+            return false;
+        };
+        if let Some((hit_pos, _)) = self
+            .world
+            .raycast_solid_f64(eye_f64, fwd.as_dvec3(), dist as f64)
+        {
+            if (hit_pos - eye_f64).length() + 0.05 < dist as f64 {
+                return false;
+            }
+        }
+        let damage = match self.inventory.active_stack().map(|s| s.item) {
+            Some(crate::catalog::ITEM_IRON_SWORD) => 4,
+            Some(crate::catalog::ITEM_STONE_SWORD) => 3,
+            Some(crate::catalog::ITEM_WOOD_SWORD | crate::catalog::ITEM_STONE_AXE) => 2,
+            _ => 1,
+        };
+        self.vm_combo ^= 1;
+        self.swing_anim_t = 0.001;
+        self.vm_hitstop = 0.028;
+        self.vm_hit_flash = 1.0;
+        self.audio.play(crate::audio::SoundId::HitDirt);
+        if let Some((drop_pos, drops)) = self.wildlife.damage_entity(idx, damage, eye) {
+            let mut got_any = false;
+            for &(item, count) in drops {
+                let leftover = self.inventory.add_item(item, count);
+                let got = count.saturating_sub(leftover);
+                if got > 0 {
+                    let short = crate::catalog::CATALOG_ITEMS[item].short;
+                    self.toasts.push(
+                        format!("AVLANDI! +{got} {short}"),
+                        mirugeng_render::hud::HUD_GOLD,
+                    );
+                    got_any = true;
+                }
+                if leftover > 0 {
+                    let drop_mat = crate::inventory::material_for_item(item);
+                    self.debris.spawn_item_drop_with_delay(
+                        drop_pos,
+                        None,
+                        drop_mat,
+                        item,
+                        leftover,
+                        0.4,
+                    );
+                }
+            }
+            if got_any {
+                self.menu_dirty = true;
+            }
+        }
+        true
     }
 
     /// Statik flora örneğini (ağaç, kaya/taş/kütük, bitki) dünyadan söküp fiziksel `DetachedCluster` haline getirir.
@@ -308,6 +393,10 @@ impl MirugengApp {
             }
             FloraHitKind::Prop(sp) => {
                 let inst = self.flora_lists.get(sp).and_then(|l| l.get(idx)).copied()?;
+                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
+                let sc = inst.pos_scale[3];
+                let yaw = inst.rot_color[0];
+                let cl = build_prop_cluster(sp, pos, sc, yaw)?;
                 if remove_static {
                     if let Some(list) = self.flora_lists.get_mut(sp) {
                         if idx < list.len() {
@@ -315,10 +404,6 @@ impl MirugengApp {
                         }
                     }
                 }
-                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
-                let sc = inst.pos_scale[3];
-                let yaw = inst.rot_color[0];
-                let cl = build_prop_cluster(sp, pos, sc, yaw)?;
                 let sfx = if sp >= mirugeng_render::flora::SPECIES_PROP_LOG_BASE {
                     crate::audio::SoundId::HitWood
                 } else if (mirugeng_render::flora::SPECIES_PROP_ROCK_BASE
@@ -333,15 +418,19 @@ impl MirugengApp {
             }
             FloraHitKind::Plant(sp) => {
                 let inst = self.flora_lists.get(sp).and_then(|l| l.get(idx)).copied()?;
+                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
+                let cl = build_plant_cluster(sp, pos, inst.pos_scale[3])?;
                 if remove_static {
                     if let Some(list) = self.flora_lists.get_mut(sp) {
                         if idx < list.len() {
                             list.swap_remove(idx);
                         }
                     }
+                    for (item_id, count) in crate::flora_physics::plant_drop_items(sp, pos) {
+                        let _ = self.inventory.add_item(item_id, count);
+                    }
+                    self.menu_dirty = true;
                 }
-                let pos = Vec3::new(inst.pos_scale[0], inst.pos_scale[1], inst.pos_scale[2]);
-                let cl = build_plant_cluster(sp, pos, inst.pos_scale[3])?;
                 (cl, crate::audio::SoundId::HitDirt, vec![sp], inst.pos_scale)
             }
         };
@@ -1007,6 +1096,25 @@ impl MirugengApp {
                 return true;
             }
             if let Some((cl, sfx, _)) = self.extract_flora_as_cluster(kind, idx, true, false) {
+                if matches!(kind, crate::flora_physics::FloraHitKind::Plant(_)) {
+                    let origin = Vec3::from_array(cl.origin);
+                    let samples: Vec<([f32; 3], u8)> = cl
+                        .voxels
+                        .iter()
+                        .take(16)
+                        .map(|(v, m)| {
+                            let wp = origin
+                                + Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32)
+                                    * mirugeng_voxel::MICRO_VOXEL_M;
+                            (wp.to_array(), *m)
+                        })
+                        .collect();
+                    self.debris.spawn_carve_debris(&samples, hit_pos.as_vec3());
+                    self.mining.last_mat = mirugeng_voxel::material::LEAVES;
+                    self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
+                    self.audio.play(sfx);
+                    return true;
+                }
                 let (cl_origin, sub_chunks, sub_meta) =
                     self.register_cluster_body(cl, false, 0.0);
                 let Some(body_id) = self.debris.last_body_id() else {
@@ -1571,6 +1679,7 @@ impl MirugengApp {
     pub(crate) fn perform_gravity_throw(&mut self) {
         let (forward, _, _) = self.player.basis();
         if self.debris.throw_held_body(forward) {
+            self.vm_throw_t = 1.0;
             self.audio.play(crate::audio::SoundId::HitStone);
         }
     }
@@ -1582,53 +1691,95 @@ impl MirugengApp {
         res: mirugeng_voxel::editable_world::CarveResult,
         center: Vec3,
     ) {
+        let aabb_min = (center - Vec3::splat(2.5)).as_dvec3();
+        let aabb_max = (center + Vec3::splat(2.5)).as_dvec3();
+        self.apply_carve_result_with_bounds(res, center, aabb_min, aabb_max);
+    }
+
+    pub(crate) fn apply_carve_result_with_bounds(
+        &mut self,
+        res: mirugeng_voxel::editable_world::CarveResult,
+        center: Vec3,
+        aabb_min: DVec3,
+        aabb_max: DVec3,
+    ) {
         self.gi_dirty = true;
         if res.carved_voxels > 0 {
-            self.world.seed_water_flow_near(center, 2.2);
+            let water_rad = ((aabb_max - aabb_min).length() as f32 * 0.5).max(2.2);
+            self.world.drain_unsupported_sources_near(center, water_rad);
+            self.world.seed_water_flow_near(center, water_rad);
+            // #11 Desteksiz kalan bitki/çimen/nesneleri kır ve eşyalarını düşür
+            let unsupported = crate::flora_physics::collect_unsupported_flora_in_aabb(
+                &self.flora_lists[..],
+                aabb_min,
+                aabb_max,
+                |p| self.world.is_solid_at_f64(p),
+            );
+            if !unsupported.is_empty() {
+                let mut touched = false;
+                for (sp, ps) in unsupported {
+                    if let Some(list) = self.flora_lists.get_mut(sp) {
+                        if let Some(i) = list.iter().position(|inst| {
+                            (inst.pos_scale[0] - ps[0]).abs() < 0.05
+                                && (inst.pos_scale[1] - ps[1]).abs() < 0.05
+                                && (inst.pos_scale[2] - ps[2]).abs() < 0.05
+                        }) {
+                            list.swap_remove(i);
+                            touched = true;
+                        }
+                    }
+                    let wp = Vec3::new(ps[0], ps[1], ps[2]);
+                    self.flora_streamer.mark_removed(wp);
+                    self.static_flora_colliders.remove_at(ps);
+                    if let Some(state) = self.render.as_mut() {
+                        state.pipeline.remove_static_flora_instance(sp, ps);
+                    }
+                    let drops = if sp < mirugeng_render::flora::SPECIES_PROP_BASE
+                        || sp >= mirugeng_render::flora::SPECIES_CREATURE_BASE
+                    {
+                        crate::flora_physics::plant_drop_items(sp, wp)
+                    } else {
+                        crate::flora_physics::prop_drop_items(sp, wp)
+                    };
+                    for (item_id, count) in drops {
+                        let _ = self.inventory.add_item(item_id, count);
+                    }
+                }
+                if touched {
+                    self.menu_dirty = true;
+                }
+            }
+            // #15 SWE sync'i sadece ıslak alan yakınında çalıştır + konsol spam'ini sustur
             if let Some(grid) = self.swe_grid.as_mut() {
-                if let Some((gx, gz)) = grid.world_to_cell(center) {
-                    let sleeping_before = grid.is_sleeping();
-                    let old_h = grid.cell(gx, gz).map(|c| c.terrain_h).unwrap_or(0.0);
-                    let old_d = grid.cell(gx, gz).map(|c| c.water_depth).unwrap_or(0.0);
-                    let rad_c = 18usize; // +2+ padding around typical carve radius @ 6.25 cm
-                    let min_gx = gx.saturating_sub(rad_c);
-                    let max_gx = (gx + rad_c).min(grid.width().saturating_sub(1));
-                    let min_gz = gz.saturating_sub(rad_c);
-                    let max_gz = (gz + rad_c).min(grid.depth().saturating_sub(1));
+                let (gx, gz) = grid.world_to_cell(center);
+                let rad_c = 10i32;
+                let mut near_wet = false;
+                'wet_check: for dz in -rad_c..=rad_c {
+                    for dx in -rad_c..=rad_c {
+                        if grid
+                            .get_cell(gx + dx, gz + dz)
+                            .is_some_and(|c| c.water_depth > 0.005)
+                        {
+                            near_wet = true;
+                            break 'wet_check;
+                        }
+                    }
+                }
+                if near_wet {
                     let cvy = (center.y / mirugeng_voxel::MICRO_VOXEL_M).floor() as i32;
-                    let y0 = (cvy - 24).max(16);
-                    let y1 = cvy + 24;
-                    grid.sync_terrain_from_world(
+                    let y0 = (cvy - 16).max(16);
+                    let y1 = cvy + 16;
+                    grid.sync_terrain_aabb_world(
                         &self.world,
-                        min_gx,
-                        max_gx,
-                        min_gz,
-                        max_gz,
+                        gx - rad_c,
+                        gx + rad_c,
+                        gz - rad_c,
+                        gz + rad_c,
                         y0,
                         y1,
                     );
                     self.swe_baked_after_sleep = false;
-                    // 1e-5 fark kontrolüne takılmadan koşulsuz uyandır!
                     grid.wake();
-                    let new_h = grid.cell(gx, gz).map(|c| c.terrain_h).unwrap_or(0.0);
-                    let mut min_th = f32::MAX;
-                    let mut max_pit_d = 0.0f32;
-                    let mut pit_vol = 0.0f64;
-                    let area = (grid.cell_size_m() * grid.cell_size_m()) as f64;
-                    for cz in min_gz..=max_gz {
-                        for cx in min_gx..=max_gx {
-                            if let Some(c) = grid.cell(cx, cz) {
-                                min_th = min_th.min(c.terrain_h);
-                                max_pit_d = max_pit_d.max(c.water_depth);
-                                pit_vol += c.water_depth as f64 * area;
-                            }
-                        }
-                    }
-                    eprintln!(
-                        "[SWE-CARVE] ({gx},{gz}) old_h={old_h:.3} new_h={new_h:.3} depth={old_d:.3} min_th={min_th:.3} max_pit_d={max_pit_d:.4} pit_vol={pit_vol:.6} sleep={sleeping_before}->{} particles={}",
-                        grid.is_sleeping(),
-                        grid.active_particles()
-                    );
                 }
             }
         }
@@ -1977,13 +2128,41 @@ impl MirugengApp {
             }
         }
 
-        if tick.added.is_empty() {
-            return (0, evict_count);
-        }
-
         const MAX_SYNC_REMESH_PER_FRAME: usize = 4;
         let mut sync_remesh_count = 0usize;
         let mut upload_count = 0usize;
+
+        // Önceki karelerde MAX_SYNC_REMESH_PER_FRAME bütçesine takılan düzenlenmiş LOD 0 chunk'larını
+        // her kare bütçeli olarak tamamla (aksi halde `pending_coarse_lod0` yalnızca LOD 1..4'ü yeniler
+        // ve bu LOD 0 chunk'ları GPU'ya hiç yüklenmeden kaybolur!).
+        while sync_remesh_count < MAX_SYNC_REMESH_PER_FRAME {
+            let Some((cx, cy, cz)) = self.pending_lod0_remesh.pop_front() else {
+                break;
+            };
+            let ckey = (0u8, cx, cy, cz);
+            if !self.streamer.is_loaded(ckey) {
+                continue;
+            }
+            let mesh_opt = if self.world.is_edited_lod0((cx, cy, cz)) {
+                self.world.remesh_lod0((cx, cy, cz))
+            } else if self.world.has_voxel_deltas((cx, cy, cz)) {
+                self.world.ensure_streamed_lod0_from_deltas((cx, cy, cz))
+            } else {
+                self.world.remesh_lod0((cx, cy, cz))
+            };
+            sync_remesh_count += 1;
+            if let Some((origin, mesh)) = mesh_opt {
+                if !mesh.is_empty() {
+                    self.queue_gpu_upload(ckey, origin, mirugeng_voxel::MICRO_VOXEL_M, mesh);
+                    upload_count += 1;
+                }
+            }
+        }
+
+        if tick.added.is_empty() {
+            return (upload_count, evict_count);
+        }
+
         for res in tick.added {
             let (lod, cx, cy, cz) = res.key;
             if lod == 0 && self.world.is_edited_lod0((cx, cy, cz)) {
@@ -1996,6 +2175,9 @@ impl MirugengApp {
                         }
                     }
                 } else {
+                    if !self.pending_lod0_remesh.contains(&(cx, cy, cz)) {
+                        self.pending_lod0_remesh.push_back((cx, cy, cz));
+                    }
                     self.pending_coarse_lod0.insert((cx, cy, cz));
                     if self.coarse_remesh_timer <= 0.0 {
                         self.coarse_remesh_timer = 0.05;
@@ -2018,6 +2200,9 @@ impl MirugengApp {
                         }
                     }
                 } else {
+                    if !self.pending_lod0_remesh.contains(&(cx, cy, cz)) {
+                        self.pending_lod0_remesh.push_back((cx, cy, cz));
+                    }
                     self.pending_coarse_lod0.insert((cx, cy, cz));
                     if self.coarse_remesh_timer <= 0.0 {
                         self.coarse_remesh_timer = 0.05;
@@ -2045,6 +2230,9 @@ impl MirugengApp {
                             }
                         }
                     } else {
+                        if !self.pending_lod0_remesh.contains(&(cx, cy, cz)) {
+                            self.pending_lod0_remesh.push_back((cx, cy, cz));
+                        }
                         self.pending_coarse_lod0.insert((cx, cy, cz));
                         if self.coarse_remesh_timer <= 0.0 {
                             self.coarse_remesh_timer = 0.05;

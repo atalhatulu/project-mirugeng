@@ -326,27 +326,26 @@ impl DebrisSystem {
                     let normal = if (t - t0).abs() < 1e-4 {
                         enter_normal
                     } else {
-                        let inv_vox = 1.0 / (MICRO_VOXEL_M as f64);
-                        let ox = b.origin.x as f64;
-                        let oy = b.origin.y as f64;
-                        let oz = b.origin.z as f64;
+                        let inv_vox = 1.0 / MICRO_VOXEL_M;
+                        let cur_lp = b.world_to_local(p.as_vec3());
+                        let prv_lp = b.world_to_local(prev_p.as_vec3());
                         let cur_v = [
-                            ((p.x - ox) * inv_vox).floor() as i32,
-                            ((p.y - oy) * inv_vox).floor() as i32,
-                            ((p.z - oz) * inv_vox).floor() as i32,
+                            (cur_lp.x * inv_vox).floor() as i32,
+                            (cur_lp.y * inv_vox).floor() as i32,
+                            (cur_lp.z * inv_vox).floor() as i32,
                         ];
                         let prv_v = [
-                            ((prev_p.x - ox) * inv_vox).floor() as i32,
-                            ((prev_p.y - oy) * inv_vox).floor() as i32,
-                            ((prev_p.z - oz) * inv_vox).floor() as i32,
+                            (prv_lp.x * inv_vox).floor() as i32,
+                            (prv_lp.y * inv_vox).floor() as i32,
+                            (prv_lp.z * inv_vox).floor() as i32,
                         ];
-                        let diff = Vec3::new(
+                        let diff_local = Vec3::new(
                             (prv_v[0] - cur_v[0]) as f32,
                             (prv_v[1] - cur_v[1]) as f32,
                             (prv_v[2] - cur_v[2]) as f32,
                         );
-                        if diff.length_squared() > 0.1 {
-                            diff.normalize()
+                        if diff_local.length_squared() > 0.1 {
+                            (b.rot * diff_local).normalize_or_zero()
                         } else {
                             (-dir_f32).normalize_or_zero()
                         }
@@ -569,6 +568,8 @@ impl DebrisSystem {
             b.held_unearth_s = 0.0;
             b.resting = false;
             b.anchored = false;
+            b.hinge_world = None;
+            b.hinge_ang_vel = 0.0;
             b.ground_contact_prev = false;
             b.vel = Vec3::ZERO;
             b.age = 0.0;
@@ -868,15 +869,21 @@ impl DebrisSystem {
         rot: Quat,
     ) -> Vec<(u8, i32, i32, i32)> {
         let mut overflow_evict = Vec::new();
-        if self.falling_bodies.len() >= 24 {
-            if let Some(pos) = self
+        while self.falling_bodies.len() >= 24 {
+            let evict_pos = self
                 .falling_bodies
                 .iter()
-                .position(|b| b.resting && !b.held)
-            {
-                let old = self.falling_bodies.remove(pos);
-                overflow_evict.extend(old.sub_chunks.into_iter().map(|(k, _, _)| k));
-            }
+                .position(|b| b.resting && !b.held && !b.anchored)
+                .or_else(|| {
+                    self.falling_bodies
+                        .iter()
+                        .position(|b| !b.held && !b.anchored && !b.is_felled_tree)
+                });
+            let Some(pos) = evict_pos else {
+                break;
+            };
+            let old = self.falling_bodies.remove(pos);
+            overflow_evict.extend(old.sub_chunks.into_iter().map(|(k, _, _)| k));
         }
         let id = self.next_body_id;
         self.next_body_id = self.next_body_id.wrapping_add(1).max(1);

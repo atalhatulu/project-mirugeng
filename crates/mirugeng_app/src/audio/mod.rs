@@ -134,6 +134,9 @@ impl SoundId {
 /// 0..1 ayar kaydırıcısını algısal olarak dengeli doğrusal kazanca çevirir (0'da tam sessizlik).
 #[inline]
 pub fn slider_to_gain(slider: f32) -> f32 {
+    if !slider.is_finite() {
+        return 0.0;
+    }
     let s = slider.clamp(0.0, 1.0);
     if s <= 0.001 {
         0.0
@@ -143,9 +146,11 @@ pub fn slider_to_gain(slider: f32) -> f32 {
 }
 
 pub struct AudioSystem {
+    // `_stream` MUST be declared first so Rust drops/stops the audio thread
+    // before `buffers` and `mixer` are dropped (prevents RT-thread deallocation).
+    _stream: Option<cpal::Stream>,
     mixer: Arc<Mutex<MixerState>>,
     buffers: [Arc<[f32]>; SoundId::COUNT],
-    _stream: Option<cpal::Stream>,
     pub master_volume: f32,
     pub sfx_volume: f32,
     pub ambience_volume: f32,
@@ -184,21 +189,28 @@ impl AudioSystem {
                 None,
             ),
             cpal::SampleFormat::I16 => {
-                let mut tmp = vec![0.0f32; 4096];
+                const RT_TMP_CAP: usize = 16_384;
+                let mut tmp = vec![0.0f32; RT_TMP_CAP];
+                let ch = channels.max(1);
+                let chunk_len = (RT_TMP_CAP / ch).max(1) * ch;
                 device.build_output_stream(
                     &config.into(),
                     move |data: &mut [i16], _| {
-                        if tmp.len() < data.len() {
-                            tmp.resize(data.len(), 0.0);
-                        }
-                        let buf = &mut tmp[..data.len()];
                         if let Some(mut m) = mixer_cb.try_lock() {
-                            m.render_stereo_frames(buf, channels);
+                            for chunk in data.chunks_mut(chunk_len) {
+                                let buf = &mut tmp[..chunk.len()];
+                                m.render_stereo_frames(buf, channels);
+                                for (dst, &src) in chunk.iter_mut().zip(buf.iter()) {
+                                    let s = if src.is_finite() {
+                                        src.clamp(-1.0, 1.0)
+                                    } else {
+                                        0.0
+                                    };
+                                    *dst = (s * i16::MAX as f32) as i16;
+                                }
+                            }
                         } else {
-                            buf.fill(0.0);
-                        }
-                        for (dst, &src) in data.iter_mut().zip(buf.iter()) {
-                            *dst = (src.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+                            data.fill(0);
                         }
                     },
                     err_fn,
@@ -206,21 +218,28 @@ impl AudioSystem {
                 )
             }
             cpal::SampleFormat::U16 => {
-                let mut tmp = vec![0.0f32; 4096];
+                const RT_TMP_CAP: usize = 16_384;
+                let mut tmp = vec![0.0f32; RT_TMP_CAP];
+                let ch = channels.max(1);
+                let chunk_len = (RT_TMP_CAP / ch).max(1) * ch;
                 device.build_output_stream(
                     &config.into(),
                     move |data: &mut [u16], _| {
-                        if tmp.len() < data.len() {
-                            tmp.resize(data.len(), 0.0);
-                        }
-                        let buf = &mut tmp[..data.len()];
                         if let Some(mut m) = mixer_cb.try_lock() {
-                            m.render_stereo_frames(buf, channels);
+                            for chunk in data.chunks_mut(chunk_len) {
+                                let buf = &mut tmp[..chunk.len()];
+                                m.render_stereo_frames(buf, channels);
+                                for (dst, &src) in chunk.iter_mut().zip(buf.iter()) {
+                                    let s = if src.is_finite() {
+                                        src.clamp(-1.0, 1.0)
+                                    } else {
+                                        0.0
+                                    };
+                                    *dst = ((s * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                                }
+                            }
                         } else {
-                            buf.fill(0.0);
-                        }
-                        for (dst, &src) in data.iter_mut().zip(buf.iter()) {
-                            *dst = ((src.clamp(-1.0, 1.0) * 0.5 + 0.5) * u16::MAX as f32) as u16;
+                            data.fill(u16::MAX / 2);
                         }
                     },
                     err_fn,
@@ -275,12 +294,22 @@ impl AudioSystem {
             | SoundId::BlockBreak => (0.10, 0.14),
             _ => (0.06, 0.14),
         };
+        let safe_gain = if gain_scale.is_finite() {
+            gain_scale.clamp(0.05, 1.6)
+        } else {
+            1.0
+        };
+        let safe_pan = if pan.is_finite() {
+            pan.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         let mut m = self.mixer.lock();
         m.spawn_voice(
             buf,
             id.bus(),
-            gain_scale.clamp(0.05, 1.6),
-            pan,
+            safe_gain,
+            safe_pan,
             pitch_j,
             gain_j,
             id.duck_strength(),
@@ -295,9 +324,21 @@ impl AudioSystem {
         underwater: bool,
     ) {
         let mut m = self.mixer.lock();
-        m.ambience.wind_target = (wind_speed / 12.0).clamp(0.08, 1.0);
-        m.ambience.rain_target = rain_intensity.clamp(0.0, 1.0);
-        m.ambience.altitude_target = altitude_m;
+        m.ambience.wind_target = if wind_speed.is_finite() {
+            (wind_speed / 12.0).clamp(0.08, 1.0)
+        } else {
+            0.08
+        };
+        m.ambience.rain_target = if rain_intensity.is_finite() {
+            rain_intensity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        m.ambience.altitude_target = if altitude_m.is_finite() {
+            altitude_m.clamp(-1000.0, 20_000.0)
+        } else {
+            68.0
+        };
         m.ambience.underwater_target = if underwater { 1.0 } else { 0.0 };
     }
 

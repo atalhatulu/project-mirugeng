@@ -25,7 +25,8 @@ pub struct Recipe {
 // 10=LightOrb 11=MirrorBlock 12=Prism 13=StoneAxe 14=StonePickaxe 15=Berry
 // 16=WoodAxe 17=WoodPickaxe 18=WoodShovel 19=StoneShovel 20=StoneSword 21=WoodSword
 // 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
-pub const RECIPES: [Recipe; 22] = [
+// 31=WaterBucket 32=RawMeat 33=Bed 34=Door 35=Furnace 36=Fiber 37=Seeds 38=Petal 39=Stick 40=Leather 41=Wool 42=Bow 43=Arrow
+pub const RECIPES: [Recipe; 28] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
@@ -205,6 +206,54 @@ pub const RECIPES: [Recipe; 22] = [
         requires_campfire: false,
         inputs: &[(crate::catalog::ITEM_IRON_INGOT, 3)],
     },
+    Recipe {
+        name: "YATAK",
+        output: crate::catalog::ITEM_BED,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: false,
+        inputs: &[(2, 6)],
+    },
+    Recipe {
+        name: "KAPI",
+        output: crate::catalog::ITEM_DOOR,
+        output_count: 1,
+        category: RecipeCategory::Building,
+        requires_campfire: false,
+        inputs: &[(2, 4)],
+    },
+    Recipe {
+        name: "PISMIS ET",
+        output: crate::catalog::ITEM_COOKED_FOOD,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: true,
+        inputs: &[(crate::catalog::ITEM_RAW_MEAT, 1)],
+    },
+    Recipe {
+        name: "TAS OCAK",
+        output: crate::catalog::ITEM_FURNACE,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: false,
+        inputs: &[(1, 8)],
+    },
+    Recipe {
+        name: "YAY",
+        output: crate::catalog::ITEM_BOW,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 3), (crate::catalog::ITEM_FIBER, 3)],
+    },
+    Recipe {
+        name: "OK",
+        output: crate::catalog::ITEM_ARROW,
+        output_count: 4,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 1), (1, 1)],
+    },
 ];
 
 impl InventoryState {
@@ -356,6 +405,7 @@ impl crate::MirugengApp {
                         | crate::catalog::ItemRole::IronShovel
                         | crate::catalog::ItemRole::IronSword
                         | crate::catalog::ItemRole::WaterBucket
+                        | crate::catalog::ItemRole::Bow
                 )
             ) {
                 if let Some(slot) = self.inventory.slots[..crate::inventory::INV_HOTBAR_SLOTS]

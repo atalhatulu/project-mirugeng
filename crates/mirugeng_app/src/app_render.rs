@@ -77,6 +77,7 @@ impl MirugengApp {
             } else {
                 &self.pressed_keys
             };
+            self.player.update_sprint_exhaustion(self.vitals.energy);
             self.player.update_with_terrain_queries_f64(
                 dt,
                 move_keys,
@@ -127,7 +128,7 @@ impl MirugengApp {
                 if let Some((hp, hn)) = self.raycast_break_target().map(|(p, n, _)| (p, n)) {
                     let (bmin, bmax, _) = self.resolve_single_build_box(hp, hn);
                     let center = (bmin + bmax) * 0.5;
-                    let min_step = (self.build.size_m().min_element() as f64) * 0.75;
+                    let min_step = (self.build.size_m().min_element() as f64) * 1.05;
                     let moved_enough = self
                         .build
                         .last_paint_pos
@@ -199,11 +200,11 @@ impl MirugengApp {
                 self.swe_mesh_buf = batch;
             }
             self.water_flow_accum += dt;
-            if self.water_flow_accum >= 0.13 && self.world.active_water_frontier() > 0 {
+            if self.water_flow_accum >= 0.05 && self.world.active_water_frontier() > 0 {
                 self.water_flow_accum = 0.0;
                 let flow = self
                     .world
-                    .step_water_flow(self.player.feet_position_f32(), 180, 3);
+                    .step_water_flow(self.player.feet_position_f32(), 768, 8);
                 if !flow.dirty_chunks.is_empty() {
                     self.gi_dirty = true;
                     let mut dirty_lod0 = Vec::new();
@@ -222,7 +223,7 @@ impl MirugengApp {
                 }
                 for sp in flow.splash_points {
                     self.debris
-                        .spawn_water_foam_cubes(sp + Vec3::Y * 0.04, 0.85, 2);
+                        .spawn_water_foam_cubes(sp + Vec3::Y * 0.04, 0.85, 4);
                 }
             }
             let flora_solid_ref = &self.static_flora_colliders;
@@ -249,6 +250,55 @@ impl MirugengApp {
                     }
                 }
             }
+            let mut wildlife_dirty = false;
+            if self.creatures_enabled {
+                self.wildlife
+                    .ensure_spawned_around(self.player.feet_position_f32(), self.seed);
+                self.wildlife
+                    .update(dt, self.player.feet_position_f32(), self.seed);
+                for sp in [
+                    mirugeng_render::flora::SPECIES_ANIMAL_RABBIT,
+                    mirugeng_render::flora::SPECIES_ANIMAL_DEER,
+                    mirugeng_render::flora::SPECIES_ANIMAL_FISH,
+                    mirugeng_render::flora::SPECIES_ANIMAL_SHEEP,
+                    mirugeng_render::flora::SPECIES_ANIMAL_COW,
+                ] {
+                    if let Some(list) = self.flora_lists.get_mut(sp) {
+                        list.clear();
+                    }
+                }
+                self.wildlife.append_flora_instances(&mut self.flora_lists[..]);
+                wildlife_dirty = true;
+            } else {
+                for sp in [
+                    mirugeng_render::flora::SPECIES_ANIMAL_RABBIT,
+                    mirugeng_render::flora::SPECIES_ANIMAL_DEER,
+                    mirugeng_render::flora::SPECIES_ANIMAL_FISH,
+                    mirugeng_render::flora::SPECIES_ANIMAL_SHEEP,
+                    mirugeng_render::flora::SPECIES_ANIMAL_COW,
+                ] {
+                    if let Some(list) = self.flora_lists.get_mut(sp) {
+                        if !list.is_empty() {
+                            list.clear();
+                            wildlife_dirty = true;
+                        }
+                    }
+                }
+            }
+            if let Some(list) = self.flora_lists.get_mut(mirugeng_render::flora::SPECIES_PROJECTILE_ARROW) {
+                if !list.is_empty() {
+                    list.clear();
+                    wildlife_dirty = true;
+                }
+            }
+            self.projectiles.append_flora_instances(&mut self.flora_lists[..]);
+            if self
+                .flora_lists
+                .get(mirugeng_render::flora::SPECIES_PROJECTILE_ARROW)
+                .is_some_and(|l| !l.is_empty())
+            {
+                wildlife_dirty = true;
+            }
             let mut debris_dirty = self.debris.update(dt, |p| {
                 self.world.is_solid_at_f64(p) || flora_solid_ref.is_solid_point(p)
             });
@@ -258,17 +308,25 @@ impl MirugengApp {
                 self.torch_fx_accum = 0.0;
                 let wind_v = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
                 let mut nearest_campfire_d = f32::MAX;
-                for t in self.placed_torches.iter().take(24) {
-                    let d2 = (t.flame_pos - eye_now).length_squared();
-                    if d2 <= 32.0 * 32.0 {
-                        if t.is_campfire {
-                            self.debris.spawn_campfire_flame(t.flame_pos, wind_v);
-                            nearest_campfire_d = nearest_campfire_d.min(d2.sqrt());
-                        } else {
-                            self.debris.spawn_torch_flame(t.flame_pos, wind_v);
-                        }
-                        debris_dirty = true;
+                let mut nearby_torches: Vec<(f32, usize)> = self
+                    .placed_torches
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, t)| {
+                        let d2 = (t.flame_pos - eye_now).length_squared();
+                        (d2 <= 32.0 * 32.0).then_some((d2, idx))
+                    })
+                    .collect();
+                nearby_torches.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for (d2, idx) in nearby_torches.into_iter().take(24) {
+                    let t = &self.placed_torches[idx];
+                    if t.is_campfire {
+                        self.debris.spawn_campfire_flame(t.flame_pos, wind_v);
+                        nearest_campfire_d = nearest_campfire_d.min(d2.sqrt());
+                    } else {
+                        self.debris.spawn_torch_flame(t.flame_pos, wind_v);
                     }
+                    debris_dirty = true;
                 }
                 if nearest_campfire_d < 10.0 && (self.total_frames % 54 == 0) {
                     let gain = (1.0 - nearest_campfire_d / 10.0).clamp(0.08, 1.0) * 0.40;
@@ -331,7 +389,7 @@ impl MirugengApp {
                     static FLORA_GPU_PENDING: Cell<bool> = const { Cell::new(false) };
                 }
                 let t_fl = Instant::now();
-                let updated = self.trees_enabled
+                let updated = (self.trees_enabled || self.plants_enabled || self.props_enabled)
                     && self
                         .flora_streamer
                         .update(self.player.feet_position_f32(), &mut self.flora_lists);
@@ -350,6 +408,10 @@ impl MirugengApp {
                     flora_stream_ms = t_fl.elapsed().as_secs_f32() * 1000.0;
                 }
             }
+            if !swe_evict_keys.is_empty() {
+                self.pending_gpu_chunk_uploads
+                    .retain(|e| !swe_evict_keys.contains(&e.0));
+            }
             if let Some(state) = self.render.as_mut() {
                 for m in moved_bodies {
                     state.pipeline.set_dynamic_chunk_transform(
@@ -364,6 +426,14 @@ impl MirugengApp {
                 if !cluster_impacts.is_empty() || !scrape_events.is_empty() || !swe_evict_keys.is_empty() {
                     let evict_keys: Vec<_> = cluster_impacts
                         .iter()
+                        .filter(|im| {
+                            // Yeniden meshlenecek gövdelerin eski GPU anahtarları remesh bütçesine
+                            // girdikleri karede (atomik) boşaltılır; aksi halde görünmez kalırlar.
+                            !(im.granular_pile.is_none()
+                                && im.shatter_shards.is_empty()
+                                && !im.shatter_all
+                                && im.remesh_body)
+                        })
                         .flat_map(|im| im.evict_keys.iter().copied())
                         .chain(scrape_events.iter().flat_map(|sc| sc.evict_keys.iter().copied()))
                         .chain(swe_evict_keys.iter().copied())
@@ -373,6 +443,7 @@ impl MirugengApp {
                     }
                 }
                 if debris_dirty
+                    || wildlife_dirty
                     || swe_visual_dirty
                     || !cluster_impacts.is_empty()
                     || !scrape_events.is_empty()
@@ -394,9 +465,9 @@ impl MirugengApp {
                                 [mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
                             SWE_FOAM_BUF.with(|cell| {
                                 let mut foam_buf = cell.borrow_mut();
-                                grid.fill_foam_cubes(0.34, &mut foam_buf);
+                                grid.fill_foam_cubes(0.58, &mut foam_buf);
                                 for fc in foam_buf.iter().take(MAX_FOAM_CUBES) {
-                                    let sc = (fc.size_m / 0.14).clamp(0.18, 0.90 * cell_sc);
+                                    let sc = (fc.size_m / 0.14).clamp(0.14, 0.72 * cell_sc);
                                     let col_rgb = if fc.is_airborne {
                                         let h = fc.id
                                             .wrapping_mul(747796405)
@@ -404,10 +475,10 @@ impl MirugengApp {
                                         if (h % 10) < 6 {
                                             [0.065, 0.46, 0.49]
                                         } else {
-                                            [0.92, 0.97, 1.00]
+                                            [0.82, 0.93, 0.96]
                                         }
                                     } else {
-                                        [0.92, 0.97, 1.00]
+                                        [0.64, 0.85, 0.89]
                                     };
                                     dst.push(mirugeng_render::flora::FloraInstance {
                                         pos_scale: [fc.pos.x, fc.pos.y, fc.pos.z, sc],
@@ -494,6 +565,7 @@ impl MirugengApp {
             let mut impact_erode_budget = 2usize;
             let mut impact_remesh_budget = 1usize;
             for im in cluster_impacts {
+                let mut did_erode = false;
                 if im.erode_depth_vox > 0 && impact_erode_budget > 0 {
                     impact_erode_budget -= 1;
                     let eroded = if let Some(ref occ) = im.footprint_occ {
@@ -518,6 +590,7 @@ impl MirugengApp {
                         )
                     };
                     if eroded.carved_voxels > 0 {
+                        did_erode = true;
                         self.apply_carve_result(eroded, im.impact_center.as_vec3());
                     }
                 }
@@ -556,12 +629,41 @@ impl MirugengApp {
                             drop_items,
                         );
                     }
-                } else if !im.shatter_all && im.remesh_body && impact_remesh_budget > 0 {
-                    impact_remesh_budget -= 1;
+                } else if !im.shatter_all && im.remesh_body {
                     let mut settled = im.land_origin;
-                    // Aşınan taban izin içine tam otursun (havada kalma 0!)
-                    settled.y -= (im.erode_depth_vox.max(0) as f32) * mirugeng_voxel::MICRO_VOXEL_M * 0.5;
-                    self.remesh_settled_body(im.body_id, settled, false, true);
+                    // Aşınan taban izin içine tam otursun (yalnızca gerçekten aşındıysa)
+                    if did_erode {
+                        settled.y -=
+                            (im.erode_depth_vox.max(0) as f32) * mirugeng_voxel::MICRO_VOXEL_M * 0.5;
+                    }
+                    if impact_remesh_budget > 0 {
+                        impact_remesh_budget -= 1;
+                        if !im.evict_keys.is_empty() {
+                            if let Some(state) = self.render.as_mut() {
+                                state.pipeline.evict_chunks(&state.ctx, &im.evict_keys);
+                            }
+                        }
+                        self.remesh_settled_body(im.body_id, settled, false, true);
+                    } else {
+                        if let Some(existing) = self
+                            .pending_impact_remeshes
+                            .iter_mut()
+                            .find(|(bid, _, _)| *bid == im.body_id)
+                        {
+                            existing.1 = settled;
+                            for k in im.evict_keys {
+                                if !existing.2.contains(&k) {
+                                    existing.2.push(k);
+                                }
+                            }
+                        } else {
+                            self.pending_impact_remeshes.push_back((
+                                im.body_id,
+                                settled,
+                                im.evict_keys,
+                            ));
+                        }
+                    }
                 }
                 if im.erode_depth_vox == 0 {
                     let sfx = if matches!(
@@ -576,6 +678,19 @@ impl MirugengApp {
                     };
                     self.audio.play(sfx);
                 }
+            }
+            while impact_remesh_budget > 0 {
+                let Some((body_id, settled, evict_keys)) = self.pending_impact_remeshes.pop_front()
+                else {
+                    break;
+                };
+                impact_remesh_budget -= 1;
+                if !evict_keys.is_empty() {
+                    if let Some(state) = self.render.as_mut() {
+                        state.pipeline.evict_chunks(&state.ctx, &evict_keys);
+                    }
+                }
+                self.remesh_settled_body(body_id, settled, false, true);
             }
             self.update_distant_phys_lod(self.player.eye_position_f64().as_vec3());
             if self.total_frames % 4 == 0 && self.debris.active_moving_body_count() < 8 {
@@ -601,7 +716,7 @@ impl MirugengApp {
         let t_async = Instant::now();
         self.poll_async_world_jobs();
         let async_poll_ms = t_async.elapsed().as_secs_f32() * 1000.0;
-        {
+        if !ui_blocking {
             let eye = self.player.eye_position();
             self.weather.update(dt, eye.x, eye.y, eye.z, self.seed);
         }
@@ -711,11 +826,13 @@ impl MirugengApp {
         // 1 tam gün-gece döngüsü = 48 dakika (2880 saniye), T tuşuyla 1x / 2x / 5x / 10x hızlanır
         const DAY_CYCLE_SECONDS: f32 = 48.0 * 60.0;
         const SUN_RAD_PER_SEC: f32 = std::f32::consts::TAU / DAY_CYCLE_SECONDS;
-        if self.auto_sun {
-            self.sun_angle =
-                (self.sun_angle + dt * SUN_RAD_PER_SEC * self.time_scale).rem_euclid(std::f32::consts::TAU);
+        if !ui_blocking {
+            if self.auto_sun {
+                self.sun_angle = (self.sun_angle + dt * SUN_RAD_PER_SEC * self.time_scale)
+                    .rem_euclid(std::f32::consts::TAU);
+            }
+            self.world_time += dt * self.time_scale;
         }
-        self.world_time += dt * self.time_scale;
         if self.equip_anim_t < 1.0 {
             self.equip_anim_t = (self.equip_anim_t + dt * 4.8).min(1.0);
         }
@@ -731,12 +848,182 @@ impl MirugengApp {
         self.vm_prev_pitch = self.player.pitch;
         let target_sx = (-dyaw * 2.2).clamp(-1.0, 1.0);
         let target_sy = (dpitch * 2.2).clamp(-1.0, 1.0);
-        let sway_k = (dt * 12.0).min(1.0);
+        let sway_k = 1.0 - (-14.0 * dt).exp();
         self.vm_sway_x += (target_sx - self.vm_sway_x) * sway_k;
         self.vm_sway_y += (target_sy - self.vm_sway_y) * sway_k;
         self.vm_hit_flash = (self.vm_hit_flash - dt * 11.0).max(0.0);
+        self.vm_throw_t = (self.vm_throw_t - dt * 4.5).max(0.0);
         if self.vm_hitstop > 0.0 {
             self.vm_hitstop = (self.vm_hitstop - dt).max(0.0);
+        }
+        static PREV_EAT_PITCH_DIP: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
+        static FURNACE_FX_ACCUM: std::sync::atomic::AtomicU32 =
+            std::sync::atomic::AtomicU32::new(0);
+
+        if !ui_blocking {
+            if self.bow_drawing {
+                self.bow_draw_secs = (self.bow_draw_secs + dt).min(crate::projectiles::BOW_MAX_DRAW_SECS);
+            }
+            // Yemek yeme animasyonu tik'i
+            if self.eat_state.is_eating() {
+                let cur_slot = self.inventory.active_slot;
+                let cur_item = self.inventory.active_stack().map(|s| s.item);
+                let er = self.eat_state.tick(dt, cur_slot, cur_item);
+                let prev_dip = f32::from_bits(
+                    PREV_EAT_PITCH_DIP.load(std::sync::atomic::Ordering::Relaxed),
+                );
+                let next_dip = if er.finished { 0.0 } else { er.camera_pitch_dip };
+                let delta_dip = next_dip - prev_dip;
+                if delta_dip.abs() > 1e-6 {
+                    self.player.pitch = (self.player.pitch + delta_dip).clamp(-1.55, 1.55);
+                }
+                PREV_EAT_PITCH_DIP.store(
+                    next_dip.to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                if er.bite_triggered {
+                    self.audio.play(crate::audio::SoundId::HitDirt);
+                }
+                if er.finished {
+                    if let Some(item_id) = er.item_consumed {
+                        if self.inventory.remove_item(item_id, 1) {
+                            match item_id {
+                                crate::catalog::ITEM_COOKED_FOOD => {
+                                    self.vitals.consume_food(70.0, 25.0, 35.0);
+                                    self.toasts.push("+70 ACLIK +25 SU +35 CAN", mirugeng_render::hud::HUD_GOLD);
+                                }
+                                crate::catalog::ITEM_RAW_MEAT => {
+                                    self.vitals.consume_food(12.0, 0.0, 2.0);
+                                    self.toasts.push("+12 ACLIK +2 CAN", mirugeng_render::hud::HUD_RED);
+                                }
+                                _ => {
+                                    self.vitals.consume_food(35.0, 15.0, 10.0);
+                                    self.toasts.push("+35 ACLIK +15 SU +10 CAN", mirugeng_render::hud::HUD_GREEN);
+                                }
+                            }
+                            self.menu_dirty = true;
+                            self.apply_active_hotbar_item();
+                        }
+                    }
+                }
+            } else {
+                let prev_dip = f32::from_bits(
+                    PREV_EAT_PITCH_DIP.swap(0, std::sync::atomic::Ordering::Relaxed),
+                );
+                if prev_dip.abs() > 1e-6 {
+                    self.player.pitch = (self.player.pitch - prev_dip).clamp(-1.55, 1.55);
+                }
+            }
+            // Aktif taş ocakların yakıt/pişirme ve kor parçacık güncellemesi (0.16s sıklıkla)
+            let mut f_accum = f32::from_bits(
+                FURNACE_FX_ACCUM.load(std::sync::atomic::Ordering::Relaxed),
+            ) + dt;
+            let emit_furnace_fx = if f_accum >= 0.16 {
+                f_accum = 0.0;
+                true
+            } else {
+                false
+            };
+            FURNACE_FX_ACCUM.store(
+                f_accum.to_bits(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let wind_f = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
+            for f in self.placed_furnaces.iter_mut() {
+                let fr = f.tick(dt);
+                if emit_furnace_fx && fr.emit_ember {
+                    self.debris.spawn_torch_flame(f.flame_pos(), wind_f);
+                }
+            }
+            // Yay okları balistik güncelleme ve yerden geri toplama
+            let mut arrow_kills: Vec<(Vec3, Vec<(usize, u32)>)> = Vec::new();
+            {
+                let world_ref = &self.world;
+                self.projectiles.update(
+                    dt,
+                    &mut self.wildlife,
+                    |p| world_ref.is_solid_at_f64(p.as_dvec3()),
+                    |pos, drops| arrow_kills.push((pos, drops.to_vec())),
+                );
+            }
+            for (pos, drops) in arrow_kills {
+                for (item, count) in drops {
+                    let left = self.inventory.add_item(item, count);
+                    let added = count.saturating_sub(left);
+                    if added > 0 {
+                        let nm = crate::catalog::CATALOG_ITEMS[item].short;
+                        self.toasts.push(format!("+{added} {nm}"), mirugeng_render::hud::HUD_GOLD);
+                    }
+                    if left > 0 {
+                        self.debris.spawn_item_drop(
+                            pos + Vec3::Y * 0.35,
+                            mirugeng_voxel::material::WOOD,
+                            item,
+                            left,
+                        );
+                    }
+                }
+                self.debris.spawn_carve_debris(&[((pos + Vec3::Y * 0.4).into(), mirugeng_voxel::material::WOOD)], pos);
+                self.audio.play(crate::audio::SoundId::ItemPickup);
+                self.menu_dirty = true;
+            }
+            let picked_arrows = self
+                .projectiles
+                .try_collect_near(self.player.feet_position_f32(), 1.6);
+            if picked_arrows > 0 {
+                let left = self.inventory.add_item(crate::catalog::ITEM_ARROW, picked_arrows);
+                let added = picked_arrows.saturating_sub(left);
+                if added > 0 {
+                    self.toasts.push(format!("+{added} OK"), mirugeng_render::hud::HUD_CYAN);
+                    self.audio.play(crate::audio::SoundId::ItemPickup);
+                    self.menu_dirty = true;
+                }
+                if left > 0 {
+                    self.debris.spawn_item_drop(
+                        self.player.feet_position_f32() + Vec3::Y * 0.4,
+                        mirugeng_voxel::material::WOOD,
+                        crate::catalog::ITEM_ARROW,
+                        left,
+                    );
+                }
+            }
+        }
+        // #4 Bütçeli 2-nokta alan yıkım işi adımı
+        if let Some(mut job) = self.area_demolish.pending_job.take() {
+            let (res, finished) = self.world.carve_aabb_filtered_step(
+                job.min_v,
+                job.max_v,
+                &mut job.cursor_vz,
+                crate::mining::AREA_DEMOLISH_VOXELS_PER_STEP,
+                job.soft_only,
+                true,
+            );
+            job.carved_total = job.carved_total.saturating_add(res.carved_voxels);
+            if res.carved_voxels > 0 {
+                let vox = mirugeng_voxel::MICRO_VOXEL_M;
+                let center = Vec3::new(
+                    (job.min_v[0] + job.max_v[0]) as f32 * 0.5,
+                    (job.min_v[1] + job.max_v[1]) as f32 * 0.5,
+                    (job.min_v[2] + job.max_v[2]) as f32 * 0.5,
+                ) * vox;
+                let bmin = glam::DVec3::new(
+                    job.min_v[0] as f64 * vox as f64 - 0.5,
+                    job.min_v[1] as f64 * vox as f64 - 0.5,
+                    job.min_v[2] as f64 * vox as f64 - 0.5,
+                );
+                let bmax = glam::DVec3::new(
+                    (job.max_v[0] + 1) as f64 * vox as f64 + 0.5,
+                    (job.max_v[1] + 1) as f64 * vox as f64 + 0.5,
+                    (job.max_v[2] + 1) as f64 * vox as f64 + 0.5,
+                );
+                self.apply_carve_result_with_bounds(res, center, bmin, bmax);
+            }
+            if !finished {
+                self.area_demolish.pending_job = Some(job);
+            } else if job.carved_total > 0 {
+                self.toasts.push("ALAN YIKIM TAMAMLANDI", mirugeng_render::hud::HUD_CYAN);
+            }
         }
 
         let active_role_opt = self
@@ -774,7 +1061,8 @@ impl MirugengApp {
             ) => 0.34,
             _ => 0.30,
         };
-        let want_swing = !is_sword_active && (self.mining.held || self.mouse_left_held);
+        let want_swing =
+            !ui_blocking && !is_sword_active && (self.mining.held || self.mouse_left_held);
         if self.swing_anim_t > 0.0 {
             if self.vm_hitstop <= 0.0 {
                 self.swing_anim_t += dt / swing_dur;
@@ -797,85 +1085,105 @@ impl MirugengApp {
             self.sun_angle += dt * 0.9;
             self.world_time += dt * 55.0;
         }
-        let sprinting_now = !ui_blocking
-            && can_sprint
-            && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
-                || self.pressed_keys.contains(&KeyCode::ShiftRight));
-        let moving_now = !ui_blocking
-            && (self.pressed_keys.contains(&KeyCode::KeyW)
+        if !ui_blocking {
+            let sprinting_now = can_sprint
+                && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                    || self.pressed_keys.contains(&KeyCode::ShiftRight));
+            let moving_now = self.pressed_keys.contains(&KeyCode::KeyW)
                 || self.pressed_keys.contains(&KeyCode::KeyA)
                 || self.pressed_keys.contains(&KeyCode::KeyS)
-                || self.pressed_keys.contains(&KeyCode::KeyD));
-        self.vitals.update(
-            dt,
-            self.sun_angle,
-            sprinting_now,
-            moving_now,
-            self.prev_in_water,
-            self.game_mode == crate::chat::GameMode::Creative,
-        );
-        let player_pos_f32 = self.player.feet_position_f32();
-        let fire_positions: Vec<(glam::Vec3, bool)> = self
-            .placed_torches
-            .iter()
-            .map(|t| (t.flame_pos, t.is_campfire))
-            .collect();
-        let warmth_bonus =
-            crate::gameplay_hud::compute_fire_warmth_bonus_ex(player_pos_f32, &fire_positions);
-        let hour_f = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
-        let ambient_c = crate::gameplay_hud::compute_ambient_temp_c(
-            player_pos_f32,
-            self.seed,
-            hour_f,
-            self.vitals.season_index(),
-            &self.weather,
-        );
-        let eff_temp_c = (ambient_c + warmth_bonus).clamp(-40, 55);
-        self.vitals.apply_thermal_effect(
-            dt,
-            eff_temp_c,
-            warmth_bonus > 0,
-            self.game_mode == crate::chat::GameMode::Creative,
-        );
+                || self.pressed_keys.contains(&KeyCode::KeyD);
+            self.vitals.update(
+                dt,
+                self.sun_angle,
+                sprinting_now,
+                moving_now,
+                self.prev_in_water,
+                self.game_mode == crate::chat::GameMode::Creative,
+            );
+            let player_pos_f32 = self.player.feet_position_f32();
+            let fire_positions: Vec<(glam::Vec3, bool)> = self
+                .placed_torches
+                .iter()
+                .map(|t| (t.flame_pos, t.is_campfire))
+                .collect();
+            let warmth_bonus =
+                crate::gameplay_hud::compute_fire_warmth_bonus_ex(player_pos_f32, &fire_positions);
+            let hour_f = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
+            let ambient_c = crate::gameplay_hud::compute_ambient_temp_c(
+                player_pos_f32,
+                self.seed,
+                hour_f,
+                self.vitals.season_index(),
+                &self.weather,
+            );
+            let eff_temp_c = (ambient_c + warmth_bonus).clamp(-40, 55);
+            self.vitals.apply_thermal_effect(
+                dt,
+                eff_temp_c,
+                warmth_bonus > 0,
+                self.game_mode == crate::chat::GameMode::Creative,
+            );
+            // Survival yüksekten düşüş hasarı ve gerçek ölüm / başlangıca dönüş
+            let fall_impact = self.player.take_fall_impact_mps();
+            if self.game_mode == crate::chat::GameMode::Survival
+                && !self.player.fly_mode
+                && !self.player.glide_mode
+                && !self.player.is_in_water()
+                && fall_impact > 10.5
+            {
+                let dmg = ((fall_impact - 10.5) * 6.5).clamp(4.0, 95.0);
+                let _ = self.vitals.apply_damage(dmg);
+                self.audio.play_scaled(crate::audio::SoundId::Land, 1.15, 0.0);
+                self.toasts.push(
+                    format!("-{} DUSUS HASARI", dmg.round() as i32),
+                    mirugeng_render::hud::HUD_RED,
+                );
+                self.menu_dirty = true;
+            }
+            if self.game_mode == crate::chat::GameMode::Survival && self.vitals.health <= 0.0 {
+                let safe_feet = if let Some(rp) = self.respawn_pos {
+                    crate::spawn::ensure_safe_spawn_above_world(&self.world, rp.as_vec3())
+                } else {
+                    let (scenic_feet, _) = crate::spawn::find_scenic_spawn(self.seed);
+                    crate::spawn::ensure_safe_spawn_above_world(&self.world, scenic_feet)
+                };
+                let _ = self.debris.release_held_body();
+                self.stop_hold_mining();
+                self.tree_chop = None;
+                self.log_chop = None;
+                self.build.drag_start = None;
+                self.build.drag_start_normal = None;
+                self.build.paint_held = false;
+                self.last_mirror_plane = None;
+                self.player.feet_pos = safe_feet.as_dvec3();
+                self.player.vel_y = 0.0;
+                self.player.glide_vel = Vec3::ZERO;
+                self.player.grounded = false;
+                self.player.glide_mode = false;
+                self.vitals.respawn_restore();
+                self.audio.play(crate::audio::SoundId::Land);
+                self.toasts.push(
+                    "OLDUN - BASLANGICA DONDUN",
+                    mirugeng_render::hud::HUD_RED,
+                );
+                self.chat.push_line(
+                    "HAYATTA KALMA: OLDUN, BASLANGIC NOKTASINA DONDUN.",
+                    crate::chat::ChatLineKind::Error,
+                );
+                self.chat.show_timer = self.chat.show_timer.max(5.0);
+                self.menu_dirty = true;
+            }
+        }
         if self.toasts.update(dt) {
             self.menu_dirty = true;
         }
-        // Survival yüksekten düşüş hasarı ve gerçek ölüm / başlangıca dönüş
-        let fall_impact = self.player.take_fall_impact_mps();
-        if self.game_mode == crate::chat::GameMode::Survival
-            && !self.player.fly_mode
-            && !self.player.glide_mode
-            && !self.player.is_in_water()
-            && fall_impact > 10.5
+        if self.vm_hit_flash > 0.0
+            || self.vm_throw_t > 0.0
+            || self.equip_anim_t < 1.0
+            || self.eat_state.is_eating()
+            || self.bow_drawing
         {
-            let dmg = ((fall_impact - 10.5) * 6.5).clamp(4.0, 95.0);
-            let _ = self.vitals.apply_damage(dmg);
-            self.audio.play_scaled(crate::audio::SoundId::Land, 1.15, 0.0);
-            self.toasts.push(
-                format!("-{} DUSUS HASARI", dmg.round() as i32),
-                mirugeng_render::hud::HUD_RED,
-            );
-            self.menu_dirty = true;
-        }
-        if self.game_mode == crate::chat::GameMode::Survival && self.vitals.health <= 0.0 {
-            let (scenic_feet, _) = crate::spawn::find_scenic_spawn(self.seed);
-            let safe_feet = crate::spawn::ensure_safe_spawn_above_world(&self.world, scenic_feet);
-            self.player.feet_pos = safe_feet.as_dvec3();
-            self.player.vel_y = 0.0;
-            self.player.glide_vel = Vec3::ZERO;
-            self.player.grounded = false;
-            self.player.glide_mode = false;
-            self.vitals.respawn_restore();
-            self.audio.play(crate::audio::SoundId::Land);
-            self.toasts.push(
-                "OLDUN - BASLANGICA DONDUN",
-                mirugeng_render::hud::HUD_RED,
-            );
-            self.chat.push_line(
-                "HAYATTA KALMA: OLDUN, BASLANGIC NOKTASINA DONDUN.",
-                crate::chat::ChatLineKind::Error,
-            );
-            self.chat.show_timer = self.chat.show_timer.max(5.0);
             self.menu_dirty = true;
         }
 
@@ -1056,7 +1364,24 @@ impl MirugengApp {
             // - Araziye boşta bakarken: hangi voksellerin kırılacağını gösteren şeffaf turuncu önizleme (`w = 3.0 / 4.0`).
             // - Basılı tutarak kırarken (`mining.held && target_center.is_some()`): kilitli hedefte yalnız
             //   dış hat (outline) + %0..%100 ilerleyen çatlak dokusu (`w = base + prog * 0.46`).
-            if hovered_keys.is_empty() && !self.debris.has_held_body() {
+            if self.area_demolish.active && self.area_demolish.start.is_some() {
+                let end_pos = frame_world_hit
+                    .map(|(p, _, _)| p)
+                    .unwrap_or_else(|| eye_f64 + fwd_f64 * 4.0);
+                let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+                self.area_demolish.update_end(end_pos, is_creative);
+                if let Some((bmin, bmax)) = self.area_demolish.preview_bounds() {
+                    let center = (bmin + bmax) * 0.5;
+                    let half = ((bmax - bmin) * 0.5).as_vec3();
+                    let rel = (center - eye_f64).as_vec3();
+                    // Kırmızı/turuncu alan yıkım hologram çerçevesi (state_code = 2)
+                    let packed_u: u32 = 2u32 << 6;
+                    brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
+                    brush_half_ext = [half.x.max(0.0625), half.y.max(0.0625), half.z.max(0.0625)];
+                    self.build_preview_extents = Some(half * 2.0);
+                }
+            }
+            if hovered_keys.is_empty() && !self.debris.has_held_body() && !self.area_demolish.active {
                 if let Some((t_idx, tt)) =
                     self.raycast_placed_torch(eye_f64, fwd_f64, interact_reach)
                 {
@@ -1319,15 +1644,23 @@ impl MirugengApp {
         let mut point_lights_occ_a = gi_out.occ_a;
         let mut point_lights_occ_b = gi_out.occ_b;
         let mut active_pl = gi_out.active_pl as u32;
-        // Dikili meşalelerin (placed_torches) doğrudan anlık sıcak titreşen nokta ışığı
-        for (ti, t) in self.placed_torches.iter().enumerate() {
+        // Dikili meşalelerin (placed_torches) doğrudan anlık sıcak titreşen nokta ışığı (en yakından uzağa)
+        let mut nearby_torch_lights: Vec<(f32, usize, Vec3)> = self
+            .placed_torches
+            .iter()
+            .enumerate()
+            .filter_map(|(ti, t)| {
+                let rel = t.flame_pos - eye;
+                let d2 = rel.length_squared();
+                (d2 <= 36.0 * 36.0).then_some((d2, ti, rel))
+            })
+            .collect();
+        nearby_torch_lights.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, ti, rel) in nearby_torch_lights {
             if (active_pl as usize) >= point_lights_pos_rad.len() {
                 break;
             }
-            let rel = t.flame_pos - eye;
-            if rel.length_squared() > 36.0 * 36.0 {
-                continue;
-            }
+            let t = &self.placed_torches[ti];
             let flk = 1.0
                 + 0.08 * (elapsed * 12.1 + ti as f32 * 1.7).sin()
                 + 0.05 * (elapsed * 19.3 + ti as f32 * 2.9).cos();
@@ -1498,6 +1831,15 @@ impl MirugengApp {
                         0.0
                     },
                 ],
+                None if self.water_debug_heatmap => {
+                    const FLUID_DBG_SPAN_M: f32 = 12.0;
+                    [
+                        eye.x - FLUID_DBG_SPAN_M * 0.5,
+                        eye.z - FLUID_DBG_SPAN_M * 0.5,
+                        FLUID_DBG_SPAN_M,
+                        96.0,
+                    ]
+                }
                 None => [0.0; 4],
             },
         };
@@ -1507,6 +1849,14 @@ impl MirugengApp {
         if self.water_debug_heatmap {
             if let Some(g) = self.swe_grid.as_ref() {
                 let flat = g.sample_debug_speed_96x96();
+                state.pipeline.update_swe_debug_heatmap(&state.ctx, &flat);
+            } else {
+                const FLUID_DBG_SPAN_M: f32 = 12.0;
+                let flat = self.world.sample_water_debug_heatmap_96x96(
+                    eye.x - FLUID_DBG_SPAN_M * 0.5,
+                    eye.z - FLUID_DBG_SPAN_M * 0.5,
+                    FLUID_DBG_SPAN_M,
+                );
                 state.pipeline.update_swe_debug_heatmap(&state.ctx, &flat);
             }
         }
