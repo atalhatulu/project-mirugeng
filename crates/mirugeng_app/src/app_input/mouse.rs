@@ -383,6 +383,14 @@ impl MirugengApp {
                                     }
                                 }
                                 crate::build_mode::ToolMode::Build => {
+                                    let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                        || self.pressed_keys.contains(&KeyCode::ShiftRight);
+                                    if self.build.eraser_mode || shift_held {
+                                        if self.build.paint_cooldown <= 0.0 {
+                                            self.perform_build_erase();
+                                        }
+                                        return;
+                                    }
                                     let buildable = self.is_discrete_station_selected()
                                         || self.is_water_bucket_selected()
                                         || self

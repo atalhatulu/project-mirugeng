@@ -322,6 +322,7 @@ pub struct BuildState {
     /// Bellek içi kopyalanan şablon (`Ctrl+C` / `Ctrl+V`).
     pub blueprint: Option<BuildBlueprint>,
     pub blueprint_active: bool,
+    pub eraser_mode: bool,
     /// `Ctrl+Z` (Geri Al) için son 24 inşa hamlesinin eski voksel ve harcama kayıtları.
     pub undo_stack: Vec<BuildUndoEntry>,
     /// Geri alınan hamleler; yeni bir inşa veya geri al başka bir hamle yapılınca temizlenir.
@@ -349,6 +350,7 @@ impl Default for BuildState {
             locked_preview: None,
             blueprint: None,
             blueprint_active: false,
+            eraser_mode: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -1287,7 +1289,14 @@ impl MirugengApp {
             );
         }
         let (bmin, bmax, snapped) = self.snap_single_box(hit_pos, hit_normal);
-        let (bmin, bmax) = self.clamp_build_box_above_ground(bmin, bmax);
+        // Mevcut bloğa yapışarak (snapped) zemin/duvar uzatılırken zemindeki tümseğe
+        // göre yukarı kaldırma — böylece zemin aynı Y düzleminde düz yayılır.
+        // (`place_box_filtered_f64` zaten dolu arazi voksellerini atlayıp sadece havayı doldurur.)
+        let (bmin, bmax) = if snapped {
+            (bmin, bmax)
+        } else {
+            self.clamp_build_box_above_ground(bmin, bmax)
+        };
         (bmin, bmax, snapped)
     }
 
@@ -1531,6 +1540,35 @@ impl MirugengApp {
         }
         self.menu_dirty = true;
         self.audio.play(crate::audio::SoundId::UiClick);
+    }
+
+    /// İnşa silgisi (`M` veya `Shift + Sol Tık`): bakılan inşa kutusunu temizce kırar ve malzemeyi iade eder.
+    pub(crate) fn perform_build_erase(&mut self) {
+        let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
+            return;
+        };
+        let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+        let sz_v = self.build.size_m();
+        let (sx, sy, sz) = (sz_v.x, sz_v.y, sz_v.z);
+        let probe = hit_pos - hit_normal.as_dvec3() * (vox * 0.5);
+        let center = glam::DVec3::new(
+            ((probe.x / sx as f64).floor() + 0.5) * sx as f64,
+            ((probe.y / sy as f64).floor() + 0.5) * sy as f64,
+            ((probe.z / sz as f64).floor() + 0.5) * sz as f64,
+        );
+        let size_m = sx.max(sy).max(sz);
+        let res = self.world.carve_box_async_f64(center, size_m, true);
+        if res.carved_voxels > 0 {
+            let mat = res.dominant_material;
+            let count = res.carved_voxels;
+            if self.game_mode == crate::chat::GameMode::Survival {
+                self.grant_break_drops(mat, count);
+            }
+            self.apply_carve_result(res, center.as_vec3());
+            self.audio.play(crate::audio::SoundId::BlockBreak);
+            self.build.paint_cooldown = 0.20;
+            self.menu_dirty = true;
+        }
     }
 
     /// `E` tuşu (İnşa modu): Aktif 3B hologram önizlemesini dünyada kilitler (veya kilidi açar).

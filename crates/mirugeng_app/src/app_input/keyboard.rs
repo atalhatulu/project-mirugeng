@@ -231,13 +231,23 @@ impl MirugengApp {
             && !self.open_station.is_open()
             && !self.mode_wheel.open
         {
-            self.carve_sphere_mode = !self.carve_sphere_mode;
-            let msg = if self.carve_sphere_mode {
-                "KIRMA SEKLI: DAIRESEL (KURE)"
+            if self.tool_mode == crate::build_mode::ToolMode::Build {
+                self.build.eraser_mode = !self.build.eraser_mode;
+                let msg = if self.build.eraser_mode {
+                    "INSA SILGISI: ACIK (SOL TIK: SIL)"
+                } else {
+                    "INSA SILGISI: KAPALI"
+                };
+                self.toasts.push(msg, mirugeng_render::hud::HUD_GOLD);
             } else {
-                "KIRMA SEKLI: KARE (KUP)"
-            };
-            self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+                self.carve_sphere_mode = !self.carve_sphere_mode;
+                let msg = if self.carve_sphere_mode {
+                    "KIRMA SEKLI: DAIRESEL (KURE)"
+                } else {
+                    "KIRMA SEKLI: KARE (KUP)"
+                };
+                self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+            }
             self.audio.play(crate::audio::SoundId::UiClick);
             self.menu_dirty = true;
             return;

@@ -2345,6 +2345,8 @@ impl crate::MirugengApp {
         self.build.last_paint_pos = None;
         let Some(st) = self.inventory.active_stack() else {
             self.build.active_item = None;
+            self.build.eraser_mode = false;
+            self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
             self.carve_size_idx = self.carve_size_idx.min(self.max_carve_size_idx());
             return;
         };
@@ -2361,10 +2363,18 @@ impl crate::MirugengApp {
         match entry.kind {
             CatalogKind::DestroyPhysics => {
                 self.build.active_item = None;
+                self.build.eraser_mode = false;
+                self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
             }
             CatalogKind::Block(mat) => {
                 self.build.active_item = Some(st.item);
                 self.build.set_material(mat);
+                if is_voxel_block_item(st.item) {
+                    self.tool_mode = crate::build_mode::ToolMode::Build;
+                } else {
+                    self.build.eraser_mode = false;
+                    self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
+                }
             }
             CatalogKind::LightOrb => {
                 self.build.active_item = Some(st.item);
