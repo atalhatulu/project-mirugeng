@@ -16,7 +16,8 @@ impl MirugengApp {
         match event {
             WindowEvent::CloseRequested => {
                 if !self.active_world_deleted && crate::save_system::autosave_enabled() {
-                    self.save_game_now(false);
+                    self.persist_settings(false);
+                self.save_game_now(false);
                 }
                 event_loop.exit();
             }
@@ -116,6 +117,8 @@ impl MirugengApp {
                             ext.width,
                             ext.height,
                             self.menu_tab,
+                            self.debug_menu_enabled,
+                            self.debug_subtab,
                         );
                         if hit != self.hovered_menu_idx {
                             self.hovered_menu_idx = hit;

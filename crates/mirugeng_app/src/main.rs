@@ -31,6 +31,7 @@ mod spawn;
 mod storage;
 mod ui_menu;
 mod save_system;
+mod settings;
 mod weather;
 mod wildlife;
 mod world_gen;
@@ -141,6 +142,8 @@ pub(crate) struct MirugengApp {
     pub(crate) lod_quality: u8,
     pub(crate) render_chunks: u16,
     pub(crate) menu_tab: u8,
+    pub(crate) debug_menu_enabled: bool,
+    pub(crate) debug_subtab: u8,
     pub(crate) fog_density_mult: f32,
     pub(crate) forest_mist_mult: f32,
     pub(crate) chunk_drain_per_frame: usize,
@@ -306,6 +309,7 @@ impl MirugengApp {
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
         let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
+        let cfg = settings::load_settings();
         let window_res_idx = match std::env::var("MIRUGENG_RES")
             .unwrap_or_default()
             .trim()
@@ -314,9 +318,14 @@ impl MirugengApp {
         {
             "1080p" | "1080" => 0,
             "480p" | "480" => 2,
-            _ => 1, // Varsayilan: 720p (1280x720)
+            _ => cfg.window_res_idx.min(WINDOW_RESOLUTIONS.len() - 1),
         };
-        let windowed_mode = std::env::var("MIRUGENG_FULLSCREEN").is_err();
+        let windowed_mode = if std::env::var("MIRUGENG_FULLSCREEN").is_ok() {
+            false
+        } else {
+            cfg.windowed_mode
+        };
+        mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(cfg.greedy_meshing_enabled);
         let seed = if let Some(s) = &save_data {
             s.seed
         } else {
@@ -481,6 +490,8 @@ impl MirugengApp {
             lod_quality: 2, // Varsayilan YUKSEK (2 km Ada, 12.5 cm .. 1.0 m)
             render_chunks: 256,
             menu_tab: 0,
+            debug_menu_enabled: cfg.debug_menu_enabled,
+            debug_subtab: 0,
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,
             chunk_drain_per_frame: 12,
@@ -663,6 +674,31 @@ impl MirugengApp {
         } else {
             println!("[Mirugeng] Yeni dunya olusturuldu (henuz kaydedilmedi; Esc > KAYIT).");
         }
+        let cfg_apply = settings::load_settings();
+        app.audio
+            .set_volumes(cfg_apply.master_volume, cfg_apply.sfx_volume, cfg_apply.ambience_volume);
+        app.lod_quality = cfg_apply.lod_quality;
+        app.streamer.set_lod_quality(cfg_apply.lod_quality);
+        app.fsr_mode = cfg_apply.fsr_mode;
+        app.shadows_enabled = cfg_apply.shadows_enabled;
+        app.gi_quality = cfg_apply.gi_quality;
+        app.cloud_mode = cfg_apply.cloud_mode;
+        app.god_rays_enabled = cfg_apply.god_rays_enabled;
+        app.bloom_enabled = cfg_apply.bloom_enabled;
+        app.auto_exposure_enabled = cfg_apply.auto_exposure_enabled;
+        app.cirrus_enabled = cfg_apply.cirrus_enabled;
+        app.mirror_bounces = cfg_apply.mirror_bounces;
+        app.fog_density_mult = cfg_apply.fog_density_mult;
+        app.forest_mist_mult = cfg_apply.forest_mist_mult;
+        app.chunk_drain_per_frame = cfg_apply.chunk_drain_per_frame;
+        app.forward_shift_ratio = cfg_apply.forward_shift_ratio;
+        app.streamer.set_forward_shift_ratio(cfg_apply.forward_shift_ratio);
+        app.cloud_min_y = cfg_apply.cloud_min_y;
+        app.cloud_max_y = cfg_apply.cloud_max_y;
+        app.cloud_coverage = cfg_apply.cloud_coverage;
+        app.water_enabled = cfg_apply.water_enabled;
+        app.hiz_cull_enabled = cfg_apply.hiz_cull_enabled;
+        app.show_chunk_borders = cfg_apply.show_chunk_borders;
         app
     }
 

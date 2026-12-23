@@ -105,6 +105,8 @@ impl MirugengApp {
                                 ext.width,
                                 ext.height,
                                 self.menu_tab,
+                                self.debug_menu_enabled,
+                                self.debug_subtab,
                             ) {
                                 self.activate_menu_item(idx, -1, event_loop);
                             }
@@ -262,6 +264,8 @@ impl MirugengApp {
                                 ext.width,
                                 ext.height,
                                 self.menu_tab,
+                                self.debug_menu_enabled,
+                                self.debug_subtab,
                             ) {
                                 self.activate_menu_item(idx, 1, event_loop);
                                 if !self.menu_open {

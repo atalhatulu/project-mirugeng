@@ -14,20 +14,32 @@ pub const HUD_BADGE_GREEN: u8 = 53;
 pub const HUD_BADGE_MUTED: u8 = 54;
 pub const HUD_TAB_AMBER: u8 = 55;
 
-pub const MENU_TAB_GENEL: usize = 100;
+pub const MENU_TAB_OYUN: usize = 100;
 #[cfg(test)]
-pub const MENU_TAB_DEBUG: usize = 105;
-#[cfg(test)]
-pub const MENU_TAB_SAVE: usize = 106;
-pub const MENU_TAB_BUILD: usize = 107;
-const MENU_TAB_COUNT: usize = 8;
+pub const MENU_TAB_DUNYA: usize = 103;
+pub const MENU_TAB_DEBUG: usize = 104;
+pub const MENU_TAB_MAX_ID: usize = MENU_TAB_DEBUG;
 
-fn menu_tab_width() -> i32 {
-    (488 - 24 - (MENU_TAB_COUNT as i32 - 1) * 4) / MENU_TAB_COUNT as i32
+pub const DEBUG_SUBTAB_COUNT: u8 = 4;
+
+pub fn menu_tab_count(debug_enabled: bool) -> usize {
+    if debug_enabled {
+        5
+    } else {
+        4
+    }
+}
+
+fn menu_tab_width(debug_enabled: bool) -> i32 {
+    let count = menu_tab_count(debug_enabled) as i32;
+    (488 - 24 - (count - 1) * 4) / count
 }
 
 pub struct MenuViewState<'a> {
     pub tab: u8,
+    pub debug_menu_enabled: bool,
+    pub debug_subtab: u8,
+    pub lod_quality: u8,
     pub lod_radii: [i32; mirugeng_voxel::LOD_COUNT],
     pub fog_density_mult: f32,
     pub forest_mist_mult: f32,
@@ -125,20 +137,31 @@ pub struct HudViewState<'a> {
     pub creative_mode: bool,
 }
 
-pub fn menu_row_count(tab: u8) -> usize {
+pub fn menu_row_count(tab: u8, debug_subtab: u8) -> usize {
     match tab {
-        1 => 6,  // LOD: 4 kademe + FSR + sıfırla
-        2 => 9,  // SIS/CHK
-        3 => 7,  // SES
-        4 => 9,  // BULUT
-        5 => 11, // DEBUG + render anahtarları
-        6 => 7,  // KAYIT / DUNYA
-        7 => 11, // INSA
-        _ => 11, // GENEL
+        0 => 7, // OYUN
+        1 => 8, // GORUNTU
+        2 => 6, // SES
+        3 => 6, // DUNYA
+        4 => match debug_subtab % DEBUG_SUBTAB_COUNT {
+            0 => 11, // DEBUG > RENDER (row 0 = subtab switch + 10 rows)
+            1 => 8,  // DEBUG > LOD/AKIS (row 0 + 7 rows)
+            2 => 9,  // DEBUG > ATMOSFER (row 0 + 8 rows)
+            _ => 11, // DEBUG > INSA (row 0 + 10 rows)
+        },
+        _ => 7,
     }
 }
 
-pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32, tab: u8) -> Option<usize> {
+pub fn menu_hit_test(
+    px: f32,
+    py: f32,
+    ext_w: u32,
+    ext_h: u32,
+    tab: u8,
+    debug_enabled: bool,
+    debug_subtab: u8,
+) -> Option<usize> {
     let ox = (ext_w as i32 - HUD_WIDTH as i32) / 2;
     let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
     let lx = px as i32 - ox;
@@ -146,18 +169,19 @@ pub fn menu_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32, tab: u8) -> Optio
     if !(24..488).contains(&lx) {
         return None;
     }
-    // Üst sekme çubuğu (y = 58..82): 7 sekme (GENEL..KAYIT)
+    let tab_count = menu_tab_count(debug_enabled);
+    // Üst sekme çubuğu (y = 58..82): 4 ana sekme (+ açıksa 5. DEBUG sekmesi)
     if (58..82).contains(&ly) {
-        let tab_w = menu_tab_width();
+        let tab_w = menu_tab_width(debug_enabled);
         let stride = tab_w + 4;
         let rel = lx - 24;
-        let t = (rel / stride).clamp(0, (MENU_TAB_COUNT as i32) - 1);
+        let t = (rel / stride).clamp(0, tab_count as i32 - 1);
         if rel - t * stride < tab_w {
-            return Some(MENU_TAB_GENEL + t as usize);
+            return Some(MENU_TAB_OYUN + t as usize);
         }
         return None;
     }
-    for i in 0..menu_row_count(tab) {
+    for i in 0..menu_row_count(tab, debug_subtab) {
         let y0 = 88 + i as i32 * 32;
         if ly >= y0 && ly < y0 + 28 {
             return Some(i);
@@ -193,30 +217,44 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         .gpu_pct
         .map(|g| format!("{g}%"))
         .unwrap_or_else(|| "N/A".to_string());
-    let sys_sub = format!(
-        "FPS:{:.0} | CPU:{:.0}% | GPU:{} | RAM:{:.0}MB | VRAM:{:.0}MB",
-        st.fps, st.cpu_pct, gpu_s, st.ram_mb, st.vram_mb
-    );
+    let sys_sub = if st.debug_menu_enabled {
+        format!(
+            "FPS:{:.0} | CPU:{:.0}% | GPU:{} | RAM:{:.0}MB | VRAM:{:.0}MB",
+            st.fps, st.cpu_pct, gpu_s, st.ram_mb, st.vram_mb
+        )
+    } else {
+        format!(
+            "FPS:{:.0} | MOD:{} | TOHUM:{}",
+            st.fps,
+            if st.creative_mode { "CREATIVE" } else { "SURVIVAL" },
+            st.world_seed
+        )
+    };
     canvas.draw_panel_frame("MIRUGENG AYARLAR", Some(&sys_sub));
 
-    // 8 Üst Sekme: GENEL | LOD | SIS/CHK | SES | BULUT | DEBUG | KAYIT | INSA
-    let tabs = [
-        ("GENEL", 0u8),
-        ("LOD", 1u8),
-        ("SIS/CHK", 2u8),
-        ("SES", 3u8),
-        ("BULUT", 4u8),
-        ("DEBUG", 5u8),
-        ("KAYIT", 6u8),
-        ("INSA", 7u8),
+    // 4 sade ana sekme: OYUN | GORUNTU | SES | DUNYA (+ aciksa DEBUG)
+    let tab_defs: [(&str, u8); 5] = [
+        ("OYUN", 0u8),
+        ("GORUNTU", 1u8),
+        ("SES", 2u8),
+        ("DUNYA", 3u8),
+        ("DEBUG", 4u8),
     ];
-    let tab_w = menu_tab_width() as usize;
-    for (ti, &(t_lbl, t_id)) in tabs.iter().enumerate() {
+    let visible_tabs = menu_tab_count(st.debug_menu_enabled);
+    let tab_w = menu_tab_width(st.debug_menu_enabled) as usize;
+    for (ti, &(t_lbl, t_id)) in tab_defs[..visible_tabs].iter().enumerate() {
         let x0 = 24 + ti * (tab_w + 4);
         let active = st.tab == t_id;
-        let hovered = st.hovered_idx == Some(MENU_TAB_GENEL + ti);
-        let col = if active { HUD_CYAN } else { HUD_WHITE };
+        let hovered = st.hovered_idx == Some(MENU_TAB_OYUN + ti);
+        let col = if active {
+            if t_id == 4 { HUD_GOLD } else { HUD_CYAN }
+        } else {
+            HUD_WHITE
+        };
         canvas.draw_button(x0, 58, tab_w, 24, t_lbl, None, active || hovered, col);
+        if active {
+            canvas.fill_rect(x0 + 2, 80, tab_w.saturating_sub(4), 2, if t_id == 4 { HUD_GOLD } else { HUD_TAB_AMBER });
+        }
     }
 
     let on_off = |b: bool, on_col: u8, off_col: u8| -> (&'static str, u8) {
@@ -228,60 +266,48 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
     };
 
     if st.tab == 1 {
-        const VOX_TAGS: [&str; 4] = [
-            "L0 (12.5CM MIKRO)",
-            "L1 (25CM YAKIN)",
-            "L2 (50CM ORTA)",
-            "L3 (1.0M UZAK UFUK)",
-        ];
-        for lod in 0..4usize {
-            let y0 = 88 + lod * 32;
-            let val_s = format_lod_range_label(lod, st.lod_radii[lod]);
-            let val_col = if lod == 0 {
-                HUD_CYAN
-            } else if lod <= 2 {
-                HUD_GREEN
-            } else {
-                HUD_GOLD
-            };
-            canvas.draw_button(
-                24,
-                y0,
-                464,
-                28,
-                VOX_TAGS[lod],
-                Some((&val_s, val_col)),
-                st.hovered_idx == Some(lod),
-                HUD_WHITE,
-            );
-        }
+        let screen_val = if st.windowed_mode {
+            ("PENCERE", HUD_CYAN)
+        } else {
+            ("TAM EKRAN", HUD_GREEN)
+        };
+        let lod_q_val = match st.lod_quality {
+            0 => ("DUSUK", HUD_CYAN),
+            1 => ("ORTA", HUD_GOLD),
+            2 => ("YUKSEK", HUD_GREEN),
+            _ => ("COK YUKSEK", HUD_GOLD),
+        };
         let fsr_val = match st.fsr_mode {
             1 => ("KALITE 77%", HUD_GREEN),
             2 => ("DENGELI 67%", HUD_GOLD),
             3 => ("PERF 59%", HUD_CYAN),
             _ => ("KAPALI", HUD_MUTED),
         };
-        canvas.draw_button(
-            24,
-            88 + 4 * 32,
-            464,
-            28,
-            "FSR OLCEKLEME",
-            Some(fsr_val),
-            st.hovered_idx == Some(4),
-            HUD_WHITE,
-        );
-        canvas.draw_button(
-            24,
-            88 + 5 * 32,
-            464,
-            28,
-            "VARSAYILANA SIFIRLA (YUKSEK)",
-            None,
-            st.hovered_idx == Some(5),
-            HUD_GOLD,
-        );
-    } else if st.tab == 3 {
+        let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
+        let gi_val = match st.gi_quality {
+            3 => ("YUKSEK", HUD_GREEN),
+            2 => ("ORTA", HUD_GOLD),
+            1 => ("DUSUK", HUD_CYAN),
+            _ => ("KAPALI", HUD_RED),
+        };
+        let cld_val = match st.cloud_mode {
+            3 => ("YUKSEK", HUD_GREEN),
+            2 => ("ORTA", HUD_GOLD),
+            1 => ("DUSUK", HUD_CYAN),
+            _ => ("KAPALI", HUD_RED),
+        };
+        let rows: [(&str, Option<(&str, u8)>, u8); 8] = [
+            ("EKRAN MODU (F11)", Some(screen_val), HUD_WHITE),
+            ("COZUNURLUK", Some((st.window_res_label, HUD_GOLD)), HUD_WHITE),
+            ("GORUS KALITESI (LOD)", Some(lod_q_val), HUD_WHITE),
+            ("FSR OLCEKLEME", Some(fsr_val), HUD_WHITE),
+            ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
+            ("GLOBAL AYDINLATMA (GI)", Some(gi_val), HUD_WHITE),
+            ("BULUTLAR (F5)", Some(cld_val), HUD_WHITE),
+            ("GORUNTU VARSAYILANI", None, HUD_GOLD),
+        ];
+        draw_menu_rows(canvas, &rows, st.hovered_idx);
+    } else if st.tab == 2 {
         let master_pct = format!("{}%", (st.master_volume * 100.0).round() as i32);
         let sfx_pct = format!("{}%", (st.sfx_volume * 100.0).round() as i32);
         let amb_pct = format!("{}%", (st.ambience_volume * 100.0).round() as i32);
@@ -290,7 +316,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         } else {
             ("ACIK", HUD_GREEN)
         };
-        let rows: [(&str, Option<(&str, u8)>, u8); 7] = [
+        let rows: [(&str, Option<(&str, u8)>, u8); 6] = [
             (
                 "ANA SES (MASTER)",
                 Some((&master_pct, if st.master_volume > 0.01 { HUD_GREEN } else { HUD_RED })),
@@ -302,165 +328,140 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
                 HUD_WHITE,
             ),
             (
-                "ORTAM SESI (RUZGAR/YAGMUR)",
+                "ORTAM SESI",
                 Some((&amb_pct, if st.ambience_volume > 0.01 { HUD_GOLD } else { HUD_RED })),
                 HUD_WHITE,
             ),
             ("SES DURUMU", Some(mute_val), HUD_WHITE),
             ("SESI SIFIRLA", None, HUD_GOLD),
-            ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("OYUNDAN CIK", None, HUD_RED),
+            ("OYUNA DEVAM ET (ESC)", None, HUD_GREEN),
         ];
         draw_menu_rows(canvas, &rows, st.hovered_idx);
-    } else if st.tab == 2 {
-        let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
-        let mist_pct = format!("{}%", (st.forest_mist_mult * 100.0).round() as i32);
-        let chunk_spd = format!("{} / KARE", st.chunk_drain_per_frame);
-        let shift_pct = format!("{}%", (st.forward_shift_ratio * 100.0).round() as i32);
-        let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
-        let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
-            (
-                "SIS YOGUNLUGU",
-                Some((&fog_pct, if st.fog_density_mult > 0.01 { HUD_CYAN } else { HUD_RED })),
-                HUD_WHITE,
-            ),
-            (
-                "ORMAN PUSU",
-                Some((&mist_pct, if st.forest_mist_mult > 0.01 { HUD_GREEN } else { HUD_RED })),
-                HUD_WHITE,
-            ),
-            ("CHUNK HIZI", Some((&chunk_spd, HUD_GOLD)), HUD_WHITE),
-            ("CHUNK ON KAYDIRMA", Some((&shift_pct, HUD_CYAN)), HUD_WHITE),
-            ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
-            ("TELKAFES (WIREFRAME)", Some(wire_val), HUD_WHITE),
-            ("VARSAYILANA SIFIRLA", None, HUD_GOLD),
-            ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("OYUNDAN CIK", None, HUD_RED),
-        ];
-        draw_menu_rows(canvas, &rows, st.hovered_idx);
-    } else if st.tab == 4 {
-        let cld_val = match st.cloud_mode {
-            3 => ("YUKSEK", HUD_GREEN),
-            2 => ("ORTA", HUD_GOLD),
-            1 => ("DUSUK", HUD_CYAN),
-            _ => ("KAPALI", HUD_RED),
-        };
-        let min_y_str = format!("{} M", st.cloud_min_y.round() as i32);
-        let max_y_str = format!("{} M", st.cloud_max_y.round() as i32);
-        let cov_str = format!("{}%", (st.cloud_coverage * 100.0).round() as i32);
-        let cir_val = on_off(st.cirrus_enabled, HUD_GREEN, HUD_RED);
-        let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
-        let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
-            ("BULUT MODU (F5)", Some(cld_val), HUD_WHITE),
-            ("BULUT TABANI (Y)", Some((&min_y_str, HUD_CYAN)), HUD_WHITE),
-            ("BULUT TAVANI (Y)", Some((&max_y_str, HUD_CYAN)), HUD_WHITE),
-            ("BULUT ORTUSU", Some((&cov_str, HUD_GOLD)), HUD_WHITE),
-            ("SIRUS BULUT (9-10KM)", Some(cir_val), HUD_WHITE),
-            ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
-            ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
-            ("ZAMAN / GUNES", Some((st.sun_phase, HUD_GOLD)), HUD_WHITE),
-            ("BULUTLARI SIFIRLA", None, HUD_GOLD),
-        ];
-        draw_menu_rows(canvas, &rows, st.hovered_idx);
-    } else if st.tab == 5 {
-        let water_val = on_off(st.water_enabled, HUD_GREEN, HUD_RED);
-        let greedy_val = on_off(st.greedy_meshing_enabled, HUD_GREEN, HUD_RED);
-        let hiz_val = on_off(st.hiz_cull_enabled, HUD_GREEN, HUD_RED);
-        let heat_val = on_off(st.weight_heatmap, HUD_GREEN, HUD_RED);
-        let chk_val = on_off(st.show_chunk_borders, HUD_CYAN, HUD_WHITE);
-        let huzme_val = on_off(st.god_rays_enabled, HUD_GREEN, HUD_RED);
-        let bloom_val = on_off(st.bloom_enabled, HUD_GREEN, HUD_RED);
-        let poz_val = on_off(st.auto_exposure_enabled, HUD_GREEN, HUD_RED);
-        let pt_val = on_off(st.path_tracing, HUD_GREEN, HUD_RED);
-        let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
-            ("SU YUZEYI", Some(water_val), HUD_WHITE),
-            ("GREEDY MESHING", Some(greedy_val), HUD_WHITE),
-            ("GPU HI-Z CULLING", Some(hiz_val), HUD_WHITE),
-            ("AGIRLIK/SICAKLIK HARITASI", Some(heat_val), HUD_WHITE),
-            ("GORUNUM RENGI", Some((st.view_mode_label, HUD_GOLD)), HUD_WHITE),
-            ("CHUNK SINIRI", Some(chk_val), HUD_WHITE),
-            ("ISIK HUZMESI", Some(huzme_val), HUD_WHITE),
-            ("BLOOM", Some(bloom_val), HUD_WHITE),
-            ("OTO POZLAMA", Some(poz_val), HUD_WHITE),
-            ("PATH TRACING (P)", Some(pt_val), HUD_WHITE),
-            ("VARSAYILANA SIFIRLA", None, HUD_GOLD),
-        ];
-        draw_menu_rows(canvas, &rows, st.hovered_idx);
-    } else if st.tab == 7 {
-        let max_i = crate::CARVE_BOX_SIZES_M.len().saturating_sub(1);
-        let sx = format!("{:.2}M", crate::CARVE_BOX_SIZES_M[st.build_size_idx[0].min(max_i)]);
-        let sy = format!("{:.2}M", crate::CARVE_BOX_SIZES_M[st.build_size_idx[1].min(max_i)]);
-        let sz = format!("{:.2}M", crate::CARVE_BOX_SIZES_M[st.build_size_idx[2].min(max_i)]);
-        let shp = st.build_shape.label();
-        let axs = st.build_axis.label();
-        let carve_s = if st.carve_sphere { "KURE" } else { "KUP" };
-        let items: [(&str, Option<(&str, u8)>, u8); 11] = [
-            ("SEKIL", Some((shp, HUD_CYAN)), HUD_WHITE),
-            ("EKSEN MODU", Some((axs, HUD_CYAN)), HUD_WHITE),
-            ("BOYUT X", Some((&sx, HUD_GOLD)), HUD_WHITE),
-            ("BOYUT Y", Some((&sy, HUD_GOLD)), HUD_WHITE),
-            ("BOYUT Z", Some((&sz, HUD_GOLD)), HUD_WHITE),
-            ("TUM BOYUTLARI DEGISTIR", None, HUD_GOLD),
-            ("SON INSA HAMLESINI GERI AL", None, HUD_GOLD),
-            ("GERI ALINANI ILERI AL", None, HUD_GREEN),
-            ("BEKLEYEN SECIMI IPTAL ET", None, HUD_CYAN),
-            ("KIRMA SEKLI", Some((carve_s, HUD_CYAN)), HUD_WHITE),
-            ("DEVAM ET (ESC)", None, HUD_GREEN),
-        ];
-        draw_menu_rows(canvas, &items, st.hovered_idx);
-    } else if st.tab == 6 {
+    } else if st.tab == 3 {
         let file_val = if st.save_file_exists {
             ("VAR", HUD_GREEN)
         } else {
             ("YOK", HUD_MUTED)
         };
+        let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
+        let rows: [(&str, Option<(&str, u8)>, u8); 6] = [
+            ("DUNYAYI KAYDET", Some(file_val), HUD_WHITE),
+            ("SON KAYDI YUKLE", Some(("YUKLE", HUD_GOLD)), HUD_WHITE),
+            ("DUNYA YONETICISI (F4)", Some(("AC", HUD_CYAN)), HUD_WHITE),
+            ("YENI RASTGELE ADA", Some(("SIFIRLA", HUD_GOLD)), HUD_WHITE),
+            ("UCUS MODU (CREATIVE)", Some(fly_val), HUD_WHITE),
+            ("OYUNA DEVAM ET (ESC)", None, HUD_GREEN),
+        ];
+        draw_menu_rows(canvas, &rows, st.hovered_idx);
+    } else if st.tab == 4 {
+        let sub = st.debug_subtab % DEBUG_SUBTAB_COUNT;
+        let sub_label = match sub {
+            0 => "< RENDER >",
+            1 => "< LOD/AKIS >",
+            2 => "< ATMOSFER >",
+            _ => "< INSA >",
+        };
+        if sub == 0 {
+            let water_val = on_off(st.water_enabled, HUD_GREEN, HUD_RED);
+            let greedy_val = on_off(st.greedy_meshing_enabled, HUD_GREEN, HUD_RED);
+            let hiz_val = on_off(st.hiz_cull_enabled, HUD_GREEN, HUD_RED);
+            let heat_val = on_off(st.weight_heatmap, HUD_GREEN, HUD_RED);
+            let chk_val = on_off(st.show_chunk_borders, HUD_CYAN, HUD_WHITE);
+            let huzme_val = on_off(st.god_rays_enabled, HUD_GREEN, HUD_RED);
+            let bloom_val = on_off(st.bloom_enabled, HUD_GREEN, HUD_RED);
+            let poz_val = on_off(st.auto_exposure_enabled, HUD_GREEN, HUD_RED);
+            let pt_val = on_off(st.path_tracing, HUD_GREEN, HUD_RED);
+            let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
+                ("DEBUG KATEGORISI", Some((sub_label, HUD_GOLD)), HUD_CYAN),
+                ("SU YUZEYI", Some(water_val), HUD_WHITE),
+                ("GREEDY MESHING", Some(greedy_val), HUD_WHITE),
+                ("GPU HI-Z CULLING", Some(hiz_val), HUD_WHITE),
+                ("AGIRLIK/SICAKLIK HARITASI", Some(heat_val), HUD_WHITE),
+                ("GORUNUM RENGI", Some((st.view_mode_label, HUD_GOLD)), HUD_WHITE),
+                ("CHUNK SINIRI", Some(chk_val), HUD_WHITE),
+                ("ISIK HUZMESI", Some(huzme_val), HUD_WHITE),
+                ("BLOOM", Some(bloom_val), HUD_WHITE),
+                ("OTO POZLAMA", Some(poz_val), HUD_WHITE),
+                ("PATH TRACING (P)", Some(pt_val), HUD_WHITE),
+            ];
+            draw_menu_rows(canvas, &rows, st.hovered_idx);
+        } else if sub == 1 {
+            let l0 = format_lod_range_label(0, st.lod_radii[0]);
+            let l1 = format_lod_range_label(1, st.lod_radii[1]);
+            let l2 = format_lod_range_label(2, st.lod_radii[2]);
+            let l3 = format_lod_range_label(3, st.lod_radii[3]);
+            let chunk_spd = format!("{} / KARE", st.chunk_drain_per_frame);
+            let shift_pct = format!("{}%", (st.forward_shift_ratio * 100.0).round() as i32);
+            let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
+            let rows: [(&str, Option<(&str, u8)>, u8); 8] = [
+                ("DEBUG KATEGORISI", Some((sub_label, HUD_GOLD)), HUD_CYAN),
+                ("L0 (12.5CM MIKRO)", Some((&l0, HUD_CYAN)), HUD_WHITE),
+                ("L1 (25CM YAKIN)", Some((&l1, HUD_GREEN)), HUD_WHITE),
+                ("L2 (50CM ORTA)", Some((&l2, HUD_GREEN)), HUD_WHITE),
+                ("L3 (1.0M UZAK UFUK)", Some((&l3, HUD_GOLD)), HUD_WHITE),
+                ("CHUNK HIZI", Some((&chunk_spd, HUD_GOLD)), HUD_WHITE),
+                ("CHUNK ON KAYDIRMA", Some((&shift_pct, HUD_CYAN)), HUD_WHITE),
+                ("TELKAFES (WIREFRAME)", Some(wire_val), HUD_WHITE),
+            ];
+            draw_menu_rows(canvas, &rows, st.hovered_idx);
+        } else if sub == 2 {
+            let min_y_str = format!("{} M", st.cloud_min_y.round() as i32);
+            let max_y_str = format!("{} M", st.cloud_max_y.round() as i32);
+            let cov_str = format!("{}%", (st.cloud_coverage * 100.0).round() as i32);
+            let cir_val = on_off(st.cirrus_enabled, HUD_GREEN, HUD_RED);
+            let fog_pct = format!("{}%", (st.fog_density_mult * 100.0).round() as i32);
+            let mist_pct = format!("{}%", (st.forest_mist_mult * 100.0).round() as i32);
+            let mirror_s = format!("{}", st.mirror_bounces);
+            let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
+                ("DEBUG KATEGORISI", Some((sub_label, HUD_GOLD)), HUD_CYAN),
+                ("BULUT TABANI (Y)", Some((&min_y_str, HUD_CYAN)), HUD_WHITE),
+                ("BULUT TAVANI (Y)", Some((&max_y_str, HUD_CYAN)), HUD_WHITE),
+                ("BULUT ORTUSU", Some((&cov_str, HUD_GOLD)), HUD_WHITE),
+                ("SIRUS BULUT (9-10KM)", Some(cir_val), HUD_WHITE),
+                ("HAVA DURUMU (F8)", Some((st.weather_label, HUD_GOLD)), HUD_WHITE),
+                ("SIS YOGUNLUGU", Some((&fog_pct, HUD_CYAN)), HUD_WHITE),
+                ("ORMAN PUSU", Some((&mist_pct, HUD_GREEN)), HUD_WHITE),
+                ("AYNA SEKME", Some((&mirror_s, HUD_CYAN)), HUD_WHITE),
+            ];
+            draw_menu_rows(canvas, &rows, st.hovered_idx);
+        } else {
+            let max_i = crate::CARVE_BOX_SIZES_M.len().saturating_sub(1);
+            let sx = format!("{:.2}M", crate::CARVE_BOX_SIZES_M[st.build_size_idx[0].min(max_i)]);
+            let sy = format!("{:.2}M", crate::CARVE_BOX_SIZES_M[st.build_size_idx[1].min(max_i)]);
+            let sz = format!("{:.2}M", crate::CARVE_BOX_SIZES_M[st.build_size_idx[2].min(max_i)]);
+            let shp = st.build_shape.label();
+            let axs = st.build_axis.label();
+            let carve_s = if st.carve_sphere { "KURE" } else { "KUP" };
+            let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
+                ("DEBUG KATEGORISI", Some((sub_label, HUD_GOLD)), HUD_CYAN),
+                ("SEKIL", Some((shp, HUD_CYAN)), HUD_WHITE),
+                ("EKSEN MODU", Some((axs, HUD_CYAN)), HUD_WHITE),
+                ("BOYUT X", Some((&sx, HUD_GOLD)), HUD_WHITE),
+                ("BOYUT Y", Some((&sy, HUD_GOLD)), HUD_WHITE),
+                ("BOYUT Z", Some((&sz, HUD_GOLD)), HUD_WHITE),
+                ("TUM BOYUTLARI DEGISTIR", None, HUD_GOLD),
+                ("SON INSA HAMLESINI GERI AL", None, HUD_GOLD),
+                ("GERI ALINANI ILERI AL", None, HUD_GREEN),
+                ("BEKLEYEN SECIMI IPTAL ET", None, HUD_CYAN),
+                ("KIRMA SEKLI", Some((carve_s, HUD_CYAN)), HUD_WHITE),
+            ];
+            draw_menu_rows(canvas, &rows, st.hovered_idx);
+        }
+    } else {
         let mode_val = if st.creative_mode {
             ("CREATIVE", HUD_GOLD)
         } else {
             ("SURVIVAL", HUD_GREEN)
         };
-        let seed_s = format!("{}", st.world_seed);
-        let items: [(&str, Option<(&str, u8)>, u8); 7] = [
-            ("DURUMU KAYDET", Some(("SIMDI", HUD_CYAN)), HUD_WHITE),
-            ("SON KAYDI YUKLE", Some(("YUKLE", HUD_GOLD)), HUD_WHITE),
-            ("YENI DUNYA OLUSTUR", Some(("SIFIRLA", HUD_GOLD)), HUD_WHITE),
-            ("OYUN MODU", Some(mode_val), HUD_WHITE),
-            ("KAYIT DOSYASI", Some(file_val), HUD_WHITE),
-            ("DUNYA TOHUMU (SEED)", Some((&seed_s, HUD_CYAN)), HUD_WHITE),
-            ("DUNYA YONETICISI (F4)", Some(("AC", HUD_CYAN)), HUD_WHITE),
-        ];
-        draw_menu_rows(canvas, &items, st.hovered_idx);
-    } else {
-        let screen_val = if st.windowed_mode {
-            ("PENCERE", HUD_CYAN)
-        } else {
-            ("TAM EKRAN", HUD_GREEN)
-        };
-        let res_val = (st.window_res_label, HUD_GOLD);
-        let cld_val = on_off(st.cloud_mode > 0, HUD_GREEN, HUD_RED);
-        let csm_val = on_off(st.shadows_enabled, HUD_GREEN, HUD_RED);
-        let gi_val = match st.gi_quality {
-            3 => ("YUKSEK", HUD_GREEN),
-            2 => ("ORTA", HUD_GOLD),
-            1 => ("DUSUK", HUD_CYAN),
-            _ => ("KAPALI", HUD_RED),
-        };
         let auto_val = on_off(st.auto_sun, HUD_GREEN, HUD_WHITE);
-        let sun_val = (st.sun_phase, HUD_GOLD);
-        let fly_val = on_off(st.fly_mode, HUD_GREEN, HUD_WHITE);
-        let mirror_s = format!("{}", st.mirror_bounces);
-
-        let items: [(&str, Option<(&str, u8)>, u8); 11] = [
-            ("DEVAM ET (ESC)", None, HUD_GREEN),
-            ("EKRAN MODU (F11)", Some(screen_val), HUD_WHITE),
-            ("COZUNURLUK", Some(res_val), HUD_WHITE),
-            ("BULUTLAR (MAX)", Some(cld_val), HUD_WHITE),
-            ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
-            ("3B ISIK (LUMEN GI)", Some(gi_val), HUD_WHITE),
+        let dbg_val = on_off(st.debug_menu_enabled, HUD_GOLD, HUD_MUTED);
+        let items: [(&str, Option<(&str, u8)>, u8); 7] = [
+            ("OYUNA DEVAM ET (ESC)", None, HUD_GREEN),
+            ("OYUN MODU", Some(mode_val), HUD_WHITE),
             ("GUN/GECE DONGUSU", Some(auto_val), HUD_WHITE),
-            ("ZAMAN / GUNES", Some(sun_val), HUD_WHITE),
-            ("AYNA SEKME", Some((&mirror_s, HUD_CYAN)), HUD_WHITE),
-            ("UCUS MODU (FLY)", Some(fly_val), HUD_WHITE),
+            ("GUNUN SAATI", Some((st.sun_phase, HUD_GOLD)), HUD_WHITE),
+            ("DETAYLI DEBUG MENUSU", Some(dbg_val), HUD_WHITE),
+            ("AYARLARI KAYDET", Some(("CFG", HUD_CYAN)), HUD_WHITE),
             ("OYUNDAN CIK", None, HUD_RED),
         ];
         draw_menu_rows(canvas, &items, st.hovered_idx);
@@ -470,7 +471,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
     canvas.draw_text_at(
         24,
         458,
-        "SOL/SAG TIK:AYAR | ESC:KAPAT | KAYIT/YUKLE: ESC > KAYIT",
+        "SOL/SAG TIK:DEGISTIR | ESC:KAPAT | AYARLAR OTOMATIK KAYDEDILIR",
         HUD_MUTED,
         1,
     );
@@ -1580,34 +1581,35 @@ mod tests {
         // 1280x720: HUD sol-ust kosesi (384, 120)
         let hx = 384.0f32;
         let hy = 120.0f32;
-        // DEBUG sekmesi 11 satir: son satir (10) tiklanabilir
         let row10_y = hy + 88.0 + 10.0 * 32.0 + 10.0;
-        assert_eq!(menu_hit_test(hx + 100.0, row10_y, 1280, 720, 5), Some(10));
-        // SES sekmesi 7 satir: bos 10. satir tiklanmamali
-        assert_eq!(menu_hit_test(hx + 100.0, row10_y, 1280, 720, 3), None);
+        let row6_y = hy + 88.0 + 6.0 * 32.0 + 10.0;
+        // OYUN (tab 0) 7 satir (0..6); DEBUG > RENDER (tab 4, subtab 0) 11 satir (0..10)
+        assert_eq!(menu_hit_test(hx + 100.0, row6_y, 1280, 720, 0, false, 0), Some(6));
+        assert_eq!(menu_hit_test(hx + 100.0, row10_y, 1280, 720, 0, false, 0), None);
+        assert_eq!(menu_hit_test(hx + 100.0, row10_y, 1280, 720, 4, true, 0), Some(10));
+        // SES sekmesi (tab 2) 6 satir: bos 10. satir tiklanmamali
+        assert_eq!(menu_hit_test(hx + 100.0, row10_y, 1280, 720, 2, false, 0), None);
         // Ust sekme cubugu
         let tab_y = hy + 70.0;
-        assert_eq!(
-            menu_hit_test(hx + 30.0, tab_y, 1280, 720, 0),
-            Some(MENU_TAB_GENEL)
-        );
-        let tab_center = |idx: usize| {
+        let tab_center = |idx: usize, dbg: bool| {
             hx + 24.0
-                + idx as f32 * (menu_tab_width() as f32 + 4.0)
-                + menu_tab_width() as f32 * 0.5
+                + idx as f32 * (menu_tab_width(dbg) as f32 + 4.0)
+                + menu_tab_width(dbg) as f32 * 0.5
         };
         assert_eq!(
-            menu_hit_test(tab_center(7), tab_y, 1280, 720, 0),
-            Some(MENU_TAB_BUILD)
+            menu_hit_test(tab_center(0, false), tab_y, 1280, 720, 0, false, 0),
+            Some(MENU_TAB_OYUN)
         );
         assert_eq!(
-            menu_hit_test(tab_center(6), tab_y, 1280, 720, 0),
-            Some(MENU_TAB_SAVE)
+            menu_hit_test(tab_center(3, false), tab_y, 1280, 720, 0, false, 0),
+            Some(MENU_TAB_DUNYA)
         );
         assert_eq!(
-            menu_hit_test(tab_center(5), tab_y, 1280, 720, 0),
+            menu_hit_test(tab_center(4, true), tab_y, 1280, 720, 0, true, 0),
             Some(MENU_TAB_DEBUG)
         );
+        assert_eq!(menu_tab_count(false), 4);
+        assert_eq!(menu_tab_count(true), 5);
     }
 
     #[test]

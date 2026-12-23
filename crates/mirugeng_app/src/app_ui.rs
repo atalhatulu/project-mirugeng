@@ -5,7 +5,7 @@ use winit::event_loop::ActiveEventLoop;
 use crate::ui_menu::{
     draw_debug_hud, draw_mode_wheel, draw_pause_menu, BuildPanelView, HudViewState,
     MenuViewState,
-    MENU_TAB_BUILD, MENU_TAB_GENEL,
+    MENU_TAB_MAX_ID, MENU_TAB_OYUN,
 };
 use crate::MirugengApp;
 
@@ -22,6 +22,9 @@ impl MirugengApp {
         };
         let view = MenuViewState {
             tab: self.menu_tab,
+            debug_menu_enabled: self.debug_menu_enabled,
+            debug_subtab: self.debug_subtab,
+            lod_quality: self.lod_quality,
             lod_radii: self.streamer.lod_radii(),
             fog_density_mult: self.fog_density_mult,
             forest_mist_mult: self.forest_mist_mult,
@@ -93,162 +96,59 @@ impl MirugengApp {
         event_loop: &ActiveEventLoop,
     ) {
         self.audio.play(crate::audio::SoundId::UiClick);
-        if (MENU_TAB_GENEL..=MENU_TAB_BUILD).contains(&idx) {
-            self.menu_tab = (idx - MENU_TAB_GENEL) as u8;
+        if (MENU_TAB_OYUN..=MENU_TAB_MAX_ID).contains(&idx) {
+            let next_tab = (idx - MENU_TAB_OYUN) as u8;
+            if next_tab == 4 && !self.debug_menu_enabled {
+                return;
+            }
+            self.menu_tab = next_tab;
             self.menu_dirty = true;
             return;
         }
         let step = if delta >= 0 { 1 } else { -1 };
         match self.menu_tab {
-            4 => match idx {
+            1 => match idx {
                 0 => {
-                    let order = [0u32, 1, 2, 3];
-                    let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(1) as i32;
-                    self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
+                    self.windowed_mode = !self.windowed_mode;
+                    self.apply_window_mode();
                 }
                 1 => {
-                    self.cloud_min_y =
-                        (self.cloud_min_y + step as f32 * 25.0).clamp(200.0, self.cloud_max_y - 60.0);
+                    let len = crate::WINDOW_RESOLUTIONS.len() as i32;
+                    self.window_res_idx =
+                        (self.window_res_idx as i32 + step).rem_euclid(len) as usize;
+                    self.windowed_mode = true;
+                    self.apply_window_mode();
                 }
                 2 => {
-                    self.cloud_max_y =
-                        (self.cloud_max_y + step as f32 * 30.0).clamp(self.cloud_min_y + 60.0, 1100.0);
+                    self.lod_quality = (self.lod_quality as i32 + step).rem_euclid(4) as u8;
+                    self.streamer.set_lod_quality(self.lod_quality);
                 }
                 3 => {
-                    self.cloud_coverage = (self.cloud_coverage + step as f32 * 0.05).clamp(0.10, 0.95);
+                    self.fsr_mode = (self.fsr_mode as i32 + step).rem_euclid(4) as u8;
                 }
-                4 => self.cirrus_enabled = !self.cirrus_enabled,
+                4 => self.shadows_enabled = !self.shadows_enabled,
                 5 => {
-                    self.weather.cycle_mode();
-                }
-                6 => self.auto_sun = !self.auto_sun,
-                7 => {
-                    let sy = self.sun_direction().y;
-                    self.sun_angle = if sy > 0.45 {
-                        0.26
-                    } else if sy > 0.05 {
-                        -1.25
-                    } else {
-                        1.15
-                    };
-                }
-                8 => {
-                    self.cloud_mode = 1;
-                    self.cloud_min_y = 335.0;
-                    self.cloud_max_y = 520.0;
-                    self.cloud_coverage = 0.56;
-                    self.cirrus_enabled = true;
-                }
-                _ => {}
-            },
-            5 => match idx {
-                0 => self.water_enabled = !self.water_enabled,
-                1 => {
-                    let next = !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled();
-                    mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(next);
-                }
-                2 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
-                3 => {
-                    self.show_weight_heatmap = !self.show_weight_heatmap;
-                }
-                4 => {
-                    if self.random_face_colors {
-                        self.random_face_colors = false;
-                        self.debug_lod_colors = false;
-                    } else if self.debug_lod_colors {
-                        self.debug_lod_colors = false;
-                        self.random_face_colors = true;
-                    } else {
-                        self.debug_lod_colors = true;
-                    }
-                }
-                5 => self.show_chunk_borders = !self.show_chunk_borders,
-                6 => self.god_rays_enabled = !self.god_rays_enabled,
-                7 => self.bloom_enabled = !self.bloom_enabled,
-                8 => self.auto_exposure_enabled = !self.auto_exposure_enabled,
-                9 => self.toggle_path_tracing(),
-                10 => {
-                    self.water_enabled = true;
-                    self.hiz_cull_enabled = true;
-                    self.frozen_cull_vp = None;
-                    self.debug_lod_colors = false;
-                    self.random_face_colors = false;
-                    self.show_chunk_borders = false;
-                    self.god_rays_enabled = true;
-                    self.bloom_enabled = true;
-                    self.auto_exposure_enabled = true;
-                    self.set_path_tracing(false);
-                    if !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled() {
-                        mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(true);
-                    }
-                }
-                _ => {}
-            },
-            7 => match idx {
-                0 => {
-                    if self.build.shape.next() != self.build.shape {
-                        self.build.shape = self.build.shape.next();
-                    }
-                }
-                1 => {
-                    self.build.axis_mode = self.build.axis_mode.step(step);
-                }
-                2 | 3 | 4 => {
-                    let axis = idx - 2;
-                    let max_i = (crate::CARVE_BOX_SIZES_M.len() - 1) as i32;
-                    self.build.size_idx[axis] =
-                        (self.build.size_idx[axis] as i32 + step).clamp(0, max_i) as usize;
-                }
-                5 => self.build.adjust_size(step, false, false, false),
-                6 => self.perform_build_undo(),
-                7 => self.perform_build_redo(),
-                8 => {
-                    self.build.drag_start = None;
-                    self.build.drag_start_normal = None;
-                    self.build.drag_extra_y = 0;
-                    self.build.locked_preview = None;
-                }
-                9 => self.carve_sphere_mode = !self.carve_sphere_mode,
-                10 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                _ => {}
-            },
-            6 => match idx {
-                0 => {
-                    self.save_game_now(true);
-                }
-                1 => {
-                    if self.load_game_from_disk() {
-                        self.menu_open = false;
-                        self.set_cursor_lock(true);
-                    }
-                }
-                2 => {
-                    self.regenerate_random_island();
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                3 => {
-                    let next = if self.game_mode == crate::chat::GameMode::Creative {
-                        crate::chat::GameMode::Survival
-                    } else {
-                        crate::chat::GameMode::Creative
-                    };
-                    self.set_game_mode(next);
-                    self.toasts.push(
-                        format!("MOD: {}", next.label()),
-                        mirugeng_render::hud::HUD_CYAN,
-                    );
+                    self.gi_quality = (self.gi_quality as i32 + step).rem_euclid(4) as u8;
+                    self.gi_dirty = true;
                 }
                 6 => {
-                    self.open_worlds_panel();
-                    return;
+                    let order = [0u32, 1, 2, 3];
+                    let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(2) as i32;
+                    self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
+                }
+                7 => {
+                    self.lod_quality = 2;
+                    self.render_chunks = 256;
+                    self.streamer.set_lod_quality(2);
+                    self.fsr_mode = 0;
+                    self.shadows_enabled = true;
+                    self.gi_quality = 2;
+                    self.gi_dirty = true;
+                    self.cloud_mode = 2;
                 }
                 _ => {}
             },
-            3 => match idx {
+            2 => match idx {
                 0 => self.audio.adjust_master(delta as f32 * 0.05),
                 1 => {
                     self.audio.adjust_sfx(delta as f32 * 0.05);
@@ -267,109 +167,28 @@ impl MirugengApp {
                     self.menu_open = false;
                     self.set_cursor_lock(true);
                 }
-                6 => event_loop.exit(),
                 _ => {}
             },
-            1 => {
-                if idx < 4 {
-                    let cur = self.streamer.lod_radii()[idx];
-                    self.streamer.set_lod_radius(idx, cur + delta);
-                } else if idx == 4 {
-                    self.fsr_mode = (self.fsr_mode as i32 + step).rem_euclid(4) as u8;
-                } else if idx == 5 {
-                    self.lod_quality = 2;
-                    self.render_chunks = 256;
-                    self.streamer.set_lod_quality(2);
-                    self.fsr_mode = 0;
-                }
-            }
-            2 => match idx {
+            3 => match idx {
                 0 => {
-                    self.fog_density_mult =
-                        (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 4.0);
+                    self.save_game_now(true);
                 }
                 1 => {
-                    self.forest_mist_mult =
-                        (self.forest_mist_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
+                    if self.load_game_from_disk() {
+                        self.menu_open = false;
+                        self.set_cursor_lock(true);
+                    }
                 }
                 2 => {
-                    const STEPS: [usize; 6] = [4, 8, 16, 24, 32, 48];
-                    let pos = STEPS
-                        .iter()
-                        .position(|&s| s == self.chunk_drain_per_frame)
-                        .unwrap_or(2) as i32;
-                    let next = (pos + delta).clamp(0, (STEPS.len() - 1) as i32) as usize;
-                    self.chunk_drain_per_frame = STEPS[next];
+                    self.open_worlds_panel();
+                    return;
                 }
                 3 => {
-                    const SHIFTS: [f32; 4] = [0.0, 0.20, 0.35, 0.50];
-                    let pos = SHIFTS
-                        .iter()
-                        .position(|&s| (s - self.forward_shift_ratio).abs() < 0.05)
-                        .unwrap_or(2) as i32;
-                    let next = (pos + delta).clamp(0, (SHIFTS.len() - 1) as i32) as usize;
-                    self.forward_shift_ratio = SHIFTS[next];
-                    self.streamer.set_forward_shift_ratio(self.forward_shift_ratio);
+                    self.regenerate_random_island();
+                    self.menu_open = false;
+                    self.set_cursor_lock(true);
                 }
                 4 => {
-                    self.weather.cycle_mode();
-                }
-                5 => self.wireframe = !self.wireframe,
-                6 => {
-                    self.lod_quality = 2;
-                    self.render_chunks = 256;
-                    self.streamer.set_lod_quality(2);
-                    self.fog_density_mult = 1.0;
-                    self.forest_mist_mult = 1.0;
-                    self.chunk_drain_per_frame = 12;
-                    self.forward_shift_ratio = 0.35;
-                    self.streamer.set_forward_shift_ratio(0.35);
-                }
-                7 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                8 => event_loop.exit(),
-                _ => {}
-            },
-            _ => match idx {
-                0 => {
-                    self.menu_open = false;
-                    self.set_cursor_lock(true);
-                }
-                1 => {
-                    self.windowed_mode = !self.windowed_mode;
-                    self.apply_window_mode();
-                }
-                2 => {
-                    let len = crate::WINDOW_RESOLUTIONS.len() as i32;
-                    self.window_res_idx =
-                        (self.window_res_idx as i32 + step).rem_euclid(len) as usize;
-                    self.windowed_mode = true;
-                    self.apply_window_mode();
-                }
-                3 => self.cloud_mode = if self.cloud_mode > 0 { 0 } else { 2 },
-                4 => self.shadows_enabled = !self.shadows_enabled,
-                5 => {
-                    self.gi_quality = (self.gi_quality as i32 + step).rem_euclid(4) as u8;
-                    self.gi_dirty = true;
-                }
-                6 => self.auto_sun = !self.auto_sun,
-                7 => {
-                    let sy = self.sun_direction().y;
-                    self.sun_angle = if sy > 0.45 {
-                        0.26
-                    } else if sy > 0.05 {
-                        -1.25
-                    } else {
-                        1.15
-                    };
-                }
-                8 => {
-                    self.mirror_bounces =
-                        (self.mirror_bounces as i32 - 1 + step).rem_euclid(4) as u32 + 1;
-                }
-                9 => {
                     if self.game_mode == crate::chat::GameMode::Creative {
                         self.player.fly_mode = !self.player.fly_mode;
                     } else {
@@ -380,11 +199,233 @@ impl MirugengApp {
                         );
                     }
                 }
-                10 => event_loop.exit(),
+                5 => {
+                    self.menu_open = false;
+                    self.set_cursor_lock(true);
+                }
+                _ => {}
+            },
+            4 => {
+                if idx == 0 {
+                    let count = crate::ui_menu::DEBUG_SUBTAB_COUNT as i32;
+                    self.debug_subtab = (self.debug_subtab as i32 + step).rem_euclid(count) as u8;
+                    self.menu_dirty = true;
+                    return;
+                }
+                let r = idx - 1;
+                match self.debug_subtab % crate::ui_menu::DEBUG_SUBTAB_COUNT {
+                    0 => match r {
+                        0 => self.water_enabled = !self.water_enabled,
+                        1 => {
+                            let next = !mirugeng_voxel::greedy_mesher::greedy_meshing_enabled();
+                            mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(next);
+                        }
+                        2 => self.hiz_cull_enabled = !self.hiz_cull_enabled,
+                        3 => self.show_weight_heatmap = !self.show_weight_heatmap,
+                        4 => {
+                            if self.random_face_colors {
+                                self.random_face_colors = false;
+                                self.debug_lod_colors = false;
+                            } else if self.debug_lod_colors {
+                                self.debug_lod_colors = false;
+                                self.random_face_colors = true;
+                            } else {
+                                self.debug_lod_colors = true;
+                            }
+                        }
+                        5 => self.show_chunk_borders = !self.show_chunk_borders,
+                        6 => self.god_rays_enabled = !self.god_rays_enabled,
+                        7 => self.bloom_enabled = !self.bloom_enabled,
+                        8 => self.auto_exposure_enabled = !self.auto_exposure_enabled,
+                        9 => self.toggle_path_tracing(),
+                        _ => {}
+                    },
+                    1 => match r {
+                        0..=3 => {
+                            let cur = self.streamer.lod_radii()[r];
+                            self.streamer.set_lod_radius(r, cur + delta);
+                        }
+                        4 => {
+                            const STEPS: [usize; 6] = [4, 8, 16, 24, 32, 48];
+                            let pos = STEPS
+                                .iter()
+                                .position(|&s| s == self.chunk_drain_per_frame)
+                                .unwrap_or(2) as i32;
+                            let next = (pos + delta).clamp(0, (STEPS.len() - 1) as i32) as usize;
+                            self.chunk_drain_per_frame = STEPS[next];
+                        }
+                        5 => {
+                            const SHIFTS: [f32; 4] = [0.0, 0.20, 0.35, 0.50];
+                            let pos = SHIFTS
+                                .iter()
+                                .position(|&s| (s - self.forward_shift_ratio).abs() < 0.05)
+                                .unwrap_or(2) as i32;
+                            let next = (pos + delta).clamp(0, (SHIFTS.len() - 1) as i32) as usize;
+                            self.forward_shift_ratio = SHIFTS[next];
+                            self.streamer.set_forward_shift_ratio(self.forward_shift_ratio);
+                        }
+                        6 => self.wireframe = !self.wireframe,
+                        _ => {}
+                    },
+                    2 => match r {
+                        0 => {
+                            self.cloud_min_y = (self.cloud_min_y + step as f32 * 25.0)
+                                .clamp(200.0, self.cloud_max_y - 60.0);
+                        }
+                        1 => {
+                            self.cloud_max_y = (self.cloud_max_y + step as f32 * 30.0)
+                                .clamp(self.cloud_min_y + 60.0, 1100.0);
+                        }
+                        2 => {
+                            self.cloud_coverage =
+                                (self.cloud_coverage + step as f32 * 0.05).clamp(0.10, 0.95);
+                        }
+                        3 => self.cirrus_enabled = !self.cirrus_enabled,
+                        4 => {
+                            let _ = self.weather.cycle_mode();
+                        }
+                        5 => {
+                            self.fog_density_mult =
+                                (self.fog_density_mult + delta as f32 * 0.25).clamp(0.0, 4.0);
+                        }
+                        6 => {
+                            self.forest_mist_mult =
+                                (self.forest_mist_mult + delta as f32 * 0.25).clamp(0.0, 3.0);
+                        }
+                        7 => {
+                            self.mirror_bounces =
+                                (self.mirror_bounces as i32 - 1 + step).rem_euclid(4) as u32 + 1;
+                        }
+                        _ => {}
+                    },
+                    _ => match r {
+                        0 => {
+                            if self.build.shape.next() != self.build.shape {
+                                self.build.shape = self.build.shape.next();
+                            }
+                        }
+                        1 => self.build.axis_mode = self.build.axis_mode.step(step),
+                        2..=4 => {
+                            let axis = r - 2;
+                            let max_i = (crate::CARVE_BOX_SIZES_M.len() - 1) as i32;
+                            self.build.size_idx[axis] =
+                                (self.build.size_idx[axis] as i32 + step).clamp(0, max_i) as usize;
+                        }
+                        5 => self.build.adjust_size(step, false, false, false),
+                        6 => self.perform_build_undo(),
+                        7 => self.perform_build_redo(),
+                        8 => {
+                            self.build.drag_start = None;
+                            self.build.drag_start_normal = None;
+                            self.build.drag_extra_y = 0;
+                            self.build.locked_preview = None;
+                        }
+                        9 => self.carve_sphere_mode = !self.carve_sphere_mode,
+                        _ => {}
+                    },
+                }
+            }
+            _ => match idx {
+                0 => {
+                    self.menu_open = false;
+                    self.set_cursor_lock(true);
+                }
+                1 => {
+                    let next = if self.game_mode == crate::chat::GameMode::Creative {
+                        crate::chat::GameMode::Survival
+                    } else {
+                        crate::chat::GameMode::Creative
+                    };
+                    self.set_game_mode(next);
+                    self.toasts.push(
+                        format!("MOD: {}", next.label()),
+                        mirugeng_render::hud::HUD_CYAN,
+                    );
+                }
+                2 => self.auto_sun = !self.auto_sun,
+                3 => {
+                    let sy = self.sun_direction().y;
+                    self.sun_angle = if sy > 0.45 {
+                        0.26
+                    } else if sy > 0.05 {
+                        -1.25
+                    } else {
+                        1.15
+                    };
+                }
+                4 => {
+                    self.debug_menu_enabled = !self.debug_menu_enabled;
+                    if !self.debug_menu_enabled && self.menu_tab == 4 {
+                        self.menu_tab = 0;
+                    }
+                    self.toasts.push(
+                        if self.debug_menu_enabled {
+                            "DETAYLI DEBUG MENUSU ACILDI"
+                        } else {
+                            "DETAYLI DEBUG MENUSU KAPATILDI"
+                        },
+                        mirugeng_render::hud::HUD_GOLD,
+                    );
+                }
+                5 => {
+                    self.persist_settings(true);
+                    self.menu_dirty = true;
+                    return;
+                }
+                6 => {
+                    self.persist_settings(false);
+                    event_loop.exit();
+                }
                 _ => {}
             },
         }
+        self.persist_settings(false);
         self.menu_dirty = true;
+    }
+
+    pub(crate) fn snapshot_settings(&self) -> crate::settings::AppSettings {
+        crate::settings::AppSettings {
+            windowed_mode: self.windowed_mode,
+            window_res_idx: self.window_res_idx,
+            lod_quality: self.lod_quality,
+            fsr_mode: self.fsr_mode,
+            shadows_enabled: self.shadows_enabled,
+            gi_quality: self.gi_quality,
+            cloud_mode: self.cloud_mode,
+            god_rays_enabled: self.god_rays_enabled,
+            bloom_enabled: self.bloom_enabled,
+            auto_exposure_enabled: self.auto_exposure_enabled,
+            cirrus_enabled: self.cirrus_enabled,
+            mirror_bounces: self.mirror_bounces,
+            master_volume: self.audio.master_volume,
+            sfx_volume: self.audio.sfx_volume,
+            ambience_volume: self.audio.ambience_volume,
+            debug_menu_enabled: self.debug_menu_enabled,
+            fog_density_mult: self.fog_density_mult,
+            forest_mist_mult: self.forest_mist_mult,
+            chunk_drain_per_frame: self.chunk_drain_per_frame,
+            forward_shift_ratio: self.forward_shift_ratio,
+            cloud_min_y: self.cloud_min_y,
+            cloud_max_y: self.cloud_max_y,
+            cloud_coverage: self.cloud_coverage,
+            water_enabled: self.water_enabled,
+            hiz_cull_enabled: self.hiz_cull_enabled,
+            greedy_meshing_enabled: mirugeng_voxel::greedy_mesher::greedy_meshing_enabled(),
+            show_chunk_borders: self.show_chunk_borders,
+        }
+    }
+
+    pub(crate) fn persist_settings(&mut self, announce: bool) {
+        let cfg = self.snapshot_settings();
+        match crate::settings::save_settings(&cfg) {
+            Ok(()) if announce => {
+                self.toasts.push("AYARLAR KAYDEDILDI (settings.cfg)", mirugeng_render::hud::HUD_GREEN);
+            }
+            Err(e) if announce => {
+                self.toasts.push(format!("AYAR HATASI: {e}"), mirugeng_render::hud::HUD_RED);
+            }
+            _ => {}
+        }
     }
 
     pub(crate) fn refresh_hud(&mut self, extent_w: u32, extent_h: u32) {

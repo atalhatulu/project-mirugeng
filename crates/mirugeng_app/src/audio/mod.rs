@@ -410,6 +410,17 @@ impl AudioSystem {
         self.mixer.lock().master_slider = self.master_volume;
     }
 
+    pub fn set_volumes(&mut self, master: f32, sfx: f32, ambience: f32) {
+        self.master_volume = if master.is_finite() { master.clamp(0.0, 1.0) } else { 0.80 };
+        self.sfx_volume = if sfx.is_finite() { sfx.clamp(0.0, 1.0) } else { 0.85 };
+        self.ambience_volume = if ambience.is_finite() { ambience.clamp(0.0, 1.0) } else { 0.65 };
+        let mut m = self.mixer.lock();
+        m.master_slider = self.master_volume;
+        m.sfx_slider = self.sfx_volume;
+        m.ui_slider = (self.sfx_volume * 0.9).clamp(0.0, 1.0);
+        m.ambience_slider = self.ambience_volume;
+    }
+
     pub fn adjust_sfx(&mut self, delta: f32) {
         self.sfx_volume = ((self.sfx_volume + delta) * 20.0).round() / 20.0;
         self.sfx_volume = self.sfx_volume.clamp(0.0, 1.0);
