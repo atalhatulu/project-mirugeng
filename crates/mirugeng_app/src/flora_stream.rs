@@ -33,7 +33,7 @@ pub const MAX_DETAIL_CELLS_PER_FRAME: usize = 2;
 
 const TREE_STRIDE_M: f32 = 9.2;
 const PROP_STRIDE_M: f32 = 9.2;
-const DETAIL_STRIDE_M: f32 = 2.45;
+const DETAIL_STRIDE_M: f32 = 1.85;
 const MAX_FLORA_HEIGHT_M: f32 = 134.0;
 const SPAWN_CLEAR_RADIUS_M: f32 = 16.0;
 

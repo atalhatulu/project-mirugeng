@@ -1676,9 +1676,9 @@ impl MirugengApp {
                         };
                         if let Some((hit_pos, hit_normal, is_tree)) = chosen {
                             if is_tree {
-                                // Dikili ağaç (tek bütün nesne): voksel kırma debug ızgarası yerine temiz ince dış çerçeve
+                                // Dikili ağaç (tek bütün nesne): post_process.frag'de beyaz 3B dış silüet outline (out_alpha = 30.0)
                                 let rel = (hit_pos - eye_f64).as_vec3();
-                                brush_sphere = [rel.x, rel.y, rel.z, 2.5];
+                                brush_sphere = [rel.x, rel.y, rel.z, 2.6];
                                 brush_half_ext = [0.36, 0.55, 0.36];
                             } else {
                                 let sz = self.mining_carve_size_m();

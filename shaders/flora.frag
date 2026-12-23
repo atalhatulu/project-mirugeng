@@ -796,5 +796,19 @@ void main() {
         col = mix(col, vec3(1.0, 0.18, 0.68) * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.85);
     }
 
-    out_color = vec4(max(col, vec3(0.0)), 1.0);
+    // Bakılan flora / ağaç / bitki / nesne için voxel_mesh.frag ile aynı out_alpha = 30.0 beyaz 3B dış silüet outline
+    float out_alpha = 1.0;
+    vec3 ent_rel_f = (v_world_pos - scene.cam_pos_time.xyz) - scene.brush_sphere.xyz;
+    vec3 ent_he_f = max(scene.point_light_meta.yzw, vec3(0.08));
+    bool is_hovered_flora = (scene.brush_sphere.w > 2.55 && scene.brush_sphere.w < 2.75)
+        && (v_uv_kind.z > -5.5)
+        && abs(ent_rel_f.x) <= ent_he_f.x + 0.02
+        && abs(ent_rel_f.z) <= ent_he_f.z + 0.02
+        && ent_rel_f.y >= -ent_he_f.y - 0.02
+        && ent_rel_f.y <= ent_he_f.y + 0.04;
+    if (is_hovered_flora) {
+        out_alpha = 30.0;
+    }
+
+    out_color = vec4(max(col, vec3(0.0)), out_alpha);
 }

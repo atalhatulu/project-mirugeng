@@ -71,7 +71,7 @@ pub(super) fn append_creatures_and_viewmodel(
         finish_species(ranges, SPECIES_LILYPAD, vs, is, idxs);
     }
 
-    // PROSEDÜREL BÜYÜK LALE / LAVANTA ÇİÇEK DEMETİ (`SPECIES_TULIP_CLUSTER`: birebir 6.25 cm voksel gridi)
+    // PROSEDÜREL TEKİL LALE (`SPECIES_TULIP_CLUSTER`: birebir 6.25 cm voksel gridi, 1 çiçek)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -83,74 +83,28 @@ pub(super) fn append_creatures_and_viewmodel(
         let bloom = [1.0, 1.0, 1.0];
         let center = [0.98, 0.84, 0.20];
 
-        let mut st = 0x7011_5EED_0003u64;
-        let mut next_u = || -> u64 {
-            st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            st >> 32
-        };
-
-        let mut placed: Vec<(i32, i32)> = Vec::with_capacity(6);
-        for _attempt in 0..100 {
-            if placed.len() >= 6 {
-                break;
-            }
-            let ox = (next_u() % 29) as i32 - 14;
-            let oz = (next_u() % 29) as i32 - 14;
-            if placed.iter().any(|&(px, pz)| (px - ox) * (px - ox) + (pz - oz) * (pz - oz) < 49) {
-                continue;
-            }
-            let idx = placed.len();
-            placed.push((ox, oz));
-            let h = 6 + (next_u() % 5) as i32; // 6..10 * 6.25 cm = 37.5..62.5 cm boy
-            let (ldx, ldz) = match idx % 4 {
-                0 => (1, 0),
-                1 => (0, 1),
-                2 => (-1, 0),
-                _ => (0, -1),
-            };
-            for iy in 0..h {
-                let t = iy as f32 / h as f32;
-                let lean = if iy >= h - 2 && idx % 2 == 1 { 1 } else { 0 };
-                g.set(ox + ldx * lean, iy, oz + ldz * lean, stem, 0.0, t * 0.58);
-            }
-            // Geniş 6.25 cm yaprak rozeti (taban örtüsü)
-            for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                g.set(ox + rx, 0, oz + rz, stem, 0.0, 0.04);
-                g.set(ox + rx * 2, 1, oz + rz * 2, leaf, 0.0, 0.12);
-            }
-            g.set(ox + ldx, 2, oz + ldz, leaf, 0.0, 0.18);
-
-            let top_lean = if idx % 2 == 1 { 1 } else { 0 };
-            let hx = ox + ldx * top_lean;
-            let hz = oz + ldz * top_lean;
-
-            if idx % 3 == 0 {
-                // Dik başaklı LAVANTA / ÇAN ÇİÇEĞİ (birebir 6.25 cm)
-                for sy in 0..5i32 {
-                    let y = h - 1 + sy;
-                    let w_f = (0.64 + sy as f32 * 0.06).clamp(0.0, 1.0);
-                    g.set(hx, y, hz, bloom, 2.0, w_f);
-                    if sy < 4 {
-                        let ring: &[(i32, i32)] = if sy % 2 == 0 {
-                            &[(1, 0), (-1, 0)]
-                        } else {
-                            &[(0, 1), (0, -1)]
-                        };
-                        for &(px, pz) in ring {
-                            g.set(hx + px, y, hz + pz, bloom, 2.0, w_f);
-                        }
-                    }
-                }
-            } else {
-                // Zarif 3×3 kadeh/lale başı (`tint_mask = 2.0` -> saf canlı renk)
-                g.set(hx, h, hz, bloom, 2.0, 0.65);
-                for &(px, pz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                    g.set(hx + px, h, hz + pz, bloom, 2.0, 0.68);
-                    g.set(hx + px, h + 1, hz + pz, bloom, 2.0, 0.76);
-                }
-                g.set(hx, h + 1, hz, center, 0.0, 0.72);
-            }
+        // Taban yaprak rozeti (tint_mask = 0.0 -> çiçek rengine boyanmaz)
+        g.set(0, 0, 0, stem, 0.0, 0.02);
+        for &(rx, rz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            g.set(rx, 0, rz, stem, 0.0, 0.04);
+            g.set(rx * 2, 1, rz * 2, leaf, 0.0, 0.12);
         }
+        g.set(1, 2, 0, leaf, 0.0, 0.18);
+
+        // Tekil dik sap (7 * 6.25 cm = 43.75 cm boy)
+        let h = 7i32;
+        for iy in 0..h {
+            let t = iy as f32 / h as f32;
+            g.set(0, iy, 0, stem, 0.0, t * 0.58);
+        }
+
+        // Zarif 3×3 kadeh/lale başı (`tint_mask = 2.0` -> saf canlı renk)
+        g.set(0, h, 0, bloom, 2.0, 0.65);
+        for &(px, pz) in &[(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            g.set(px, h, pz, bloom, 2.0, 0.68);
+            g.set(px, h + 1, pz, bloom, 2.0, 0.76);
+        }
+        g.set(0, h + 1, 0, center, 0.0, 0.72);
         g.emit(verts, idxs, base_v, V);
         finish_species(ranges, SPECIES_TULIP_CLUSTER, vs, is, idxs);
     }
