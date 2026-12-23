@@ -232,6 +232,38 @@ impl MirugengApp {
         self.audio
             .play_scaled(crate::audio::SoundId::HitWood, gain, 0.0);
     }
+
+    /// Yakın dövüş / ok vuruşu sonrası oyuncu geri bildirimi: hit-marker, kısa hitstop,
+    /// viewmodel flaşı ve kamera geri tepmesi.
+    #[allow(dead_code)]
+    pub(crate) fn trigger_melee_hit_feedback(&mut self, killed: bool) {
+        self.vitals.trigger_hit_marker();
+        self.vm_hitstop = if killed { 0.042 } else { 0.028 };
+        self.vm_hit_flash = 1.0;
+        self.player.trigger_hit_recoil(if killed { 0.30 } else { 0.18 });
+    }
+}
+
+/// Oyuncunun yatay bakış yönüne göre hasar kaynağının göreli açısını (`-PI..=PI`) hesaplar.
+/// `0` = tam ön (ekran üstü), `+PI/2` = sağ, `-PI/2` = sol, `±PI` = arka (ekran altı).
+#[allow(dead_code)]
+pub fn compute_hurt_rel_angle(
+    fwd: Vec3,
+    right: Vec3,
+    src_pos: Vec3,
+    player_pos: Vec3,
+) -> Option<f32> {
+    let f = glam::Vec2::new(fwd.x, fwd.z).normalize_or_zero();
+    let r = glam::Vec2::new(right.x, right.z).normalize_or_zero();
+    let d = glam::Vec2::new(src_pos.x - player_pos.x, src_pos.z - player_pos.z);
+    if !f.is_finite() || !r.is_finite() || !d.is_finite() || d.length_squared() < 1e-6 {
+        return None;
+    }
+    if f.length_squared() < 1e-6 || r.length_squared() < 1e-6 {
+        return None;
+    }
+    let dn = d.normalize();
+    Some(dn.dot(r).atan2(dn.dot(f)))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -572,6 +604,32 @@ impl MirugengApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_hurt_rel_angle_cardinals() {
+        let fwd = Vec3::X;
+        let right = Vec3::Z;
+        let me = Vec3::ZERO;
+
+        let front = compute_hurt_rel_angle(fwd, right, Vec3::new(5.0, 0.0, 0.0), me).unwrap();
+        assert!(front.abs() < 1e-5);
+
+        let right_a = compute_hurt_rel_angle(fwd, right, Vec3::new(0.0, 0.0, 5.0), me).unwrap();
+        assert!((right_a - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+
+        let left_a = compute_hurt_rel_angle(fwd, right, Vec3::new(0.0, 0.0, -5.0), me).unwrap();
+        assert!((left_a + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+
+        let back = compute_hurt_rel_angle(fwd, right, Vec3::new(-5.0, 0.0, 0.0), me).unwrap();
+        assert!((back.abs() - std::f32::consts::PI).abs() < 1e-5);
+
+        assert_eq!(compute_hurt_rel_angle(fwd, right, me, me), None);
     }
 }
 

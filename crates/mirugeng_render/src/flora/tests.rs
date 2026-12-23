@@ -18,7 +18,11 @@
         assert_eq!(SPECIES_PROJECTILE_BASE, 78);
         assert_eq!(SPECIES_PROJECTILE_ARROW, 78);
         assert_eq!(PROJECTILE_SPECIES_COUNT, 1);
-        assert_eq!(FLORA_SPECIES_COUNT, 79);
+        assert_eq!(SPECIES_HOSTILE_BASE, 79);
+        assert_eq!(SPECIES_ANIMAL_WOLF, 79);
+        assert_eq!(SPECIES_ANIMAL_GOLEM, 80);
+        assert_eq!(HOSTILE_SPECIES_COUNT, 2);
+        assert_eq!(FLORA_SPECIES_COUNT, 81);
     }
 
     #[test]
@@ -55,6 +59,8 @@
             SPECIES_ANIMAL_SHEEP,
             SPECIES_ANIMAL_COW,
             SPECIES_PROJECTILE_ARROW,
+            SPECIES_ANIMAL_WOLF,
+            SPECIES_ANIMAL_GOLEM,
         ] {
             assert!(
                 ranges[sp].index_count > 0,
@@ -94,6 +100,8 @@
             SPECIES_CORAL,
             SPECIES_TULIP_CLUSTER,
             SPECIES_LILYPAD,
+            SPECIES_ANIMAL_WOLF,
+            SPECIES_ANIMAL_GOLEM,
         ] {
             assert_grid(sp, 0.0625);
         }

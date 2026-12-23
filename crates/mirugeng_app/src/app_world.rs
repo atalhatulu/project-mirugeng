@@ -270,10 +270,11 @@ impl MirugengApp {
         };
         self.vm_combo ^= 1;
         self.swing_anim_t = 0.001;
-        self.vm_hitstop = 0.028;
-        self.vm_hit_flash = 1.0;
         self.audio.play(crate::audio::SoundId::HitDirt);
-        if let Some((drop_pos, drops)) = self.wildlife.damage_entity(idx, damage, eye) {
+        let kill_result = self.wildlife.damage_entity(idx, damage, eye);
+        self.trigger_melee_hit_feedback(kill_result.is_some());
+        self.menu_dirty = true;
+        if let Some((drop_pos, drops)) = kill_result {
             let mut got_any = false;
             for &(item, count) in drops {
                 let leftover = self.inventory.add_item(item, count);

@@ -56,7 +56,11 @@ pub const ANIMAL_SPECIES_COUNT: usize = 5;
 pub const SPECIES_PROJECTILE_BASE: usize = SPECIES_ANIMAL_BASE + ANIMAL_SPECIES_COUNT; // 78
 pub const SPECIES_PROJECTILE_ARROW: usize = SPECIES_PROJECTILE_BASE; // 78 (Ok)
 pub const PROJECTILE_SPECIES_COUNT: usize = 1;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_PROJECTILE_BASE + PROJECTILE_SPECIES_COUNT; // 79
+pub const SPECIES_HOSTILE_BASE: usize = SPECIES_PROJECTILE_BASE + PROJECTILE_SPECIES_COUNT; // 79
+pub const SPECIES_ANIMAL_WOLF: usize = SPECIES_HOSTILE_BASE; // 79 (Gece Kurdu)
+pub const SPECIES_ANIMAL_GOLEM: usize = SPECIES_HOSTILE_BASE + 1; // 80 (Kaya Golemi)
+pub const HOSTILE_SPECIES_COUNT: usize = 2;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_HOSTILE_BASE + HOSTILE_SPECIES_COUNT; // 81
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -466,6 +470,8 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         append_animal(SPECIES_ANIMAL_SHEEP, animals::build_animal_sheep_mesh());
         append_animal(SPECIES_ANIMAL_COW, animals::build_animal_cow_mesh());
         append_animal(SPECIES_PROJECTILE_ARROW, animals::build_projectile_arrow_mesh());
+        append_animal(SPECIES_ANIMAL_WOLF, animals::build_wolf_mesh());
+        append_animal(SPECIES_ANIMAL_GOLEM, animals::build_stone_golem_mesh());
 
         (verts, idxs, ranges)
     });

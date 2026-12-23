@@ -732,6 +732,7 @@ impl MirugengApp {
         self.hud_canvas.set_pixel(499, ctrl_y, (bow_draw_01 * 255.0).round() as u8);
         self.hud_canvas.set_pixel(509, ctrl_y, self.eat_state.phase_u8());
         self.hud_canvas.set_pixel(510, ctrl_y, (self.vm_throw_t.clamp(0.0, 1.0) * 255.0).round() as u8);
+        crate::gameplay_hud::write_combat_hud_bytes(&mut self.hud_canvas, &self.vitals);
         let vig = self.vitals.low_vitals_vignette_u8(
             self.world_time,
             self.game_mode == crate::chat::GameMode::Creative,

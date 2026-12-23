@@ -122,19 +122,20 @@ impl ProjectileSystem {
     }
 
     /// Steps all active arrows with gravity, linear drag, sub-stepped wildlife hits,
-    /// and solid terrain stick detection.
+    /// and solid terrain stick detection. Returns the number of wildlife hits this step.
     pub fn update(
         &mut self,
         dt: f32,
         wildlife: &mut WildlifeSystem,
         is_solid: impl Fn(Vec3) -> bool,
         mut on_kill: impl FnMut(Vec3, &[(usize, u32)]),
-    ) {
+    ) -> usize {
         let dt = dt.clamp(0.0, 0.1);
         if dt <= 0.0 {
-            return;
+            return 0;
         }
 
+        let mut hit_count = 0usize;
         let mut i = 0usize;
         while i < self.arrows.len() {
             let mut remove = false;
@@ -163,6 +164,7 @@ impl ProjectileSystem {
 
                 // 1. Check wildlife hit first along [p0, p1].
                 if let Some((ent_idx, _t)) = wildlife.segment_hit(p0, p1) {
+                    hit_count += 1;
                     if let Some((drop_pos, drops)) =
                         wildlife.damage_entity(ent_idx, arrow.damage, origin_pos)
                     {
@@ -193,6 +195,7 @@ impl ProjectileSystem {
                 i += 1;
             }
         }
+        hit_count
     }
 
     /// Collects up to `max_take` stuck arrows within `pickup_radius` of `player_pos`
@@ -282,6 +285,9 @@ mod tests {
             timer: 2.0,
             bob_phase: 0.0,
             tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
         });
 
         proj.spawn_arrow(Vec3::new(0.0, 10.56, 0.0), Vec3::Z, 1.0);

@@ -52,6 +52,7 @@ pub struct PlayerController {
     prev_vel_y: f32,
     last_fall_impact_mps: f32,
     hit_recoil: f32,
+    knockback_vel: Vec3,
 }
 
 impl PlayerController {
@@ -92,6 +93,7 @@ impl PlayerController {
             prev_vel_y: 0.0,
             last_fall_impact_mps: 0.0,
             hit_recoil: 0.0,
+            knockback_vel: Vec3::ZERO,
         }
     }
 
@@ -159,6 +161,7 @@ impl PlayerController {
         self.prev_vel_y = 0.0;
         self.last_fall_impact_mps = 0.0;
         self.hit_recoil = 0.0;
+        self.knockback_vel = Vec3::ZERO;
     }
 
     /// Yere sert iniş hızını (m/s, pozitif) okuyup sıfırlar; Survival düşüş hasarı için kullanılır.
@@ -212,6 +215,36 @@ impl PlayerController {
     #[inline]
     pub fn trigger_hit_recoil(&mut self, strength: f32) {
         self.hit_recoil = (self.hit_recoil + strength).clamp(0.0, 0.45);
+    }
+
+    /// Düşman darbesiyle oyuncuya yatay geri savrulma ve küçük güvenli sıçrama uygular.
+    pub fn apply_knockback(&mut self, dir: Vec3, speed: f32) {
+        if !speed.is_finite() || speed <= 0.0 || !dir.is_finite() {
+            return;
+        }
+        let s = speed.clamp(0.0, 14.0);
+        let horiz = Vec3::new(dir.x, 0.0, dir.z);
+        let horiz_dir = if horiz.length_squared() > 1e-6 {
+            horiz.normalize()
+        } else {
+            Vec3::ZERO
+        };
+        let added = horiz_dir * s;
+        let mut next = Vec3::new(
+            self.knockback_vel.x + added.x,
+            0.0,
+            self.knockback_vel.z + added.z,
+        );
+        let len = next.length();
+        if len > 16.0 {
+            next *= 16.0 / len;
+        }
+        self.knockback_vel = next;
+        if !self.fly_mode && !self.glide_mode {
+            let hop = (s * 0.42).clamp(2.2, 5.8);
+            self.vel_y = self.vel_y.max(hop);
+            self.grounded = false;
+        }
     }
 
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
@@ -405,6 +438,7 @@ impl PlayerController {
             self.was_grounded = false;
             self.was_in_water = false;
             self.water_vel = Vec3::ZERO;
+            self.knockback_vel = Vec3::ZERO;
             self.update_glide(dt, keys, &is_solid);
             return;
         }
@@ -418,6 +452,7 @@ impl PlayerController {
             self.was_grounded = false;
             self.was_in_water = false;
             self.water_vel = Vec3::ZERO;
+            self.knockback_vel = Vec3::ZERO;
             self.crouching = false;
             self.eye_height += (PLAYER_EYE_HEIGHT - self.eye_height) * (dt * 12.0).min(1.0);
             let mut m = Vec3::ZERO;
@@ -583,7 +618,15 @@ impl PlayerController {
             self.bob_amp += (target_water_bob - self.bob_amp) * (dt * 6.0).min(1.0);
             self.bob_phase = self.water_bob_phase;
 
-            let move_v = Vec3::new(self.water_vel.x, self.vel_y, self.water_vel.z);
+            let move_v = Vec3::new(
+                self.water_vel.x + self.knockback_vel.x,
+                self.vel_y,
+                self.water_vel.z + self.knockback_vel.z,
+            );
+            self.knockback_vel *= (-dt * 6.0).exp();
+            if self.knockback_vel.length_squared() < 1e-4 {
+                self.knockback_vel = Vec3::ZERO;
+            }
             let h = PLAYER_HEIGHT;
             let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
             let sub_dt = dt / substeps as f32;
@@ -674,9 +717,15 @@ impl PlayerController {
         self.prev_vel_y = self.vel_y;
         self.vel_y = (self.vel_y + GRAVITY * dt).max(-30.0);
 
+        let total_horiz = horiz + Vec3::new(self.knockback_vel.x, 0.0, self.knockback_vel.z);
+        self.knockback_vel *= (-dt * 8.5).exp();
+        if self.knockback_vel.length_squared() < 1e-4 {
+            self.knockback_vel = Vec3::ZERO;
+        }
+
         // FIX(B3): Hiza bagli alt-adim — tek adimda en fazla ~0.25 m yol alinir;
         // dt spike'larinda sabit clamp(1,4) ince kazili tunellerden tünelleme yaptiriyordu.
-        let max_move = horiz.length().max(self.vel_y.abs()) * dt;
+        let max_move = total_horiz.length().max(self.vel_y.abs()) * dt;
         let substeps = ((max_move / 0.25).ceil() as u32).clamp(1, 16);
         let sub_dt = dt / substeps as f32;
         let h = self.current_height();
@@ -686,8 +735,8 @@ impl PlayerController {
         // landing_dip/zemin durumlari kayboluyordu — eski kodda da mevcut latent bug).
         let mut landed_this_frame = false;
         for _ in 0..substeps {
-            self.try_move_axis(&is_solid, horiz.x * sub_dt, 0.0);
-            self.try_move_axis(&is_solid, 0.0, horiz.z * sub_dt);
+            self.try_move_axis(&is_solid, total_horiz.x * sub_dt, 0.0);
+            self.try_move_axis(&is_solid, 0.0, total_horiz.z * sub_dt);
 
             let next_y = DVec3::new(
                 self.feet_pos.x,
@@ -833,6 +882,43 @@ impl PlayerController {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod combat_tests {
+    use super::*;
+
+    #[test]
+    fn test_apply_knockback_moves_hops_and_ignores_invalid() {
+        let mut p = PlayerController::new(Vec3::new(0.0, 70.0, 0.0), Vec3::new(10.0, 70.0, 0.0));
+        let keys = HashSet::new();
+        let flat = |pos: DVec3| pos.y < 70.0;
+        let no_water = |_pos: Vec3| false;
+
+        // Geçersiz girdiler hareket oluşturmamalı
+        p.apply_knockback(Vec3::new(f32::NAN, 0.0, 0.0), 8.0);
+        p.apply_knockback(Vec3::X, f32::INFINITY);
+        p.apply_knockback(Vec3::X, -3.0);
+        assert_eq!(p.knockback_vel, Vec3::ZERO);
+
+        p.grounded = true;
+        p.apply_knockback(Vec3::new(1.0, 5.0, 0.0), 8.0);
+        assert!(!p.grounded);
+        assert!(p.vel_y > 2.0 && p.vel_y <= 5.8);
+        assert!(p.knockback_vel.x > 7.5 && p.knockback_vel.z.abs() < 1e-4);
+
+        // Çok yüksek üst üste darbeler güvenli tavanla sınırlanmalı
+        p.apply_knockback(Vec3::X, 50.0);
+        assert!(p.knockback_vel.length() <= 16.0 + 1e-4);
+        assert!(p.vel_y <= 5.8 + 1e-4);
+
+        let start_x = p.feet_pos.x;
+        for _ in 0..30 {
+            p.update_with_terrain_queries_f64(1.0 / 60.0, &keys, flat, no_water, |_, _| 64.0);
+        }
+        assert!(p.feet_pos.x > start_x + 0.5);
+        assert!(p.knockback_vel.length() < 0.5);
     }
 }
 

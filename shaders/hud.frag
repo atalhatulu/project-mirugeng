@@ -1024,7 +1024,7 @@ void main() {
         return;
     }
 
-    // 1. Etkileşimli Crosshair (bayt 498 = mod, 499 = yay gerilme, 503 = kırma ilerleme halkası)
+    // 1. Etkileşimli Crosshair (bayt 495 = hit-marker X, 498 = mod, 499 = yay gerilme, 503 = kırma ilerleme halkası)
     ivec2 center = img_size / 2;
     ivec2 d = abs(pixel - center);
     if (d.x <= 22 && d.y <= 22) {
@@ -1033,6 +1033,26 @@ void main() {
         vec2 rel = vec2(pixel - center);
         float rad = length(rel);
         bool dot_c = (d.x == 0 && d.y == 0);
+        uint hm_u8 = read_hud_byte(495, 951);
+        if (hm_u8 > 0u) {
+            float hm = float(hm_u8) / 255.0;
+            float diag_d = abs(abs(rel.x) - abs(rel.y)) * 0.70710678;
+            float r_in = mix(7.0, 4.5, hm);
+            float r_out = mix(13.5, 10.5, hm);
+            float core = (1.0 - smoothstep(0.65, 1.45, diag_d))
+                * smoothstep(r_in - 0.8, r_in + 0.4, rad)
+                * (1.0 - smoothstep(r_out - 0.4, r_out + 0.8, rad));
+            float glow = (1.0 - smoothstep(1.2, 3.0, diag_d))
+                * smoothstep(r_in - 1.5, r_in + 0.2, rad)
+                * (1.0 - smoothstep(r_out - 0.2, r_out + 1.8, rad))
+                * 0.42;
+            float hm_alpha = clamp((core * 0.95 + glow) * hm, 0.0, 0.96);
+            if (hm_alpha > 0.01) {
+                vec3 hm_col = mix(vec3(1.0, 0.28, 0.22), vec3(1.0, 0.92, 0.90), clamp(core, 0.0, 1.0));
+                out_color = vec4(hm_col, hm_alpha);
+                return;
+            }
+        }
         if (ch_mode == 5u) {
             // Yay germe: içe doğru daralan çapraz braketler + tam gerilmede altın/yeşil renk
             int gap = int(mix(12.0, 3.0, bow_t));
@@ -2276,18 +2296,41 @@ void main() {
         }
     }
 
-    // 6. Düşük Can / Açlık / Susuzluk / Darbe Kırmızı Kenar Vinyeti (kontrol baytı: 511, 951)
+    // 6. Düşük Can / Açlık / Susuzluk / Darbe Kırmızı Kenar Vinyeti (511, 951)
+    //    ve Yönlü Hasar Kaynağı Kenar Yayı (496 = açı [-PI..PI], 497 = şiddet)
     {
-        uint vidx = uint(951 * 512 + 511);
-        uint vbyte = (hud_data[vidx >> 2u] >> ((vidx & 3u) * 8u)) & 0xFFu;
-        if (vbyte > 0u) {
-            float vig_str = float(vbyte) / 255.0;
-            vec2 edge_d = abs(v_uv - vec2(0.5)) * 2.0;
+        uint vbyte = read_hud_byte(511, 951);
+        uint h_ang_byte = read_hud_byte(496, 951);
+        uint h_str_byte = read_hud_byte(497, 951);
+        if (vbyte > 0u || h_str_byte > 0u) {
+            vec2 edge_d = (v_uv - vec2(0.5)) * 2.0;
             float radial = length(edge_d * vec2(1.0, 1.05));
-            float border = smoothstep(0.68, 1.38, radial);
-            float alpha = clamp(border * vig_str * 0.58, 0.0, 0.62);
+            float low_alpha = 0.0;
+            if (vbyte > 0u) {
+                float vig_str = float(vbyte) / 255.0;
+                float border = smoothstep(0.68, 1.38, radial);
+                low_alpha = clamp(border * vig_str * 0.58, 0.0, 0.62);
+            }
+            float dir_alpha = 0.0;
+            if (h_str_byte > 0u) {
+                float h_str = float(h_str_byte) / 255.0;
+                float h_ang = ((float(h_ang_byte) / 255.0) - 0.5) * 6.2831853;
+                // Saat yönünde üstten (0, -1): 0=üst, +PI/2=sağ, -PI/2=sol, ±PI=alt
+                vec2 hurt_dir = vec2(sin(h_ang), -cos(h_ang));
+                float uv_len = length(edge_d);
+                vec2 uv_dir = (uv_len > 1e-4) ? (edge_d / uv_len) : vec2(0.0, -1.0);
+                float facing = clamp(dot(uv_dir, hurt_dir), 0.0, 1.0);
+                float arc = pow(facing, 2.4);
+                float dir_edge = smoothstep(0.56, 1.18, radial);
+                dir_alpha = clamp(dir_edge * arc * h_str * 0.72, 0.0, 0.72);
+            }
+            float alpha = clamp(low_alpha + dir_alpha * (1.0 - low_alpha), 0.0, 0.80);
             if (alpha > 0.005) {
-                out_color = vec4(0.82, 0.06, 0.04, alpha);
+                vec3 low_col = vec3(0.82, 0.06, 0.04);
+                vec3 dir_col = vec3(0.96, 0.10, 0.07);
+                float dir_w = (dir_alpha * (1.0 - low_alpha * 0.5)) / max(alpha, 1e-4);
+                vec3 vig_col = mix(low_col, dir_col, clamp(dir_w, 0.0, 1.0));
+                out_color = vec4(vig_col, alpha);
                 return;
             }
         }

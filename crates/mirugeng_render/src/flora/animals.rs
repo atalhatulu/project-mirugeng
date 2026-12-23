@@ -264,3 +264,179 @@ pub(super) fn build_projectile_arrow_mesh() -> (Vec<FloraVertex>, Vec<u32>) {
 
     (verts, idxs)
 }
+
+/// Appends an axis-aligned box whose corners sit strictly on the `0.0625 m` (`6.25 cm`) grid.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn add_grid_box(
+    verts: &mut Vec<FloraVertex>,
+    idxs: &mut Vec<u32>,
+    base_v: u32,
+    x0_q: i32,
+    y0_q: i32,
+    z0_q: i32,
+    x1_q: i32,
+    y1_q: i32,
+    z1_q: i32,
+    ao0: f32,
+    ao1: f32,
+    col: [f32; 3],
+    tint_mask: f32,
+) {
+    const UNIT_M: f32 = 0.0625;
+    let x0 = x0_q as f32 * UNIT_M;
+    let x1 = x1_q as f32 * UNIT_M;
+    let y0 = y0_q as f32 * UNIT_M;
+    let y1 = y1_q as f32 * UNIT_M;
+    let z0 = z0_q as f32 * UNIT_M;
+    let z1 = z1_q as f32 * UNIT_M;
+    add_voxel_box(
+        verts,
+        idxs,
+        base_v,
+        (x0 + x1) * 0.5,
+        (z0 + z1) * 0.5,
+        (x1 - x0) * 0.5,
+        (z1 - z0) * 0.5,
+        y0,
+        y1,
+        0.0,
+        0.0,
+        ao0,
+        ao1,
+        col,
+        tint_mask,
+    );
+}
+
+/// Night Wolf (~1.0 m tall at ear tips, ~1.94 m nose-to-tail, charcoal fur, snout, pointed ears, bushy tail, glowing amber eyes).
+/// All vertex coordinates sit strictly on the `0.0625 m` voxel grid.
+pub(super) fn build_wolf_mesh() -> (Vec<FloraVertex>, Vec<u32>) {
+    let mut verts = Vec::with_capacity(512);
+    let mut idxs = Vec::with_capacity(768);
+    let base_v = 0u32;
+
+    let fur_dark = [0.21, 0.22, 0.25];
+    let fur_mid = [0.30, 0.31, 0.35];
+    let fur_ruff = [0.39, 0.40, 0.43];
+    let belly = [0.50, 0.49, 0.48];
+    let paw = [0.14, 0.14, 0.17];
+    let nose = [0.08, 0.08, 0.10];
+    let ear_inner = [0.36, 0.24, 0.24];
+    let eye_amber = [1.0, 0.76, 0.14];
+
+    // 4 legs + dark paws (anchored at y = 0)
+    for (x0, x1, z0, z1) in [
+        (-4, -2, 4, 6),
+        (2, 4, 4, 6),
+        (-4, -2, -6, -4),
+        (2, 4, -6, -4),
+    ] {
+        add_grid_box(&mut verts, &mut idxs, base_v, x0, 0, z0, x1, 2, z1, 0.76, 0.86, paw, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, x0, 2, z0, x1, 7, z1, 0.82, 0.94, fur_dark, 1.0);
+    }
+
+    // Core torso + raised shaggy shoulder ruff
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 6, -7, 3, 11, 5, 0.84, 0.96, fur_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 6, 1, 4, 12, 7, 0.86, 0.98, fur_ruff, 1.0);
+    // Darker spine stripe
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 11, -6, 1, 12, 2, 0.90, 0.98, fur_dark, 1.0);
+    // Pale underbelly
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 5, -6, 2, 6, 4, 0.76, 0.86, belly, 1.0);
+
+    // Thick neck & head
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 9, 5, 3, 13, 8, 0.88, 0.98, fur_ruff, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 9, 6, 3, 14, 11, 0.90, 1.0, fur_mid, 1.0);
+    // Cheek ruff flares
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 9, 6, -3, 12, 8, 0.88, 0.96, fur_ruff, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 3, 9, 6, 4, 12, 8, 0.88, 0.96, fur_ruff, 1.0);
+    // Brow ridge
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 13, 7, 3, 14, 11, 0.92, 1.0, fur_dark, 1.0);
+
+    // Elongated snout + jaw + nose tip
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 9, 11, 2, 12, 14, 0.90, 0.98, fur_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 11, 11, 1, 12, 15, 0.92, 0.99, fur_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 9, 14, 1, 11, 15, 0.90, 0.96, belly, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 10, 15, 1, 12, 16, 0.95, 1.0, nose, 0.0);
+
+    // Glowing amber eyes (kept untinted so eyes stay bright ember-yellow during hits/night)
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 12, 11, -2, 13, 12, 1.0, 1.0, eye_amber, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 2, 12, 11, 3, 13, 12, 1.0, 1.0, eye_amber, 0.0);
+
+    // Pointed upright ears
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 14, 7, -2, 16, 9, 0.92, 1.0, fur_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 2, 14, 7, 3, 16, 9, 0.92, 1.0, fur_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 14, 9, -2, 15, 10, 0.94, 1.0, ear_inner, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 2, 14, 9, 3, 15, 10, 0.94, 1.0, ear_inner, 0.0);
+
+    // Bushy stepped tail angled upward behind rump
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 9, -10, 1, 11, -7, 0.86, 0.94, fur_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 10, -13, 2, 12, -9, 0.88, 0.96, fur_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 11, -15, 1, 13, -12, 0.90, 0.98, fur_ruff, 1.0);
+
+    (verts, idxs)
+}
+
+/// Stone Golem (~2.125 m tall, ~1.75 m broad shoulders, mossy carved stone, massive arms, glowing ember rune core & eyes).
+/// All vertex coordinates sit strictly on the `0.0625 m` voxel grid.
+pub(super) fn build_stone_golem_mesh() -> (Vec<FloraVertex>, Vec<u32>) {
+    let mut verts = Vec::with_capacity(640);
+    let mut idxs = Vec::with_capacity(960);
+    let base_v = 0u32;
+
+    let stone_dark = [0.28, 0.29, 0.30];
+    let stone_mid = [0.42, 0.43, 0.45];
+    let stone_hi = [0.54, 0.55, 0.56];
+    let moss_dark = [0.21, 0.35, 0.18];
+    let moss_mid = [0.30, 0.48, 0.23];
+    let rune_ember = [1.0, 0.44, 0.10];
+
+    // Heavy pillar legs & broad stone feet (anchored at y = 0)
+    for (fx0, fx1, lx0, lx1) in [(-6, -2, -5, -2), (2, 6, 2, 5)] {
+        add_grid_box(&mut verts, &mut idxs, base_v, fx0, 0, -3, fx1, 2, 4, 0.72, 0.82, stone_dark, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, lx0, 2, -3, lx1, 9, 3, 0.78, 0.90, stone_mid, 1.0);
+    }
+
+    // Hip / pelvis slab
+    add_grid_box(&mut verts, &mut idxs, base_v, -6, 9, -4, 6, 13, 4, 0.78, 0.88, stone_dark, 1.0);
+    // Moss apron accent on hip
+    add_grid_box(&mut verts, &mut idxs, base_v, -6, 12, 3, -1, 13, 5, 0.86, 0.94, moss_dark, 1.0);
+
+    // Massive carved stone torso
+    add_grid_box(&mut verts, &mut idxs, base_v, -9, 13, -6, 9, 26, 6, 0.84, 0.98, stone_mid, 1.0);
+    // Raised armored chest plate
+    add_grid_box(&mut verts, &mut idxs, base_v, -7, 15, 6, 7, 24, 7, 0.90, 1.0, stone_hi, 1.0);
+    // Glowing ember rune core embedded in chest
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 18, 7, 2, 22, 8, 1.0, 1.0, rune_ember, 0.0);
+
+    // Broad shoulder boulders
+    add_grid_box(&mut verts, &mut idxs, base_v, -11, 21, -5, -6, 28, 5, 0.88, 1.0, stone_hi, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 6, 21, -5, 11, 28, 5, 0.88, 1.0, stone_hi, 1.0);
+    // Draped moss patches across shoulders & upper back
+    add_grid_box(&mut verts, &mut idxs, base_v, -11, 27, -4, -6, 29, 3, 0.92, 1.0, moss_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 6, 27, -3, 10, 29, 4, 0.92, 1.0, moss_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -5, 22, -7, 4, 26, -6, 0.86, 0.96, moss_dark, 1.0);
+
+    // Thick heavy arms & oversized boulder fists
+    for (ax0, ax1, fx0, fx1) in [(-13, -9, -14, -9), (9, 13, 9, 14)] {
+        add_grid_box(&mut verts, &mut idxs, base_v, ax0, 14, -3, ax1, 25, 3, 0.82, 0.94, stone_mid, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, fx0, 5, -3, fx1, 14, 4, 0.78, 0.92, stone_dark, 1.0);
+        // Knuckle ridge on fist front
+        add_grid_box(&mut verts, &mut idxs, base_v, fx0, 6, 4, fx1, 9, 5, 0.84, 0.94, stone_hi, 1.0);
+    }
+
+    // Moss patch on left forearm
+    add_grid_box(&mut verts, &mut idxs, base_v, -14, 13, -2, -10, 15, 3, 0.88, 0.96, moss_mid, 1.0);
+
+    // Recessed heavy stone head sitting forward on shoulders
+    add_grid_box(&mut verts, &mut idxs, base_v, -5, 25, -2, 5, 33, 7, 0.88, 1.0, stone_mid, 1.0);
+    // Heavy stone brow ridge
+    add_grid_box(&mut verts, &mut idxs, base_v, -5, 30, 5, 5, 33, 8, 0.92, 1.0, stone_hi, 1.0);
+    // Moss crown on top of head
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 33, -1, 3, 34, 5, 0.94, 1.0, moss_mid, 1.0);
+    // Glowing ember/rune eyes tucked under the brow
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 28, 7, -2, 30, 8, 1.0, 1.0, rune_ember, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 2, 28, 7, 4, 30, 8, 1.0, 1.0, rune_ember, 0.0);
+
+    (verts, idxs)
+}

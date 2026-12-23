@@ -24,6 +24,13 @@ use crate::weather::WeatherSystem;
 /// 1 mevsim = 10 oyun günü.
 const DAYS_PER_SEASON: u32 = 10;
 
+/// Oyuncu darbe sonrası kısa dokunulmazlık (i-frame) süresi (saniye).
+pub const PLAYER_IFRAMES_S: f32 = 0.50;
+/// Nişangâh vuruş işareti (hit-marker X) süresi (saniye).
+pub const HIT_MARKER_DURATION_S: f32 = 0.22;
+/// Yönlü hasar vinyeti sönümleme süresi (saniye).
+const HURT_DIR_DECAY_S: f32 = 0.65;
+
 /// Oyun içi hayatta kalma durumları ve gün sayacı.
 pub struct SurvivalVitals {
     pub health: f32,
@@ -32,6 +39,10 @@ pub struct SurvivalVitals {
     pub thirst: f32,
     pub day_count: u32,
     pub damage_flash: f32,
+    pub i_frames_t: f32,
+    pub hurt_dir_angle: f32,
+    pub hurt_dir_str: f32,
+    pub hit_marker_t: f32,
     prev_hour: f32,
 }
 
@@ -50,6 +61,10 @@ impl SurvivalVitals {
             thirst: 100.0,
             day_count: 1,
             damage_flash: 0.0,
+            i_frames_t: 0.0,
+            hurt_dir_angle: 0.0,
+            hurt_dir_str: 0.0,
+            hit_marker_t: 0.0,
             prev_hour: sun_angle_to_hour(initial_sun_angle),
         }
     }
@@ -61,6 +76,10 @@ impl SurvivalVitals {
         self.thirst = 100.0;
         self.day_count = 1;
         self.damage_flash = 0.0;
+        self.i_frames_t = 0.0;
+        self.hurt_dir_angle = 0.0;
+        self.hurt_dir_str = 0.0;
+        self.hit_marker_t = 0.0;
         self.prev_hour = sun_angle_to_hour(sun_angle);
     }
 
@@ -71,6 +90,10 @@ impl SurvivalVitals {
         self.hunger = 100.0;
         self.thirst = 100.0;
         self.damage_flash = 0.0;
+        self.i_frames_t = 0.0;
+        self.hurt_dir_angle = 0.0;
+        self.hurt_dir_str = 0.0;
+        self.hit_marker_t = 0.0;
     }
 
     /// Survival hasar uygular; sağlık `0.0`'a indiyse `true` (ölüm) döner.
@@ -83,12 +106,43 @@ impl SurvivalVitals {
         self.health <= 0.0
     }
 
+    /// Düşman saldırısı kaynaklı hasar uygular: `i_frames_t` kontrolü, deri yelek hasar
+    /// azaltması (`damage_reduction_ratio`) ve yönlü vinyet açısını işler.
+    /// Oyuncu öldüyse `true` döner.
+    pub fn apply_hit_damage(
+        &mut self,
+        raw_dmg: f32,
+        vest_equipped: bool,
+        src_rel_angle: Option<f32>,
+    ) -> bool {
+        if !raw_dmg.is_finite() || raw_dmg <= 0.0 || self.i_frames_t > 0.0 {
+            return false;
+        }
+        let mult = (1.0 - crate::inventory::damage_reduction_ratio(vest_equipped)).clamp(0.0, 1.0);
+        let dmg = raw_dmg * mult;
+        self.health = (self.health - dmg).max(0.0);
+        self.i_frames_t = PLAYER_IFRAMES_S;
+        self.damage_flash = 1.0;
+        if let Some(ang) = src_rel_angle {
+            if ang.is_finite() {
+                self.hurt_dir_angle = ang;
+                self.hurt_dir_str = 1.0;
+            }
+        }
+        self.health <= 0.0
+    }
+
+    /// Nişangâh vuruş işaretini (X hit-marker) tetikler.
+    pub fn trigger_hit_marker(&mut self) {
+        self.hit_marker_t = HIT_MARKER_DURATION_S;
+    }
+
     /// Ateş/sıcaklık etkilerini uygular (soğuk baskısı, soğuk hasarı, ateş yanında can yenilenme).
     pub fn apply_thermal_effect(&mut self, dt: f32, temp_c: i32, near_fire: bool, creative: bool) {
         if creative || dt <= 0.0 {
             return;
         }
-        if near_fire && self.hunger > 30.0 && self.thirst > 20.0 && self.health < 100.0 {
+        if near_fire && self.health > 0.0 && self.hunger > 30.0 && self.thirst > 20.0 && self.health < 100.0 {
             self.health = (self.health + 2.2 * dt).min(100.0);
         }
         if temp_c <= 0 {
@@ -128,7 +182,11 @@ impl SurvivalVitals {
         in_water: bool,
         creative_mode: bool,
     ) {
-        let dt = dt.clamp(0.0, 0.1);
+        let dt = if dt.is_finite() {
+            dt.clamp(0.0, 0.1)
+        } else {
+            0.0
+        };
         let cur_hour = sun_angle_to_hour(sun_angle);
         // Gece yarısı geçişinde (23:xx -> 00:xx) gün sayacını 1 artır
         if self.prev_hour > 20.0 && cur_hour < 4.0 {
@@ -137,6 +195,9 @@ impl SurvivalVitals {
         self.prev_hour = cur_hour;
 
         self.damage_flash = (self.damage_flash - dt * 2.2).max(0.0);
+        self.i_frames_t = (self.i_frames_t - dt).max(0.0);
+        self.hurt_dir_str = (self.hurt_dir_str - dt / HURT_DIR_DECAY_S).max(0.0);
+        self.hit_marker_t = (self.hit_marker_t - dt).max(0.0);
 
         if creative_mode {
             self.health = 100.0;
@@ -144,6 +205,8 @@ impl SurvivalVitals {
             self.hunger = 100.0;
             self.thirst = 100.0;
             self.damage_flash = 0.0;
+            self.i_frames_t = 0.0;
+            self.hurt_dir_str = 0.0;
             return;
         }
 
@@ -166,7 +229,7 @@ impl SurvivalVitals {
         }
 
         // Tok ve susuz değilken sağlık yavaşça toparlanır; açlık/susuzluk bitince 0'a inebilir
-        if self.hunger > 30.0 && self.thirst > 20.0 {
+        if self.health > 0.0 && self.hunger > 30.0 && self.thirst > 20.0 {
             self.health = (self.health + dt * 0.8).min(100.0);
         } else if self.hunger <= 0.1 || self.thirst <= 0.1 {
             self.health = (self.health - dt * 1.2).max(0.0);
@@ -1380,6 +1443,32 @@ pub fn write_vignette_byte(canvas: &mut DebugHudCanvas, intensity: u8) {
     canvas.set_pixel(511, HUD_TOTAL_HEIGHT - 1, intensity);
 }
 
+/// Savaş geri bildirim kontrol baytlarını (`495..=497, 951`) yazar:
+/// - `495`: nişangâh vuruş işareti (`hit_marker_t / 0.22`)
+/// - `496`: hasar yön açısı (`-PI..=PI` -> `0..=255`, `0` = ön/üst)
+/// - `497`: yönlü kırmızı kenar vinyeti şiddeti (`hurt_dir_str`)
+pub fn write_combat_hud_bytes(canvas: &mut DebugHudCanvas, vitals: &SurvivalVitals) {
+    let y = HUD_TOTAL_HEIGHT - 1;
+    let hit_ratio = if vitals.hit_marker_t.is_finite() {
+        (vitals.hit_marker_t / HIT_MARKER_DURATION_S).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let ang_ratio = if vitals.hurt_dir_angle.is_finite() {
+        ((vitals.hurt_dir_angle / std::f32::consts::PI) * 0.5 + 0.5).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    let str_ratio = if vitals.hurt_dir_str.is_finite() {
+        vitals.hurt_dir_str.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    canvas.set_pixel(495, y, (hit_ratio * 255.0).round() as u8);
+    canvas.set_pixel(496, y, (ang_ratio * 255.0).round() as u8);
+    canvas.set_pixel(497, y, (str_ratio * 255.0).round() as u8);
+}
+
 /// Sağ-alt ekrandaki gerçek 3B voksel raymarched elde tutulan eşya parametrelerini
 /// `hud_data` son satırındaki kontrol baytlarına (`500..=503, 951`) yazar.
 /// GPU (`hud.frag`) bu baytları okuyup tam 60+ FPS gerçek 3B mikro-voksel + ateş animasyonu
@@ -2438,5 +2527,139 @@ mod tests {
         draw_station_badges(&mut canvas, true, true, true);
         // Hiçbir rozet aktif değilken de panik olmadan dönmeli.
         draw_station_badges(&mut canvas, false, false, false);
+    }
+
+    #[test]
+    fn test_apply_hit_damage_iframes_and_vest_reduction() {
+        let mut v = SurvivalVitals::default();
+        assert!(!v.apply_hit_damage(20.0, false, Some(0.0)));
+        assert!((v.health - 80.0).abs() < 1e-4);
+        assert!((v.i_frames_t - PLAYER_IFRAMES_S).abs() < 1e-4);
+        assert!((v.damage_flash - 1.0).abs() < 1e-4);
+        assert!((v.hurt_dir_str - 1.0).abs() < 1e-4);
+
+        // 0.30s sonra hâlâ i-frame aktif -> ikinci vuruş yoksayılmalı
+        for _ in 0..3 {
+            v.update(0.1, 0.26, false, false, false, false);
+        }
+        assert!(v.i_frames_t > 0.15);
+        let hp_before = v.health;
+        assert!(!v.apply_hit_damage(20.0, false, Some(1.0)));
+        assert!((v.health - hp_before).abs() < 1e-4);
+
+        // Toplam 0.60s (> 0.50s) sonra yeni vuruş isabet etmeli ve deri yelek %30 azaltmalı
+        for _ in 0..3 {
+            v.update(0.1, 0.26, false, false, false, false);
+        }
+        assert_eq!(v.i_frames_t, 0.0);
+        let hp_before_vest = v.health;
+        assert!(!v.apply_hit_damage(20.0, true, Some(-std::f32::consts::FRAC_PI_2)));
+        assert!((hp_before_vest - v.health - 14.0).abs() < 1e-4);
+        assert!((v.hurt_dir_angle + std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_combat_feedback_decay_and_non_finite_guards() {
+        let mut v = SurvivalVitals::default();
+        assert!(!v.apply_hit_damage(f32::NAN, false, Some(0.5)));
+        assert!(!v.apply_hit_damage(f32::INFINITY, false, Some(0.5)));
+        assert!(!v.apply_hit_damage(-10.0, false, Some(0.5)));
+        assert_eq!(v.health, 100.0);
+        assert_eq!(v.i_frames_t, 0.0);
+
+        // NaN açı hasarı engellememeli ama yön şiddetini bozmamalı
+        assert!(!v.apply_hit_damage(10.0, false, Some(f32::NAN)));
+        assert!((v.health - 90.0).abs() < 1e-4);
+        assert_eq!(v.hurt_dir_str, 0.0);
+
+        v.reset(0.26);
+        assert!(!v.apply_hit_damage(10.0, false, Some(0.75)));
+        v.trigger_hit_marker();
+        assert!((v.hit_marker_t - HIT_MARKER_DURATION_S).abs() < 1e-5);
+
+        // Non-finite dt sayaçları bozmamalı
+        v.update(f32::NAN, 0.26, false, false, false, false);
+        v.update(f32::INFINITY, 0.26, false, false, false, false);
+        assert!(v.i_frames_t.is_finite() && (v.i_frames_t - PLAYER_IFRAMES_S).abs() < 1e-5);
+        assert!(v.hurt_dir_str.is_finite() && (v.hurt_dir_str - 1.0).abs() < 1e-5);
+        assert!(v.hit_marker_t.is_finite() && (v.hit_marker_t - HIT_MARKER_DURATION_S).abs() < 1e-5);
+
+        // 0.30s sonra hit_marker_t tamamen sönmüş, hurt_dir_str hâlâ ~0.54 civarında olmalı
+        for _ in 0..3 {
+            v.update(0.1, 0.26, false, false, false, false);
+        }
+        assert_eq!(v.hit_marker_t, 0.0);
+        assert!(v.hurt_dir_str > 0.45 && v.hurt_dir_str < 0.65);
+
+        // 0.40s daha (toplam 0.70s > 0.65s) sonra hurt_dir_str sıfırlanmalı
+        for _ in 0..4 {
+            v.update(0.1, 0.26, false, false, false, false);
+        }
+        assert_eq!(v.hurt_dir_str, 0.0);
+
+        // respawn_restore savaş sayaçlarını sıfırlamalı
+        v.trigger_hit_marker();
+        v.i_frames_t = 0.4;
+        v.hurt_dir_angle = 1.2;
+        v.hurt_dir_str = 0.9;
+        v.respawn_restore();
+        assert_eq!(v.i_frames_t, 0.0);
+        assert_eq!(v.hurt_dir_angle, 0.0);
+        assert_eq!(v.hurt_dir_str, 0.0);
+        assert_eq!(v.hit_marker_t, 0.0);
+    }
+
+    #[test]
+    fn test_write_combat_hud_bytes_cardinal_angles() {
+        let mut canvas = DebugHudCanvas::new();
+        let y = HUD_TOTAL_HEIGHT - 1;
+        let row = y * HUD_WIDTH;
+        let mut v = SurvivalVitals::default();
+
+        v.trigger_hit_marker();
+        v.hurt_dir_str = 1.0;
+
+        let cases = [
+            (0.0f32, 128u8),
+            (std::f32::consts::FRAC_PI_2, 191u8),
+            (-std::f32::consts::FRAC_PI_2, 64u8),
+            (std::f32::consts::PI, 255u8),
+            (-std::f32::consts::PI, 0u8),
+        ];
+        for (ang, expected_ang_byte) in cases {
+            v.hurt_dir_angle = ang;
+            write_combat_hud_bytes(&mut canvas, &v);
+            assert_eq!(canvas.as_bytes()[row + 495], 255);
+            let got_ang = canvas.as_bytes()[row + 496];
+            assert!(
+                got_ang.abs_diff(expected_ang_byte) <= 1,
+                "angle {ang} -> expected ~{expected_ang_byte}, got {got_ang}"
+            );
+            assert_eq!(canvas.as_bytes()[row + 497], 255);
+        }
+
+        // Yarı şiddet ve sıfırlama kontrolü
+        v.hit_marker_t = HIT_MARKER_DURATION_S * 0.5;
+        v.hurt_dir_str = 0.0;
+        write_combat_hud_bytes(&mut canvas, &v);
+        assert!(canvas.as_bytes()[row + 495].abs_diff(128) <= 1);
+        assert_eq!(canvas.as_bytes()[row + 497], 0);
+    }
+
+    #[test]
+    fn test_lethal_hit_not_resurrected_by_regen() {
+        let mut v = SurvivalVitals::new(0.0);
+        v.hunger = 100.0;
+        v.thirst = 100.0;
+        let died = v.apply_hit_damage(150.0, false, Some(0.0));
+        assert!(died);
+        assert_eq!(v.health, 0.0);
+
+        v.update(0.05, 0.0, false, false, false, false);
+        v.apply_thermal_effect(0.05, 22, true, false);
+        assert_eq!(
+            v.health, 0.0,
+            "lethal hit must not be resurrected by passive or campfire regen"
+        );
     }
 }

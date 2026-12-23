@@ -256,16 +256,89 @@ impl MirugengApp {
             }
             let mut wildlife_dirty = false;
             if self.creatures_enabled {
-                self.wildlife
-                    .ensure_spawned_around(self.player.feet_position_f32(), self.seed);
-                self.wildlife
-                    .update(dt, self.player.feet_position_f32(), self.seed);
+                let player_pos_wl = self.player.feet_position_f32();
+                self.wildlife.ensure_spawned_around(player_pos_wl, seed);
+                let hour_wl = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
+                let is_night = hour_wl >= 20.0 || hour_wl < 5.5;
+                let mut light_sources: Vec<Vec3> = Vec::with_capacity(
+                    self.placed_torches.len() + self.placed_furnaces.len() + 1,
+                );
+                for t in &self.placed_torches {
+                    light_sources.push(t.flame_pos);
+                }
+                for f in &self.placed_furnaces {
+                    if f.is_burning() {
+                        light_sources.push(f.flame_pos());
+                    }
+                }
+                let holding_torch_wl = self
+                    .inventory
+                    .active_stack()
+                    .and_then(|s| crate::catalog::CATALOG_ITEMS.get(s.item))
+                    .is_some_and(|e| e.kind == crate::catalog::CatalogKind::LightOrb);
+                if holding_torch_wl {
+                    light_sources.push(player_pos_wl + Vec3::Y * 1.1);
+                }
+                let bp = {
+                    use std::cell::Cell;
+                    thread_local! {
+                        static CACHED_BP: Cell<Option<(u64, mirugeng_voxel::IslandBlueprint)>> =
+                            const { Cell::new(None) };
+                    }
+                    CACHED_BP.with(|c| {
+                        if let Some((s, cached)) = c.get() {
+                            if s == seed {
+                                return cached;
+                            }
+                        }
+                        let fresh = mirugeng_voxel::IslandBlueprint::from_seed(seed);
+                        c.set(Some((seed, fresh)));
+                        fresh
+                    })
+                };
+                let hostile_attacks = self.wildlife.update_with_threats(
+                    dt,
+                    player_pos_wl,
+                    is_night,
+                    &light_sources,
+                    &bp,
+                    |x, z| sample_landscape_height_m(x, z, seed),
+                );
+                if self.game_mode == crate::chat::GameMode::Survival {
+                    for ev in hostile_attacks {
+                        let can_take_hit = self.vitals.i_frames_t <= 0.0
+                            && ev.damage.is_finite()
+                            && ev.damage > 0.0;
+                        let src_rel_angle = crate::damage::compute_hurt_rel_angle(
+                            fwd_now,
+                            right_now,
+                            ev.pos,
+                            player_pos_wl,
+                        );
+                        let died = self.vitals.apply_hit_damage(
+                            ev.damage,
+                            self.leather_vest_equipped,
+                            src_rel_angle,
+                        );
+                        if can_take_hit {
+                            if !died {
+                                self.player
+                                    .apply_knockback(ev.knockback_dir, ev.knockback_speed);
+                                self.audio
+                                    .play_scaled(crate::audio::SoundId::HitSoft, 1.0, 0.0);
+                            }
+                            self.menu_dirty = true;
+                        }
+                    }
+                }
                 for sp in [
                     mirugeng_render::flora::SPECIES_ANIMAL_RABBIT,
                     mirugeng_render::flora::SPECIES_ANIMAL_DEER,
                     mirugeng_render::flora::SPECIES_ANIMAL_FISH,
                     mirugeng_render::flora::SPECIES_ANIMAL_SHEEP,
                     mirugeng_render::flora::SPECIES_ANIMAL_COW,
+                    mirugeng_render::flora::SPECIES_ANIMAL_WOLF,
+                    mirugeng_render::flora::SPECIES_ANIMAL_GOLEM,
                 ] {
                     if let Some(list) = self.flora_lists.get_mut(sp) {
                         list.clear();
@@ -280,6 +353,8 @@ impl MirugengApp {
                     mirugeng_render::flora::SPECIES_ANIMAL_FISH,
                     mirugeng_render::flora::SPECIES_ANIMAL_SHEEP,
                     mirugeng_render::flora::SPECIES_ANIMAL_COW,
+                    mirugeng_render::flora::SPECIES_ANIMAL_WOLF,
+                    mirugeng_render::flora::SPECIES_ANIMAL_GOLEM,
                 ] {
                     if let Some(list) = self.flora_lists.get_mut(sp) {
                         if !list.is_empty() {
@@ -933,14 +1008,22 @@ impl MirugengApp {
             }
             // Yay okları balistik güncelleme ve yerden geri toplama
             let mut arrow_kills: Vec<(Vec3, Vec<(usize, u32)>)> = Vec::new();
-            {
+            let arrow_hits = {
                 let world_ref = &self.world;
                 self.projectiles.update(
                     dt,
                     &mut self.wildlife,
                     |p| world_ref.is_solid_at_f64(p.as_dvec3()),
                     |pos, drops| arrow_kills.push((pos, drops.to_vec())),
-                );
+                )
+            };
+            if arrow_hits > 0 {
+                self.vitals.trigger_hit_marker();
+                if arrow_kills.is_empty() {
+                    self.audio
+                        .play_scaled(crate::audio::SoundId::HitSoft, 0.85, 0.0);
+                }
+                self.menu_dirty = true;
             }
             for (pos, drops) in arrow_kills {
                 for (item, count) in drops {
@@ -1080,6 +1163,9 @@ impl MirugengApp {
             self.sun_angle += dt * 0.9;
             self.world_time += dt * 55.0;
         }
+        let had_combat_fx = self.vitals.hit_marker_t > 0.0
+            || self.vitals.hurt_dir_str > 0.0
+            || self.vitals.damage_flash > 0.0;
         if !ui_blocking {
             let sprinting_now = can_sprint
                 && (self.pressed_keys.contains(&KeyCode::ShiftLeft)
@@ -1156,10 +1242,7 @@ impl MirugengApp {
                 self.build.paint_held = false;
                 self.last_mirror_plane = None;
                 self.player.feet_pos = safe_feet.as_dvec3();
-                self.player.vel_y = 0.0;
-                self.player.glide_vel = Vec3::ZERO;
-                self.player.grounded = false;
-                self.player.glide_mode = false;
+                self.player.reset_physics_state();
                 self.vitals.respawn_restore();
                 self.audio.play(crate::audio::SoundId::Land);
                 self.toasts.push(
@@ -1215,6 +1298,10 @@ impl MirugengApp {
             || self.equip_anim_t < 1.0
             || self.eat_state.is_eating()
             || self.bow_drawing
+            || had_combat_fx
+            || self.vitals.hit_marker_t > 0.0
+            || self.vitals.hurt_dir_str > 0.0
+            || self.vitals.damage_flash > 0.0
         {
             self.menu_dirty = true;
         }

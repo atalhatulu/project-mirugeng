@@ -12,9 +12,18 @@ pub const SPECIES_ANIMAL_DEER: usize = 74;
 pub const SPECIES_ANIMAL_FISH: usize = 75;
 pub const SPECIES_ANIMAL_SHEEP: usize = 76;
 pub const SPECIES_ANIMAL_COW: usize = 77;
+pub const SPECIES_ANIMAL_WOLF: usize = 79;
+pub const SPECIES_ANIMAL_GOLEM: usize = 80;
+
+pub const LIGHT_FEAR_RADIUS_M: f32 = 7.0;
+pub const LIGHT_NO_LUNGE_RADIUS_M: f32 = 5.0;
+pub const HIT_FLASH_DURATION_S: f32 = 0.18;
 
 const MAX_LAND_ANIMALS: usize = 18;
 const MAX_FISH: usize = 8;
+const MAX_WOLVES: usize = 4;
+const MAX_GOLEMS: usize = 2;
+const HOSTILE_DAY_DESPAWN_DIST_M: f32 = 55.0;
 
 const LOOT_RABBIT: [(usize, u32); 1] = [(crate::catalog::ITEM_RAW_MEAT, 1)];
 const LOOT_FISH: [(usize, u32); 1] = [(crate::catalog::ITEM_RAW_MEAT, 1)];
@@ -30,6 +39,14 @@ const LOOT_COW: [(usize, u32); 2] = [
     (crate::catalog::ITEM_RAW_MEAT, 3),
     (crate::catalog::ITEM_LEATHER, 2),
 ];
+const LOOT_WOLF: [(usize, u32); 2] = [
+    (crate::catalog::ITEM_RAW_MEAT, 2),
+    (crate::catalog::ITEM_LEATHER, 2),
+];
+const LOOT_GOLEM: [(usize, u32); 2] = [
+    (1, 4), // catalog item 1 = TAS BLOK (material::STONE)
+    (crate::catalog::ITEM_IRON_ORE, 2),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WildlifeKind {
@@ -38,6 +55,8 @@ pub enum WildlifeKind {
     Fish,
     Sheep,
     Cow,
+    Wolf,
+    StoneGolem,
 }
 
 impl WildlifeKind {
@@ -49,12 +68,19 @@ impl WildlifeKind {
             WildlifeKind::Fish => SPECIES_ANIMAL_FISH,
             WildlifeKind::Sheep => SPECIES_ANIMAL_SHEEP,
             WildlifeKind::Cow => SPECIES_ANIMAL_COW,
+            WildlifeKind::Wolf => SPECIES_ANIMAL_WOLF,
+            WildlifeKind::StoneGolem => SPECIES_ANIMAL_GOLEM,
         }
     }
 
     #[inline]
     pub fn is_docile(self) -> bool {
         matches!(self, WildlifeKind::Sheep | WildlifeKind::Cow)
+    }
+
+    #[inline]
+    pub fn is_hostile(self) -> bool {
+        matches!(self, WildlifeKind::Wolf | WildlifeKind::StoneGolem)
     }
 
     #[inline]
@@ -65,6 +91,53 @@ impl WildlifeKind {
             WildlifeKind::Fish => 2,
             WildlifeKind::Sheep => 4,
             WildlifeKind::Cow => 6,
+            WildlifeKind::Wolf => 6,
+            WildlifeKind::StoneGolem => 14,
+        }
+    }
+
+    #[inline]
+    pub fn attack_damage(self) -> f32 {
+        match self {
+            WildlifeKind::Wolf => 14.0,
+            WildlifeKind::StoneGolem => 24.0,
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn attack_cooldown_s(self) -> f32 {
+        match self {
+            WildlifeKind::Wolf => 1.3,
+            WildlifeKind::StoneGolem => 2.1,
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn attack_range_m(self) -> f32 {
+        match self {
+            WildlifeKind::Wolf => 2.1,
+            WildlifeKind::StoneGolem => 2.8,
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn aggro_range_m(self) -> f32 {
+        match self {
+            WildlifeKind::Wolf => 22.0,
+            WildlifeKind::StoneGolem => 16.0,
+            _ => 0.0,
+        }
+    }
+
+    #[inline]
+    pub fn attack_knockback_speed(self) -> f32 {
+        match self {
+            WildlifeKind::Wolf => 5.5,
+            WildlifeKind::StoneGolem => 10.5,
+            _ => 0.0,
         }
     }
 
@@ -77,6 +150,8 @@ impl WildlifeKind {
             WildlifeKind::Fish => 1,
             WildlifeKind::Sheep => 2,
             WildlifeKind::Cow => 3,
+            WildlifeKind::Wolf => 2,
+            WildlifeKind::StoneGolem => 0,
         }
     }
 
@@ -89,6 +164,8 @@ impl WildlifeKind {
             WildlifeKind::Fish => &LOOT_FISH,
             WildlifeKind::Sheep => &LOOT_SHEEP,
             WildlifeKind::Cow => &LOOT_COW,
+            WildlifeKind::Wolf => &LOOT_WOLF,
+            WildlifeKind::StoneGolem => &LOOT_GOLEM,
         }
     }
 
@@ -100,7 +177,15 @@ impl WildlifeKind {
             WildlifeKind::Fish => 0.48,
             WildlifeKind::Sheep => 0.72,
             WildlifeKind::Cow => 0.92,
+            WildlifeKind::Wolf => 0.68,
+            WildlifeKind::StoneGolem => 1.15,
         }
+    }
+
+    #[inline]
+    #[allow(dead_code)]
+    pub fn hit_radius_m(self) -> f32 {
+        self.hit_radius()
     }
 
     #[inline]
@@ -111,6 +196,8 @@ impl WildlifeKind {
             WildlifeKind::Fish => 0.0,
             WildlifeKind::Sheep => 0.56,
             WildlifeKind::Cow => 0.78,
+            WildlifeKind::Wolf => 0.52,
+            WildlifeKind::StoneGolem => 1.12,
         }
     }
 
@@ -122,6 +209,8 @@ impl WildlifeKind {
             WildlifeKind::Fish => 1.25,
             WildlifeKind::Sheep => 1.05,
             WildlifeKind::Cow => 0.95,
+            WildlifeKind::Wolf => 2.3,
+            WildlifeKind::StoneGolem => 1.35,
         }
     }
 
@@ -133,8 +222,19 @@ impl WildlifeKind {
             WildlifeKind::Fish => 3.2,
             WildlifeKind::Sheep => 1.05,
             WildlifeKind::Cow => 0.95,
+            WildlifeKind::Wolf => 4.6,
+            WildlifeKind::StoneGolem => 2.5,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HostileAttackEvent {
+    pub pos: Vec3,
+    pub damage: f32,
+    pub knockback_dir: Vec3,
+    pub knockback_speed: f32,
+    pub kind: WildlifeKind,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -148,6 +248,9 @@ pub struct WildlifeEntity {
     pub timer: f32,
     pub bob_phase: f32,
     pub tint: [f32; 3],
+    pub hit_flash_t: f32,
+    pub attack_cd_t: f32,
+    pub kb_vel: Vec3,
 }
 
 #[derive(Default)]
@@ -156,6 +259,7 @@ pub struct WildlifeSystem {
     spawned: bool,
     rng_state: u64,
     spawn_cooldown: f32,
+    hostile_spawn_cooldown: f32,
     last_seed: Option<u64>,
 }
 
@@ -166,6 +270,7 @@ impl WildlifeSystem {
             spawned: false,
             rng_state: 0x9E37_79B9_7F4A_7C15,
             spawn_cooldown: 0.0,
+            hostile_spawn_cooldown: 0.0,
             last_seed: None,
         }
     }
@@ -174,6 +279,7 @@ impl WildlifeSystem {
         self.entities.clear();
         self.spawned = false;
         self.spawn_cooldown = 0.0;
+        self.hostile_spawn_cooldown = 0.0;
     }
 
     #[inline]
@@ -236,7 +342,7 @@ impl WildlifeSystem {
                 WildlifeKind::Deer => [0.92 + t * 0.14, 0.88 + t * 0.12, 0.84 + t * 0.12],
                 WildlifeKind::Sheep => [0.94 + t * 0.08, 0.93 + t * 0.08, 0.90 + t * 0.08],
                 WildlifeKind::Cow => [0.93 + t * 0.10, 0.91 + t * 0.10, 0.89 + t * 0.10],
-                WildlifeKind::Fish => [1.0, 1.0, 1.0],
+                WildlifeKind::Fish | WildlifeKind::Wolf | WildlifeKind::StoneGolem => [1.0, 1.0, 1.0],
             };
             let yaw = self.next_f32() * std::f32::consts::TAU;
             let timer = 1.5 + self.next_f32() * 4.0;
@@ -252,6 +358,9 @@ impl WildlifeSystem {
                 timer,
                 bob_phase,
                 tint,
+                hit_flash_t: 0.0,
+                attack_cd_t: 0.0,
+                kb_vel: Vec3::ZERO,
             });
             land_count += 1;
         }
@@ -294,6 +403,9 @@ impl WildlifeSystem {
                 timer,
                 bob_phase,
                 tint: [0.85 + t * 0.25, 0.90 + t * 0.18, 0.92 + t * 0.16],
+                hit_flash_t: 0.0,
+                attack_cd_t: 0.0,
+                kb_vel: Vec3::ZERO,
             });
             fish_count += 1;
         }
@@ -319,23 +431,271 @@ impl WildlifeSystem {
 
     #[inline]
     fn is_valid_step(kind: WildlifeKind, next_h: f32) -> bool {
+        if !next_h.is_finite() {
+            return false;
+        }
         match kind {
-            WildlifeKind::Rabbit | WildlifeKind::Deer | WildlifeKind::Sheep | WildlifeKind::Cow => {
-                next_h > LANDSCAPE_WATER_Y_M + 0.6
-            }
+            WildlifeKind::Rabbit
+            | WildlifeKind::Deer
+            | WildlifeKind::Sheep
+            | WildlifeKind::Cow
+            | WildlifeKind::Wolf
+            | WildlifeKind::StoneGolem => next_h > LANDSCAPE_WATER_Y_M + 0.6,
             WildlifeKind::Fish => LANDSCAPE_WATER_Y_M - next_h > 0.65,
         }
     }
 
-    pub fn update(&mut self, dt: f32, player_pos: Vec3, seed: u64) {
-        self.last_seed = Some(seed);
-        let dt = dt.clamp(0.0, 0.1);
-        if dt <= 0.0 {
+    #[inline]
+    fn nearest_light(pos: Vec3, light_sources: &[Vec3]) -> Option<(Vec3, f32)> {
+        let mut best: Option<(Vec3, f32)> = None;
+        for &ls in light_sources {
+            if !ls.is_finite() {
+                continue;
+            }
+            let d2 = (pos - ls).length_squared();
+            if best.is_none_or(|(_, bd2)| d2 < bd2) {
+                best = Some((ls, d2));
+            }
+        }
+        best.map(|(p, d2)| (p, d2.sqrt()))
+    }
+
+    fn choose_clear_yaw(
+        pos: Vec3,
+        desired_yaw: f32,
+        step_dist: f32,
+        kind: WildlifeKind,
+        terrain_height: &impl Fn(f32, f32) -> f32,
+    ) -> f32 {
+        let mut chosen_yaw = desired_yaw;
+        for offset in [
+            0.0f32,
+            0.65,
+            -0.65,
+            1.25,
+            -1.25,
+            1.9,
+            -1.9,
+            std::f32::consts::PI,
+        ] {
+            let cand_yaw = desired_yaw + offset;
+            let cand_fwd = Self::forward_from_yaw(cand_yaw);
+            let cx = pos.x + cand_fwd.x * step_dist;
+            let cz = pos.z + cand_fwd.z * step_dist;
+            let ch = terrain_height(cx, cz);
+            if Self::is_valid_step(kind, ch) {
+                chosen_yaw = cand_yaw;
+                break;
+            }
+        }
+        chosen_yaw
+    }
+
+    fn spawn_night_hostiles(
+        &mut self,
+        player_pos: Vec3,
+        light_sources: &[Vec3],
+        blueprint: &IslandBlueprint,
+        terrain_height: &impl Fn(f32, f32) -> f32,
+    ) {
+        let mut wolves = 0usize;
+        let mut golems = 0usize;
+        for e in &self.entities {
+            match e.kind {
+                WildlifeKind::Wolf => wolves += 1,
+                WildlifeKind::StoneGolem => golems += 1,
+                _ => {}
+            }
+        }
+        if wolves >= MAX_WOLVES && golems >= MAX_GOLEMS {
             return;
         }
+        let (lk_x, lk_z) = blueprint.to_world(blueprint.lake.0, blueprint.lake.1);
+        let lake_r2 = (blueprint.lake.2.max(8.0)) * (blueprint.lake.2.max(8.0));
+
+        let mut try_spawn = |kind: WildlifeKind, min_r: f32, max_r: f32, min_light_r: f32| {
+            let mut attempts = 0usize;
+            while attempts < 24 {
+                attempts += 1;
+                let ang = self.next_f32() * std::f32::consts::TAU;
+                let dist = min_r + self.next_f32() * (max_r - min_r);
+                let wx = player_pos.x + ang.cos() * dist;
+                let wz = player_pos.z + ang.sin() * dist;
+                if (wx - lk_x) * (wx - lk_x) + (wz - lk_z) * (wz - lk_z) < lake_r2 {
+                    continue;
+                }
+                let h = terrain_height(wx, wz);
+                if !Self::is_valid_step(kind, h) || h < LANDSCAPE_WATER_Y_M + 1.0 {
+                    continue;
+                }
+                let hx = terrain_height(wx + 2.0, wz);
+                let hz = terrain_height(wx, wz + 2.0);
+                if !hx.is_finite()
+                    || !hz.is_finite()
+                    || ((hx - h).abs() + (hz - h).abs()) * 0.5 > 0.9
+                {
+                    continue;
+                }
+                let cand_pos = Vec3::new(wx, h, wz);
+                if let Some((_, ld)) = Self::nearest_light(cand_pos, light_sources) {
+                    if ld < min_light_r {
+                        continue;
+                    }
+                }
+                let t = self.next_f32();
+                let tint = match kind {
+                    WildlifeKind::Wolf => [0.92 + t * 0.14, 0.92 + t * 0.14, 0.94 + t * 0.12],
+                    WildlifeKind::StoneGolem => [0.90 + t * 0.16, 0.91 + t * 0.15, 0.90 + t * 0.15],
+                    _ => [1.0, 1.0, 1.0],
+                };
+                let yaw = self.next_f32() * std::f32::consts::TAU;
+                let timer = 1.5 + self.next_f32() * 3.0;
+                let bob_phase = self.next_f32() * std::f32::consts::TAU;
+                self.entities.push(WildlifeEntity {
+                    kind,
+                    pos: cand_pos,
+                    yaw,
+                    hp: kind.max_hp(),
+                    fleeing: false,
+                    grazing: false,
+                    timer,
+                    bob_phase,
+                    tint,
+                    hit_flash_t: 0.0,
+                    attack_cd_t: 0.4,
+                    kb_vel: Vec3::ZERO,
+                });
+                return true;
+            }
+            false
+        };
+
+        while wolves < MAX_WOLVES {
+            if !try_spawn(WildlifeKind::Wolf, 20.0, 48.0, LIGHT_FEAR_RADIUS_M) {
+                break;
+            }
+            wolves += 1;
+        }
+        while golems < MAX_GOLEMS {
+            if !try_spawn(WildlifeKind::StoneGolem, 24.0, 56.0, LIGHT_FEAR_RADIUS_M + 3.0) {
+                break;
+            }
+            golems += 1;
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn update(&mut self, dt: f32, player_pos: Vec3, seed: u64) {
+        self.last_seed = Some(seed);
+        let _ = self.update_internal(
+            dt,
+            player_pos,
+            false,
+            false,
+            false,
+            &[],
+            None,
+            |x, z| sample_landscape_height_m(x, z, seed),
+        );
+    }
+
+    /// Night-aware update supporting hostile Wolf & StoneGolem spawning, light repulsion,
+    /// chase/attack events, knockback velocity decay, and hit-flash timers.
+    pub fn update_with_threats(
+        &mut self,
+        dt: f32,
+        player_pos: Vec3,
+        is_night: bool,
+        light_sources: &[Vec3],
+        blueprint: &IslandBlueprint,
+        terrain_height: impl Fn(f32, f32) -> f32,
+    ) -> Vec<HostileAttackEvent> {
+        self.update_internal(
+            dt,
+            player_pos,
+            is_night,
+            is_night,
+            !is_night,
+            light_sources,
+            Some(blueprint),
+            terrain_height,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_internal(
+        &mut self,
+        dt: f32,
+        player_pos: Vec3,
+        is_night: bool,
+        allow_hostile_spawn: bool,
+        despawn_hostiles_far: bool,
+        light_sources: &[Vec3],
+        blueprint: Option<&IslandBlueprint>,
+        terrain_height: impl Fn(f32, f32) -> f32,
+    ) -> Vec<HostileAttackEvent> {
+        let mut attacks = Vec::new();
+        if !dt.is_finite() || !player_pos.is_finite() {
+            return attacks;
+        }
+        let dt = dt.clamp(0.0, 0.1);
+        if dt <= 0.0 {
+            return attacks;
+        }
         self.spawn_cooldown = (self.spawn_cooldown - dt).max(0.0);
-        let len = self.entities.len();
-        for i in 0..len {
+        self.hostile_spawn_cooldown = (self.hostile_spawn_cooldown - dt).max(0.0);
+
+        if allow_hostile_spawn && is_night && self.hostile_spawn_cooldown <= 0.0 {
+            if let Some(bp) = blueprint {
+                self.spawn_night_hostiles(player_pos, light_sources, bp, &terrain_height);
+                self.hostile_spawn_cooldown = 2.5;
+            }
+        }
+
+        let player_near_light = Self::nearest_light(player_pos, light_sources)
+            .is_some_and(|(_, d)| d < LIGHT_NO_LUNGE_RADIUS_M);
+
+        let mut i = 0usize;
+        while i < self.entities.len() {
+            // Tick timers & damped knockback impulse before steering.
+            {
+                let e = &mut self.entities[i];
+                e.hit_flash_t = (e.hit_flash_t - dt).max(0.0);
+                e.attack_cd_t = (e.attack_cd_t - dt).max(0.0);
+                if e.kb_vel.is_finite() && e.kb_vel.length_squared() > 0.0025 {
+                    let kb_x = e.pos.x + e.kb_vel.x * dt;
+                    let kb_z = e.pos.z + e.kb_vel.z * dt;
+                    let kb_h = terrain_height(kb_x, kb_z);
+                    if Self::is_valid_step(e.kind, kb_h) {
+                        e.pos.x = kb_x;
+                        e.pos.z = kb_z;
+                        if e.kind != WildlifeKind::Fish {
+                            e.pos.y = kb_h;
+                        } else {
+                            let min_y = kb_h + 0.25;
+                            let max_y = LANDSCAPE_WATER_Y_M - 0.25;
+                            e.pos.y = e.pos.y.clamp(min_y, max_y.max(min_y));
+                        }
+                    } else {
+                        e.kb_vel = Vec3::ZERO;
+                    }
+                    e.kb_vel *= (-7.5 * dt).exp();
+                    if e.kb_vel.length_squared() <= 0.0025 {
+                        e.kb_vel = Vec3::ZERO;
+                    }
+                } else {
+                    e.kb_vel = Vec3::ZERO;
+                }
+            }
+
+            if despawn_hostiles_far && self.entities[i].kind.is_hostile() {
+                let d_player = (self.entities[i].pos - player_pos).length();
+                if d_player > HOSTILE_DAY_DESPAWN_DIST_M {
+                    self.entities.swap_remove(i);
+                    continue;
+                }
+            }
+
             let mut turn_now = false;
             let mut rand_yaw = 0.0f32;
             let mut rand_timer = 2.0f32;
@@ -349,16 +709,136 @@ impl WildlifeSystem {
 
             let e = &mut self.entities[i];
             let docile = e.kind.is_docile();
+            let hostile = e.kind.is_hostile();
             e.timer -= dt;
             e.bob_phase += dt * if e.fleeing {
                 11.0
             } else if e.grazing {
                 2.0
+            } else if e.kind == WildlifeKind::StoneGolem {
+                2.8
             } else {
                 4.2
             };
 
-            if docile {
+            let mut move_speed = e.kind.walk_speed();
+
+            if hostile {
+                e.grazing = false;
+                let to_player_xz = Vec3::new(player_pos.x - e.pos.x, 0.0, player_pos.z - e.pos.z);
+                let dist_xz = to_player_xz.length();
+                let dy_player = (player_pos.y - e.pos.y).abs();
+                let nearest_flame = if e.kind == WildlifeKind::Wolf {
+                    Self::nearest_light(e.pos, light_sources)
+                } else {
+                    None
+                };
+
+                if let Some((flame_pos, _)) =
+                    nearest_flame.filter(|&(_, d)| d < LIGHT_FEAR_RADIUS_M)
+                {
+                    // Wolves recoil from campfire/torch/furnace flames and refuse to lunge inside 5m.
+                    e.fleeing = true;
+                    let away = Vec3::new(e.pos.x - flame_pos.x, 0.0, e.pos.z - flame_pos.z)
+                        .normalize_or_zero();
+                    let away_dir = if away.length_squared() > 0.01 {
+                        away
+                    } else if dist_xz > 0.01 {
+                        -to_player_xz / dist_xz
+                    } else {
+                        Self::forward_from_yaw(e.yaw)
+                    };
+                    move_speed = e.kind.flee_speed();
+                    let desired_yaw = Self::yaw_from_dir(away_dir.x, away_dir.z);
+                    e.yaw = Self::choose_clear_yaw(
+                        e.pos,
+                        desired_yaw,
+                        move_speed * dt,
+                        e.kind,
+                        &terrain_height,
+                    );
+                } else if !is_night {
+                    // During daytime, hostiles retreat gently away from the player until despawn.
+                    e.fleeing = true;
+                    move_speed = e.kind.walk_speed();
+                    if dist_xz > 0.01 {
+                        let away = -to_player_xz / dist_xz;
+                        let desired_yaw = Self::yaw_from_dir(away.x, away.z);
+                        e.yaw = Self::choose_clear_yaw(
+                            e.pos,
+                            desired_yaw,
+                            move_speed * dt,
+                            e.kind,
+                            &terrain_height,
+                        );
+                    } else if turn_now {
+                        e.yaw += rand_yaw;
+                        e.timer = rand_timer;
+                    }
+                } else if dist_xz <= e.kind.aggro_range_m() {
+                    let wolf_blocked_by_fire = e.kind == WildlifeKind::Wolf && player_near_light;
+                    if wolf_blocked_by_fire && dist_xz < LIGHT_FEAR_RADIUS_M {
+                        e.fleeing = true;
+                        move_speed = e.kind.flee_speed();
+                        if dist_xz > 0.01 {
+                            let away = -to_player_xz / dist_xz;
+                            let desired_yaw = Self::yaw_from_dir(away.x, away.z);
+                            e.yaw = Self::choose_clear_yaw(
+                                e.pos,
+                                desired_yaw,
+                                move_speed * dt,
+                                e.kind,
+                                &terrain_height,
+                            );
+                        }
+                    } else {
+                        e.fleeing = true;
+                        if dist_xz > 0.01 {
+                            let dir = to_player_xz / dist_xz;
+                            let desired_yaw = Self::yaw_from_dir(dir.x, dir.z);
+                            e.yaw = Self::choose_clear_yaw(
+                                e.pos,
+                                desired_yaw,
+                                e.kind.flee_speed() * dt,
+                                e.kind,
+                                &terrain_height,
+                            );
+                        }
+                        let stop_dist = e.kind.attack_range_m() * 0.72;
+                        move_speed = if dist_xz > stop_dist {
+                            e.kind.flee_speed()
+                        } else {
+                            0.0
+                        };
+                        if !wolf_blocked_by_fire
+                            && dist_xz <= e.kind.attack_range_m()
+                            && dy_player < 2.8
+                            && e.attack_cd_t <= 0.0
+                        {
+                            let kb_dir = if dist_xz > 0.001 {
+                                to_player_xz / dist_xz
+                            } else {
+                                Self::forward_from_yaw(e.yaw)
+                            };
+                            attacks.push(HostileAttackEvent {
+                                pos: e.pos + Vec3::Y * e.kind.hit_center_y_offset(),
+                                damage: e.kind.attack_damage(),
+                                knockback_dir: kb_dir,
+                                knockback_speed: e.kind.attack_knockback_speed(),
+                                kind: e.kind,
+                            });
+                            e.attack_cd_t = e.kind.attack_cooldown_s();
+                        }
+                    }
+                } else {
+                    e.fleeing = false;
+                    move_speed = e.kind.walk_speed();
+                    if turn_now {
+                        e.yaw += rand_yaw;
+                        e.timer = rand_timer;
+                    }
+                }
+            } else if docile {
                 // Docile animals (Sheep, Cow) never spook or flee from the player.
                 e.fleeing = false;
                 if turn_now {
@@ -371,6 +851,7 @@ impl WildlifeSystem {
                     }
                 }
                 if e.grazing {
+                    i += 1;
                     continue;
                 }
             } else {
@@ -380,7 +861,7 @@ impl WildlifeSystem {
                     WildlifeKind::Rabbit => 5.5,
                     WildlifeKind::Deer => 7.5,
                     WildlifeKind::Fish => 4.0,
-                    WildlifeKind::Sheep | WildlifeKind::Cow => 0.0,
+                    WildlifeKind::Sheep | WildlifeKind::Cow | WildlifeKind::Wolf | WildlifeKind::StoneGolem => 0.0,
                 };
                 if dist_sq < spook_r * spook_r && dist_sq > 0.0001 {
                     e.fleeing = true;
@@ -389,71 +870,64 @@ impl WildlifeSystem {
                     e.fleeing = false;
                 }
 
-                let step_dist = if e.fleeing {
+                move_speed = if e.fleeing {
                     e.kind.flee_speed()
                 } else {
                     e.kind.walk_speed()
-                } * dt;
+                };
+                let step_dist = move_speed * dt;
 
                 if e.fleeing && dist_sq > 0.0001 {
                     let away = -to_player.normalize();
                     let desired_yaw = Self::yaw_from_dir(away.x, away.z);
                     // If fleeing directly away hits water/shore, steer tangentially instead of livelocking.
-                    let mut chosen_yaw = desired_yaw;
-                    for offset in [0.0f32, 0.65, -0.65, 1.25, -1.25, 1.9, -1.9, std::f32::consts::PI] {
-                        let cand_yaw = desired_yaw + offset;
-                        let cand_fwd = Self::forward_from_yaw(cand_yaw);
-                        let cx = e.pos.x + cand_fwd.x * step_dist;
-                        let cz = e.pos.z + cand_fwd.z * step_dist;
-                        let ch = sample_landscape_height_m(cx, cz, seed);
-                        if Self::is_valid_step(e.kind, ch) {
-                            chosen_yaw = cand_yaw;
-                            break;
-                        }
-                    }
-                    e.yaw = chosen_yaw;
+                    e.yaw = Self::choose_clear_yaw(e.pos, desired_yaw, step_dist, e.kind, &terrain_height);
                 } else if turn_now {
                     e.yaw += rand_yaw;
                     e.timer = rand_timer;
                 }
             }
 
-            let speed = if e.fleeing {
-                e.kind.flee_speed()
-            } else {
-                e.kind.walk_speed()
-            };
-            let step_dist = speed * dt;
-            let fwd = Self::forward_from_yaw(e.yaw);
-            let next_x = e.pos.x + fwd.x * step_dist;
-            let next_z = e.pos.z + fwd.z * step_dist;
-            let next_h = sample_landscape_height_m(next_x, next_z, seed);
+            let step_dist = move_speed * dt;
+            if step_dist > 0.0 {
+                let fwd = Self::forward_from_yaw(e.yaw);
+                let next_x = e.pos.x + fwd.x * step_dist;
+                let next_z = e.pos.z + fwd.z * step_dist;
+                let next_h = terrain_height(next_x, next_z);
 
-            match e.kind {
-                WildlifeKind::Rabbit | WildlifeKind::Deer | WildlifeKind::Sheep | WildlifeKind::Cow => {
-                    if Self::is_valid_step(e.kind, next_h) {
-                        e.pos.x = next_x;
-                        e.pos.z = next_z;
-                        e.pos.y = next_h;
-                    } else if !e.fleeing {
-                        e.yaw += std::f32::consts::PI * 0.65;
-                        e.timer = 1.8;
+                match e.kind {
+                    WildlifeKind::Rabbit
+                    | WildlifeKind::Deer
+                    | WildlifeKind::Sheep
+                    | WildlifeKind::Cow
+                    | WildlifeKind::Wolf
+                    | WildlifeKind::StoneGolem => {
+                        if Self::is_valid_step(e.kind, next_h) {
+                            e.pos.x = next_x;
+                            e.pos.z = next_z;
+                            e.pos.y = next_h;
+                        } else if !e.fleeing {
+                            e.yaw += std::f32::consts::PI * 0.65;
+                            e.timer = 1.8;
+                        }
                     }
-                }
-                WildlifeKind::Fish => {
-                    if Self::is_valid_step(e.kind, next_h) {
-                        e.pos.x = next_x;
-                        e.pos.z = next_z;
-                        let min_y = next_h + 0.25;
-                        let max_y = LANDSCAPE_WATER_Y_M - 0.25;
-                        e.pos.y = e.pos.y.clamp(min_y, max_y.max(min_y));
-                    } else if !e.fleeing {
-                        e.yaw += std::f32::consts::PI * 0.72;
-                        e.timer = 1.5;
+                    WildlifeKind::Fish => {
+                        if Self::is_valid_step(e.kind, next_h) {
+                            e.pos.x = next_x;
+                            e.pos.z = next_z;
+                            let min_y = next_h + 0.25;
+                            let max_y = LANDSCAPE_WATER_Y_M - 0.25;
+                            e.pos.y = e.pos.y.clamp(min_y, max_y.max(min_y));
+                        } else if !e.fleeing {
+                            e.yaw += std::f32::consts::PI * 0.72;
+                            e.timer = 1.5;
+                        }
                     }
                 }
             }
+            i += 1;
         }
+        attacks
     }
 
     /// Ray-sphere hit test against live wildlife entities. Returns `(entity_index, hit_distance)`.
@@ -532,6 +1006,18 @@ impl WildlifeSystem {
             return Some((drop_pos, dead.kind.loot_drops()));
         }
         e.hp -= dmg;
+        e.hit_flash_t = HIT_FLASH_DURATION_S;
+        let away = Vec3::new(e.pos.x - attacker_pos.x, 0.0, e.pos.z - attacker_pos.z)
+            .normalize_or_zero();
+        let kb_speed = match e.kind {
+            WildlifeKind::StoneGolem => 3.2,
+            WildlifeKind::Wolf => 6.5,
+            WildlifeKind::Sheep | WildlifeKind::Cow => 3.5,
+            _ => 4.5,
+        };
+        if away.length_squared() > 0.01 {
+            e.kb_vel = away * kb_speed;
+        }
         if e.kind.is_docile() {
             // Docile animals stay calm (stop grazing briefly, do not flee).
             e.fleeing = false;
@@ -541,8 +1027,6 @@ impl WildlifeSystem {
         }
         e.fleeing = true;
         e.timer = 4.5;
-        let away = Vec3::new(e.pos.x - attacker_pos.x, 0.0, e.pos.z - attacker_pos.z)
-            .normalize_or_zero();
         if away.length_squared() > 0.1 {
             e.yaw = Self::yaw_from_dir(away.x, away.z);
             let next_x = e.pos.x + away.x * 0.45;
@@ -550,7 +1034,12 @@ impl WildlifeSystem {
             if let Some(seed) = self.last_seed {
                 let next_h = sample_landscape_height_m(next_x, next_z, seed);
                 match e.kind {
-                    WildlifeKind::Rabbit | WildlifeKind::Deer | WildlifeKind::Sheep | WildlifeKind::Cow => {
+                    WildlifeKind::Rabbit
+                    | WildlifeKind::Deer
+                    | WildlifeKind::Sheep
+                    | WildlifeKind::Cow
+                    | WildlifeKind::Wolf
+                    | WildlifeKind::StoneGolem => {
                         if Self::is_valid_step(e.kind, next_h) {
                             e.pos.x = next_x;
                             e.pos.z = next_z;
@@ -575,7 +1064,7 @@ impl WildlifeSystem {
         None
     }
 
-    /// Appends GPU instances for all live wildlife into species slots 73..=77.
+    /// Appends GPU instances for all live wildlife into species slots 73..=77 and 79..=80.
     pub fn append_flora_instances(&self, flora_lists: &mut [Vec<FloraInstance>]) {
         for e in &self.entities {
             let slot = e.kind.species_slot();
@@ -600,10 +1089,16 @@ impl WildlifeSystem {
                         (e.bob_phase.sin().abs()) * 0.02
                     }
                 }
+                WildlifeKind::Wolf => (e.bob_phase.sin().abs()) * if e.fleeing { 0.09 } else { 0.03 },
+                WildlifeKind::StoneGolem => (e.bob_phase.sin().abs()) * 0.045,
             };
+            let flash = (e.hit_flash_t / HIT_FLASH_DURATION_S).clamp(0.0, 1.0);
+            let tint_r = e.tint[0] + (1.80 - e.tint[0]) * flash;
+            let tint_g = e.tint[1] + (0.22 - e.tint[1]) * flash;
+            let tint_b = e.tint[2] + (0.22 - e.tint[2]) * flash;
             list.push(FloraInstance {
                 pos_scale: [e.pos.x, e.pos.y + bob_y, e.pos.z, 1.0],
-                rot_color: [e.yaw, e.tint[0], e.tint[1], e.tint[2]],
+                rot_color: [e.yaw, tint_r, tint_g, tint_b],
             });
         }
     }
@@ -631,7 +1126,12 @@ mod tests {
             }
             let h = sample_landscape_height_m(e.pos.x, e.pos.z, DEFAULT_WORLD_SEED);
             match e.kind {
-                WildlifeKind::Rabbit | WildlifeKind::Deer | WildlifeKind::Sheep | WildlifeKind::Cow => {
+                WildlifeKind::Rabbit
+                | WildlifeKind::Deer
+                | WildlifeKind::Sheep
+                | WildlifeKind::Cow
+                | WildlifeKind::Wolf
+                | WildlifeKind::StoneGolem => {
                     assert!(h >= LANDSCAPE_WATER_Y_M + 0.5, "land animal in water: {e:?}");
                 }
                 WildlifeKind::Fish => {
@@ -659,6 +1159,9 @@ mod tests {
             timer: 2.0,
             bob_phase: 0.0,
             tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
         });
 
         let eye = Vec3::new(0.0, 10.78, 0.0);
@@ -690,6 +1193,9 @@ mod tests {
             timer: 4.0,
             bob_phase: 0.0,
             tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
         });
         sys.entities.push(WildlifeEntity {
             kind: WildlifeKind::Cow,
@@ -701,6 +1207,9 @@ mod tests {
             timer: 4.0,
             bob_phase: 0.0,
             tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
         });
 
         let player_right_next = Vec3::new(0.5, 10.0, 2.5);
@@ -769,6 +1278,9 @@ mod tests {
             timer: 1.0,
             bob_phase: 0.0,
             tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
         });
         let player_far_west = start + Vec3::new(-12.0, 0.0, 0.0);
         for _ in 0..30 {
@@ -816,6 +1328,9 @@ mod tests {
             timer: 2.0,
             bob_phase: 0.0,
             tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
         });
         let attacker = fpos + Vec3::new(-1.0, 0.0, 0.0);
         assert!(sys.damage_entity(0, 1, attacker).is_none());
@@ -826,5 +1341,165 @@ mod tests {
             "fish knocked onto dry land: depth={}",
             LANDSCAPE_WATER_Y_M - h_after
         );
+    }
+
+    fn make_hostile(kind: WildlifeKind, pos: Vec3) -> WildlifeEntity {
+        WildlifeEntity {
+            kind,
+            pos,
+            yaw: 0.0,
+            hp: kind.max_hp(),
+            fleeing: false,
+            grazing: false,
+            timer: 3.0,
+            bob_phase: 0.0,
+            tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
+        }
+    }
+
+    #[test]
+    fn test_hostiles_spawn_at_night_not_day() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let player = Vec3::new(0.0, LANDSCAPE_WATER_Y_M + 8.0, 0.0);
+        let flat_h = |_x: f32, _z: f32| LANDSCAPE_WATER_Y_M + 8.0;
+
+        // Daytime must never spawn wolves or golems.
+        let _ = sys.update_with_threats(0.05, player, false, &[], &bp, flat_h);
+        assert!(
+            sys.entities.iter().all(|e| !e.kind.is_hostile()),
+            "hostiles must not spawn during daytime"
+        );
+
+        // Nighttime spawns up to cap (4 wolves, 2 golems).
+        let _ = sys.update_with_threats(0.05, player, true, &[], &bp, flat_h);
+        let wolves = sys.entities.iter().filter(|e| e.kind == WildlifeKind::Wolf).count();
+        let golems = sys
+            .entities
+            .iter()
+            .filter(|e| e.kind == WildlifeKind::StoneGolem)
+            .count();
+        assert_eq!(wolves, MAX_WOLVES, "expected {MAX_WOLVES} wolves at night");
+        assert_eq!(golems, MAX_GOLEMS, "expected {MAX_GOLEMS} golems at night");
+    }
+
+    #[test]
+    fn test_wolf_flees_from_light_source_and_refuses_to_lunge() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let ground_y = LANDSCAPE_WATER_Y_M + 8.0;
+        let flat_h = |_x: f32, _z: f32| ground_y;
+
+        let fire = Vec3::new(0.0, ground_y, 0.0);
+        let player = Vec3::new(0.5, ground_y, 0.5);
+        sys.entities.push(make_hostile(WildlifeKind::Wolf, Vec3::new(3.5, ground_y, 0.0)));
+        let start_d = (sys.entities[0].pos - fire).length();
+
+        let mut attacks = Vec::new();
+        for _ in 0..20 {
+            attacks.extend(sys.update_with_threats(0.05, player, true, &[fire], &bp, flat_h));
+        }
+        let end_d = (sys.entities[0].pos - fire).length();
+        assert!(
+            end_d > start_d + 2.0,
+            "wolf must flee from campfire light: start={start_d}, end={end_d}"
+        );
+        assert!(
+            attacks.is_empty(),
+            "wolf must refuse to lunge inside {LIGHT_NO_LUNGE_RADIUS_M}m of fire"
+        );
+    }
+
+    #[test]
+    fn test_hostiles_chase_attack_and_respect_cooldown() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let ground_y = LANDSCAPE_WATER_Y_M + 8.0;
+        let flat_h = |_x: f32, _z: f32| ground_y;
+
+        let player = Vec3::new(0.0, ground_y, 0.0);
+        sys.entities.push(make_hostile(WildlifeKind::Wolf, Vec3::new(0.0, ground_y, 4.0)));
+        sys.entities.push(make_hostile(WildlifeKind::StoneGolem, Vec3::new(4.5, ground_y, 0.0)));
+
+        let mut wolf_hits = 0usize;
+        let mut golem_hits = 0usize;
+        for _ in 0..40 {
+            for ev in sys.update_with_threats(0.05, player, true, &[], &bp, flat_h) {
+                assert!(ev.knockback_dir.is_finite());
+                assert!((ev.knockback_dir.length() - 1.0).abs() < 1e-3);
+                match ev.kind {
+                    WildlifeKind::Wolf => {
+                        assert_eq!(ev.damage, 14.0);
+                        wolf_hits += 1;
+                    }
+                    WildlifeKind::StoneGolem => {
+                        assert_eq!(ev.damage, 24.0);
+                        assert!(ev.knockback_speed > 8.0);
+                        golem_hits += 1;
+                    }
+                    _ => panic!("unexpected attacker kind: {:?}", ev.kind),
+                }
+            }
+        }
+        // In 2.0s total sim time after closing distance: wolf cd 1.3s -> 1..=2 hits; golem cd 2.1s -> 1 hit.
+        assert!((1..=2).contains(&wolf_hits), "unexpected wolf_hits={wolf_hits}");
+        assert_eq!(golem_hits, 1, "unexpected golem_hits={golem_hits}");
+    }
+
+    #[test]
+    fn test_hit_flash_and_knockback_decay_and_tint() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let ground_y = LANDSCAPE_WATER_Y_M + 8.0;
+        let flat_h = |_x: f32, _z: f32| ground_y;
+
+        sys.entities.push(make_hostile(WildlifeKind::Wolf, Vec3::new(0.0, ground_y, 5.0)));
+        let attacker = Vec3::new(0.0, ground_y, 0.0);
+        assert!(sys.damage_entity(0, 1, attacker).is_none());
+        assert!((sys.entities[0].hit_flash_t - HIT_FLASH_DURATION_S).abs() < 1e-4);
+        assert!(sys.entities[0].kb_vel.z > 4.0, "expected knockback away from attacker");
+
+        let mut lists: [Vec<FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        sys.append_flora_instances(&mut lists);
+        let inst = lists[SPECIES_ANIMAL_WOLF][0];
+        assert!(inst.rot_color[1] > 1.5, "hit flash should boost red tint channel");
+        assert!(inst.rot_color[2] < 0.35, "hit flash should suppress green tint channel");
+
+        for _ in 0..10 {
+            let _ = sys.update_with_threats(0.05, Vec3::new(0.0, ground_y, 100.0), true, &[], &bp, flat_h);
+        }
+        assert_eq!(sys.entities[0].hit_flash_t, 0.0, "hit flash should decay to 0");
+        assert!(
+            sys.entities[0].kb_vel.length() < 0.25,
+            "knockback velocity should damp over time: {:?}",
+            sys.entities[0].kb_vel
+        );
+    }
+
+    #[test]
+    fn test_hostile_loot_tables_and_nan_guards() {
+        let wolf_drops = WildlifeKind::Wolf.loot_drops();
+        assert!(wolf_drops.contains(&(crate::catalog::ITEM_RAW_MEAT, 2)));
+        assert!(wolf_drops.contains(&(crate::catalog::ITEM_LEATHER, 2)));
+        assert_eq!(WildlifeKind::Wolf.max_hp(), 6);
+        assert_eq!(WildlifeKind::Wolf.species_slot(), SPECIES_ANIMAL_WOLF);
+        assert!(WildlifeKind::Wolf.is_hostile());
+
+        let golem_drops = WildlifeKind::StoneGolem.loot_drops();
+        assert!(golem_drops.contains(&(1, 4)));
+        assert!(golem_drops.contains(&(crate::catalog::ITEM_IRON_ORE, 2)));
+        assert_eq!(WildlifeKind::StoneGolem.max_hp(), 14);
+        assert_eq!(WildlifeKind::StoneGolem.species_slot(), SPECIES_ANIMAL_GOLEM);
+        assert!(WildlifeKind::StoneGolem.is_hostile());
+
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let flat_h = |_x: f32, _z: f32| LANDSCAPE_WATER_Y_M + 8.0;
+        assert!(sys.update_with_threats(f32::NAN, Vec3::ZERO, true, &[], &bp, flat_h).is_empty());
+        assert!(sys.update_with_threats(0.05, Vec3::splat(f32::NAN), true, &[], &bp, flat_h).is_empty());
     }
 }
