@@ -857,25 +857,28 @@ pub(crate) fn collect_unsupported_flora_in_aabb<F>(
 where
     F: Fn(DVec3) -> bool,
 {
-    let margin_xz = 0.65f64;
-    let min_x = aabb_min.x - margin_xz;
-    let max_x = aabb_max.x + margin_xz;
-    let min_z = aabb_min.z - margin_xz;
-    let max_z = aabb_max.z + margin_xz;
-    let min_y = aabb_min.y - 0.45;
-    let max_y = aabb_max.y + 0.75;
+    if aabb_min.x > aabb_max.x || aabb_min.y > aabb_max.y || aabb_min.z > aabb_max.z {
+        return Vec::new();
+    }
+    let margin_xz = 0.65f32;
+    let cx = ((aabb_min.x + aabb_max.x) * 0.5) as f32;
+    let cy = ((aabb_min.y + aabb_max.y) * 0.5 + 0.15) as f32;
+    let cz = ((aabb_min.z + aabb_max.z) * 0.5) as f32;
+    let hx = ((aabb_max.x - aabb_min.x) * 0.5) as f32 + margin_xz;
+    let hy = ((aabb_max.y - aabb_min.y) * 0.5) as f32 + 0.60;
+    let hz = ((aabb_max.z - aabb_min.z) * 0.5) as f32 + margin_xz;
 
     let mut unsupported = Vec::new();
     for &sp in GROUNDABLE_FLORA_SPECIES {
         let Some(list) = lists.get(sp) else {
             continue;
         };
+        if list.is_empty() {
+            continue;
+        }
         for inst in list {
             let ps = inst.pos_scale;
-            let px = ps[0] as f64;
-            let py = ps[1] as f64;
-            let pz = ps[2] as f64;
-            if px < min_x || px > max_x || pz < min_z || pz > max_z || py < min_y || py > max_y {
+            if (ps[0] - cx).abs() > hx || (ps[2] - cz).abs() > hz || (ps[1] - cy).abs() > hy {
                 continue;
             }
             if !is_flora_supported(ps, &is_solid) {
@@ -945,14 +948,22 @@ impl FloraSupportIndex {
     where
         F: Fn(DVec3) -> bool,
     {
+        if aabb_min.x > aabb_max.x || aabb_min.y > aabb_max.y || aabb_min.z > aabb_max.z {
+            return Vec::new();
+        }
         let cell = self.cell_size_m.max(1.0) as f64;
         let margin_xz = 0.65f64;
         let min_x = aabb_min.x - margin_xz;
         let max_x = aabb_max.x + margin_xz;
         let min_z = aabb_min.z - margin_xz;
         let max_z = aabb_max.z + margin_xz;
-        let min_y = aabb_min.y - 0.45;
-        let max_y = aabb_max.y + 0.75;
+
+        let cx = ((aabb_min.x + aabb_max.x) * 0.5) as f32;
+        let cy = ((aabb_min.y + aabb_max.y) * 0.5 + 0.15) as f32;
+        let cz = ((aabb_min.z + aabb_max.z) * 0.5) as f32;
+        let hx = ((aabb_max.x - aabb_min.x) * 0.5) as f32 + margin_xz as f32;
+        let hy = ((aabb_max.y - aabb_min.y) * 0.5) as f32 + 0.60;
+        let hz = ((aabb_max.z - aabb_min.z) * 0.5) as f32 + margin_xz as f32;
 
         let gx0 = (min_x / cell).floor() as i32;
         let gx1 = (max_x / cell).floor() as i32;
@@ -966,10 +977,10 @@ impl FloraSupportIndex {
                     continue;
                 };
                 for &(sp, ps) in bucket {
-                    let px = ps[0] as f64;
-                    let py = ps[1] as f64;
-                    let pz = ps[2] as f64;
-                    if px < min_x || px > max_x || pz < min_z || pz > max_z || py < min_y || py > max_y {
+                    if (ps[0] - cx).abs() > hx
+                        || (ps[2] - cz).abs() > hz
+                        || (ps[1] - cy).abs() > hy
+                    {
                         continue;
                     }
                     if !is_flora_supported(ps, &is_solid) {
@@ -1104,6 +1115,80 @@ mod tests {
         index.remove_at(floating_grass.pos_scale);
         let after = index.collect_unsupported_in_aabb(aabb_min, aabb_max, is_solid);
         assert!(after.is_empty());
+    }
+
+    #[test]
+    fn test_collect_unsupported_flora_skips_non_ground_species_and_outside_aabb() {
+        use mirugeng_render::flora::{
+            SPECIES_ANIMAL_DEER, SPECIES_CORAL, SPECIES_DISTANT_TREE, SPECIES_DROP_STONE,
+            SPECIES_KELP, SPECIES_LILYPAD, SPECIES_PARTICLE_CUBE, SPECIES_PROJECTILE_ARROW,
+        };
+        use std::cell::Cell;
+
+        let mut lists: Vec<Vec<FloraInstance>> = vec![Vec::new(); FLORA_SPECIES_COUNT];
+        let inside = FloraInstance {
+            pos_scale: [1.0, 10.0, 1.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        };
+        // Non-ground species placed right inside the carved AABB: must all be skipped.
+        for sp in [
+            SPECIES_TREE_BASE,
+            SPECIES_DISTANT_TREE,
+            SPECIES_PROP_ROCK_BASE,
+            SPECIES_PROP_LOG_BASE,
+            SPECIES_LILYPAD,
+            SPECIES_KELP,
+            SPECIES_CORAL,
+            SPECIES_ANIMAL_DEER,
+            SPECIES_PROJECTILE_ARROW,
+            SPECIES_PARTICLE_CUBE,
+            SPECIES_DROP_STONE,
+        ] {
+            lists[sp].push(inside);
+        }
+        // Ground species far outside the AABB: must be rejected before calling `is_solid`.
+        lists[SPECIES_GRASS].push(FloraInstance {
+            pos_scale: [50.0, 10.0, 50.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        });
+        // Supported ground plant inside AABB: must not be returned.
+        lists[SPECIES_FLOWER].push(FloraInstance {
+            pos_scale: [2.0, 10.0, 1.0, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        });
+        // Unsupported ground plant & small prop inside AABB: must be returned.
+        lists[SPECIES_GRASS].push(inside);
+        lists[SPECIES_PROP_MUSHROOM_BASE].push(FloraInstance {
+            pos_scale: [1.3, 10.0, 1.4, 1.0],
+            rot_color: [0.0, 1.0, 1.0, 1.0],
+        });
+
+        let aabb_min = DVec3::new(0.0, 9.0, 0.0);
+        let aabb_max = DVec3::new(3.0, 11.0, 3.0);
+        let probes = Cell::new(0usize);
+        let hits = collect_unsupported_flora_in_aabb(&lists, aabb_min, aabb_max, |p| {
+            probes.set(probes.get() + 1);
+            p.x > 1.8 && p.x < 2.5 && p.y < 10.0
+        });
+
+        assert_eq!(hits.len(), 2, "only grass and mushroom should lose support: {hits:?}");
+        assert!(hits.iter().any(|&(sp, _)| sp == SPECIES_GRASS));
+        assert!(hits.iter().any(|&(sp, _)| sp == SPECIES_PROP_MUSHROOM_BASE));
+        // Only the 3 in-bounds ground instances (flower: 1 hit, grass: 6 misses, mushroom: 6 misses) = 13 probes.
+        assert_eq!(
+            probes.get(),
+            13,
+            "non-ground and out-of-bounds instances must never call is_solid"
+        );
+
+        // Inverted AABB must short-circuit with zero probes.
+        probes.set(0);
+        let empty = collect_unsupported_flora_in_aabb(&lists, aabb_max, aabb_min, |_| {
+            probes.set(probes.get() + 1);
+            false
+        });
+        assert!(empty.is_empty());
+        assert_eq!(probes.get(), 0);
     }
 
 }

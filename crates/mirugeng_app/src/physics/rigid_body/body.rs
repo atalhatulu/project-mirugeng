@@ -192,10 +192,13 @@ pub(super) fn compute_hull_samples(
         }
     }
 
+    // 6 eksen ucunu her zaman dizinin sonuna taşı: `for_each_collision_sample`
+    // büyük gövdelerde örnekleme yapsa bile alt/üst/kenar uçlarını ASLA kaçırmaz.
     for ext in [min_x, max_x, min_y, max_y, min_z, max_z] {
-        if !out.contains(&ext) {
-            out.push(ext);
+        if let Some(pos) = out.iter().position(|c| *c == ext) {
+            out.remove(pos);
         }
+        out.push(ext);
     }
     out
 }
@@ -282,6 +285,108 @@ impl FallingClusterBody {
         self.rot * (local_v * self.inv_inertia_local)
     }
 
+    /// `hull_samples` içinden en fazla `max_body` eşit aralıklı yüzey noktasını VE
+    /// son 6 eksen uç vokselini (alt/üst/kenar silüet) sıfır tahsisle gezer.
+    /// `self.hull_samples` yoğun kalır; çarpışma sorguları büyük gövdelerde O(1) çalışır.
+    #[inline]
+    pub(super) fn for_each_collision_sample(&self, max_body: usize, mut f: impl FnMut([u16; 3])) {
+        let len = self.hull_samples.len();
+        if len == 0 {
+            return;
+        }
+        let max_b = max_body.max(1);
+        if len <= max_b + 6 {
+            for &c in &self.hull_samples {
+                f(c);
+            }
+            return;
+        }
+        let tail_start = len - 6;
+        let stride = tail_start.div_ceil(max_b).max(1);
+        let mut idx = 0usize;
+        while idx < tail_start {
+            f(self.hull_samples[idx]);
+            idx += stride;
+        }
+        for &c in &self.hull_samples[tail_start..] {
+            f(c);
+        }
+    }
+
+    /// Dönmüş bir gövdenin (`is_felled_tree` veya düşmüş kütükler dahil) herhangi bir
+    /// yüzey vokselinin zeminin içine gömülmesini engeller ve yukarı (`+Y`) iter.
+    /// `max_lift_m` sonunda hâlâ katı içindeyse (örn. kaya duvarı) ışınlama yapmadan geri alır.
+    pub(super) fn clamp_above_ground<F: Fn(DVec3) -> bool>(
+        &mut self,
+        is_solid_at: &F,
+        max_lift_m: f32,
+    ) -> f32 {
+        if self.hull_samples.is_empty() || max_lift_m <= 0.0 {
+            return 0.0;
+        }
+        let half_v = 0.5 * MICRO_VOXEL_M;
+        let com = self.com_local;
+        let rot = self.rot;
+        let penetrates_at = |orig: Vec3| -> bool {
+            let pivot = orig + com;
+            let mut hit = false;
+            self.for_each_collision_sample(48, |[lx, ly, lz]| {
+                if hit {
+                    return;
+                }
+                let lp = Vec3::new(
+                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                );
+                let wp = pivot + rot * (lp - com);
+                let inside_y = wp.y - half_v + 0.002;
+                if is_solid_at(DVec3::new(wp.x as f64, inside_y as f64, wp.z as f64)) {
+                    hit = true;
+                }
+            });
+            hit
+        };
+
+        if !penetrates_at(self.origin) {
+            return 0.0;
+        }
+        let start_y = self.origin.y;
+        let step = MICRO_VOXEL_M;
+        let mut lo = 0.0f32;
+        let mut found_hi: Option<f32> = None;
+        let mut lift = step;
+        loop {
+            let cand_lift = lift.min(max_lift_m);
+            let cand = Vec3::new(self.origin.x, start_y + cand_lift, self.origin.z);
+            if !penetrates_at(cand) {
+                found_hi = Some(cand_lift);
+                break;
+            }
+            lo = cand_lift;
+            if cand_lift >= max_lift_m {
+                break;
+            }
+            lift += step;
+        }
+        let Some(mut hi) = found_hi else {
+            return 0.0;
+        };
+        for _ in 0..4 {
+            let mid = (lo + hi) * 0.5;
+            if !penetrates_at(Vec3::new(self.origin.x, start_y + mid, self.origin.z)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        self.origin.y = start_y + hi;
+        if self.vel.y < 0.0 {
+            self.vel.y = 0.0;
+        }
+        hi
+    }
+
     /// `hull_samples` içinden zemine/duvara değen gerçek temas noktasını ve 6 komşu sondadan yüzey normalini tahmin eder.
     pub(super) fn estimate_contact_and_normal<F: Fn(DVec3) -> bool>(
         &self,
@@ -294,18 +399,21 @@ impl FallingClusterBody {
         let half_v = 0.5 * MICRO_VOXEL_M;
         let local_down = (self.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
         let mut max_down_proj = f32::NEG_INFINITY;
-        for &[lx, ly, lz] in &self.hull_samples {
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
             if pr > max_down_proj {
                 max_down_proj = pr;
             }
-        }
+        });
         let band_vox = (0.35 / MICRO_VOXEL_M).max(2.5);
         let mut sum_pt = Vec3::ZERO;
         let mut cnt = 0u32;
-        for &[lx, ly, lz] in &self.hull_samples {
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
+            if cnt >= 16 {
+                return;
+            }
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
@@ -323,12 +431,9 @@ impl FallingClusterBody {
                 )) {
                     sum_pt += Vec3::new(wp.x, wp.y - half_v, wp.z);
                     cnt += 1;
-                    if cnt >= 16 {
-                        break;
-                    }
                 }
             }
-        }
+        });
         if cnt == 0 {
             return None;
         }
@@ -414,14 +519,15 @@ impl FallingClusterBody {
         if local_dir.length_squared() < 0.5 {
             return self.avg_hardness;
         }
+        let step = (self.voxels.len() / 512).max(1);
         let mut max_proj = f32::MIN;
-        for &([lx, ly, lz], _) in &self.voxels {
+        for &([lx, ly, lz], _) in self.voxels.iter().step_by(step) {
             let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
             max_proj = max_proj.max(pr);
         }
         let mut sum_h = 0.0f32;
         let mut cnt = 0usize;
-        for &([lx, ly, lz], m) in &self.voxels {
+        for &([lx, ly, lz], m) in self.voxels.iter().step_by(step) {
             let pr = Vec3::new(lx as f32, ly as f32, lz as f32).dot(local_dir);
             if pr >= max_proj - 1.6 {
                 sum_h += material::props(m).hardness;
@@ -507,18 +613,22 @@ impl FallingClusterBody {
         }
         let local_down = (self.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
         let mut max_down_proj = f32::NEG_INFINITY;
-        for &[lx, ly, lz] in &self.hull_samples {
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
             if pr > max_down_proj {
                 max_down_proj = pr;
             }
-        }
+        });
         let band_vox = (0.18 / MICRO_VOXEL_M).max(1.5);
         let pivot = test_origin + self.com_local;
         let half_v = 0.5 * MICRO_VOXEL_M;
-        for &[lx, ly, lz] in &self.hull_samples {
+        let mut supported = false;
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
+            if supported {
+                return;
+            }
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
@@ -531,11 +641,11 @@ impl FallingClusterBody {
                 let wp = pivot + self.rot * (lp - self.com_local);
                 let probe_y = wp.y - half_v - 0.055;
                 if is_solid_at(DVec3::new(wp.x as f64, probe_y as f64, wp.z as f64)) {
-                    return true;
+                    supported = true;
                 }
             }
-        }
-        false
+        });
+        supported
     }
 
     /// Bloğun dönüşlü (`self.rot`) alt temas voksellerinden gerçek yere/desteğe basan
@@ -584,51 +694,28 @@ impl FallingClusterBody {
 
         let local_down = (self.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
         let mut max_down_proj = f32::NEG_INFINITY;
-        for &[lx, ly, lz] in &self.hull_samples {
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
             if pr > max_down_proj {
                 max_down_proj = pr;
             }
-        }
+        });
         let band_vox = (0.16 / MICRO_VOXEL_M).max(1.5);
-        let mut band_cnt = 0usize;
-        for &[lx, ly, lz] in &self.hull_samples {
-            let pr = (lx as f32) * local_down.x
-                + (ly as f32) * local_down.y
-                + (lz as f32) * local_down.z;
-            if pr >= max_down_proj - band_vox {
-                band_cnt += 1;
-            }
-        }
-        if band_cnt == 0 {
-            return None;
-        }
-        let mut q_stride = band_cnt.div_ceil(128).max(1);
-        if q_stride > 1 && q_stride % 2 == 0 {
-            q_stride += 1;
-        }
-
         let pivot = test_origin + self.com_local;
         let half_v = 0.5 * MICRO_VOXEL_M;
         let mut s_sum = Vec3::ZERO;
         let mut min_xz = Vec2::splat(f32::MAX);
         let mut max_xz = Vec2::splat(f32::MIN);
         let mut s_cnt = 0u32;
-        let mut seen_in_band = 0usize;
 
-        for &[lx, ly, lz] in &self.hull_samples {
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
             if pr < max_down_proj - band_vox {
-                continue;
-            }
-            let take = seen_in_band % q_stride == 0;
-            seen_in_band += 1;
-            if !take {
-                continue;
+                return;
             }
             let lp = Vec3::new(
                 (lx as f32 + 0.5) * MICRO_VOXEL_M,
@@ -644,7 +731,7 @@ impl FallingClusterBody {
                 max_xz = max_xz.max(xz);
                 s_cnt += 1;
             }
-        }
+        });
 
         if s_cnt > 0 {
             Some((s_sum / s_cnt as f32, min_xz, max_xz))
@@ -665,18 +752,22 @@ impl FallingClusterBody {
         }
         let local_down = (self.rot.inverse() * Vec3::NEG_Y).normalize_or_zero();
         let mut max_down_proj = f32::NEG_INFINITY;
-        for &[lx, ly, lz] in &self.hull_samples {
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
             if pr > max_down_proj {
                 max_down_proj = pr;
             }
-        }
+        });
         let band_vox = (0.35 / MICRO_VOXEL_M).max(2.5);
         let pivot = test_origin + self.com_local;
         let half_v = 0.5 * MICRO_VOXEL_M;
-        for &[lx, ly, lz] in &self.hull_samples {
+        let mut pen = false;
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
+            if pen {
+                return;
+            }
             let pr = (lx as f32) * local_down.x
                 + (ly as f32) * local_down.y
                 + (lz as f32) * local_down.z;
@@ -690,11 +781,11 @@ impl FallingClusterBody {
                 // Taban yüzeyinin 2.0 cm üstü katıysa voksel zemine gömülmüş demektir (destek sondasıyla 7.5 cm ölü bant)
                 let inside_y = wp.y - half_v + 0.020;
                 if is_solid_at(DVec3::new(wp.x as f64, inside_y as f64, wp.z as f64)) {
-                    return true;
+                    pen = true;
                 }
             }
-        }
-        false
+        });
+        pen
     }
 
     /// Yüzey örneklerinin herhangi biri katı içinde mi? (Tutulan bloğun duvar/tavan içinden geçmesini engeller.)
@@ -707,7 +798,11 @@ impl FallingClusterBody {
             return false;
         }
         let pivot = test_origin + self.com_local;
-        for &[lx, ly, lz] in &self.hull_samples {
+        let mut pen = false;
+        self.for_each_collision_sample(48, |[lx, ly, lz]| {
+            if pen {
+                return;
+            }
             let lp = Vec3::new(
                 (lx as f32 + 0.5) * MICRO_VOXEL_M,
                 (ly as f32 + 0.5) * MICRO_VOXEL_M,
@@ -715,10 +810,10 @@ impl FallingClusterBody {
             );
             let wp = pivot + self.rot * (lp - self.com_local);
             if is_solid_at(DVec3::new(wp.x as f64, wp.y as f64, wp.z as f64)) {
-                return true;
+                pen = true;
             }
-        }
-        false
+        });
+        pen
     }
 
     /// Dönmüş veya savrulmuş bloğun üst/yan dış kabuğu dikey bir duvara gömüldüyse
@@ -907,15 +1002,21 @@ impl FallingClusterBody {
     }
 
     /// Devrilme/oturma sırasında bloğun tabanı katı zemine gömüldüyse yumuşakça yukarı çıkarır.
-    /// En fazla `0.32 m` (`8 × 0.04 m`) kaldırır; bu mesafede hâlâ katı içindeyse temas zemin değil
-    /// dikey duvardır — bloğu duvarın tepesine ışınlamak yerine `origin.y`'yi geri alır!
+    /// Normal bloklarda en fazla `0.32 m` (`8 × 0.04 m`) kaldırır (dikey duvar tepesine ışınlamaz);
+    /// devrilmiş ağaç/kütük gövdelerinde (`is_felled_tree || break_drop_items > 0`) `1.80 m`'ye kadar
+    /// kaldırarak gövde ve kütüklerin zeminin altına gömülü kalmasını önler.
     pub(super) fn lift_out_of_solid<F: Fn(DVec3) -> bool>(&mut self, is_solid_at: &F) {
         if !self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
             return;
         }
         let start_y = self.origin.y;
+        let max_iters = if self.is_felled_tree || self.break_drop_items > 0 {
+            45
+        } else {
+            8
+        };
         let mut cleared = false;
-        for _ in 0..8 {
+        for _ in 0..max_iters {
             self.origin.y += 0.04;
             if !self.any_bottom_voxel_penetrating(self.origin, is_solid_at) {
                 cleared = true;
@@ -923,7 +1024,7 @@ impl FallingClusterBody {
             }
         }
         if !cleared {
-            // 32 cm yukarı çıkmakla kurtulmadı: dikey duvar teması! Duvar tepesine tırmanma.
+            // Limit üstünde hâlâ katı içinde: dikey duvar teması! Duvar tepesine tırmanma.
             self.origin.y = start_y;
             return;
         }

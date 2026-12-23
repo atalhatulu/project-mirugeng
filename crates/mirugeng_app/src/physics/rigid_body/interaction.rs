@@ -873,7 +873,17 @@ impl DebrisSystem {
             let evict_pos = self
                 .falling_bodies
                 .iter()
-                .position(|b| b.resting && !b.held && !b.anchored)
+                .position(|b| b.resting && !b.held && !b.anchored && b.break_drop_items == 0)
+                .or_else(|| {
+                    self.falling_bodies
+                        .iter()
+                        .position(|b| !b.held && !b.anchored && !b.is_felled_tree && b.break_drop_items == 0)
+                })
+                .or_else(|| {
+                    self.falling_bodies
+                        .iter()
+                        .position(|b| b.resting && !b.held && !b.anchored)
+                })
                 .or_else(|| {
                     self.falling_bodies
                         .iter()

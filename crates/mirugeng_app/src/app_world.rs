@@ -1802,8 +1802,26 @@ impl MirugengApp {
         res: mirugeng_voxel::editable_world::CarveResult,
         center: Vec3,
     ) {
-        let aabb_min = (center - Vec3::splat(2.5)).as_dvec3();
-        let aabb_max = (center + Vec3::splat(2.5)).as_dvec3();
+        let (aabb_min, aabb_max) =
+            if res.carved_voxels > 0 && res.carved_voxels <= res.debris_samples.len() {
+                let mut bmin = Vec3::splat(f32::MAX);
+                let mut bmax = Vec3::splat(f32::MIN);
+                for &(p, _) in &res.debris_samples {
+                    let pv = Vec3::from_array(p);
+                    bmin = bmin.min(pv);
+                    bmax = bmax.max(pv);
+                }
+                let pad = mirugeng_voxel::MICRO_VOXEL_M * 2.0 + 0.15;
+                (
+                    (bmin - Vec3::splat(pad)).as_dvec3(),
+                    (bmax + Vec3::splat(pad)).as_dvec3(),
+                )
+            } else {
+                (
+                    (center - Vec3::splat(2.5)).as_dvec3(),
+                    (center + Vec3::splat(2.5)).as_dvec3(),
+                )
+            };
         self.apply_carve_result_with_bounds(res, center, aabb_min, aabb_max);
     }
 
@@ -1814,11 +1832,115 @@ impl MirugengApp {
         aabb_min: DVec3,
         aabb_max: DVec3,
     ) {
-        self.gi_dirty = true;
+        if res.carved_voxels > 0 || !res.dirty_chunks.is_empty() || !res.detached_clusters.is_empty()
+        {
+            self.gi_dirty = true;
+        }
         if res.carved_voxels > 0 {
             let water_rad = ((aabb_max - aabb_min).length() as f32 * 0.5).max(2.2);
-            self.world.drain_unsupported_sources_near(center, water_rad);
-            self.world.seed_water_flow_near(center, water_rad);
+            // #15 SWE ıslak kontrolünü bir kez hesaplayıp hem su akışı hem terrain sync için yeniden kullan.
+            let swe_ctx = self.swe_grid.as_ref().map(|grid| {
+                let (gx, gz) = grid.world_to_cell(center);
+                let rad_c = 10i32;
+                let mut near_wet = false;
+                'wet_check: for dz in -rad_c..=rad_c {
+                    for dx in -rad_c..=rad_c {
+                        if grid
+                            .get_cell(gx + dx, gz + dz)
+                            .is_some_and(|c| c.water_depth > 0.005)
+                        {
+                            near_wet = true;
+                            break 'wet_check;
+                        }
+                    }
+                }
+                (gx, gz, rad_c, near_wet)
+            });
+            let swe_near_wet = swe_ctx.is_some_and(|(_, _, _, w)| w);
+            // #5 Kuru karada kazı yaparken 200k+ voksel tarayan `seed_water_flow_near` ve
+            // tüm `water_levels` tablosunu tarayan `drain_unsupported_sources_near` çağrılarını atla.
+            let tracked_water = self.world.tracked_water_cell_count() > 0;
+            let has_water_near = if swe_near_wet {
+                true
+            } else {
+                let seed = self.world.seed();
+                let pr = water_rad.min(3.0);
+                let center_water_y = mirugeng_voxel::terrain_noise::sample_local_water_y_m(
+                    center.x,
+                    center.z,
+                    seed,
+                )
+                .max(mirugeng_voxel::LANDSCAPE_WATER_Y_M);
+                let mut local_water_y = center_water_y;
+                for (ox, oz) in [(pr, 0.0), (-pr, 0.0), (0.0, pr), (0.0, -pr)] {
+                    local_water_y = local_water_y.max(
+                        mirugeng_voxel::terrain_noise::sample_local_water_y_m(
+                            center.x + ox,
+                            center.z + oz,
+                            seed,
+                        ),
+                    );
+                }
+                let natural_water_band = aabb_min.y <= local_water_y as f64 + 1.5;
+                let mut found_voxel_water = false;
+                if natural_water_band {
+                    found_voxel_water = probe_natural_water_surface(
+                        center,
+                        aabb_min.y as f32,
+                        water_rad,
+                        center_water_y,
+                        local_water_y,
+                        |p| self.world.is_water_at(p),
+                    );
+                }
+                if !found_voxel_water && tracked_water {
+                    // Kova/akış suyu varsa kırılan yüzeylere doğrudan komşu vokselleri hızlıca yokla.
+                    let vox = mirugeng_voxel::MICRO_VOXEL_M;
+                    'bucket_probe: for &(sp, _) in &res.debris_samples {
+                        let p = Vec3::from_array(sp);
+                        for off in [
+                            Vec3::new(vox, 0.0, 0.0),
+                            Vec3::new(-vox, 0.0, 0.0),
+                            Vec3::new(0.0, vox, 0.0),
+                            Vec3::new(0.0, -vox, 0.0),
+                            Vec3::new(0.0, 0.0, vox),
+                            Vec3::new(0.0, 0.0, -vox),
+                        ] {
+                            if self.world.is_water_at(p + off) {
+                                found_voxel_water = true;
+                                break 'bucket_probe;
+                            }
+                        }
+                    }
+                    if !found_voxel_water {
+                        for d in [vox, vox * 2.0, 0.25] {
+                            for off in [
+                                Vec3::new(d, 0.0, 0.0),
+                                Vec3::new(-d, 0.0, 0.0),
+                                Vec3::new(0.0, d, 0.0),
+                                Vec3::new(0.0, -d, 0.0),
+                                Vec3::new(0.0, 0.0, d),
+                                Vec3::new(0.0, 0.0, -d),
+                            ] {
+                                if self.world.is_water_at(center + off) {
+                                    found_voxel_water = true;
+                                    break;
+                                }
+                            }
+                            if found_voxel_water {
+                                break;
+                            }
+                        }
+                    }
+                }
+                found_voxel_water
+            };
+            if has_water_near {
+                if tracked_water {
+                    self.world.drain_unsupported_sources_near(center, water_rad);
+                }
+                self.world.seed_water_flow_near(center, water_rad);
+            }
             // #11 Desteksiz kalan bitki/çimen/nesneleri kır ve eşyalarını düşür
             let unsupported = crate::flora_physics::collect_unsupported_flora_in_aabb(
                 &self.flora_lists[..],
@@ -1861,37 +1983,21 @@ impl MirugengApp {
                 }
             }
             // #15 SWE sync'i sadece ıslak alan yakınında çalıştır + konsol spam'ini sustur
-            if let Some(grid) = self.swe_grid.as_mut() {
-                let (gx, gz) = grid.world_to_cell(center);
-                let rad_c = 10i32;
-                let mut near_wet = false;
-                'wet_check: for dz in -rad_c..=rad_c {
-                    for dx in -rad_c..=rad_c {
-                        if grid
-                            .get_cell(gx + dx, gz + dz)
-                            .is_some_and(|c| c.water_depth > 0.005)
-                        {
-                            near_wet = true;
-                            break 'wet_check;
-                        }
-                    }
-                }
-                if near_wet {
-                    let cvy = (center.y / mirugeng_voxel::MICRO_VOXEL_M).floor() as i32;
-                    let y0 = (cvy - 16).max(16);
-                    let y1 = cvy + 16;
-                    grid.sync_terrain_aabb_world(
-                        &self.world,
-                        gx - rad_c,
-                        gx + rad_c,
-                        gz - rad_c,
-                        gz + rad_c,
-                        y0,
-                        y1,
-                    );
-                    self.swe_baked_after_sleep = false;
-                    grid.wake();
-                }
+            if let (Some((gx, gz, rad_c, true)), Some(grid)) = (swe_ctx, self.swe_grid.as_mut()) {
+                let cvy = (center.y / mirugeng_voxel::MICRO_VOXEL_M).floor() as i32;
+                let y0 = (cvy - 16).max(16);
+                let y1 = cvy + 16;
+                grid.sync_terrain_aabb_world(
+                    &self.world,
+                    gx - rad_c,
+                    gx + rad_c,
+                    gz - rad_c,
+                    gz + rad_c,
+                    y0,
+                    y1,
+                );
+                self.swe_baked_after_sleep = false;
+                grid.wake();
             }
         }
         self.debris.spawn_carve_debris(&res.debris_samples, center);
@@ -2385,9 +2491,88 @@ fn unique_world_save_path(
     Err("BU ISIMDE COK FAZLA DUNYA VAR".to_string())
 }
 
+/// Doğal su bandında (`local_water_y` / `center_water_y`) gerçek su yüzeyi derinliklerini yoklar;
+/// kazı AABB'si su yüzeyini `[water_y - 2.5, water_y + 2.5]` gibi kapsarken sığ nehir/göl/kıyı
+/// suyunu atlamaz.
+fn probe_natural_water_surface<F: Fn(Vec3) -> bool>(
+    center: Vec3,
+    aabb_min_y: f32,
+    water_rad: f32,
+    center_water_y: f32,
+    local_water_y: f32,
+    is_water: F,
+) -> bool {
+    let probe_r = water_rad.min(1.75);
+    let step = 0.5f32;
+    let steps = (probe_r / step).ceil() as i32;
+    let y_surf = local_water_y - 0.10;
+    let y_center_surf = center_water_y - 0.10;
+    let y_mid = center.y.clamp(aabb_min_y, y_surf);
+    let mut ys = [0.0f32; 3];
+    let mut y_count = 0usize;
+    for y in [y_surf, y_center_surf, y_mid] {
+        if ys[..y_count].iter().all(|&existing| (existing - y).abs() > 0.08) {
+            ys[y_count] = y;
+            y_count += 1;
+        }
+    }
+    for dz in -steps..=steps {
+        let wz = center.z + dz as f32 * step;
+        for dx in -steps..=steps {
+            let wx = center.x + dx as f32 * step;
+            for &wy in &ys[..y_count] {
+                if is_water(Vec3::new(wx, wy, wz)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_probe_natural_water_surface_hits_shallow_shoreline_spanning_aabb() {
+        let water_y = 62.8f32;
+        let center = Vec3::new(0.0, water_y, 0.0);
+        // Shallow 0.45 m shoreline water at x >= 0.8 (below y=62.35 is solid riverbed, above 62.8 is air).
+        let is_water = |p: Vec3| p.x >= 0.8 && p.y >= (water_y - 0.45) && p.y <= water_y;
+
+        // Carve AABB spans [water_y - 2.5, water_y + 2.5]: probing only aabb_min/aabb_max would miss!
+        assert!(
+            probe_natural_water_surface(center, water_y - 2.5, 4.33, water_y, water_y, is_water),
+            "must detect shallow shoreline water inside wide vertical carve AABB"
+        );
+
+        // Sloped river sample nearby (local_water_y higher than center_water_y): still detects center river surface.
+        let center_river_y = 80.0f32;
+        let is_sloped_river =
+            |p: Vec3| p.z >= 0.5 && p.y >= (center_river_y - 0.35) && p.y <= center_river_y;
+        assert!(
+            probe_natural_water_surface(
+                Vec3::new(0.0, center_river_y + 0.5, 0.0),
+                center_river_y - 2.5,
+                4.33,
+                center_river_y,
+                center_river_y + 0.8,
+                is_sloped_river,
+            ),
+            "must detect center river surface even when neighbor sample is higher"
+        );
+
+        // Completely dry area: returns false.
+        assert!(!probe_natural_water_surface(
+            center,
+            water_y - 2.5,
+            4.33,
+            water_y,
+            water_y,
+            |_| false,
+        ));
+    }
 
     #[test]
     fn test_unique_world_save_path_handles_max_len_collisions() {

@@ -329,9 +329,69 @@ impl PlayerController {
         false
     }
 
-    fn try_move_axis<F: Fn(DVec3) -> bool>(&mut self, is_solid: &F, dx: f32, dz: f32) {
-        if dx.abs() < 1e-6 && dz.abs() < 1e-6 {
+    fn collides_at_height<F: Fn(DVec3) -> bool>(is_solid: &F, feet: DVec3, y_off: f64) -> bool {
+        let r = PLAYER_HALF_WIDTH as f64;
+        let offsets = [
+            (0.0, 0.0),
+            (r, 0.0),
+            (-r, 0.0),
+            (0.0, r),
+            (0.0, -r),
+            (r * 0.7, r * 0.7),
+            (-r * 0.7, r * 0.7),
+            (r * 0.7, -r * 0.7),
+            (-r * 0.7, -r * 0.7),
+        ];
+        let y = feet.y + y_off;
+        for &(ox, oz) in &offsets {
+            if is_solid(DVec3::new(feet.x + ox, y, feet.z + oz)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Kazı sonrası ayakların içinde kalabilen küçük (<= `PLAYER_STEP_HEIGHT`) başıboş voksel
+    /// çakışmasını yumuşakça yukarı çözerek yatay hareketin ve Space zıplamanın kilitlenmesini önler.
+    fn resolve_foot_overlap<F: Fn(DVec3) -> bool>(&mut self, is_solid: &F, height: f32) {
+        // Sadece gerçekten ayak seviyesi çakışıyorsa yukarı çöz (kafa/tavan teması asla yukarı itmesin).
+        if !Self::collides_at_height(is_solid, self.feet_pos, 0.06) {
             return;
+        }
+        let max_steps = (PLAYER_STEP_HEIGHT / MICRO_VOXEL_M).floor() as i32;
+        let head_off = (height - 0.05) as f64;
+        for step in 1..=max_steps {
+            let lift = step as f32 * MICRO_VOXEL_M;
+            let cand = DVec3::new(
+                self.feet_pos.x,
+                self.feet_pos.y + lift as f64,
+                self.feet_pos.z,
+            );
+            // İnce bir alçak tavanın üstüne atlamamak için her ara adımda kafa açıklığını doğrula.
+            if Self::collides_at_height(is_solid, cand, head_off) {
+                break;
+            }
+            if !Self::collides(is_solid, cand, height) {
+                self.feet_pos.y = cand.y;
+                self.step_smooth_y = (self.step_smooth_y - lift).clamp(-0.55, 0.55);
+                if self.vel_y <= 0.0 {
+                    self.vel_y = 0.0;
+                    self.grounded = true;
+                }
+                return;
+            }
+        }
+    }
+
+    fn try_move_axis<F: Fn(DVec3) -> bool>(
+        &mut self,
+        is_solid: &F,
+        dx: f32,
+        dz: f32,
+        can_step: bool,
+    ) -> bool {
+        if dx.abs() < 1e-6 && dz.abs() < 1e-6 {
+            return false;
         }
         let h = self.current_height();
         let cand = DVec3::new(
@@ -341,23 +401,34 @@ impl PlayerController {
         );
         if !Self::collides(is_solid, cand, h) {
             self.feet_pos = cand;
-            return;
+            return false;
         }
-        if self.grounded {
-            for step in 1..=3 {
+        if can_step {
+            let max_steps = (PLAYER_STEP_HEIGHT / MICRO_VOXEL_M).floor() as i32;
+            let head_off = (h - 0.05) as f64;
+            for step in 1..=max_steps {
                 let lift = step as f32 * MICRO_VOXEL_M;
-                if lift > PLAYER_STEP_HEIGHT {
+                let stepped = DVec3::new(cand.x, cand.y + lift as f64, cand.z);
+                if Self::collides_at_height(is_solid, stepped, head_off) {
                     break;
                 }
-                let stepped = DVec3::new(cand.x, cand.y + lift as f64, cand.z);
                 if !Self::collides(is_solid, stepped, h) {
                     self.feet_pos = stepped;
-                    // 12.5 cm basamak çıkarken kamera aniden zıplamasın; yumuşakça süzülsün!
+                    // Basamak çıkarken kamera aniden zıplamasın; yumuşakça süzülsün!
                     self.step_smooth_y = (self.step_smooth_y - lift).clamp(-0.55, 0.55);
-                    return;
+                    let below = DVec3::new(
+                        stepped.x,
+                        stepped.y - (MICRO_VOXEL_M as f64 + 0.01),
+                        stepped.z,
+                    );
+                    if Self::collides(is_solid, below, h) {
+                        self.grounded = true;
+                    }
+                    return true;
                 }
             }
         }
+        false
     }
 
     #[cfg(test)]
@@ -634,8 +705,9 @@ impl PlayerController {
             let substeps = ((dt * 60.0).ceil() as u32).clamp(1, 4);
             let sub_dt = dt / substeps as f32;
             for _ in 0..substeps {
-                self.try_move_axis(&is_solid, move_v.x * sub_dt, 0.0);
-                self.try_move_axis(&is_solid, 0.0, move_v.z * sub_dt);
+                let can_step = self.grounded;
+                self.try_move_axis(&is_solid, move_v.x * sub_dt, 0.0, can_step);
+                self.try_move_axis(&is_solid, 0.0, move_v.z * sub_dt, can_step);
                 let next_y = DVec3::new(
                     self.feet_pos.x,
                     self.feet_pos.y + (move_v.y * sub_dt) as f64,
@@ -664,6 +736,7 @@ impl PlayerController {
         } else if self.crouching && !Self::collides(&is_solid, self.feet_pos, PLAYER_HEIGHT) {
             self.crouching = false;
         }
+        self.resolve_foot_overlap(&is_solid, self.current_height());
         let target_eye = if self.crouching {
             PLAYER_CROUCH_EYE_HEIGHT
         } else {
@@ -744,9 +817,22 @@ impl PlayerController {
         // yuzunden zeminde olmasina ragmen `grounded` false'a dusmesin (dt spike'larda
         // landing_dip/zemin durumlari kayboluyordu — eski kodda da mevcut latent bug).
         let mut landed_this_frame = false;
+        let mut stepped_this_frame = false;
         for _ in 0..substeps {
-            self.try_move_axis(&is_solid, total_horiz.x * sub_dt, 0.0);
-            self.try_move_axis(&is_solid, 0.0, total_horiz.z * sub_dt);
+            let can_step = (self.grounded || stepped_this_frame) && !jumped;
+            let sx = self.try_move_axis(&is_solid, total_horiz.x * sub_dt, 0.0, can_step);
+            let sz = self.try_move_axis(
+                &is_solid,
+                0.0,
+                total_horiz.z * sub_dt,
+                can_step || sx,
+            );
+            if sx || sz {
+                stepped_this_frame = true;
+                if self.vel_y < 0.0 {
+                    self.vel_y = 0.0;
+                }
+            }
 
             let next_y = DVec3::new(
                 self.feet_pos.x,
@@ -755,7 +841,7 @@ impl PlayerController {
             );
             if !Self::collides(&is_solid, next_y, h) {
                 self.feet_pos = next_y;
-                if !landed_this_frame {
+                if !landed_this_frame && !stepped_this_frame {
                     self.grounded = false;
                 }
             } else {
@@ -929,6 +1015,144 @@ mod combat_tests {
         }
         assert!(p.feet_pos.x > start_x + 0.5);
         assert!(p.knockback_vel.length() < 0.5);
+    }
+
+    #[test]
+    fn test_walk_and_step_up_carved_6cm_stepped_pit_keeps_grounded() {
+        // Carved pit floor at y=69.6875, climbing out via 6.25 cm steps up to rim y=70.0
+        // (total lip 0.3125 m <= PLAYER_STEP_HEIGHT 0.38 m).
+        let pit_floor = |pos: DVec3| {
+            let x = pos.x;
+            let floor_y = if x < 0.5 {
+                69.6875
+            } else if x < 0.9 {
+                69.75
+            } else if x < 1.3 {
+                69.8125
+            } else if x < 1.7 {
+                69.875
+            } else if x < 2.1 {
+                69.9375
+            } else {
+                70.0
+            };
+            pos.y < floor_y
+        };
+        let mut p = PlayerController::new(Vec3::new(0.0, 69.8, 0.0), Vec3::new(10.0, 69.8, 0.0));
+        let mut keys = HashSet::new();
+        for _ in 0..30 {
+            p.update_with_terrain_queries_f64(1.0 / 60.0, &keys, pit_floor, |_| false, |_, _| 64.0);
+        }
+        assert!(p.grounded);
+
+        // Sprint up the jagged 6.25 cm carved steps without losing grounded or snagging.
+        keys.insert(KeyCode::KeyW);
+        keys.insert(KeyCode::ShiftLeft);
+        for frame in 0..45 {
+            p.update_with_terrain_queries_f64(1.0 / 60.0, &keys, pit_floor, |_| false, |_, _| 64.0);
+            assert!(
+                p.grounded,
+                "player must remain grounded while climbing 6.25 cm carved steps (frame {frame}, x={}, y={})",
+                p.feet_pos.x,
+                p.feet_pos.y
+            );
+        }
+        assert!(
+            p.feet_pos.x > 2.4,
+            "player should walk smoothly out of carved pit, x={}",
+            p.feet_pos.x
+        );
+        assert!(
+            p.feet_pos.y >= 69.94,
+            "player should climb onto top rim, y={}",
+            p.feet_pos.y
+        );
+    }
+
+    #[test]
+    fn test_step_up_direct_31cm_carved_lip_and_stray_foot_voxel_jump() {
+        // Direct 0.3125 m (5 micro-voxel) carved pit lip at x >= 0.8 (previously blocked at 3 voxels = 0.1875 m).
+        let lip_world = |pos: DVec3| {
+            let floor_y = if pos.x < 0.8 { 69.6875 } else { 70.0 };
+            pos.y < floor_y
+        };
+        let mut p = PlayerController::new(Vec3::new(0.0, 69.6875, 0.0), Vec3::new(10.0, 69.6875, 0.0));
+        p.grounded = true;
+        let mut keys = HashSet::new();
+        keys.insert(KeyCode::KeyW);
+        for _ in 0..45 {
+            p.update_with_terrain_queries_f64(1.0 / 60.0, &keys, lip_world, |_| false, |_, _| 64.0);
+        }
+        assert!(
+            p.feet_pos.x > 1.0 && p.feet_pos.y >= 69.94,
+            "player must step cleanly over 0.3125 m carved lip: x={}, y={}",
+            p.feet_pos.x,
+            p.feet_pos.y
+        );
+
+        // Stray carved voxel overlapping player's feet (e.g. digging around oneself) must gently
+        // resolve upward instead of locking horizontal movement or eating Space jump.
+        let stray_voxel = |pos: DVec3| {
+            pos.y < 70.0
+                || (pos.x > -0.15 && pos.x < 0.15 && pos.z > -0.15 && pos.z < 0.15 && pos.y < 70.125)
+        };
+        let mut stuck = PlayerController::new(Vec3::new(0.0, 70.0, 0.0), Vec3::new(10.0, 70.0, 0.0));
+        stuck.grounded = true;
+        let mut jump_keys = HashSet::new();
+        jump_keys.insert(KeyCode::KeyW);
+        jump_keys.insert(KeyCode::Space);
+        let mut max_y = stuck.feet_pos.y;
+        for _ in 0..25 {
+            stuck.update_with_terrain_queries_f64(
+                1.0 / 60.0,
+                &jump_keys,
+                stray_voxel,
+                |_| false,
+                |_, _| 64.0,
+            );
+            max_y = max_y.max(stuck.feet_pos.y);
+        }
+        assert!(
+            max_y > 70.8,
+            "Space jump must not be blocked by stray overlapping foot voxel, max_y={max_y}"
+        );
+        assert!(
+            stuck.feet_pos.x > 0.5,
+            "horizontal movement must not lock on stray foot voxel, x={}",
+            stuck.feet_pos.x
+        );
+    }
+
+    #[test]
+    fn test_resolve_foot_overlap_never_teleports_through_thin_low_ceiling() {
+        // Thin 1-voxel (0.0625 m) low ceiling overlapping player head at y = 71.90,
+        // plus a ground floor below. Head-only overlap must NOT lift feet at all.
+        let thin_ceiling = |pos: DVec3| {
+            pos.y < 70.0 || (pos.y >= 71.88 && pos.y < 71.9425)
+        };
+        let mut p = PlayerController::new(Vec3::new(0.0, 70.0, 0.0), Vec3::new(10.0, 70.0, 0.0));
+        let start_y = p.feet_pos.y;
+        p.resolve_foot_overlap(&thin_ceiling, PLAYER_HEIGHT);
+        assert!(
+            (p.feet_pos.y - start_y).abs() < 1e-6,
+            "head-only overlap with 1-voxel ceiling must not teleport player upward: {start_y} -> {}",
+            p.feet_pos.y
+        );
+
+        // Even when a stray voxel ALSO overlaps the feet right under a thin ceiling 1 voxel above the head,
+        // intermediate head-clearance guard must refuse to teleport the head through the ceiling.
+        let foot_and_thin_ceiling = |pos: DVec3| {
+            pos.y < 70.0
+                || (pos.x.abs() < 0.15 && pos.z.abs() < 0.15 && pos.y < 70.125)
+                || (pos.y >= 71.95 && pos.y < 72.0125)
+        };
+        let mut p2 = PlayerController::new(Vec3::new(0.0, 70.0, 0.0), Vec3::new(10.0, 70.0, 0.0));
+        p2.resolve_foot_overlap(&foot_and_thin_ceiling, PLAYER_HEIGHT);
+        assert!(
+            (p2.feet_pos.y - 70.0).abs() < 1e-6,
+            "must not leap through thin ceiling while resolving foot overlap, y={}",
+            p2.feet_pos.y
+        );
     }
 }
 

@@ -47,10 +47,11 @@ fn scrape_material_response(
 }
 
 /// Yere çarpan devrilmiş ağaç gövdesini uzun eksen (yerel Y) boyunca ~1.8 m'lik
-/// kütük parçalarına ayırır. Her parça aynı dönüşü korur, aynı enlemde kalır ve
-/// toplam odun ödülünü parçalar arasında paylaştırır.
-fn build_fallen_tree_log_segments(
+/// kütük parçalarına ayırır. Her parça aynı dönüşü korur, aynı enlemde kalır,
+/// zeminin üstüne temizce oturacak şekilde yukarı itilir ve toplam odun ödülünü paylaştırır.
+fn build_fallen_tree_log_segments<F: Fn(DVec3) -> bool>(
     b: &FallingClusterBody,
+    is_solid_at: &F,
 ) -> Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8, u16)> {
     let wood: Vec<([u16; 3], u8)> = b
         .voxels
@@ -75,16 +76,32 @@ fn build_fallen_tree_log_segments(
         buckets[idx].push((cell, mat));
     }
     buckets.retain(|bucket| !bucket.is_empty());
-    if buckets.len() < 2 {
+    // Çok küçük (< 24 voksel) uç parçalarını sessizce silmek yerine komşu kütükle birleştir.
+    let mut merged: Vec<Vec<([u16; 3], u8)>> = Vec::with_capacity(buckets.len());
+    for mut bucket in buckets {
+        if bucket.len() < 24 {
+            if let Some(prev) = merged.last_mut() {
+                prev.append(&mut bucket);
+                continue;
+            }
+        }
+        merged.push(bucket);
+    }
+    if merged.len() >= 2 && merged[0].len() < 24 {
+        let mut tiny = merged.remove(0);
+        merged[0].append(&mut tiny);
+    }
+    if merged.len() < 2 {
         return Vec::new();
     }
     let world_pivot = b.origin + b.com_local;
     let axis_world = (b.rot * Vec3::Y).normalize_or_zero();
     let frac_gen = b.fracture_gen.saturating_add(1);
     let mut raw: Vec<(Vec3, Vec3, Vec<([u16; 3], u8)>, Quat, Vec3, u8)> =
-        Vec::with_capacity(buckets.len());
-    let bucket_count = buckets.len();
-    for (bi, mut seg) in buckets.into_iter().enumerate() {
+        Vec::with_capacity(merged.len());
+    let bucket_count = merged.len();
+    let half_v = 0.5 * MICRO_VOXEL_M;
+    for (bi, mut seg) in merged.into_iter().enumerate() {
         if seg.len() < 24 {
             continue;
         }
@@ -118,19 +135,68 @@ fn build_fallen_tree_log_segments(
             }
         }
         let (_, _, _, _, new_com) = compute_voxel_material_stats(&seg, fallback);
-        let s_orig = world_pivot + b.rot * (shift_local - b.com_local + new_com) - new_com;
-        let seg_com_world = s_orig + new_com;
-        let _ = seg_com_world;
+        let mut s_orig = world_pivot + b.rot * (shift_local - b.com_local + new_com) - new_com;
+        // Kütük parçasının en alçak katı vokselini zeminin üstüne temizce çıkar (yeraltına gömülmesin).
+        let sample_step = (seg.len() / 64).max(1);
+        let seg_penetrates = |orig_y: f32| -> bool {
+            let pv = Vec3::new(s_orig.x, orig_y, s_orig.z) + new_com;
+            for &([lx, ly, lz], _) in seg.iter().step_by(sample_step) {
+                let lp = Vec3::new(
+                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                );
+                let wp = pv + b.rot * (lp - new_com);
+                if is_solid_at(DVec3::new(
+                    wp.x as f64,
+                    (wp.y - half_v + 0.002) as f64,
+                    wp.z as f64,
+                )) {
+                    return true;
+                }
+            }
+            false
+        };
+        if seg_penetrates(s_orig.y) {
+            let base_y = s_orig.y;
+            let max_lift = 2.5f32;
+            let mut lo = 0.0f32;
+            let mut found_hi: Option<f32> = None;
+            let mut lift = MICRO_VOXEL_M;
+            loop {
+                let cand = lift.min(max_lift);
+                if !seg_penetrates(base_y + cand) {
+                    found_hi = Some(cand);
+                    break;
+                }
+                lo = cand;
+                if cand >= max_lift {
+                    break;
+                }
+                lift += MICRO_VOXEL_M;
+            }
+            if let Some(mut hi) = found_hi {
+                for _ in 0..4 {
+                    let mid = (lo + hi) * 0.5;
+                    if !seg_penetrates(base_y + mid) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                s_orig.y = base_y + hi;
+            }
+        }
         let sep = if bucket_count > 1 {
             // Sadece ileri yönde hafif aralık (asla geriye / kütüğün arkasına itme!)
             (bi as f32) / (bucket_count - 1) as f32 * 0.08
         } else {
             0.0
         };
-        // Parçalar aynı hizada düz yatsın: yatay spin/tumble yok, sadece yumuşak yere oturuş.
+        // Parçalar aynı hizada düz yatsın: yatay spin/tumble ve aşağı gömülme hızı yok.
         let seg_vel = Vec3::new(
             axis_world.x * sep,
-            -0.35,
+            0.0,
             axis_world.z * sep,
         );
         raw.push((s_orig, s_size, seg, b.rot, seg_vel, frac_gen));
@@ -151,6 +217,39 @@ fn build_fallen_tree_log_segments(
         .collect()
 }
 
+#[inline]
+fn point_in_aabb(p: DVec3, bmin: Vec3, bmax: Vec3) -> bool {
+    let x = p.x as f32;
+    let y = p.y as f32;
+    let z = p.z as f32;
+    x >= bmin.x && x <= bmax.x && y >= bmin.y && y <= bmax.y && z >= bmin.z && z <= bmax.z
+}
+
+fn collect_resting_aabbs(
+    left: &[FallingClusterBody],
+    right_rest: &[FallingClusterBody],
+    max_top_y: f32,
+    out: &mut Vec<(bool, usize, Vec3, Vec3)>,
+) {
+    out.clear();
+    for (idx, o) in left.iter().enumerate() {
+        if o.resting && !o.held && o.crumble_stage == 0 {
+            let (bmin, bmax) = o.world_aabb();
+            if bmax.y <= max_top_y {
+                out.push((true, idx, bmin, bmax));
+            }
+        }
+    }
+    for (idx, o) in right_rest.iter().enumerate() {
+        if o.resting && !o.held && o.crumble_stage == 0 {
+            let (bmin, bmax) = o.world_aabb();
+            if bmax.y <= max_top_y {
+                out.push((false, idx, bmin, bmax));
+            }
+        }
+    }
+}
+
 impl DebrisSystem {
     /// Kare-suresi dalgalanmalarindan bagimsiz, deterministik fizik adimi (Teardown tarzi).
     pub(crate) const PHYS_STEP_S: f32 = 1.0 / 60.0;
@@ -159,7 +258,7 @@ impl DebrisSystem {
     ///
     /// FIX(sabit-adim): girdi `dt` yalnizca birikime girer; simulasyon her zaman sabit
     /// `PHYS_STEP_S` adimlariyla kosar. Degisken adim buyuk dt spike'larinda tunelleme,
-    /// titre sim ve enerji kacagina yol aciyordu. Bir karede en fazla 8 adim islenir
+    /// titre sim ve enerji kacagina yol aciyordu. Bir karede en fazla 3 adim islenir
     /// (spiral-of-death korumasi); kalan birikim sonraki kareye tasinir.
     #[allow(clippy::type_complexity)]
     pub fn update_falling_bodies<F, M>(
@@ -178,7 +277,7 @@ impl DebrisSystem {
             self.step_accum = 0.0;
             return (Vec::new(), Vec::new(), Vec::new());
         }
-        let mut acc = (self.step_accum + dt.max(0.0)).min(4.0 * Self::PHYS_STEP_S);
+        let mut acc = (self.step_accum + dt.max(0.0)).min(3.0 * Self::PHYS_STEP_S);
         let mut moved = Vec::new();
         let mut impacts = Vec::new();
         let mut scrapes = Vec::new();
@@ -216,6 +315,7 @@ impl DebrisSystem {
         if self.falling_bodies.is_empty() {
             return (moved, impacts, scrapes);
         }
+        let mut resting_aabbs: Vec<(bool, usize, Vec3, Vec3)> = Vec::new();
         let step_dt = dt.clamp(0.001, 0.05);
         let active_moving_count = self
             .falling_bodies
@@ -267,15 +367,20 @@ impl DebrisSystem {
                 let (moved_subs, maybe_scrape, scrape_dust) = {
                     let (left, right) = self.falling_bodies.split_at_mut(i);
                     let (b, right_rest) = right.split_first_mut().unwrap();
+                    collect_resting_aabbs(left, right_rest, f32::INFINITY, &mut resting_aabbs);
                     let is_solid_ext = |p: DVec3| -> bool {
                         if is_solid_at(p) {
                             return true;
                         }
-                        left.iter().chain(right_rest.iter()).any(|o| {
-                            o.resting
-                                && !o.held
-                                && o.crumble_stage == 0
-                                && o.contains_world_point(p.x, p.y, p.z)
+                        if resting_aabbs.is_empty() {
+                            return false;
+                        }
+                        resting_aabbs.iter().any(|&(is_left, idx, bmin, bmax)| {
+                            if !point_in_aabb(p, bmin, bmax) {
+                                return false;
+                            }
+                            let o = if is_left { &left[idx] } else { &right_rest[idx] };
+                            o.contains_world_point(p.x, p.y, p.z)
                         })
                     };
                     let old_origin = b.origin;
@@ -671,16 +776,20 @@ impl DebrisSystem {
                 let (left, right) = self.falling_bodies.split_at_mut(i);
                 let (b, right_rest) = right.split_first_mut().unwrap();
                 let b_min_y = b.world_aabb().0.y;
+                collect_resting_aabbs(left, right_rest, b_min_y + 0.14, &mut resting_aabbs);
                 let is_solid_ext = |p: DVec3| -> bool {
                     if is_solid_at(p) {
                         return true;
                     }
-                    left.iter().chain(right_rest.iter()).any(|o| {
-                        o.resting
-                            && !o.held
-                            && o.crumble_stage == 0
-                            && o.world_aabb().1.y <= b_min_y + 0.14
-                            && o.contains_world_point(p.x, p.y, p.z)
+                    if resting_aabbs.is_empty() {
+                        return false;
+                    }
+                    resting_aabbs.iter().any(|&(is_left, idx, bmin, bmax)| {
+                        if !point_in_aabb(p, bmin, bmax) {
+                            return false;
+                        }
+                        let o = if is_left { &left[idx] } else { &right_rest[idx] };
+                        o.contains_world_point(p.x, p.y, p.z)
                     })
                 };
                 // Altındaki zemin/blok oyulduysa veya ağırlık merkezi destek alanının dışına taştıysa otomatik uyanıp devrilsin/düşsün!
@@ -730,28 +839,32 @@ impl DebrisSystem {
                     // Gerçekçi devrilme ivmesi: başta ağır çatırdama, yere yaklaşırken hızlanma
                     let ang_acc = 2.35 * b.hinge_angle.max(0.18).sin();
                     b.hinge_ang_vel = (b.hinge_ang_vel + ang_acc * step_dt).min(3.8);
-                    b.hinge_angle = (b.hinge_angle + b.hinge_ang_vel * step_dt).min(1.60);
+                    b.hinge_angle = (b.hinge_angle + b.hinge_ang_vel * step_dt)
+                        .min(std::f32::consts::FRAC_PI_2);
                     let new_rot = (Quat::from_axis_angle(axis, b.hinge_angle) * b.hinge_init_rot).normalize();
                     b.rot = new_rot;
                     b.origin = hinge_w - b.com_local - new_rot * (b.hinge_base_local - b.com_local);
                     b.vel = Vec3::ZERO;
                     b.ang_vel = axis * b.hinge_ang_vel;
-                    b.emit_moved_sub_chunks(&mut moved);
 
                     // Ağaç havada ASLA bölünmez: yalnızca yataya indiğinde (>= 72° ve zemin teması)
                     // veya tam yatay konuma (~89°) ulaştığında kökten uca düz kütüklere ayrılır!
-                    let mut upper_hit = b.hinge_angle >= 1.56;
+                    let mut upper_hit = b.hinge_angle >= std::f32::consts::FRAC_PI_2 - 0.03;
                     if !upper_hit && b.hinge_angle >= 1.26 && !b.hull_samples.is_empty() {
-                        let min_y = b.hull_samples.iter().map(|c| c[1]).min().unwrap_or(0);
-                        let max_y = b.hull_samples.iter().map(|c| c[1]).max().unwrap_or(0);
+                        let mut min_y = u16::MAX;
+                        let mut max_y = 0u16;
+                        b.for_each_collision_sample(48, |c| {
+                            min_y = min_y.min(c[1]);
+                            max_y = max_y.max(c[1]);
+                        });
                         let cutoff = min_y + (max_y.saturating_sub(min_y)) * 2 / 3;
                         let world_pivot = b.origin + b.com_local;
                         let com = b.com_local;
                         let rot = b.rot;
-                        let step = (b.hull_samples.len() / 48).max(1);
-                        for c in b.hull_samples.iter().step_by(step) {
-                            if c[1] < cutoff {
-                                continue;
+                        let mut hit = false;
+                        b.for_each_collision_sample(48, |c| {
+                            if hit || c[1] < cutoff {
+                                return;
                             }
                             let lp = Vec3::new(
                                 (c[0] as f32 + 0.5) * MICRO_VOXEL_M,
@@ -759,21 +872,20 @@ impl DebrisSystem {
                                 (c[2] as f32 + 0.5) * MICRO_VOXEL_M,
                             );
                             let wp = world_pivot + rot * (lp - com);
-                            // Yalnızca gövde ucu kök seviyesinin yakınına indiğinde zemine değdi say
-                            if wp.y <= hinge_w.y + 0.55
-                                && is_solid_at(DVec3::new(
-                                    wp.x as f64,
-                                    (wp.y - MICRO_VOXEL_M * 1.1) as f64,
-                                    wp.z as f64,
-                                ))
-                            {
-                                upper_hit = true;
-                                break;
+                            if is_solid_at(DVec3::new(
+                                wp.x as f64,
+                                (wp.y - MICRO_VOXEL_M * 1.1) as f64,
+                                wp.z as f64,
+                            )) {
+                                hit = true;
                             }
-                        }
+                        });
+                        upper_hit = hit;
                     }
                     if upper_hit {
-                        let segs = build_fallen_tree_log_segments(b);
+                        b.clamp_above_ground(&is_solid_at, 2.5);
+                        b.emit_moved_sub_chunks(&mut moved);
+                        let segs = build_fallen_tree_log_segments(b, &is_solid_at);
                         if segs.len() >= 2 {
                             let old_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
                             split_info = Some((
@@ -788,12 +900,15 @@ impl DebrisSystem {
                             ));
                             should_split = true;
                         } else {
-                            // Tek parça kaldıysa uykuya al
+                            // Tek parça kaldıysa zeminin üstünde uykuya al
+                            b.clamp_above_ground(&is_solid_at, 2.5);
                             b.hinge_world = None;
                             b.vel = Vec3::ZERO;
                             b.ang_vel = Vec3::ZERO;
                             b.resting = true;
                         }
+                    } else {
+                        b.emit_moved_sub_chunks(&mut moved);
                     }
                 }
                 if let Some((body_id, old_keys, land_origin, size_m, com_local, rot_quat, dom_mat, tree_segments)) = split_info {
@@ -840,22 +955,27 @@ impl DebrisSystem {
                     let (left, right) = self.falling_bodies.split_at(i);
                     let (b, right_rest) = right.split_first().unwrap();
                     let b_min_y = b.world_aabb().0.y;
+                    collect_resting_aabbs(left, right_rest, b_min_y + 0.14, &mut resting_aabbs);
                     let is_solid_ext = |p: DVec3| -> bool {
                         if is_solid_at(p) {
                             return true;
                         }
-                        left.iter().chain(right_rest.iter()).any(|o| {
-                            o.resting
-                                && !o.held
-                                && o.crumble_stage == 0
-                                && o.world_aabb().1.y <= b_min_y + 0.14
-                                && o.contains_world_point(p.x, p.y, p.z)
+                        if resting_aabbs.is_empty() {
+                            return false;
+                        }
+                        resting_aabbs.iter().any(|&(is_left, idx, bmin, bmax)| {
+                            if !point_in_aabb(p, bmin, bmax) {
+                                return false;
+                            }
+                            let o = if is_left { &left[idx] } else { &right_rest[idx] };
+                            o.contains_world_point(p.x, p.y, p.z)
                         })
                     };
                     b.ground_contact_prev || b.bottom_supported_at(b.origin, &is_solid_ext)
                 };
                 if supported_now {
                     let b = &mut self.falling_bodies[i];
+                    b.clamp_above_ground(&is_solid_at, 2.5);
                     b.vel = Vec3::ZERO;
                     b.ang_vel = Vec3::ZERO;
                     b.resting = true;
@@ -869,25 +989,37 @@ impl DebrisSystem {
                 let (left, right) = self.falling_bodies.split_at_mut(i);
                 let (b, right_rest) = right.split_first_mut().unwrap();
                 let b_min_y = b.world_aabb().0.y;
+                collect_resting_aabbs(left, right_rest, b_min_y + 0.14, &mut resting_aabbs);
                 let is_solid_ext = |p: DVec3| -> bool {
                     if is_solid_at(p) {
                         return true;
                     }
-                    left.iter().chain(right_rest.iter()).any(|o| {
-                        o.resting
-                            && !o.held
-                            && o.crumble_stage == 0
-                            && o.world_aabb().1.y <= b_min_y + 0.14
-                            && o.contains_world_point(p.x, p.y, p.z)
+                    if resting_aabbs.is_empty() {
+                        return false;
+                    }
+                    resting_aabbs.iter().any(|&(is_left, idx, bmin, bmax)| {
+                        if !point_in_aabb(p, bmin, bmax) {
+                            return false;
+                        }
+                        let o = if is_left { &left[idx] } else { &right_rest[idx] };
+                        o.contains_world_point(p.x, p.y, p.z)
                     })
                 };
                 b.age += step_dt;
                 b.vel.y = (b.vel.y + GRAVITY_MPS2 * step_dt).max(-30.0);
-                // Yüksek hızda ince zemin/duvar içinden tünellemeyi önleyen alt-adım (substepping)
+                // Yüksek hızda ince zemin/duvar içinden tünellemeyi önleyen alt-adım (substepping).
+                // Dev ağaç/gövdelerde alt-adım sayısını temizce sınırla.
                 let move_vec = b.vel * step_dt;
                 let move_len = move_vec.length();
-                let n_sub = if move_len > MICRO_VOXEL_M * 2.0 {
-                    ((move_len / (MICRO_VOXEL_M * 2.0)).ceil() as usize).clamp(1, 16)
+                let is_huge_body = b.voxels.len() > 8_000;
+                let max_sub = if is_huge_body { 4 } else { 8 };
+                let sub_step_m = if is_huge_body {
+                    MICRO_VOXEL_M * 4.0
+                } else {
+                    MICRO_VOXEL_M * 2.5
+                };
+                let n_sub = if move_len > sub_step_m {
+                    ((move_len / sub_step_m).ceil() as usize).clamp(1, max_sub)
                 } else {
                     1
                 };
@@ -923,11 +1055,12 @@ impl DebrisSystem {
                     cur_origin = cand_origin;
                 }
                 let next_origin = cur_origin;
+                let next_min_y = b_min_y + (next_origin.y - b.origin.y);
                 (
                     hit_bot,
                     hit_front,
                     next_origin,
-                    b.age > 8.0 || next_origin.y <= 0.1,
+                    b.age > 8.0 || next_min_y <= -0.15,
                 )
             };
 
@@ -1032,16 +1165,20 @@ impl DebrisSystem {
                         let (left, right) = self.falling_bodies.split_at_mut(i);
                         let (b, right_rest) = right.split_first_mut().unwrap();
                         let b_min_y = b.world_aabb().0.y;
+                        collect_resting_aabbs(left, right_rest, b_min_y + 0.14, &mut resting_aabbs);
                         let is_solid_ext = |p: DVec3| -> bool {
                             if is_solid_at(p) {
                                 return true;
                             }
-                            left.iter().chain(right_rest.iter()).any(|o| {
-                                o.resting
-                                    && !o.held
-                                    && o.crumble_stage == 0
-                                    && o.world_aabb().1.y <= b_min_y + 0.14
-                                    && o.contains_world_point(p.x, p.y, p.z)
+                            if resting_aabbs.is_empty() {
+                                return false;
+                            }
+                            resting_aabbs.iter().any(|&(is_left, idx, bmin, bmax)| {
+                                if !point_in_aabb(p, bmin, bmax) {
+                                    return false;
+                                }
+                                let o = if is_left { &left[idx] } else { &right_rest[idx] };
+                                o.contains_world_point(p.x, p.y, p.z)
                             })
                         };
                         let mut remesh = false;
@@ -1065,19 +1202,19 @@ impl DebrisSystem {
                             if !upper_contact && up_y < 0.78 && !b.hull_samples.is_empty() {
                                 let mut min_y = u16::MAX;
                                 let mut max_y = 0u16;
-                                for c in &b.hull_samples {
+                                b.for_each_collision_sample(48, |c| {
                                     min_y = min_y.min(c[1]);
                                     max_y = max_y.max(c[1]);
-                                }
+                                });
                                 if max_y > min_y {
                                     let cutoff = min_y + (max_y - min_y) / 2;
                                     let world_pivot = b.origin + b.com_local;
                                     let com = b.com_local;
                                     let rot = b.rot;
-                                    let step = (b.hull_samples.len() / 64).max(1);
-                                    for c in b.hull_samples.iter().step_by(step) {
-                                        if c[1] < cutoff {
-                                            continue;
+                                    let mut hit = false;
+                                    b.for_each_collision_sample(48, |c| {
+                                        if hit || c[1] < cutoff {
+                                            return;
                                         }
                                         let lp = Vec3::new(
                                             (c[0] as f32 + 0.5) * MICRO_VOXEL_M,
@@ -1091,10 +1228,10 @@ impl DebrisSystem {
                                             wp.z as f64,
                                         );
                                         if is_solid_ext(probe) {
-                                            upper_contact = true;
-                                            break;
+                                            hit = true;
                                         }
-                                    }
+                                    });
+                                    upper_contact = hit;
                                 }
                             }
                             upper_contact
@@ -1147,7 +1284,8 @@ impl DebrisSystem {
                             && !has_tree_parts
                             && b.voxels.len() >= 64
                         {
-                            let segs = build_fallen_tree_log_segments(b);
+                            b.clamp_above_ground(&is_solid_at, 2.5);
+                            let segs = build_fallen_tree_log_segments(b, &is_solid_at);
                             if segs.len() >= 2 {
                                 tree_segments = segs;
                                 remove_tree_parent = true;
@@ -1413,7 +1551,7 @@ impl DebrisSystem {
                             false
                         };
                         // Yere düşmüş bölünmüş kütük parçaları yerde sonsuza dek kıpırdamasın;
-                        // hızlıca sönümlenip uykuya (`resting = true`) geçsin.
+                        // hızlıca sönümlenip zeminin üstünde uykuya (`resting = true`) geçsin.
                         if hit_bot && b.break_drop_items > 0 && !b.is_felled_tree && !b.resting {
                             b.vel *= (-step_dt * 6.5).exp();
                             b.ang_vel *= (-step_dt * 8.5).exp();
@@ -1421,6 +1559,7 @@ impl DebrisSystem {
                                 b.sleep_timer += step_dt;
                             }
                             if b.sleep_timer >= 0.35 || b.age >= 2.2 {
+                                b.clamp_above_ground(&is_solid_at, 2.5);
                                 b.vel = Vec3::ZERO;
                                 b.ang_vel = Vec3::ZERO;
                                 b.resting = true;
@@ -1541,8 +1680,11 @@ impl DebrisSystem {
         );
         let (oa_min, oa_max) = other.world_aabb();
         let sampler_pivot = sampler.origin + sampler.com_local;
-        let step = (sampler.hull_samples.len() / 96).max(1);
-        for &[lx, ly, lz] in sampler.hull_samples.iter().step_by(step) {
+        let mut hit = false;
+        sampler.for_each_collision_sample(48, |[lx, ly, lz]| {
+            if hit {
+                return;
+            }
             let local_c = Vec3::new(
                 (lx as f32 + 0.5) * MICRO_VOXEL_M as f32,
                 (ly as f32 + 0.5) * MICRO_VOXEL_M as f32,
@@ -1556,7 +1698,7 @@ impl DebrisSystem {
                 || wp.y > oa_max.y
                 || wp.z > oa_max.z
             {
-                continue;
+                return;
             }
             let lp = other_inv_rot * (wp - other_pivot) + other.com_local;
             if lp.x <= omin.x
@@ -1566,16 +1708,16 @@ impl DebrisSystem {
                 || lp.y >= omax.y
                 || lp.z >= omax.z
             {
-                continue;
+                return;
             }
             let ix = (lp.x * inv_vox).floor() as i32;
             let iy = (lp.y * inv_vox).floor() as i32;
             let iz = (lp.z * inv_vox).floor() as i32;
             if other.occupancy.contains(ix, iy, iz) {
-                return true;
+                hit = true;
             }
-        }
-        false
+        });
+        hit
     }
 
     /// Hareketli fiziksel blokların birbiriyle ve uyuyan bloklarla kütle oranlı (voksel dar-fazlı) çarpışması.
@@ -1588,6 +1730,7 @@ impl DebrisSystem {
         if n < 2 {
             return;
         }
+        let mut aabbs: Vec<(Vec3, Vec3)> = bodies.iter().map(|b| b.world_aabb()).collect();
         for a in 0..n {
             for b in (a + 1)..n {
                 let (left, right) = bodies.split_at_mut(b);
@@ -1603,8 +1746,8 @@ impl DebrisSystem {
                 {
                     continue;
                 }
-                let (a_min, a_max) = ba.world_aabb();
-                let (b_min, b_max) = bb.world_aabb();
+                let (a_min, a_max) = aabbs[a];
+                let (b_min, b_max) = aabbs[b];
                 let ox = a_max.x.min(b_max.x) - a_min.x.max(b_min.x);
                 if ox <= 0.0 {
                     continue;
@@ -1792,9 +1935,11 @@ impl DebrisSystem {
                 if changed {
                     if a_free {
                         ba.emit_moved_sub_chunks(moved);
+                        aabbs[a] = ba.world_aabb();
                     }
                     if b_free {
                         bb.emit_moved_sub_chunks(moved);
+                        aabbs[b] = bb.world_aabb();
                     }
                 }
             }
@@ -3411,6 +3556,247 @@ mod tests {
             sys.active_chunk_keys().len(),
             0,
             "uyuyan kutukler sonraki karelerde tekrar uyanmamali"
+        );
+    }
+
+    #[test]
+    fn test_tall_falling_tree_settles_above_ground_and_keeps_reachable_logs() {
+        let mut voxels = Vec::new();
+        // ~12 m (192 voksel) uzunlugunda kalin govde
+        for y in 0u16..192 {
+            for x in 0u16..4 {
+                for z in 0u16..4 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let initial_wood = voxels.len();
+        let mut sys = DebrisSystem::new(123);
+        let mut body = make_sim_body(1201, voxels, Vec3::ZERO, [4, 192, 4], false);
+        body.is_felled_tree = true;
+        body.break_drop_items = 8;
+        sys.falling_bodies.push(body);
+        sys.apply_tree_tip_impulse(1201, Vec3::X);
+
+        let ground = |p: DVec3| p.y <= 0.0;
+        let mut shards = Vec::new();
+        for _ in 0..360 {
+            let (_, impacts, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(-4.0, 2.0, 0.0),
+                Vec3::X,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+            for im in impacts {
+                if !im.shatter_shards.is_empty() {
+                    shards.extend(im.shatter_shards);
+                }
+            }
+            if !shards.is_empty() {
+                break;
+            }
+        }
+        assert!(
+            shards.len() >= 2,
+            "Uzun devrilen agac yere inince kutuklere bolunmeli (adet={})",
+            shards.len()
+        );
+        let half_v = 0.5 * MICRO_VOXEL_M;
+        let mut total_vox = 0usize;
+        let mut total_drops = 0u16;
+        for (s_orig, s_size, s_vox, s_rot, s_vel, fgen, drop_items) in shards {
+            assert!(!s_vox.is_empty(), "Kutuk parcasi bos olmamali");
+            total_vox += s_vox.len();
+            total_drops += drop_items;
+            let (_, _, _, dom, com) = compute_voxel_material_stats(&s_vox, material::WOOD);
+            let k = sys.alloc_sub_key();
+            sys.register_falling_body_with_vel(
+                s_orig.to_array(),
+                s_size.to_array(),
+                vec![(k, Vec3::ZERO, 1.0)],
+                s_vox.len(),
+                dom,
+                s_vox,
+                Vec::new(),
+                false,
+                3.0,
+                s_vel,
+                fgen,
+                s_rot,
+            );
+            if let Some(id) = sys.last_body_id() {
+                sys.set_break_drop_items(id, drop_items);
+            }
+            // Split aninda dahi kutuk zeminin ustunde olmali
+            let b = sys.falling_bodies.last().unwrap();
+            let min_y = b
+                .voxels
+                .iter()
+                .map(|&([lx, ly, lz], _)| {
+                    let lp = Vec3::new(
+                        (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                        (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                        (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                    );
+                    b.local_to_world(lp).y - half_v
+                })
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                min_y >= -0.02,
+                "Kutuk split aninda yerin altina gomulmemeli: min_y={min_y:.4}"
+            );
+            let _ = com;
+        }
+        assert_eq!(
+            total_vox, initial_wood,
+            "Uzun agacin hicbir odun vokseli kaybolmamali"
+        );
+        assert!(total_drops >= 8, "Toplam odun odulu korunmali: {total_drops}");
+
+        let expected_logs = sys.falling_bodies.len();
+        for _ in 0..120 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(-4.0, 2.0, 0.0),
+                Vec3::X,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+        }
+        assert_eq!(
+            sys.falling_bodies.len(),
+            expected_logs,
+            "Hicbir kutuk kaybolmamali"
+        );
+        for b in &sys.falling_bodies {
+            assert!(b.resting && !b.voxels.is_empty(), "Kutuk zeminde uyumali");
+            let min_y = b
+                .voxels
+                .iter()
+                .map(|&([lx, ly, lz], _)| {
+                    let lp = Vec3::new(
+                        (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                        (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                        (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                    );
+                    b.local_to_world(lp).y - half_v
+                })
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                min_y >= -0.02,
+                "Oturan kutuk zeminin ustunde kalmali: id={}, min_y={min_y:.4}",
+                b.id
+            );
+        }
+    }
+
+    #[test]
+    fn test_falling_tree_on_elevated_slope_does_not_sink_underground() {
+        let mut voxels = Vec::new();
+        for y in 0u16..128 {
+            for x in 0u16..3 {
+                for z in 0u16..3 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(124);
+        let mut body = make_sim_body(1202, voxels, Vec3::ZERO, [3, 128, 3], false);
+        body.is_felled_tree = true;
+        body.break_drop_items = 6;
+        sys.falling_bodies.push(body);
+        sys.apply_tree_tip_impulse(1202, Vec3::X);
+
+        let ground_h = |x: f64| if x > 2.0 { 0.9 } else { 0.0 };
+        let ground = |p: DVec3| p.y <= ground_h(p.x);
+        let mut shards = Vec::new();
+        for _ in 0..360 {
+            let (_, impacts, _) = sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(-4.0, 2.0, 0.0),
+                Vec3::X,
+                |p| ground(p),
+                |_| material::GRASS,
+            );
+            for im in impacts {
+                if !im.shatter_shards.is_empty() {
+                    shards.extend(im.shatter_shards);
+                }
+            }
+            if !shards.is_empty() {
+                break;
+            }
+        }
+        assert!(shards.len() >= 2, "Yukselen zeminde de agac kutuklere ayrilmali");
+        let half_v = 0.5 * MICRO_VOXEL_M;
+        for (s_orig, _s_size, s_vox, s_rot, _s_vel, _fgen, _drops) in &shards {
+            let (_, _, _, _, com) = compute_voxel_material_stats(s_vox, material::WOOD);
+            let pivot = *s_orig + com;
+            for &([lx, ly, lz], _) in s_vox {
+                let lp = Vec3::new(
+                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                );
+                let wp = pivot + *s_rot * (lp - com);
+                let gy = ground_h(wp.x as f64) as f32;
+                assert!(
+                    wp.y - half_v >= gy - 0.03,
+                    "Yukselen zemindeki kutuk yeraltina gomulmemeli: wp=({:.2},{:.2}), gy={gy:.2}",
+                    wp.x,
+                    wp.y - half_v
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_buried_log_clamps_back_above_ground_beyond_normal_lift_limit() {
+        let mut voxels = Vec::new();
+        for x in 0u16..24 {
+            for y in 0u16..3 {
+                for z in 0u16..3 {
+                    voxels.push(([x, y, z], material::WOOD));
+                }
+            }
+        }
+        let mut sys = DebrisSystem::new(125);
+        // Normal 0.32 m duvar limitinden cok daha derin: y = -0.75 m yeraltinda
+        let mut log = make_sim_body(1203, voxels, Vec3::new(0.0, -0.75, 0.0), [24, 3, 3], false);
+        log.break_drop_items = 4;
+        sys.falling_bodies.push(log);
+
+        for _ in 0..90 {
+            sys.update_falling_bodies(
+                1.0 / 60.0,
+                Vec3::new(0.0, 2.0, -3.0),
+                Vec3::Z,
+                |p| p.y <= 0.0,
+                |_| material::GRASS,
+            );
+        }
+        let b = sys
+            .falling_bodies
+            .iter()
+            .find(|b| b.id == 1203)
+            .expect("Kutuk kaybolmamali");
+        let half_v = 0.5 * MICRO_VOXEL_M;
+        let min_y = b
+            .voxels
+            .iter()
+            .map(|&([lx, ly, lz], _)| {
+                let lp = Vec3::new(
+                    (lx as f32 + 0.5) * MICRO_VOXEL_M,
+                    (ly as f32 + 0.5) * MICRO_VOXEL_M,
+                    (lz as f32 + 0.5) * MICRO_VOXEL_M,
+                );
+                b.local_to_world(lp).y - half_v
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            min_y >= -0.02,
+            "Derine gomulmus kutuk 0.32 m limitini asarak zeminin ustune cikmali: min_y={min_y:.4}"
         );
     }
 
