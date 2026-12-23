@@ -45,11 +45,38 @@ impl ProjectileSystem {
         self.arrows.clear();
     }
 
-    /// Yaw matching `shaders/flora.vert` Y-rotation of local `+Z`:
-    /// `(x*cos - z*sin, y, x*sin + z*cos)` maps `(0, 0, 1)` to `(-sin(yaw), 0, cos(yaw))`.
+    /// Yaw matching `shaders/flora.vert`'s `0x50000000` Euler pack Y-rotation of local `+Z`:
+    /// `(x*cos + z*sin, y, -x*sin + z*cos)` maps `(0, 0, 1)` to `(sin(yaw), 0, cos(yaw))`.
     #[inline]
     fn yaw_from_dir(dx: f32, dz: f32) -> f32 {
-        (-dx).atan2(dz)
+        dx.atan2(dz)
+    }
+
+    #[inline]
+    fn wrap_pi(angle: f32) -> f32 {
+        let tau = std::f32::consts::TAU;
+        let mut a = (angle + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI;
+        if a < -std::f32::consts::PI {
+            a += tau;
+        }
+        a
+    }
+
+    /// Packs `(yaw, pitch)` for a `+Z`-forward arrow into `shaders/flora.vert`'s
+    /// `0x50000000 | yaw(10b) | tilt(10b) | roll(8b)` Euler format.
+    pub fn pack_arrow_euler(yaw: f32, pitch: f32) -> f32 {
+        let pi = std::f32::consts::PI;
+        let (t_yaw, t_tilt, t_roll) = if pitch <= 0.0 {
+            (Self::wrap_pi(yaw), (-pitch).clamp(0.0, pi), 0.0)
+        } else {
+            (Self::wrap_pi(yaw + pi), pitch.clamp(0.0, pi), pi)
+        };
+        let y_bits = (((t_yaw / pi) * 0.5 + 0.5).clamp(0.0, 1.0) * 1023.0).round() as u32;
+        let t_bits = ((t_tilt / pi).clamp(0.0, 1.0) * 1023.0).round() as u32;
+        let r_bits = (((t_roll / pi) * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0).round() as u32;
+        let packed =
+            0x5000_0000u32 | (y_bits & 1023) | ((t_bits & 1023) << 10) | ((r_bits & 255) << 20);
+        f32::from_bits(packed)
     }
 
     #[inline]
@@ -211,7 +238,7 @@ impl ProjectileSystem {
         for a in &self.arrows {
             list.push(FloraInstance {
                 pos_scale: [a.pos.x, a.pos.y, a.pos.z, 1.0],
-                rot_color: [a.yaw, 1.0, 1.0, 1.0],
+                rot_color: [Self::pack_arrow_euler(a.yaw, a.pitch), 1.0, 1.0, 1.0],
             });
         }
     }
@@ -296,5 +323,48 @@ mod tests {
             proj.spawn_arrow(Vec3::new(i as f32, 2.0, 0.0), Vec3::Z, 0.2);
         }
         assert_eq!(proj.arrows.len(), ARROW_MAX_COUNT);
+    }
+
+    /// Mirrors `shaders/flora.vert:311-329` decoding of `0x50000000 | yaw(10b) | tilt(10b) | roll(8b)`
+    /// applied to local `+Z` `(0, 0, 1)`.
+    fn decode_flora_euler_forward(packed_f32: f32) -> Vec3 {
+        let rpack = packed_f32.to_bits();
+        assert_eq!(rpack & 0xF000_0000, 0x5000_0000);
+        let pi = std::f32::consts::PI;
+        let t_yaw = ((rpack & 1023) as f32 / 1023.0 * 2.0 - 1.0) * pi;
+        let t_tilt = (((rpack >> 10) & 1023) as f32 / 1023.0) * pi;
+        let t_roll = (((rpack >> 20) & 255) as f32 / 255.0 * 2.0 - 1.0) * pi;
+
+        let local = Vec3::Z;
+        let (sr, cr) = t_roll.sin_cos();
+        let p1 = Vec3::new(local.x * cr - local.z * sr, local.y, local.x * sr + local.z * cr);
+        let (st, ct) = t_tilt.sin_cos();
+        let p2 = Vec3::new(p1.x, p1.y * ct - p1.z * st, p1.y * st + p1.z * ct);
+        let (tys, tyc) = t_yaw.sin_cos();
+        Vec3::new(p2.x * tyc + p2.z * tys, p2.y, -p2.x * tys + p2.z * tyc)
+    }
+
+    #[test]
+    fn test_arrow_euler_packing_upward_and_downward_pitch() {
+        let yaw_samples = [-2.9f32, -1.57, -0.6, 0.0, 0.75, 1.57, 2.8];
+        let pitch_samples = [-1.2f32, -0.65, -0.18, 0.0, 0.18, 0.65, 1.2];
+        for &yaw in &yaw_samples {
+            for &pitch in &pitch_samples {
+                let expected = Vec3::new(
+                    yaw.sin() * pitch.cos(),
+                    pitch.sin(),
+                    yaw.cos() * pitch.cos(),
+                );
+                let computed_yaw = ProjectileSystem::yaw_from_dir(expected.x, expected.z);
+                let computed_pitch = ProjectileSystem::pitch_from_vel(expected);
+                let packed = ProjectileSystem::pack_arrow_euler(computed_yaw, computed_pitch);
+                let decoded = decode_flora_euler_forward(packed);
+                let err = (decoded - expected).length();
+                assert!(
+                    err < 0.02,
+                    "yaw={yaw} pitch={pitch}: expected={expected:?} decoded={decoded:?} err={err}"
+                );
+            }
+        }
     }
 }

@@ -15,6 +15,16 @@ use crate::mesh_pipeline::culling::{
 use crate::mesh_pipeline::VoxelMeshPipeline;
 
 #[inline]
+fn chunk_flash_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("MIRUGENG_CHUNK_FLASH")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+            .unwrap_or(false)
+    })
+}
+
+#[inline]
 fn chunk_key_hash(key: (u8, i32, i32, i32)) -> u32 {
     let mut h = (key.1 as u32).wrapping_mul(73_856_093)
         ^ (key.2 as u32).wrapping_mul(19_349_663)
@@ -191,7 +201,9 @@ impl VoxelMeshPipeline {
                     if let Some(dch) = self.dynamic_chunks.get_mut(&blob.key) {
                         dch.gpu_ready = true;
                         if dch.flash_on_ready {
-                            self.chunk_flash.insert(blob.key, 1.0);
+                            if chunk_flash_enabled() {
+                                self.chunk_flash.insert(blob.key, 1.0);
+                            }
                             dch.flash_on_ready = false;
                         }
                     }
