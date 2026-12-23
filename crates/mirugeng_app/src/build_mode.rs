@@ -2234,8 +2234,6 @@ impl MirugengApp {
             self.sync_campfire_instances();
             self.debris.spawn_campfire_flame(cf_flame, Vec3::ZERO);
             self.gi_dirty = true;
-            self.gi_sync_cd = 0.0;
-            self.gi_emissive_cd = 0.0;
             self.menu_dirty = true;
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.last_paint_pos = Some((bmin + bmax) * 0.5);
@@ -2362,10 +2360,31 @@ impl MirugengApp {
                 ));
             }
 
+            let mut combined: Option<mirugeng_voxel::editable_world::CarveResult> = None;
             for res in pending_results {
-                if res.carved_voxels > 0 {
-                    self.apply_carve_result(res, center_fx);
+                if res.carved_voxels == 0 && res.dirty_chunks.is_empty() {
+                    continue;
                 }
+                if let Some(acc) = combined.as_mut() {
+                    acc.carved_voxels = acc.carved_voxels.saturating_add(res.carved_voxels);
+                    if acc.dominant_material == 0 {
+                        acc.dominant_material = res.dominant_material;
+                    }
+                    acc.debris_samples.extend(res.debris_samples);
+                    acc.detached_voxels.extend(res.detached_voxels);
+                    for (key, origin, mesh) in res.dirty_chunks {
+                        if let Some(pos) = acc.dirty_chunks.iter().position(|(k, _, _)| *k == key) {
+                            acc.dirty_chunks[pos] = (key, origin, mesh);
+                        } else {
+                            acc.dirty_chunks.push((key, origin, mesh));
+                        }
+                    }
+                } else {
+                    combined = Some(res);
+                }
+            }
+            if let Some(combined) = combined {
+                self.apply_carve_result(combined, center_fx);
             }
 
             if placed_any > 0 {
@@ -2392,8 +2411,6 @@ impl MirugengApp {
                 });
                 self.debris.spawn_torch_flame(flame_tip, Vec3::ZERO);
                 self.gi_dirty = true;
-                self.gi_sync_cd = 0.0;
-                self.gi_emissive_cd = 0.0;
                 self.menu_dirty = true;
                 self.build.last_placed_box = Some((bmin, bmax));
                 self.build.last_paint_pos = Some((bmin + bmax) * 0.5);

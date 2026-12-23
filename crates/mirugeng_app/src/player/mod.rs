@@ -47,6 +47,7 @@ pub struct PlayerController {
     step_smooth_y: f32,
     water_splash_timer: f32,
     coyote_timer: f32,
+    jump_buffer_timer: f32,
     was_grounded: bool,
     was_in_water: bool,
     prev_vel_y: f32,
@@ -88,6 +89,7 @@ impl PlayerController {
             step_smooth_y: 0.0,
             water_splash_timer: 0.0,
             coyote_timer: 0.0,
+            jump_buffer_timer: 0.0,
             was_grounded: false,
             was_in_water: false,
             prev_vel_y: 0.0,
@@ -156,6 +158,7 @@ impl PlayerController {
         self.step_smooth_y = 0.0;
         self.water_splash_timer = 0.0;
         self.coyote_timer = 0.0;
+        self.jump_buffer_timer = 0.0;
         self.was_grounded = false;
         self.was_in_water = false;
         self.prev_vel_y = 0.0;
@@ -700,6 +703,12 @@ impl PlayerController {
             Vec3::ZERO
         };
 
+        if keys.contains(&KeyCode::Space) {
+            self.jump_buffer_timer = 0.12;
+        } else {
+            self.jump_buffer_timer = (self.jump_buffer_timer - dt).max(0.0);
+        }
+
         if self.grounded {
             self.coyote_timer = 0.11;
         } else {
@@ -708,10 +717,11 @@ impl PlayerController {
 
         let started_grounded = self.grounded;
         let mut jumped = false;
-        if (self.grounded || self.coyote_timer > 0.0) && keys.contains(&KeyCode::Space) {
+        if (self.grounded || self.coyote_timer > 0.0) && self.jump_buffer_timer > 0.0 {
             self.vel_y = JUMP_VELOCITY;
             self.grounded = false;
             self.coyote_timer = 0.0;
+            self.jump_buffer_timer = 0.0;
             jumped = true;
         }
         self.prev_vel_y = self.vel_y;
