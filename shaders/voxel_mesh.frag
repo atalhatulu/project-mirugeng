@@ -1134,7 +1134,7 @@ void main() {
                 ) * mix(0.65, 0.96, s_day_t);
 
                 vec3 hor_sky = compute_rayleigh_mie_sky(
-                    normalize(vec3(rd_sea.x, 0.004, rd_sea.z)),
+                    rd_sea,
                     sun_dir,
                     fog_lin_s,
                     s_day_t,
@@ -1162,8 +1162,8 @@ void main() {
                 }
                 float b_sig = max(scene.fog_color_density.w, 0.00018);
                 float sf_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * b_sig * 0.82);
-                float hb_s = smoothstep(-0.042, -0.001, rd_sea.y);
-                inf_col = mix(inf_col, hor_sky, clamp(max(sf_t, hb_s * 0.92), 0.0, 1.0));
+                float hb_s = smoothstep(-0.048, -0.0005, rd_sea.y);
+                inf_col = mix(inf_col, hor_sky, clamp(max(sf_t, hb_s), 0.0, 1.0));
                 col = mix(col, inf_col, sea_seam_t);
             }
         }

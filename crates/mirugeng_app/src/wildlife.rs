@@ -549,7 +549,9 @@ impl WildlifeSystem {
             | WildlifeKind::Sheep
             | WildlifeKind::Cow
             | WildlifeKind::Wolf
-            | WildlifeKind::StoneGolem => next_h > LANDSCAPE_WATER_Y_M + 0.6,
+            | WildlifeKind::StoneGolem => {
+                next_h > LANDSCAPE_WATER_Y_M + 0.6 && next_h <= LANDSCAPE_WATER_Y_M + 135.0
+            }
             WildlifeKind::Fish => LANDSCAPE_WATER_Y_M - next_h > 0.65,
         }
     }
@@ -607,6 +609,9 @@ impl WildlifeSystem {
         blueprint: &IslandBlueprint,
         terrain_height: &impl Fn(f32, f32) -> f32,
     ) {
+        if player_pos.y > LANDSCAPE_WATER_Y_M + 140.0 {
+            return;
+        }
         let mut wolves = 0usize;
         let mut golems = 0usize;
         for e in &self.entities {

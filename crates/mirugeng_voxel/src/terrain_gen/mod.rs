@@ -83,6 +83,31 @@ pub fn generate_landscape_chunk_ex(
     fill_underground_stone: bool,
     caves_allowed: bool,
 ) -> PaddedChunk {
+    generate_landscape_chunk_with_seabed_cull(
+        cx,
+        cy,
+        cz,
+        voxel_m,
+        seed,
+        detail_flora,
+        fill_underground_stone,
+        caves_allowed,
+        f32::NEG_INFINITY,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn generate_landscape_chunk_with_seabed_cull(
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+    detail_flora: bool,
+    fill_underground_stone: bool,
+    caves_allowed: bool,
+    seabed_cull_y: f32,
+) -> PaddedChunk {
     let mut chunk = PaddedChunk::new_empty();
     let chunk_m = GREEDY_CHUNK_SIZE as f32 * voxel_m;
     let base_x = cx as f32 * chunk_m;
@@ -136,12 +161,19 @@ pub fn generate_landscape_chunk_ex(
     }
     let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
     let underground_skip = is_below_skipped(base_y + chunk_m);
-    if underground_skip {
+    if underground_skip && !in_sky_band {
         return if fill_underground_stone {
             PaddedChunk::new_filled(material::STONE)
         } else {
             chunk
         };
+    }
+    if seabed_cull_y.is_finite()
+        && !in_sky_band
+        && max_h < seabed_cull_y
+        && base_y + chunk_m < LANDSCAPE_WATER_Y_M - voxel_m
+    {
+        return chunk;
     }
     // Alttaki chunk atlandıysa (veya taban dışıysa), bu chunk'ın en alt yüzeyini (-Y) kapat ki
     // yeraltından yukarı bakınca dağların içi tek taraflı saydam görünüp gökyüzü sızdırmasın!
@@ -192,6 +224,20 @@ pub fn generate_landscape_chunk_ex(
                 let local_water_y = water_ys[col_idx];
                 let col_top = surf_h.max(local_water_y);
                 if base_y - voxel_m > col_top {
+                    continue;
+                }
+                if seabed_cull_y.is_finite()
+                    && local_water_y <= LANDSCAPE_WATER_Y_M + 0.5
+                    && surf_h < seabed_cull_y
+                {
+                    let max_ly_w = (((local_water_y - base_y) / voxel_m + 0.5).floor() as isize + 1)
+                        .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                    for ly in 0..=max_ly_w {
+                        let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                        if wy <= local_water_y {
+                            chunk.set(lx, ly, lz, material::WATER);
+                        }
+                    }
                     continue;
                 }
 

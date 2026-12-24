@@ -13,7 +13,7 @@ use std::thread::{self, JoinHandle};
 use glam::Vec3;
 
 use crate::greedy_mesher::{
-    generate_landscape_chunk_ex, greedy_mesh_chunk, sample_landscape_height_m, GreedyChunkMesh,
+    greedy_mesh_chunk, sample_landscape_height_m, GreedyChunkMesh,
     VoxelVertex, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
 };
 
@@ -155,7 +155,7 @@ impl InfiniteChunkStreamer {
                 let detail_flora = lod == 0;
                 let _ = job.caves_allowed;
                 let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let padded = generate_landscape_chunk_ex(
+                    let padded = crate::terrain_gen::generate_landscape_chunk_with_seabed_cull(
                         cx,
                         cy,
                         cz,
@@ -164,6 +164,7 @@ impl InfiniteChunkStreamer {
                         detail_flora,
                         lod == 0, // LOD 0 yeraltı taşı dolu üretilir: kazma/sürtmede mavi chunk boşluğu 0!
                         false, // Eski prosedürel yer altı mağaraları kapalı (kazılan yerler dolu kaya kalır)
+                        job.seabed_cull_y,
                     );
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
                     let padded_lod0 = if lod == 0 && !mesh.is_empty() {
@@ -505,11 +506,24 @@ impl InfiniteChunkStreamer {
         // Oyuncu bir uçan adanın üstündeyse/yakınındaysa adayı zemin kabul et (LOD 0 aktif olsun).
         let mut ground_y =
             sample_landscape_height_m(player_pos.x, player_pos.z, self.seed).max(LANDSCAPE_WATER_Y_M);
-        if let Some(sky) =
-            crate::sky_islands::sample_sky_island_at(player_pos.x, player_pos.z, self.seed)
-        {
-            if sky.has_solid && player_pos.y >= sky.bottom_y - 12.0 {
-                ground_y = ground_y.max(sky.top_y);
+        if let Some((s_min, s_max)) = crate::sky_islands::sky_island_column_y_bounds(
+            player_pos.x - 24.0,
+            player_pos.z - 24.0,
+            48.0,
+            self.seed,
+        ) {
+            if player_pos.y >= s_min - 12.0 && player_pos.y <= s_max + 28.0 {
+                if let Some(sky) =
+                    crate::sky_islands::sample_sky_island_at(player_pos.x, player_pos.z, self.seed)
+                {
+                    if sky.has_solid {
+                        ground_y = ground_y.max(sky.top_y);
+                    } else {
+                        ground_y = ground_y.max(s_max - 8.0);
+                    }
+                } else {
+                    ground_y = ground_y.max(s_max - 8.0);
+                }
             }
         }
         let agl = (player_pos.y - ground_y).max(0.0);
@@ -725,7 +739,7 @@ impl InfiniteChunkStreamer {
         let mut evicted = Vec::new();
         let mut force_hidden_recompute = false;
         let mut cached_hidden_changed = false;
-        let player_underwater = player_pos.y < LANDSCAPE_WATER_Y_M - 1.5;
+        let player_underwater = player_pos.y < LANDSCAPE_WATER_Y_M + 4.0;
         let underground_changed = player_underground != self.last_player_underground;
         let underwater_changed = player_underwater != self.last_player_underwater;
         let deep_changed = deep_enclosed_cave != self.last_deep_enclosed;
@@ -798,6 +812,12 @@ impl InfiniteChunkStreamer {
                 //    2 km ada içindeki L3 iskeletini (`|cx|, |cz| <= 20`) VRAM'de kalıcı tut (~12 MB)!
                 let t_ev = std::time::Instant::now();
                 if centers_changed {
+                    if underwater_changed {
+                        self.mesh_cache.retain(|&k, _| {
+                            let sp = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[k.0 as usize];
+                            !(k.0 >= 2 && (k.2 as f32 * sp) < LANDSCAPE_WATER_Y_M + 4.0)
+                        });
+                    }
                     let is_island = crate::terrain_noise::active_world_gen_config().is_island_mode();
                     let to_evict: Vec<ChunkKey> = self
                         .loaded
@@ -808,7 +828,11 @@ impl InfiniteChunkStreamer {
                                 && k.0 == 4
                                 && k.1.abs() <= ISLAND_L3_PIN_HALF
                                 && k.3.abs() <= ISLAND_L3_PIN_HALF;
-                            !pin_l3 && !in_keep_range(&self.col_bounds, &self.sky_col_bounds, k)
+                            let sp = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[k.0 as usize];
+                            let uw_dirty = underwater_changed
+                                && k.0 >= 2
+                                && (k.2 as f32 * sp) < LANDSCAPE_WATER_Y_M + 4.0;
+                            !pin_l3 && (uw_dirty || !in_keep_range(&self.col_bounds, &self.sky_col_bounds, k))
                         })
                         .collect();
                     for key in to_evict {
@@ -912,14 +936,32 @@ impl InfiniteChunkStreamer {
                             }
                             let wx0 = cx as f32 * span;
                             if clear_lod && !full_recompute {
-                                // Sütun sınırı zaten var ve tüm chunk'ları yüklü/bekliyorsa yeniden örnekleme yok.
+                                // Sütun sınırı zaten var ve tüm chunk'ları (zemin + varsa ada) yüklü/bekliyorsa yeniden örnekleme yok.
                                 if let Some(&(bmin, bmax)) = col_bounds.get(&(lod as u8, cx, cz)) {
-                                    if (bmin..=bmax).all(|cy| {
+                                    let ground_ok = (bmin..=bmax).all(|cy| {
                                         let k = (lod as u8, cx, cy, cz);
                                         loaded.contains(&k)
                                             || pending.contains(&k)
                                             || (lod > 0 && clear_lod && is_covered_by_finer_active(k))
-                                    }) {
+                                    });
+                                    let sky_ok = if let Some(&(smin, smax)) =
+                                        sky_col_bounds.get(&(lod as u8, cx, cz))
+                                    {
+                                        (smin..=smax).all(|cy| {
+                                            let k = (lod as u8, cx, cy, cz);
+                                            loaded.contains(&k)
+                                                || pending.contains(&k)
+                                                || (lod > 0
+                                                    && clear_lod
+                                                    && is_covered_by_finer_active(k))
+                                        })
+                                    } else {
+                                        crate::sky_islands::sky_island_column_y_bounds(
+                                            wx0, wz0, span, seed,
+                                        )
+                                        .is_none()
+                                    };
+                                    if ground_ok && sky_ok {
                                         continue;
                                     }
                                 }
@@ -1050,7 +1092,13 @@ impl InfiniteChunkStreamer {
                                     let top = (((col_max_h + (vox_m * 8.0).max(8.0)) / span).floor()
                                         as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let m = (vox_m * 12.0).max(12.0);
+                                    let m = if !player_underwater
+                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.5
+                                    {
+                                        1.5
+                                    } else {
+                                        (vox_m * 12.0).max(12.0)
+                                    };
                                     let bot = (((col_min_h - m) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     (bot, top, col_min_h, col_max_h)
@@ -1062,8 +1110,13 @@ impl InfiniteChunkStreamer {
                                 col_cy_min = col_cy_min.min(e_min);
                                 col_cy_max = col_cy_max.max(e_max);
                             }
-                            let sky_y_bounds =
-                                crate::sky_islands::sky_island_column_y_bounds(wx0, wz0, span, seed);
+                            let vox_m_sky = LOD_VOXEL_M[lod];
+                            let sky_y_bounds = crate::sky_islands::sky_island_column_y_bounds(
+                                wx0 - vox_m_sky,
+                                wz0 - vox_m_sky,
+                                span + vox_m_sky * 2.0,
+                                seed,
+                            );
                             let eff_surf_max_h = if let Some((_, smax)) = sky_y_bounds {
                                 col_surf_max_h.max(smax)
                             } else {
@@ -1122,8 +1175,8 @@ impl InfiniteChunkStreamer {
                             }
 
                             if let Some((s_min, s_max)) = sky_y_bounds {
-                                let s_cy_min = (s_min / span).floor() as i32;
-                                let s_cy_max = (s_max / span).floor() as i32;
+                                let s_cy_min = ((s_min - vox_m_sky) / span).floor() as i32;
+                                let s_cy_max = ((s_max + vox_m_sky) / span).floor() as i32;
                                 sky_col_bounds.insert((lod as u8, cx, cz), (s_cy_min, s_cy_max));
                                 for cy in s_cy_min..=s_cy_max {
                                     if cy >= col_cy_min && cy <= col_cy_max {
@@ -1381,6 +1434,19 @@ impl InfiniteChunkStreamer {
 
             cache_ms = t_ca.elapsed().as_secs_f32() * 1000.0;
             let t_rep = std::time::Instant::now();
+            let seabed_cull_for_lod = |lod: u8| -> f32 {
+                if player_underwater || player_underground {
+                    f32::NEG_INFINITY
+                } else if lod <= 1 {
+                    f32::NEG_INFINITY
+                } else if lod == 2 {
+                    LANDSCAPE_WATER_Y_M - 10.0
+                } else if lod == 3 {
+                    LANDSCAPE_WATER_Y_M - 5.0
+                } else {
+                    LANDSCAPE_WATER_Y_M - 2.0
+                }
+            };
             let new_jobs: Vec<StreamJob> = candidate_jobs
                 .into_iter()
                 .filter(|(key, _)| self.pending.contains(key))
@@ -1396,6 +1462,7 @@ impl InfiniteChunkStreamer {
                         lod0_bounds,
                         &self.true_covered_parents,
                         Some(false),
+                        seabed_cull_for_lod(key.0),
                     )
                 })
                 .collect();
@@ -1435,6 +1502,7 @@ impl InfiniteChunkStreamer {
                             lod0_bounds,
                             &self.true_covered_parents,
                             cached_ridge,
+                            seabed_cull_for_lod(j.key.0),
                         )
                     })
                     .collect();

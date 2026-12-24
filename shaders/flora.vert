@@ -199,12 +199,12 @@ void main() {
             }
         }
     } else if (is_billboard) {
-        if (dist < 55.0) {
+        if (dist < 370.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        float near_fade = smoothstep(55.0, 82.0, dist);
-        float far_fade = 1.0 - smoothstep(680.0, max_d, dist);
+        float near_fade = smoothstep(370.0, 440.0, dist);
+        float far_fade = 1.0 - smoothstep(max_d * 0.85, max_d, dist);
         if (hash_inst(uint(gl_InstanceIndex)) > near_fade * far_fade) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;

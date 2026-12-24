@@ -93,8 +93,7 @@ vec3 compute_rayleigh_mie_sky(
 
     if (rd.y < 0.0) {
         vec3 ground_fog = mix(vec3(0.0015, 0.003, 0.008), fog_lin * 0.42, day_t * atmo_vis);
-        vec3 hor_col = mix(atmo, fog_lin * atmo_vis, 0.35);
-        atmo = mix(hor_col * 0.88, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
+        atmo = mix(atmo, ground_fog, smoothstep(0.0, 0.35, -rd.y));
     }
     if (precip_overcast > 0.01) {
         vec3 storm_sky = mix(vec3(0.006, 0.009, 0.015), vec3(0.11, 0.13, 0.17), day_t);

@@ -12,8 +12,10 @@ use std::collections::{HashMap, HashSet};
 use glam::Vec3;
 use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS,
-    PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CORAL, SPECIES_FLOWER, SPECIES_GRASS,
-    SPECIES_KELP, SPECIES_LILYPAD, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_CACTUS_BASE,
+    PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CORAL, SPECIES_DISTANT_PINE,
+    SPECIES_DISTANT_TREE, SPECIES_FLOWER, SPECIES_GRASS,
+    SPECIES_KELP, SPECIES_LILYPAD, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE,
+    SPECIES_PROP_CACTUS_BASE,
     SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE,
     SPECIES_TULIP_CLUSTER, TREE_LOD_COUNT,
 };
@@ -23,7 +25,7 @@ use mirugeng_voxel::{sample_landscape_height_m, LANDSCAPE_WATER_Y_M};
 
 pub const FLORA_CELL_SIZE_M: f32 = 128.0;
 /// 13×13 = 169 makro hücre ≈ 1.66 km × 1.66 km oyuncu merkezli canlı pencere.
-pub const FLORA_CELL_RADIUS: i32 = 8;
+pub const FLORA_CELL_RADIUS: i32 = 10;
 /// 5×5 = 25 detay hücre (çimen, eğrelti, sazlık, çiçek).
 pub const DETAIL_CELL_RADIUS: i32 = 2;
 /// Kare başına üretilecek maksimum makro hücre sayısı (sıfır-takılma bütçesi).
@@ -334,6 +336,19 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             for lod in 0..TREE_LOD_COUNT {
                 out.entries.push((kind_base + lod, inst));
             }
+            let bb_sp = if (3..=7).contains(&variant_idx) {
+                SPECIES_DISTANT_PINE
+            } else {
+                SPECIES_DISTANT_TREE
+            };
+            let bb_h = if bb_sp == SPECIES_DISTANT_PINE { 14.5 } else { 11.5 };
+            out.entries.push((
+                bb_sp,
+                FloraInstance {
+                    pos_scale: [wx, h - 0.0625, wz, scale * bb_h],
+                    rot_color: [yaw, tint_r * 0.92, tint_g * 0.96, tint_b * 0.90],
+                },
+            ));
             out.tree_count += 1;
         }
     }
@@ -735,6 +750,19 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 for lod in 0..TREE_LOD_COUNT {
                     out.entries.push((kind_base + lod, inst));
                 }
+                let bb_sp = if (3..=7).contains(&variant_idx) {
+                    SPECIES_DISTANT_PINE
+                } else {
+                    SPECIES_DISTANT_TREE
+                };
+                let bb_h = if bb_sp == SPECIES_DISTANT_PINE { 14.5 } else { 11.5 };
+                out.entries.push((
+                    bb_sp,
+                    FloraInstance {
+                        pos_scale: [wx, sky.top_y - 0.0625, wz, scale * bb_h],
+                        rot_color: [yaw, tint[0] * 0.92, tint[1] * 0.96, tint[2] * 0.90],
+                    },
+                ));
                 out.tree_count += 1;
             }
         }
@@ -1674,7 +1702,7 @@ impl FloraCellStreamer {
             }
         }
 
-        if (completed_any || self.pending_evict_rebuild) && self.in_flight == 0 {
+        if completed_any || (self.pending_evict_rebuild && self.in_flight == 0) {
             self.pending_evict_rebuild = false;
             self.rebuild_static_lists(flora_lists);
             true
@@ -1698,9 +1726,29 @@ impl FloraCellStreamer {
         flora_lists[SPECIES_LILYPAD].clear();
         flora_lists[SPECIES_TULIP_CLUSTER].clear();
         let no_removed = self.removed_keys.is_empty();
-        for cell in self.macro_cells.values() {
+        let center_c = self.center_cell;
+        for (&coord, cell) in &self.macro_cells {
+            let cdist = center_c.map_or(0, |c| chebyshev_dist(coord, c));
             for &(sp, inst) in &cell.entries {
                 if sp >= SPECIES_OBJ_BASE && sp != SPECIES_LILYPAD && sp != SPECIES_TULIP_CLUSTER {
+                    continue;
+                }
+                // Mesafe bazlı bellek/instance filtrelemesi (uzak hücrelerde 3x LOD kopyası ve prop tutulmaz)
+                if sp == SPECIES_DISTANT_TREE || sp == SPECIES_DISTANT_PINE {
+                    if cdist < 2 {
+                        continue;
+                    }
+                } else if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp) {
+                    let lod_i = (sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT;
+                    let max_cd = match lod_i {
+                        0 => 1,
+                        1 => 2,
+                        _ => 4,
+                    };
+                    if cdist > max_cd {
+                        continue;
+                    }
+                } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) && cdist > 2 {
                     continue;
                 }
                 if no_removed {

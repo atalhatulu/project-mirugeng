@@ -225,7 +225,7 @@ impl VoxelMeshPipeline {
             if cam_pos.y <= 1650.0 {
                 const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
                     52.0, 64.0, 72.0, 52.0, 72.0, 140.0, 140.0, 52.0, 280.0, 120.0, 120.0,
-                    120.0, 120.0, 820.0, 820.0,
+                    120.0, 120.0, 1600.0, 1600.0,
                 ];
                 ctx.device.cmd_bind_pipeline(
                     cmd,
@@ -282,7 +282,7 @@ impl VoxelMeshPipeline {
                     } else if is_prop {
                         135.0
                     } else if is_tree {
-                        920.0
+                        460.0
                     } else {
                         BASE_FADE[sp]
                     };
@@ -515,9 +515,15 @@ impl VoxelMeshPipeline {
                 );
             }
 
-            // Pass 1B (Yarım çözünürlüklü bulutlar + güneş huzmeleri): su ve AYNA'dan ÖNCE çizilir ki
-            // bulutlar ve arkadaki ağaç siluetleri ayna yüzeyinin önüne asla binmesin!
-            if cloud_mode > 0 && !wireframe {
+            // Pass 1B (Yarım çözünürlüklü bulutlar + güneş huzmeleri):
+            // - Bulutların ALTINDAYKEN su ve aynadan önce çizilir (yansıma/kırılma doğru çalışsın).
+            // - Bulutların ÜSTÜNDEYKEN su geçişinden sonra çizilir (okyanus/göl bulutların üstünü delmesin!).
+            let below_clouds =
+                cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && self.last_cam_depth >= -0.5;
+            let run_clouds_and_rays = |cmd: vk::CommandBuffer| {
+                if cloud_mode == 0 || wireframe {
+                    return;
+                }
                 let c_ext = self.post_process.cloud_target.extent;
                 let cloud_init = vk::ImageMemoryBarrier2::default()
                     .src_stage_mask(
@@ -604,8 +610,6 @@ impl VoxelMeshPipeline {
                 ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
                 ctx.device.cmd_end_rendering(cmd);
 
-                let below_clouds =
-                    cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && self.last_cam_depth >= -0.5;
                 self.post_process.blend_half_res_clouds(
                     ctx,
                     cmd,
@@ -674,6 +678,9 @@ impl VoxelMeshPipeline {
                     &vk::DependencyInfo::default()
                         .image_memory_barriers(std::slice::from_ref(&post_cloud_color)),
                 );
+            };
+            if below_clouds {
+                run_clouds_and_rays(cmd);
             }
 
             if water_count > 0 && !wireframe && self.debug_cfg.water_enabled {
@@ -877,6 +884,10 @@ impl VoxelMeshPipeline {
             }
 
             ctx.device.cmd_end_rendering(cmd);
+
+            if !below_clouds {
+                run_clouds_and_rays(cmd);
+            }
 
             // 1.5 DepthTarget zaten DEPTH_STENCIL_READ_ONLY_OPTIMAL; color_target bulut geçişine hazır
             let post_barriers = [

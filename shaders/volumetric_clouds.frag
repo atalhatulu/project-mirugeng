@@ -97,7 +97,7 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     vec3 wind = vec3(wind_vel.x * time, 0.0, wind_vel.y * time);
     vec3 pw = pos + wind;
 
-    float span_y = max(max_y - min_y, 240.0);
+    float span_y = max(max_y - min_y, 80.0);
     float h_shell = clamp((pos.y - min_y) / span_y, 0.0, 1.0);
 
     float macro = cloud_macro_2d(pw.xz);
@@ -114,9 +114,9 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     float alt_rnd = noise2(pw.xz * 0.00085 + vec2(41.2, -19.7)) * 0.70
                   + noise2(pw.xz * 0.00220 - vec2(15.3, 27.1)) * 0.30;
     float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
-    float local_min_y = mix(min_y + span_y * 0.02, min_y + span_y * 0.56, alt_rnd) * (1.0 - overcast * 0.08);
+    float local_min_y = mix(min_y + span_y * 0.02, min_y + span_y * 0.28, alt_rnd) * (1.0 - overcast * 0.08);
     float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
-    float local_thick = mix(span_y * 0.22, span_y * 0.68, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
+    float local_thick = mix(span_y * 0.45, span_y * 0.92, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
     float local_max_y = min(local_min_y + local_thick, max_y);
 
     float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
@@ -376,7 +376,7 @@ void main() {
     sky_hor_exact = mix(sky_hor_exact, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
     if (rd.y < 0.0) {
         vec3 ground_fog = mix(vec3(0.0015, 0.003, 0.008), fog_lin * 0.42, day_t * atmo_vis);
-        sky_hor_exact = mix(mix(sky_hor_exact, fog_lin * atmo_vis, 0.35) * 0.88, ground_fog, clamp(-rd.y * 2.5, 0.0, 1.0));
+        sky_hor_exact = mix(sky_hor_exact, ground_fog, smoothstep(0.0, 0.35, -rd.y));
     }
     float precip_oc = overcast * atmo_vis;
     if (precip_oc > 0.01) {
@@ -511,7 +511,7 @@ void main() {
         } else {
             if (!hit_lo) continue;
             bool top_down = (cam_y > max_y) || (rd.y < -0.02);
-            float march_len = min(t1_lo - t0_lo, top_down ? 1600.0 : 2800.0);
+            float march_len = min(t1_lo - t0_lo, top_down ? 2600.0 : 2800.0);
             int max_steps = (mode >= 2) ? 42 : 24;
             int steps = max(top_down ? 28 : 18, int(ceil(float(max_steps) * clamp(march_len / 1450.0, 0.58, 1.0))));
             float base_dt = min(march_len / float(steps), top_down ? 64.0 : 120.0);
@@ -546,9 +546,13 @@ void main() {
                 }
                 empty_streak = 0;
 
-                float occ_near = sample_cloud_occ(pos + light_dir * 22.0, min_y, max_y, time, coverage, overcast, true);
+                float occ_near = top_down
+                    ? sample_cloud_density(pos + light_dir * 16.0, min_y, max_y, time, coverage, overcast, false)
+                    : sample_cloud_occ(pos + light_dir * 22.0, min_y, max_y, time, coverage, overcast, true);
                 float occ_far = (transmittance > 0.14)
-                    ? sample_cloud_occ(pos + light_dir * 140.0, min_y, max_y, time, coverage, overcast, false)
+                    ? (top_down
+                        ? sample_cloud_density(pos + light_dir * 55.0, min_y, max_y, time, coverage, overcast, false)
+                        : sample_cloud_occ(pos + light_dir * 140.0, min_y, max_y, time, coverage, overcast, false))
                     : occ_near;
                 float sun_occ = top_down
                     ? (occ_near * 1.45 + occ_far * 1.95)
@@ -586,14 +590,16 @@ void main() {
                 scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
 
                 float dist_fade = exp(-t * 0.000075);
-                scatter = mix(sky_hor_exact, scatter, dist_fade);
+                vec3 fade_sky = (rd.y < 0.0) ? mix(sky_hor_exact, sky_top, 0.45) : sky_hor_exact;
+                scatter = mix(fade_sky, scatter, dist_fade);
 
                 float near_fade = smoothstep(3.0, 18.0, t);
                 // Dağ sırtlarına değen bulut denizinde keskin kesişim çizgisini önleyen yumuşak temas geçişi
                 float contact_fade = smoothstep(0.0, 24.0, t_scene - t);
-                float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t)) * smoothstep(0.012, 0.090, abs(rd.y));
-                float ext_mul = top_down ? 0.048 : 0.020;
-                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, 0.85);
+                float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t))
+                    * (top_down ? smoothstep(0.004, 0.045, abs(rd.y)) : smoothstep(0.012, 0.090, abs(rd.y)));
+                float ext_mul = top_down ? 0.085 : 0.022;
+                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, 1.35);
                 float step_trans = exp(-step_ext);
                 accum_light += transmittance * scatter * (1.0 - step_trans);
                 transmittance *= step_trans;
@@ -602,7 +608,7 @@ void main() {
         }
     }
 
-    float cloud_alpha = clamp(1.0 - transmittance, 0.0, 0.97);
+    float cloud_alpha = clamp(1.0 - transmittance, 0.0, 0.995);
 
     // 3. Su Altı Hacimsel Işık Süzmeleri (berrak su içinde zarif ışık şeritleri!) veya Hava Işık Süzmeleri
     vec3 god_rays = vec3(0.0);

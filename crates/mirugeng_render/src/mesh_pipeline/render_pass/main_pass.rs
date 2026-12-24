@@ -805,7 +805,7 @@ impl VoxelMeshPipeline {
                         let keep_lod = match tree_lod_idx {
                             0 => d_near < 9.5 * zs0 + 2.5,
                             1 => d_far >= 7.5 && d_near < 42.0 * zs1 + 4.0,
-                            _ => d_far >= 38.0 && d_near < 925.0,
+                            _ => d_far >= 38.0 && d_near < 480.0,
                         };
                         if !keep_lod {
                             continue;
@@ -816,6 +816,8 @@ impl VoxelMeshPipeline {
                             crate::flora::SPECIES_GRASS
                             | crate::flora::SPECIES_PINE
                             | crate::flora::SPECIES_BOULDER => 42.0,
+                            crate::flora::SPECIES_DISTANT_TREE
+                            | crate::flora::SPECIES_DISTANT_PINE => 1650.0,
                             crate::flora::SPECIES_FLOWER
                             | crate::flora::SPECIES_TULIP_CLUSTER => 52.0,
                             crate::flora::SPECIES_BUSH

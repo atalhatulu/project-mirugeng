@@ -64,6 +64,7 @@ use super::*;
             underground: 0,
             caves_allowed: false,
             ridge_occluded: None,
+            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 100.0,
         };
         let j_lod1_cone = StreamJob {
@@ -73,6 +74,7 @@ use super::*;
             underground: 0,
             caves_allowed: false,
             ridge_occluded: None,
+            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 900.0,
         };
         let j_lod4_cone = StreamJob {
@@ -82,6 +84,7 @@ use super::*;
             underground: 0,
             caves_allowed: false,
             ridge_occluded: None,
+            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 50_000.0,
         };
         let j_far_lod0 = StreamJob {
@@ -91,6 +94,7 @@ use super::*;
             underground: 0,
             caves_allowed: false,
             ridge_occluded: None,
+            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 1600.0,
         };
         let j_side = StreamJob {
@@ -100,6 +104,7 @@ use super::*;
             underground: 0,
             caves_allowed: false,
             ridge_occluded: None,
+            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 400.0,
         };
         let j_underground = StreamJob {
@@ -109,6 +114,7 @@ use super::*;
             underground: 1,
             caves_allowed: true,
             ridge_occluded: None,
+            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 50.0,
         };
         let mut heap = BinaryHeap::from(vec![
@@ -187,6 +193,7 @@ use super::*;
             lod0_bounds,
             &empty_covered,
             None,
+            f32::NEG_INFINITY,
         );
         // Same distance, but raised high above the ridge (sky-visible)
         let visible_job = make_stream_job(
@@ -200,6 +207,7 @@ use super::*;
             lod0_bounds,
             &empty_covered,
             None,
+            f32::NEG_INFINITY,
         );
         assert!(
             occluded_job.tier >= 40 && occluded_job.tier < 50,
@@ -454,6 +462,7 @@ use super::*;
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
+            f32::NEG_INFINITY,
         );
         let behind_cave = make_stream_job(
             seed,
@@ -466,6 +475,7 @@ use super::*;
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
+            f32::NEG_INFINITY,
         );
         let far_surface = make_stream_job(
             seed,
@@ -478,6 +488,7 @@ use super::*;
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
+            f32::NEG_INFINITY,
         );
         assert!(
             fwd_cave > behind_cave,

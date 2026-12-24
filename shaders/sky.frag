@@ -463,18 +463,6 @@ void main() {
             }
 
             // Ufka doğru atmosferik sisle parlak ufuk gökyüzüne pürüzsüz erime (ground_fog kararması yok!)
-            vec3 hor_rd = normalize(vec3(rd.x, 0.004, rd.z));
-            vec3 hor_sky = compute_rayleigh_mie_sky(
-                hor_rd,
-                sun_dir,
-                fog_lin,
-                day_t,
-                sunset_t,
-                twilight_t,
-                atmo_vis,
-                precip_overcast,
-                scene.wind_params.w
-            );
             float base_sigma = max(scene.fog_color_density.w, 0.00018);
             float fog_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * base_sigma * 0.82);
             float hor_blend = smoothstep(-0.048, -0.0005, rd.y);

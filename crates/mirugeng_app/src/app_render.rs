@@ -329,16 +329,7 @@ impl MirugengApp {
                             is_night,
                             &light_sources,
                             &bp,
-                            |x, z| {
-                    let h = sample_landscape_height_m(x, z, seed);
-                    if let Some(sky) = mirugeng_voxel::sky_islands::sample_sky_island_at(x, z, seed)
-                    {
-                        if sky.has_solid && self.player.feet_pos.y as f32 >= sky.bottom_y - 12.0 {
-                            return h.max(sky.top_y);
-                        }
-                    }
-                    h
-                },
+                            |x, z| sample_landscape_height_m(x, z, seed),
                         );
                     });
                 }

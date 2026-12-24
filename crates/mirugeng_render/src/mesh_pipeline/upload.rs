@@ -219,14 +219,22 @@ impl VoxelMeshPipeline {
                 (4.0f32, 8.0f32)
             };
 
-            let mut buckets: std::collections::HashMap<(i32, i32), Vec<FloraInstance>> =
+            let mut buckets: std::collections::HashMap<(i32, i32, i32), Vec<FloraInstance>> =
                 std::collections::HashMap::new();
+            let b_cell_m = if sp == crate::flora::SPECIES_DISTANT_TREE
+                || sp == crate::flora::SPECIES_DISTANT_PINE
+            {
+                96.0f32
+            } else {
+                cell_size_m
+            };
             for &inst in &src[..take] {
-                let gx = (inst.pos_scale[0] / cell_size_m).floor() as i32;
-                let gz = (inst.pos_scale[2] / cell_size_m).floor() as i32;
-                buckets.entry((gx, gz)).or_default().push(inst);
+                let gx = (inst.pos_scale[0] / b_cell_m).floor() as i32;
+                let gy = (inst.pos_scale[1] / 128.0).floor() as i32;
+                let gz = (inst.pos_scale[2] / b_cell_m).floor() as i32;
+                buckets.entry((gx, gy, gz)).or_default().push(inst);
             }
-            let mut keys: Vec<(i32, i32)> = buckets.keys().copied().collect();
+            let mut keys: Vec<(i32, i32, i32)> = buckets.keys().copied().collect();
             keys.sort_unstable();
             for key in keys {
                 let Some(list) = buckets.remove(&key) else {

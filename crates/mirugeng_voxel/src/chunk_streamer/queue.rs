@@ -145,6 +145,7 @@ pub(super) struct StreamJob {
     pub(super) caves_allowed: bool,
     /// `None`: henüz test edilmedi (ör. koni 0 dışında); `Some`: önbelleğe alınmış sonuç.
     pub(super) ridge_occluded: Option<bool>,
+    pub(super) seabed_cull_y: f32,
     pub(super) dist_sq: f32,
 }
 
@@ -355,6 +356,7 @@ pub(super) fn make_stream_job(
     lod0_bounds: [f32; 6],
     covered: &HashSet<ChunkKey>,
     cached_ridge: Option<bool>,
+    seabed_cull_y: f32,
 ) -> StreamJob {
     let (lod, cx, cy, cz) = key;
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
@@ -530,6 +532,7 @@ pub(super) fn make_stream_job(
         underground,
         caves_allowed,
         ridge_occluded: ridge_cache,
+        seabed_cull_y,
         dist_sq: eff_d2,
     }
 }
