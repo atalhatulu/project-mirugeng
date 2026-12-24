@@ -169,6 +169,12 @@ pub struct MeshSceneUniforms {
     pub tree_zoom_flash: [f32; 4],
     /// `xy`: SWE debug hız haritası dünya başlangıcı (m), `z`: grid boyutu (m), `w`: grid çözünürlüğü (96.0 = 96x96, 0.0 = kapalı)
     pub swe_debug_origin_size: [f32; 4],
+    /// `x`: aktif hayalet plan kutusu sayısı (`0..=32`)
+    pub ghost_box_meta: [f32; 4],
+    /// `xyz`: kamera-göreli hayalet plan merkezi (m)
+    pub ghost_box_centers: [[f32; 4]; 32],
+    /// `xyz`: hayalet plan yarı boyutları (m)
+    pub ghost_box_halfs: [[f32; 4]; 32],
 }
 
 impl Default for MeshSceneUniforms {

@@ -16,6 +16,22 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 weather_params;     // x: rain, y: snow, z: wetness, w: snow_cover
     vec4 wind_params;        // x: wind_x, y: wind_z, z: precip_time, w: lightning_flash
     vec4 point_light_meta;   // x: light_count, yzw: 3D preview box half_extents (hx, hy, hz)
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
+    vec4 foliage_params;
+    vec4 chop_params;
+    vec4 chop_hit;
+    vec4 tree_zoom_flash;
+    vec4 swe_debug_origin_size;
+    vec4 ghost_box_meta;
+    vec4 ghost_box_centers[32];
+    vec4 ghost_box_halfs[32];
 } scene;
 
 layout(std430, set = 0, binding = 1) readonly buffer HudOverlay {
@@ -2506,6 +2522,63 @@ void main() {
                 out_color = vec4(vig_col, alpha);
                 return;
             }
+        }
+    }
+
+    // 3D şeffaf hayalet plan kutuları (yüzey dolgusu + keskin yeşilimsi wireframe kenarlar)
+    if (scene.ghost_box_meta.x > 0.5) {
+        vec2 ndc = v_uv * 2.0 - 1.0;
+        vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
+        vec3 rd = normalize(p_far.xyz / p_far.w);
+        vec3 inv_rd = 1.0 / vec3(
+            abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
+            abs(rd.y) < 1e-6 ? (rd.y >= 0.0 ? 1e-6 : -1e-6) : rd.y,
+            abs(rd.z) < 1e-6 ? (rd.z >= 0.0 ? 1e-6 : -1e-6) : rd.z
+        );
+        float raw_depth = texture(depth_tex, v_uv).r;
+        float scene_dist = 1e6;
+        if (raw_depth < 0.9999995) {
+            vec4 scene_p = scene.inv_view_proj * vec4(ndc, raw_depth, 1.0);
+            scene_dist = length(scene_p.xyz / scene_p.w);
+        }
+        int g_count = min(int(scene.ghost_box_meta.x + 0.5), 32);
+        float best_t = 1e9;
+        int best_i = -1;
+        float best_exit = 0.0;
+        for (int gi = 0; gi < g_count; ++gi) {
+            vec3 bc = scene.ghost_box_centers[gi].xyz;
+            vec3 he = max(scene.ghost_box_halfs[gi].xyz, vec3(0.03125));
+            vec3 t0 = (bc - he) * inv_rd;
+            vec3 t1 = (bc + he) * inv_rd;
+            float te = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
+            float tx = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
+            float tf = max(te, 0.0);
+            if (tx > max(te, 0.05) && tf < scene_dist + 0.03 && tf < best_t) {
+                best_t = tf;
+                best_exit = tx;
+                best_i = gi;
+            }
+        }
+        if (best_i >= 0) {
+            vec3 bc = scene.ghost_box_centers[best_i].xyz;
+            vec3 he = max(scene.ghost_box_halfs[best_i].xyz, vec3(0.03125));
+            float edge_w = 0.036;
+            vec3 pf = abs(rd * best_t - bc);
+            vec3 df = max(he - pf, vec3(0.0));
+            float f_e1 = min(max(df.x, df.y), min(max(df.y, df.z), max(df.x, df.z)));
+            float wf = 1.0 - smoothstep(edge_w * 0.4, edge_w, f_e1);
+            vec3 pb = abs(rd * best_exit - bc);
+            vec3 db = max(he - pb, vec3(0.0));
+            float b_e1 = min(max(db.x, db.y), min(max(db.y, db.z), max(db.x, db.z)));
+            float wb = (1.0 - smoothstep(edge_w * 0.4, edge_w, b_e1)) * 0.35;
+            float wire = max(wf, wb);
+            float pulse = 0.65 + 0.35 * sin(scene.cam_pos_time.w * 3.2);
+            vec3 fill_c = vec3(0.18, 0.90, 0.48);
+            vec3 edge_c = vec3(0.58, 1.00, 0.74);
+            vec3 col = mix(fill_c, edge_c, wire);
+            float alpha = mix(0.20 * pulse, 0.88 * pulse, wire);
+            out_color = vec4(col, alpha);
+            return;
         }
     }
 

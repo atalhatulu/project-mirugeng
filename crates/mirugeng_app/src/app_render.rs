@@ -665,18 +665,15 @@ impl MirugengApp {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
                 }
-                let has_ghost_plans = !self.build.ghost_plans.is_empty();
                 if debris_dirty
                     || wildlife_dirty
                     || swe_visual_dirty
                     || doors_animating
-                    || has_ghost_plans
                     || !cluster_impacts.is_empty()
                     || !scrape_events.is_empty()
                 {
                     self.debris.write_flora_instances(&mut self.flora_lists);
                     Self::append_door_anim_instances_slice(&self.placed_doors, &mut self.flora_lists);
-                    Self::append_ghost_plan_wireframes_slice(&self.build.ghost_plans, self.world_time, &mut self.flora_lists);
                     // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
                     // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
                     if let Some(grid) = self.swe_grid.as_ref() {
@@ -2224,6 +2221,23 @@ impl MirugengApp {
                     ]
                 }
                 None => [0.0; 4],
+            },
+            ghost_box_meta: [self.build.ghost_plans.len().min(32) as f32, 0.0, 0.0, 0.0],
+            ghost_box_centers: {
+                let mut arr = [[0.0f32; 4]; 32];
+                for (i, p) in self.build.ghost_plans.iter().take(32).enumerate() {
+                    let c = ((p.bmin + p.bmax) * 0.5 - eye_f64).as_vec3();
+                    arr[i] = [c.x, c.y, c.z, 0.0];
+                }
+                arr
+            },
+            ghost_box_halfs: {
+                let mut arr = [[0.0f32; 4]; 32];
+                for (i, p) in self.build.ghost_plans.iter().take(32).enumerate() {
+                    let h = ((p.bmax - p.bmin) * 0.5).as_vec3();
+                    arr[i] = [h.x.max(0.03125), h.y.max(0.03125), h.z.max(0.03125), 0.0];
+                }
+                arr
             },
         };
         let t_upd_scene = Instant::now();
