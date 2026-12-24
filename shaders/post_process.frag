@@ -127,10 +127,6 @@ float dof_linear_z(float raw_z, float z_near) {
 }
 
 float dof_effective_focus(vec4 dof_p) {
-    float gpu_w = smoothstep(14.0, 22.0, dof_p.y) * 0.40;
-    if (gpu_w <= 0.001) {
-        return clamp(dof_p.y, 0.8, 36.0);
-    }
     const vec2 TAP_O[5] = vec2[5](
         vec2( 0.0,    0.0),
         vec2( 0.014,  0.0),
@@ -147,12 +143,16 @@ float dof_effective_focus(vec4 dof_p) {
             cnt += 1.0;
         }
     }
-    float avg_d = (cnt > 0.0) ? (sum_d / cnt) : dof_p.y;
-    return clamp(mix(dof_p.y, avg_d, gpu_w), 0.8, 36.0);
+    float gpu_d = (cnt > 0.0) ? (sum_d / cnt) : 120.0;
+    return clamp(min(dof_p.y, gpu_d), 0.6, 120.0);
+}
+
+float dof_near_gate(float focus_d) {
+    return 1.0 - smoothstep(10.0, 20.0, focus_d);
 }
 
 float dof_bg_factor(float z_lin, float focus_d) {
-    return smoothstep(focus_d * 1.35 + 2.5, focus_d * 2.9 + 18.0, z_lin);
+    return smoothstep(focus_d * 1.25 + 1.5, focus_d * 3.0 + 14.0, z_lin);
 }
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
@@ -163,10 +163,11 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     if (pc.dof.x > 0.001 && pc.underwater.w < 0.5) {
         float raw_z = texture(depth_tex, uv).r;
         float focus_d = dof_effective_focus(pc.dof);
-        float bg_f = dof_bg_factor(dof_linear_z(raw_z, pc.dof.z), focus_d);
+        float near_gate = dof_near_gate(focus_d);
+        float bg_f = dof_bg_factor(dof_linear_z(raw_z, pc.dof.z), focus_d) * near_gate;
         float z_grad = max(abs(dFdx(raw_z)), abs(dFdy(raw_z)));
         float edge_guard = 1.0 - smoothstep(0.0015, 0.0055, z_grad);
-        float blend_w = clamp(bg_f * clamp(pc.dof.x, 0.0, 1.0) * edge_guard, 0.0, 0.78);
+        float blend_w = clamp(bg_f * clamp(pc.dof.x, 0.0, 1.0) * edge_guard, 0.0, 0.72);
         if (pc.dof.w > 0.5) {
             return mix(vec3(0.05, 0.08, 0.14), vec3(1.0, 0.35, 0.10), blend_w);
         }
@@ -306,12 +307,13 @@ void main() {
         }
         float c_z = texture(depth_tex, v_uv).r;
         float focus_d = dof_effective_focus(pc.dof);
-        float bg_f = dof_bg_factor(dof_linear_z(c_z, pc.dof.z), focus_d);
+        float near_gate = dof_near_gate(focus_d);
+        float bg_f = dof_bg_factor(dof_linear_z(c_z, pc.dof.z), focus_d) * near_gate;
         if (bg_f < 0.01 || pc.dof.x <= 0.001) {
             out_color = vec4(c_hdr, 0.0);
             return;
         }
-        vec2 rad = bg_f * mix(2.2, 4.6, clamp(pc.dof.x, 0.0, 1.0)) * ts;
+        vec2 rad = bg_f * mix(2.0, 3.8, clamp(pc.dof.x, 0.0, 1.0)) * ts;
         vec3 acc = c_hdr;
         float w_sum = 1.0;
         const float GOLDEN_ANG = 2.39996323;
@@ -328,8 +330,7 @@ void main() {
             if (any(isnan(tap_col)) || any(isinf(tap_col))) {
                 continue;
             }
-            float w_bokeh = 1.0 + clamp(dot(tap_col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 3.0) * 0.25;
-            float w = w_depth * w_bokeh;
+            float w = w_depth;
             acc += tap_col * w;
             w_sum += w;
         }
