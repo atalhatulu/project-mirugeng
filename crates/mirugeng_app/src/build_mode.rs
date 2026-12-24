@@ -1674,6 +1674,73 @@ impl MirugengApp {
         (emin, emax)
     }
 
+    pub(crate) fn raycast_aabb_with_normal(
+        eye: DVec3,
+        rd: DVec3,
+        bmin: DVec3,
+        bmax: DVec3,
+        max_dist: f64,
+    ) -> Option<(f64, Vec3)> {
+        let mut tmin = 0.0_f64;
+        let mut tmax = max_dist;
+        let mut normal = Vec3::Y;
+        for axis in 0..3 {
+            let o = [eye.x, eye.y, eye.z][axis];
+            let d = [rd.x, rd.y, rd.z][axis];
+            let mn = [bmin.x, bmin.y, bmin.z][axis];
+            let mx = [bmax.x, bmax.y, bmax.z][axis];
+            if d.abs() < 1e-9 {
+                if o < mn || o > mx {
+                    return None;
+                }
+            } else {
+                let inv = 1.0 / d;
+                let mut t0 = (mn - o) * inv;
+                let mut t1 = (mx - o) * inv;
+                let mut n_sign = -1.0_f32;
+                if t0 > t1 {
+                    std::mem::swap(&mut t0, &mut t1);
+                    n_sign = 1.0;
+                }
+                if t0 > tmin {
+                    tmin = t0;
+                    normal = match axis {
+                        0 => Vec3::new(n_sign, 0.0, 0.0),
+                        1 => Vec3::new(0.0, n_sign, 0.0),
+                        _ => Vec3::new(0.0, 0.0, n_sign),
+                    };
+                }
+                tmax = tmax.min(t1);
+                if tmin > tmax {
+                    return None;
+                }
+            }
+        }
+        if tmin >= 0.0 && tmin <= max_dist {
+            Some((tmin, normal))
+        } else {
+            None
+        }
+    }
+
+    /// Gerçek dünya ve hayalet plan kutuları üzerinde en yakın inşa hedefini ve yüzey normalini döner.
+    pub(crate) fn raycast_build_target_with_ghosts(&self, reach: f64) -> Option<(DVec3, Vec3)> {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let rd = fwd.as_dvec3();
+        let mut best: Option<(f64, DVec3, Vec3)> = self
+            .raycast_break_target_with_reach(reach)
+            .map(|(p, n, _)| ((p - eye).length(), p, n));
+        for plan in &self.build.ghost_plans {
+            if let Some((t, n)) = Self::raycast_aabb_with_normal(eye, rd, plan.bmin, plan.bmax, reach) {
+                if best.map_or(true, |(bt, _, _)| t < bt) {
+                    best = Some((t, eye + rd * t, n));
+                }
+            }
+        }
+        best.map(|(_, p, n)| (p, n))
+    }
+
     pub(crate) fn raycast_ghost_plan(&self, eye: DVec3, rd: DVec3, max_dist: f64) -> Option<(usize, f64)> {
         let mut best: Option<(usize, f64)> = None;
         for (idx, plan) in self.build.ghost_plans.iter().enumerate() {
@@ -1836,24 +1903,26 @@ impl MirugengApp {
         false
     }
 
-    /// Hayalet inşa planlarını camgöbeği (cyan) 3B wireframe küpler olarak çizer.
+    /// Hayalet inşa planlarını şeffaf, yanıp sönen yeşilimsi 3B wireframe küpler olarak çizer.
     pub(crate) fn append_ghost_plan_wireframes_slice(
         ghost_plans: &[GhostBuildPlan],
+        world_time: f32,
         flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT],
     ) {
         if ghost_plans.is_empty() {
             return;
         }
+        let pulse = 0.52 + 0.48 * (world_time * 3.6).sin();
         let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
         let mut push_edge = |a: DVec3, b: DVec3| {
             let len = (b - a).length();
-            let steps = (len / 0.35).ceil().clamp(2.0, 10.0) as usize;
+            let steps = (len / 0.32).ceil().clamp(2.0, 12.0) as usize;
             for i in 0..=steps {
                 let t = i as f64 / steps as f64;
                 let p = a.lerp(b, t);
                 dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.25],
-                    rot_color: [0.0, 0.25, 0.92, 1.0],
+                    pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.14],
+                    rot_color: [0.0, 0.16 * pulse, 0.96 * pulse, 0.46 * pulse],
                 });
             }
         };

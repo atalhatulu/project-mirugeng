@@ -781,7 +781,8 @@ impl MirugengApp {
     pub(crate) fn sun_direction(&self) -> Vec3 {
         let elev = self.sun_angle.sin();
         let horiz = self.sun_angle.cos();
-        Vec3::new(horiz * 0.86, elev * 0.84, -horiz * 0.51).normalize()
+        // 22° eksen eğimi: güneş ve ay asla (0, ±1, 0) tekilliğinden geçmez, ani dönme olmaz.
+        Vec3::new(horiz * 0.86, elev * 0.84, -horiz * 0.51 + 0.34).normalize()
     }
 
     pub(crate) fn sun_phase_label(&self) -> &'static str {

@@ -1818,23 +1818,30 @@ void main() {
         uint mat_code = (packed >> 8u) & 15u;
         bool is_invalid_build = (p_state == 2u);
         bool is_highlight_state = (p_state == 1u);
+        bool is_ghost_state = (p_state == 3u);
 
         vec3 he = max(scene.point_light_meta.yzw, vec3(0.03125));
         float t_anim = scene.cam_pos_time.w;
         // Lay of the Land tarzı yumuşak yanıp sönme: bloğun gerçek rengini gösterip arkayı da okutur.
         float pulse = is_invalid_build
             ? (0.45 + 0.55 * abs(sin(t_anim * 4.5)))
-            : (is_highlight_state
-                ? (0.58 + 0.34 * sin(t_anim * 3.4))
-                : (0.46 + 0.34 * sin(t_anim * 2.4)));
-        float preview_vis = 0.78 * pulse;
+            : (is_ghost_state
+                ? (0.45 + 0.55 * (0.5 + 0.5 * sin(t_anim * 3.8)))
+                : (is_highlight_state
+                    ? (0.58 + 0.34 * sin(t_anim * 3.4))
+                    : (0.46 + 0.34 * sin(t_anim * 2.4))));
+        float preview_vis = is_ghost_state ? (0.42 * pulse) : (0.78 * pulse);
         vec3 mat_col = build_mat_color(mat_code);
-        vec3 fill_c = is_invalid_build ? vec3(0.98, 0.22, 0.16) : mat_col;
+        vec3 fill_c = is_invalid_build
+            ? vec3(0.98, 0.22, 0.16)
+            : (is_ghost_state ? vec3(0.20, 0.90, 0.46) : mat_col);
         vec3 edge_c = is_invalid_build
             ? vec3(1.0, 0.60, 0.42)
-            : (is_highlight_state
-                ? mix(mat_col, vec3(1.0, 0.92, 0.52), 0.75)
-                : mix(mat_col, vec3(0.90, 0.98, 1.0), 0.55));
+            : (is_ghost_state
+                ? vec3(0.55, 1.0, 0.72)
+                : (is_highlight_state
+                    ? mix(mat_col, vec3(1.0, 0.92, 0.52), 0.75)
+                    : mix(mat_col, vec3(0.90, 0.98, 1.0), 0.55)));
 
         // 1) KÜRE (shape_id == 1) — birebir 6.25 cm mikro-voksel küplerden oluşur (pürüzsüz yok!)
         if (shape_id == 1u) {

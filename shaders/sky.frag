@@ -267,7 +267,7 @@ void main() {
             col += vec3(0.16, 0.28, 0.52) * pow(mdot, 10.0) * 0.24 * moon_vis * moon_att;
             col += vec3(0.55, 0.68, 0.90) * pow(mdot, 96.0) * 0.42 * moon_vis * moon_att;
             if (mdot > 0.99920) {
-                vec3 m_ref = (abs(moon_dir.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                vec3 m_ref = normalize(vec3(0.51, 0.0, 0.86));
                 vec3 m_right = normalize(cross(m_ref, moon_dir));
                 vec3 m_up = cross(moon_dir, m_right);
                 vec2 mp = vec2(dot(rd, m_right), dot(rd, m_up)) / 0.0365;

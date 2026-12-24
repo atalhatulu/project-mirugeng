@@ -676,7 +676,7 @@ impl MirugengApp {
                 {
                     self.debris.write_flora_instances(&mut self.flora_lists);
                     Self::append_door_anim_instances_slice(&self.placed_doors, &mut self.flora_lists);
-                    Self::append_ghost_plan_wireframes_slice(&self.build.ghost_plans, &mut self.flora_lists);
+                    Self::append_ghost_plan_wireframes_slice(&self.build.ghost_plans, self.world_time, &mut self.flora_lists);
                     // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
                     // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
                     if let Some(grid) = self.swe_grid.as_ref() {
@@ -1565,7 +1565,11 @@ impl MirugengApp {
                 }
             } else {
             let (fwd_b, _, _) = self.player.basis();
-            let hit = frame_world_hit.map(|(p, n, _)| (p, n));
+            let hit = if self.build.ghost_mode {
+                self.raycast_build_target_with_ghosts(18.0)
+            } else {
+                frame_world_hit.map(|(p, n, _)| (p, n))
+            };
             if let Some((bmin, bmax, snapped)) = self.resolve_build_box(eye_f64, fwd_b, hit) {
                 let center = (bmin + bmax) * 0.5;
                 let half = ((bmax - bmin) * 0.5).as_vec3();
@@ -1610,7 +1614,9 @@ impl MirugengApp {
                 // bits 8..11: mat_idx (0..=11 BUILD_MATERIALS indeksi)
                 let state_code: u32 = if invalid {
                     2
-                } else if dragging || locked || bp_active || self.build.ghost_mode {
+                } else if self.build.ghost_mode {
+                    3
+                } else if dragging || locked || bp_active {
                     1
                 } else {
                     0
