@@ -228,12 +228,12 @@ float sample_cloud_shadow_at(vec3 pos, vec3 sun_dir, float time, float min_y, fl
 }
 
 // CSM gölge haritasından yumuşak kenarlı donanım PCF örneği (kutu sınırı kesintisi yapmaz!)
-float sample_csm_visibility(vec3 world_pos, float dist) {
+float sample_csm_visibility(vec3 rel_pos, float dist) {
     if (scene.shadow_params.z < 0.5 || dist >= scene.shadow_params.y) {
         return 1.0;
     }
     int ci = (dist < scene.shadow_params.x * 0.92) ? 0 : 1;
-    vec4 ls = scene.light_vp[ci] * vec4(world_pos, 1.0);
+    vec4 ls = scene.light_vp[ci] * vec4(rel_pos, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
     float d = proj.z;
@@ -608,29 +608,32 @@ void main() {
         ? ((cam_pos.y <= 64.5) ? smoothstep(64.25, 63.35, cam_pos.y) : 1.0)
         : 0.0;
     if (sub_t > 0.001) {
+        float encoded_uw_depth = max(-scene.planet_seed_params.w - 1.0, 0.0);
+        float water_surf_y = (cam_pos.y <= 64.5) ? 64.0 : (cam_pos.y + max(encoded_uw_depth, 0.5));
         // Su altındayken üstteki gökyüzü bulutlarını doğal su filtresinden geçir (premultiplied alpha ile tutarlı!)
-        float snell_c = smoothstep(0.36, 0.76, rd.y);
-        float uw_cloud_scale = mix(1.0, snell_c * 0.24, sub_t);
+        float snell_c = smoothstep(0.34, 0.72, rd.y);
+        float uw_cloud_scale = mix(1.0, snell_c * 0.34, sub_t);
         cloud_alpha *= uw_cloud_scale;
-        accum_light *= mix(vec3(1.0), vec3(0.26, 0.54, 0.66), sub_t) * uw_cloud_scale;
+        accum_light *= mix(vec3(1.0), vec3(0.45, 0.78, 0.88), sub_t) * uw_cloud_scale;
 
-        float t_surf = (rd.y > 1e-4) ? (64.0 - cam_pos.y) / rd.y : 75.0;
+        float t_surf = (rd.y > 1e-4) ? max((water_surf_y - cam_pos.y) / rd.y, 0.0) : 75.0;
         float uw_end = min(min(t_scene, t_surf), 68.0);
         if (uw_end > 1.2 && light_dir.y > 0.04) {
             int uw_steps = (mode >= 2) ? 24 : 16;
-            float u_dt = (uw_end - 1.0) / float(uw_steps);
+            float path_len = max(uw_end - 1.0, 0.001);
+            float u_dt = path_len / float(uw_steps);
             float uw_phase = 0.28 + hg_phase(cos_th, 0.58) * 1.55;
             vec3 uw_accum = vec3(0.0);
             for (int i = 0; i < uw_steps; ++i) {
                 float ut = 1.0 + (float(i) + dither) * u_dt;
                 vec3 up = cam_pos + rd * ut;
-                float depth_below = max(64.0 - up.y, 0.0);
+                float depth_below = max(water_surf_y - up.y, 0.0);
                 float t_up_s = depth_below / max(light_dir.y, 0.18);
                 vec2 surf_p = up.xz + light_dir.xz * t_up_s;
                 float w_a = sin(surf_p.x * 0.48 + time * 1.35 + sin(surf_p.y * 0.42 - time * 0.95));
                 float w_b = cos(surf_p.y * 0.52 - time * 1.10 + cos(surf_p.x * 0.37 + time * 1.25));
                 // Yüksek kontrastlı ince şeritler (düz sis yerine gerçek süzülen ışık huzmeleri!)
-                float beam_focus = pow(clamp((w_a * w_b) * 0.5 + 0.5, 0.0, 1.0), 3.4);
+                float beam_focus = pow(clamp((w_a * w_b) * 0.5 + 0.5, 0.0, 1.0), 3.6);
                 float vis_csm = sample_csm_visibility(rd * ut, ut);
                 float vis_cld = sample_cloud_shadow_at(up, light_dir, time, min_y, max_y, coverage);
                 float depth_atten = exp(-depth_below * 0.052);
@@ -639,8 +642,9 @@ void main() {
             }
             float sun_vis = smoothstep(0.04, 0.16, light_dir.y);
             float day_boost = is_day ? 1.0 : 0.22;
-            god_rays = (uw_accum / 26.0) * uw_phase * sun_vis * day_boost * sub_t;
-            god_rays = clamp(god_rays, vec3(0.0), vec3(0.58));
+            float path_weight = clamp(path_len / 16.0, 0.25, 1.0);
+            god_rays = (uw_accum / max(path_len, 10.0)) * path_weight * 1.45 * uw_phase * sun_vis * day_boost * sub_t;
+            god_rays = clamp(god_rays, vec3(0.0), vec3(0.62));
         }
     } else if (is_day && mode >= 2) {
         // Gokyuzu isik huzmeleri: ULTRA bulut seviyesinde aktif (eskiden mode>=3 bekliyordu,

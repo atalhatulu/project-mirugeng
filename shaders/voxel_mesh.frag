@@ -651,6 +651,9 @@ void main() {
             vec4 gi_val = texture(gi_volume_tex, clamp(gi_uvw, 0.005, 0.995));
             gi_sky_vis = mix(1.0, clamp(gi_val.a, 0.0, 1.0), gi_blend);
             gi_bounce = (gi_val.rgb * 4.0) * gi_blend;
+            if (v_world_pos.y < SEA_LEVEL || (cam_in_water_pre && in_high_lake_bed)) {
+                gi_bounce *= mix(vec3(1.0), vec3(0.42, 0.88, 0.96), 0.75);
+            }
         }
     }
     // Yalnızca gerçek yeraltı mağara derinliği için yumuşak yedek karartma (hacim dışındaki uzak duvarlar)
@@ -838,9 +841,14 @@ void main() {
             float lake_fade = in_lake_under ? smoothstep(cam_pos.y + 10.0, cam_pos.y + 2.0, v_world_pos.y) : 1.0;
             float d_frac = clamp(depth_under / 40.0, 0.0, 1.0);
             float caust_dist_fade = 1.0 - smoothstep(75.0, 165.0, dist);
-            if (caust_dist_fade > 0.005 && shadow > 0.01) {
+            if (caust_dist_fade > 0.005) {
                 vec2 cp = v_world_pos.xz + light_dir.xz * (depth_under / max(light_dir.y, 0.24));
                 vec2 c_pair = dual_voronoi_caustics(cp * 0.88, time);
+                float caust_px = max(length(fwidth(cp)), 0.01);
+                float caust_aa = smoothstep(1.35, 0.14, caust_px) * smoothstep(0.12, 0.48, n_lit.y);
+                float caust_vis = cam_in_water
+                    ? (mix(0.24, 1.0, shadow) * mix(0.50, 1.0, cloud_vis))
+                    : shadow;
                 float sun_elev = smoothstep(0.05, 0.36, light_dir.y);
                 float surf_face = smoothstep(-0.15, 0.38, n_lit.y) * (0.30 + 0.70 * max(dot(n_lit, light_dir), 0.0));
                 float depth_att = smoothstep(0.0, 0.30, depth_under) * exp(-depth_under * 0.036);
@@ -851,7 +859,7 @@ void main() {
                 );
                 // Yüzeyden bakarken benekli leopar görünümü olmasın; su altında keskin ve parlak ışık ağı
                 float caust_str = cam_in_water ? 0.58 : 0.07;
-                lit += caustic_col * shadow * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * caust_str * lake_fade;
+                lit += caustic_col * caust_vis * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * caust_aa * caust_str * lake_fade;
             }
             vec3 absorb = exp(-depth_under * vec3(0.036, 0.012, 0.011));
             lit *= mix(vec3(1.0), absorb, 0.56 * lake_fade);
@@ -862,13 +870,15 @@ void main() {
 
     // Kamera su altına girerken yumuşak geçiş (sığda kristal turkuaz, derinde zengin safir-teal su altı görüşü)
     if (sub_t > 0.001) {
-        float cam_depth = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 34.0, 0.0, 1.0);
-        vec3 shallow_fog = mix(vec3(0.005, 0.026, 0.040), vec3(0.022, 0.255, 0.295), day_t);
-        vec3 deep_fog = mix(vec3(0.002, 0.010, 0.024), vec3(0.005, 0.068, 0.135), day_t);
-        vec3 uw_col = mix(shallow_fog, deep_fog, cam_depth);
-        float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 3.2) * (is_day ? 1.0 : 0.18);
-        uw_col += vec3(0.05, 0.28, 0.29) * uw_sun * (1.0 - cam_depth * 0.55) * 0.65;
-        vec3 transmittance_uw = exp(-dist * vec3(0.032, 0.0105, 0.0090));
+        float cam_depth = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 30.0, 0.0, 1.0);
+        vec3 shallow_fog = mix(vec3(0.005, 0.028, 0.042), vec3(0.020, 0.275, 0.325), day_t);
+        vec3 deep_fog = mix(vec3(0.002, 0.010, 0.026), vec3(0.005, 0.062, 0.155), day_t);
+        vec3 uw_col = mix(shallow_fog, deep_fog, smoothstep(0.0, 1.0, cam_depth));
+        float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 3.0) * (is_day ? 1.0 : 0.18);
+        uw_col += vec3(0.05, 0.30, 0.32) * uw_sun * (1.0 - cam_depth * 0.50) * 0.65;
+        vec3 ext_uw = mix(vec3(0.030, 0.0082, 0.0070), vec3(0.044, 0.0150, 0.0115), cam_depth);
+        float fog_dist_uw = max(dist - 1.5, 0.0);
+        vec3 transmittance_uw = exp(-fog_dist_uw * ext_uw);
         vec3 uw_lit = lit * transmittance_uw + uw_col * (vec3(1.0) - transmittance_uw);
         lit = mix(lit, uw_lit, sub_t);
     }
