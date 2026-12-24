@@ -648,25 +648,26 @@ void main() {
 
         float sun_elev = smoothstep(0.02, 0.24, light_dir.y);
         float leaf_catch = clamp(n.y * 0.45 + 0.55 + back_lit * 0.65, 0.25, 1.0);
-        float depth_att = exp(-depth_under * 0.042);
+        float depth_att = exp(-depth_under * 0.055);
         vec3 light_col = is_day ? sun_col : moon_col;
         lit += eff_col * light_col * caustic_pattern * vis * active_int * sun_elev * leaf_catch * depth_att * 0.95;
 
-        // Beer-Lambert su altı renk soğurması (sığ mercanlar canlı, derin yosunlar zümrüt-turkuaz)
-        vec3 absorb = exp(-depth_under * vec3(0.028, 0.008, 0.009));
-        lit *= mix(vec3(1.0), absorb, 0.55);
-        lit = mix(lit, lit * vec3(0.46, 0.88, 0.84), uw_d * 0.42);
+        // Beer-Lambert su altı renk soğurması (sığ mercanlar canlı, derin yosunlar koyu zeytin/turkuaz-zümrüt)
+        vec3 absorb = exp(-depth_under * vec3(0.042, 0.012, 0.010));
+        lit *= mix(vec3(1.0), absorb, 0.68);
+        lit = mix(lit, lit * vec3(0.36, 0.82, 0.80), uw_d * 0.48);
     }
-    // Kamera su altındayken flora/mercan/balıklar için de araziyle birebir aynı su altı sisi!
+    // Kamera su altındayken flora/mercan/balıklar için araziyle (voxel_mesh.frag) %100 senkron su altı sisi!
     float uw_sub_f = cam_in_water ? 1.0 : 0.0;
     if (uw_sub_f > 0.001) {
-        float cam_d_f = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 36.0, 0.0, 1.0);
-        vec3 shallow_fog_f = mix(vec3(0.004, 0.018, 0.026), vec3(0.024, 0.185, 0.172), day_t);
-        vec3 deep_fog_f = mix(vec3(0.002, 0.008, 0.018), vec3(0.007, 0.068, 0.098), day_t);
-        vec3 uw_col_f = mix(shallow_fog_f, deep_fog_f, cam_d_f);
-        float uw_sun_f = pow(max(dot(rd, light_dir), 0.0), 3.6) * (is_day ? 1.0 : 0.18);
-        uw_col_f += vec3(0.04, 0.22, 0.20) * uw_sun_f * (1.0 - cam_d_f * 0.60) * 0.55;
-        vec3 tr_uw_f = exp(-dist * vec3(0.032, 0.010, 0.011));
+        float cam_d_f = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 30.0, 0.0, 1.0);
+        vec3 shallow_fog_f = mix(vec3(0.005, 0.028, 0.042), vec3(0.020, 0.275, 0.325), day_t);
+        vec3 deep_fog_f = mix(vec3(0.002, 0.010, 0.026), vec3(0.005, 0.062, 0.155), day_t);
+        vec3 uw_col_f = mix(shallow_fog_f, deep_fog_f, smoothstep(0.0, 1.0, cam_d_f));
+        float uw_sun_f = pow(max(dot(rd, light_dir), 0.0), 3.0) * (is_day ? 1.0 : 0.18);
+        uw_col_f += vec3(0.05, 0.30, 0.32) * uw_sun_f * (1.0 - cam_d_f * 0.50) * 0.65;
+        vec3 ext_uw_f = mix(vec3(0.030, 0.0082, 0.0070), vec3(0.044, 0.0150, 0.0115), cam_d_f);
+        vec3 tr_uw_f = exp(-max(dist - 1.5, 0.0) * ext_uw_f);
         lit = lit * tr_uw_f + uw_col_f * (vec3(1.0) - tr_uw_f);
     }
     if (v_uv_kind.z < -3.5 && v_uv_kind.z > -4.5) {

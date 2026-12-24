@@ -376,14 +376,25 @@ void main() {
             float along = dot(wp, wdir);
             float p_freq = 0.82 + h_rnd.y * 0.42;
             float p_phase = h_rnd.x * 6.28318;
-            float ph = along * 0.14 - time * (1.35 * p_freq) + p_phase;
-            float gust = pow(0.5 + 0.5 * sin(ph), 1.8) * (0.55 + 0.45 * sin(along * 0.035 - time * 0.55 + p_phase * 0.5));
-            float flutter = sin(time * (2.6 * p_freq) + p_phase * 1.7) * 0.18;
-            float strength = 0.55 + min(wl, 6.0) * 0.12;
-            float amp = w_coef * strength * (0.015 + 0.105 * clamp(gust, 0.0, 1.0) + 0.025 * flutter);
-            rot_p.xz += pdir * amp;
-            rot_p.y -= abs(amp) * 0.22;
-            rot_p.xz += pperp * amp * 0.22 * flutter;
+            bool is_uw_plant = (world_base.y < 63.8) && !is_atomic_tree;
+            if (is_uw_plant) {
+                float uw_depth = max(64.0 - world_base.y, 0.0);
+                float curr_damp = exp(-uw_depth * 0.020);
+                float curr_ph = along * 0.08 - time * (0.58 * p_freq) + p_phase + local.y * 0.55;
+                float sw_main = sin(curr_ph) * 0.14 + sin(curr_ph * 1.7 + 1.1) * 0.05;
+                float sw_perp = cos(curr_ph * 0.85 + p_phase) * 0.08;
+                float amp = w_coef * curr_damp * min(1.0 + inst_pos_scale.w * 0.08, 1.85);
+                rot_p.xz += pdir * (sw_main * amp) + pperp * (sw_perp * amp);
+            } else {
+                float ph = along * 0.14 - time * (1.35 * p_freq) + p_phase;
+                float gust = pow(0.5 + 0.5 * sin(ph), 1.8) * (0.55 + 0.45 * sin(along * 0.035 - time * 0.55 + p_phase * 0.5));
+                float flutter = sin(time * (2.6 * p_freq) + p_phase * 1.7) * 0.18;
+                float strength = 0.55 + min(wl, 6.0) * 0.12;
+                float amp = w_coef * strength * (0.015 + 0.105 * clamp(gust, 0.0, 1.0) + 0.025 * flutter);
+                rot_p.xz += pdir * amp;
+                rot_p.y -= abs(amp) * 0.22;
+                rot_p.xz += pperp * amp * 0.22 * flutter;
+            }
         }
     }
 

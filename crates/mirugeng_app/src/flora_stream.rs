@@ -732,74 +732,190 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                         ));
                     }
                 }
-                if depth >= 0.85 && depth <= 15.0 {
+                if depth >= 0.85 && depth <= 48.0 {
                     let kelp_patch =
                         smooth_noise2(wx * 0.042 + 7.1, wz * 0.042 - 5.3, seed ^ 0x4E1B);
                     let seagrass_patch =
                         smooth_noise2(wx * 0.068 + 13.7, wz * 0.068 - 2.9, seed ^ 0x5EA6);
                     let coral_patch =
                         smooth_noise2(wx * 0.055 - 9.2, wz * 0.055 + 4.8, seed ^ 0xC04A);
-                    if kelp_patch > 0.52 && r1 < 0.72 {
-                        let max_scale = ((depth - 0.35) / 1.25).clamp(0.7, 2.3);
-                        let k_scale = (0.9 + r0 * 1.4).min(max_scale);
-                        out.entries.push((
-                            SPECIES_KELP,
-                            FloraInstance {
-                                pos_scale: [wx, h - 0.0625, wz, k_scale],
-                                rot_color: [
-                                    yaw,
-                                    0.72 + r1 * 0.22,
-                                    0.94 + r0 * 0.18,
-                                    0.68 + r1 * 0.18,
-                                ],
-                            },
-                        ));
-                    } else if seagrass_patch > 0.50 && r1 < 0.65 {
-                        let sg_scale = 0.24 + r0 * 0.26;
-                        out.entries.push((
-                            SPECIES_KELP,
-                            FloraInstance {
-                                pos_scale: [wx, h - 0.0625, wz, sg_scale],
-                                rot_color: [
-                                    yaw,
-                                    0.66 + r1 * 0.24,
-                                    0.98 + r0 * 0.20,
-                                    0.58 + r1 * 0.18,
-                                ],
-                            },
-                        ));
-                    }
-                    if depth >= 0.9
-                        && depth <= 12.0
-                        && !matches!(biome, BiomeId::Tundra)
-                        && coral_patch > 0.55
-                        && r1 >= 0.42
-                    {
-                        let cluster_n = if coral_patch > 0.68 { 3usize } else if coral_patch > 0.61 { 2usize } else { 1usize };
-                        for ci in 0..cluster_n {
-                            let c_ang = yaw + (ci as f32) * 2.15 + r0 * 1.2;
-                            let c_rad = if ci == 0 { 0.0 } else { 0.42 + (ci as f32) * 0.22 };
-                            let cx = wx + c_ang.cos() * c_rad;
-                            let cz = wz + c_ang.sin() * c_rad;
-                            let ch = if ci == 0 { h } else { sample_landscape_height_m(cx, cz, seed) };
-                            if ch >= LANDSCAPE_WATER_Y_M - 0.5 {
-                                continue;
-                            }
-                            let (cr, cg, cb) = match ((h0 >> 22) as usize + ci) % 5 {
-                                0 => (0.98, 0.46, 0.58), // Mercan pembe
-                                1 => (0.98, 0.84, 0.24), // Altın sünger sarısı
-                                2 => (0.78, 0.48, 0.98), // Menekşe
-                                3 => (0.98, 0.58, 0.24), // Sıcak turuncu
-                                _ => (0.34, 0.90, 0.88), // Turkuaz mercan
-                            };
-                            let c_scale = if ci == 0 { 1.0 + r0 * 0.28 } else { 0.72 + r1 * 0.30 };
+                    if depth <= 6.0 {
+                        // Sığ kuşak (0.85..6.0 m): kıyı yosunları + kısa deniz çayırı + renkli mercan resifleri
+                        if kelp_patch > 0.52 && r1 < 0.72 {
+                            let max_scale = ((depth - 0.35) / 1.25).clamp(0.7, 2.3);
+                            let k_scale = (0.9 + r0 * 1.4).min(max_scale);
                             out.entries.push((
-                                SPECIES_CORAL,
+                                SPECIES_KELP,
                                 FloraInstance {
-                                    pos_scale: [cx, ch - 0.0625, cz, c_scale],
-                                    rot_color: [c_ang, cr, cg, cb],
+                                    pos_scale: [wx, h - 0.0625, wz, k_scale],
+                                    rot_color: [
+                                        yaw,
+                                        0.72 + r1 * 0.22,
+                                        0.94 + r0 * 0.18,
+                                        0.68 + r1 * 0.18,
+                                    ],
                                 },
                             ));
+                        } else if seagrass_patch > 0.50 && r1 < 0.65 {
+                            let sg_scale = 0.24 + r0 * 0.26;
+                            out.entries.push((
+                                SPECIES_KELP,
+                                FloraInstance {
+                                    pos_scale: [wx, h - 0.0625, wz, sg_scale],
+                                    rot_color: [
+                                        yaw,
+                                        0.66 + r1 * 0.24,
+                                        0.98 + r0 * 0.20,
+                                        0.58 + r1 * 0.18,
+                                    ],
+                                },
+                            ));
+                        }
+                        if depth >= 0.9
+                            && !matches!(biome, BiomeId::Tundra)
+                            && coral_patch > 0.55
+                            && r1 >= 0.42
+                        {
+                            let cluster_n = if coral_patch > 0.68 { 3usize } else if coral_patch > 0.61 { 2usize } else { 1usize };
+                            for ci in 0..cluster_n {
+                                let c_ang = yaw + (ci as f32) * 2.15 + r0 * 1.2;
+                                let c_rad = if ci == 0 { 0.0 } else { 0.42 + (ci as f32) * 0.22 };
+                                let cx = wx + c_ang.cos() * c_rad;
+                                let cz = wz + c_ang.sin() * c_rad;
+                                let ch = if ci == 0 { h } else { sample_landscape_height_m(cx, cz, seed) };
+                                if ch >= LANDSCAPE_WATER_Y_M - 0.5 {
+                                    continue;
+                                }
+                                let (cr, cg, cb) = match ((h0 >> 22) as usize + ci) % 5 {
+                                    0 => (0.98, 0.46, 0.58), // Mercan pembe
+                                    1 => (0.98, 0.84, 0.24), // Altın sünger sarısı
+                                    2 => (0.78, 0.48, 0.98), // Menekşe
+                                    3 => (0.98, 0.58, 0.24), // Sıcak turuncu
+                                    _ => (0.34, 0.90, 0.88), // Turkuaz mercan
+                                };
+                                let c_scale = if ci == 0 { 1.0 + r0 * 0.28 } else { 0.72 + r1 * 0.30 };
+                                out.entries.push((
+                                    SPECIES_CORAL,
+                                    FloraInstance {
+                                        pos_scale: [cx, ch - 0.0625, cz, c_scale],
+                                        rot_color: [c_ang, cr, cg, cb],
+                                    },
+                                ));
+                            }
+                        }
+                    } else if depth <= 18.0 {
+                        // Orta derinlik (6..18 m): çok gövdeli uzun kelp kümeleri + sünger/kaya odakları
+                        if kelp_patch > 0.50 && r1 < 0.68 {
+                            let stems = 2 + (((h0 >> 18) as usize) % 3); // 2..4 gövde
+                            let max_sc = ((depth - 1.2) / 1.375).max(1.2);
+                            for si in 0..stems {
+                                let s_ang = yaw + (si as f32) * 1.9 + r0 * 0.9;
+                                let s_rad = if si == 0 { 0.0 } else { 0.40 + (si as f32) * 0.22 };
+                                let sx = wx + s_ang.cos() * s_rad;
+                                let sz = wz + s_ang.sin() * s_rad;
+                                let sh = if si == 0 { h } else { sample_landscape_height_m(sx, sz, seed) };
+                                if sh >= LANDSCAPE_WATER_Y_M - 1.2 {
+                                    continue;
+                                }
+                                let k_scale = (2.4 + ((si as f32 * 0.37 + r0).fract()) * 2.8).min(max_sc);
+                                out.entries.push((
+                                    SPECIES_KELP,
+                                    FloraInstance {
+                                        pos_scale: [sx, sh - 0.0625, sz, k_scale],
+                                        rot_color: [
+                                            s_ang,
+                                            0.58 + r1 * 0.18,
+                                            0.82 + r0 * 0.16,
+                                            0.56 + r1 * 0.16,
+                                        ],
+                                    },
+                                ));
+                            }
+                        }
+                        if !matches!(biome, BiomeId::Tundra) && coral_patch > 0.58 && r1 >= 0.50 {
+                            if r0 > 0.78 {
+                                out.entries.push((
+                                    SPECIES_BOULDER,
+                                    FloraInstance {
+                                        pos_scale: [wx, h - 0.12, wz, 0.75 + r1 * 0.55],
+                                        rot_color: [yaw, 0.62, 0.72, 0.74],
+                                    },
+                                ));
+                            }
+                            let cluster_n = if coral_patch > 0.68 { 2usize } else { 1usize };
+                            for ci in 0..cluster_n {
+                                let c_ang = yaw + (ci as f32) * 2.4 + r1;
+                                let c_rad = if ci == 0 { 0.0 } else { 0.52 };
+                                let cx = wx + c_ang.cos() * c_rad;
+                                let cz = wz + c_ang.sin() * c_rad;
+                                let ch = if ci == 0 { h } else { sample_landscape_height_m(cx, cz, seed) };
+                                if ch >= LANDSCAPE_WATER_Y_M - 1.0 {
+                                    continue;
+                                }
+                                let (cr, cg, cb) = match ((h0 >> 22) as usize + ci) % 4 {
+                                    0 => (0.86, 0.74, 0.24),
+                                    1 => (0.84, 0.44, 0.52),
+                                    2 => (0.34, 0.78, 0.78),
+                                    _ => (0.68, 0.44, 0.86),
+                                };
+                                out.entries.push((
+                                    SPECIES_CORAL,
+                                    FloraInstance {
+                                        pos_scale: [cx, ch - 0.0625, cz, 0.9 + r0 * 0.35],
+                                        rot_color: [c_ang, cr, cg, cb],
+                                    },
+                                ));
+                            }
+                        }
+                    } else {
+                        // Derin deniz / çukur tabanları (18..48 m): seyrek ama yüksek koyu zeytin/zümrüt kolonlar
+                        if kelp_patch > 0.58 && r1 < 0.36 {
+                            let stems = 2 + (((h0 >> 16) as usize) % 2); // 2..3 gövde
+                            let max_sc = ((depth - 2.5) / 1.375).clamp(4.0, 15.5);
+                            for si in 0..stems {
+                                let s_ang = yaw + (si as f32) * 2.1 + r0 * 1.1;
+                                let s_rad = if si == 0 { 0.0 } else { 0.55 + (si as f32) * 0.30 };
+                                let sx = wx + s_ang.cos() * s_rad;
+                                let sz = wz + s_ang.sin() * s_rad;
+                                let sh = if si == 0 { h } else { sample_landscape_height_m(sx, sz, seed) };
+                                if sh >= LANDSCAPE_WATER_Y_M - 3.0 {
+                                    continue;
+                                }
+                                let k_scale = (7.5 + ((si as f32 * 0.41 + r0).fract()) * 7.0).min(max_sc);
+                                out.entries.push((
+                                    SPECIES_KELP,
+                                    FloraInstance {
+                                        pos_scale: [sx, sh - 0.0625, sz, k_scale],
+                                        rot_color: [
+                                            s_ang,
+                                            0.42 + r1 * 0.14,
+                                            0.68 + r0 * 0.14,
+                                            0.46 + r1 * 0.14,
+                                        ],
+                                    },
+                                ));
+                            }
+                        }
+                        if coral_patch > 0.64 && r1 >= 0.68 {
+                            out.entries.push((
+                                SPECIES_BOULDER,
+                                FloraInstance {
+                                    pos_scale: [wx, h - 0.16, wz, 1.0 + r0 * 0.65],
+                                    rot_color: [yaw, 0.50, 0.62, 0.66],
+                                },
+                            ));
+                            let cx = wx + yaw.cos() * 0.68;
+                            let cz = wz + yaw.sin() * 0.68;
+                            let ch = sample_landscape_height_m(cx, cz, seed);
+                            if ch < LANDSCAPE_WATER_Y_M - 2.0 {
+                                out.entries.push((
+                                    SPECIES_CORAL,
+                                    FloraInstance {
+                                        pos_scale: [cx, ch - 0.0625, cz, 1.05 + r1 * 0.40],
+                                        rot_color: [yaw + 1.1, 0.64, 0.58, 0.28],
+                                    },
+                                ));
+                            }
                         }
                     }
                 }
