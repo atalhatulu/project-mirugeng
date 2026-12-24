@@ -159,9 +159,13 @@ pub fn generate_landscape_chunk_with_seabed_cull(
     if base_y > max_h.max(max_water_y) + sky_margin && !in_sky_band {
         return chunk;
     }
+    // Tamamen katman taşı (bedrock) altındaki chunk'ları sıfır üçgenle doldur
+    if !in_sky_band && base_y + chunk_m <= crate::caves::BEDROCK_TOP_Y_M {
+        return PaddedChunk::new_filled(material::BEDROCK);
+    }
     let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
     let underground_skip = is_below_skipped(base_y + chunk_m);
-    if underground_skip && !in_sky_band {
+    if underground_skip && !in_sky_band && !caves_allowed {
         return if fill_underground_stone {
             PaddedChunk::new_filled(material::STONE)
         } else {
@@ -180,8 +184,8 @@ pub fn generate_landscape_chunk_with_seabed_cull(
     }
     // Alttaki chunk atlandıysa (veya taban dışıysa), bu chunk'ın en alt yüzeyini (-Y) kapat ki
     // yeraltından yukarı bakınca dağların içi tek taraflı saydam görünüp gökyüzü sızdırmasın!
-    let seal_bottom = !fill_underground_stone && is_below_skipped(base_y);
-    let _ = (min_h, min_water_y, detail_flora, caves_allowed);
+    let seal_bottom = !fill_underground_stone && !caves_allowed && is_below_skipped(base_y);
+    let _ = (min_h, min_water_y, detail_flora);
 
     // 2. Saf arazi, kaya katmanları, sahil ve su
     if base_y - voxel_m <= max_h.max(max_water_y) {
@@ -390,6 +394,16 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                 for ly in min_ly..=max_ly {
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
+                        if crate::caves::is_bedrock(wx, wy, wz, seed) {
+                            chunk.set(lx, ly, lz, material::BEDROCK);
+                            continue;
+                        }
+                        if caves_allowed
+                            && voxel_m <= 0.55
+                            && crate::caves::is_cave_air(wx, wy, wz, surf_h, local_water_y, seed)
+                        {
+                            continue;
+                        }
                         let depth = surf_h - wy;
                         let mat = if surf_h < local_water_y - 0.35 && depth < 2.2 {
                             let bed_n = vnoise2(wx * 0.055 + 9.2, wz * 0.055 - 14.7, seed ^ 0x4B2E)
@@ -689,7 +703,14 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                         } else {
                             material::DIRT
                         };
-                        let mat = if mat == material::STONE {
+                        let mat = if (mat == material::STONE || mat == material::BASALT)
+                            && (depth > surf_thick.max(2.0) || wy < -36.0)
+                        {
+                            crate::caves::underground_rock_material(wx, wy, wz, seed)
+                        } else {
+                            mat
+                        };
+                        let mat = if mat == material::STONE || mat == material::DEEPSLATE {
                             maybe_ore_vein(wx, wy, wz, depth, slope, seed).unwrap_or(mat)
                         } else {
                             mat

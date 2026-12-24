@@ -153,7 +153,7 @@ impl InfiniteChunkStreamer {
                 let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
                 let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
                 let detail_flora = lod == 0;
-                let _ = job.caves_allowed;
+                let allow_caves = job.caves_allowed || (lod <= 1 && job.underground == 0);
                 let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let padded = crate::terrain_gen::generate_landscape_chunk_with_seabed_cull(
                         cx,
@@ -163,7 +163,7 @@ impl InfiniteChunkStreamer {
                         seed,
                         detail_flora,
                         lod == 0, // LOD 0 yeraltı taşı dolu üretilir: kazma/sürtmede mavi chunk boşluğu 0!
-                        false, // Eski prosedürel yer altı mağaraları kapalı (kazılan yerler dolu kaya kalır)
+                        allow_caves,
                         job.seabed_cull_y,
                     );
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);

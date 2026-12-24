@@ -296,10 +296,13 @@
         assert_eq!(world.get_voxel(16, 10, 16), material::AIR);
         assert_eq!(world.get_voxel(21, 10, 16), material::DIRT);
 
-        // Taban kayası (vy = 0) y = 0 hizasında sürtünmede bile korunmalı
+        // Katman taşı (BEDROCK) sürtünmede bile korunmalı
+        if let Some(ch0) = world.chunks.get_mut(&(0, 0, 0)) {
+            ch0.set(16 + 1, 1, 16 + 1, material::BEDROCK);
+        }
         let low_origin = Vec3::new(8.0, 0.0, 12.0) * MICRO_VOXEL_M;
         let _ = world.erode_side_face_f64(low_origin, size_m, Vec3::X, 3, true);
-        assert_eq!(world.get_voxel(16, 0, 16), material::DIRT);
+        assert_eq!(world.get_voxel(16, 0, 16), material::BEDROCK);
 
         // Su ve sert taş (can_erode_stone = false) korunmalı
         let mut ch2 = PaddedChunk::new_empty();

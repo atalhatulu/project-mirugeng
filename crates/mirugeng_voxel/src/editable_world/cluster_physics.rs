@@ -1907,7 +1907,10 @@ impl EditableMicroWorld {
                         break;
                     }
                     let m = self.get_voxel(vx, vy, vz);
-                    if m == material::AIR || m == material::WATER {
+                    if m == material::AIR
+                        || m == material::WATER
+                        || Self::is_unbreakable_material(m)
+                    {
                         continue;
                     }
                     if is_hard_rock(m) && !can_erode_stone {
@@ -2050,8 +2053,8 @@ impl EditableMicroWorld {
             }
             let by = face_y + v;
             let bvy = (by * inv_vox_d).floor() as i32;
-            // Y <= 0.0625 m taban kayasını koru
-            if bvy <= 0 {
+            // Katman taşı (bedrock) tabanını koru (`-128.0 m`)
+            if bvy < crate::caves::MIN_EDITABLE_VOX_Y {
                 continue;
             }
             let nv = (v / hy).clamp(-1.5, 1.5);
@@ -2112,7 +2115,10 @@ impl EditableMicroWorld {
                     let vx = (px * inv_vox_d).floor() as i32;
                     let vz = (pz * inv_vox_d).floor() as i32;
                     let m = self.get_voxel(vx, bvy, vz);
-                    if m == material::AIR || m == material::WATER {
+                    if m == material::AIR
+                        || m == material::WATER
+                        || Self::is_unbreakable_material(m)
+                    {
                         continue;
                     }
                     if is_hard_rock(m) && !can_erode_stone {

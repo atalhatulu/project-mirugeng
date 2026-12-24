@@ -5,12 +5,18 @@
 //! - Biyom-uyumlu deterministik bitki örtüsü / orman dağıtıcısı (`biome_gen`).
 
 pub mod biome_gen;
+pub mod caves;
 pub mod chunk_streamer;
 pub mod editable_world;
 pub mod greedy_mesher;
 pub mod sky_islands;
 pub mod terrain_gen;
 pub mod terrain_noise;
+
+pub use caves::{
+    is_bedrock, is_cave_air, underground_rock_material, BEDROCK_TOP_Y_M, DEEPSLATE_START_Y_M,
+    MIN_EDITABLE_VOX_Y,
+};
 
 pub use editable_world::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, ChunkVoxelDelta,
@@ -105,6 +111,8 @@ pub mod material {
     pub const TREE_WILLOW_BRANCH: u8 = 49;
     pub const COAL_ORE: u8 = 50;
     pub const IRON_ORE: u8 = 51;
+    pub const BEDROCK: u8 = 52;
+    pub const DEEPSLATE: u8 = 53;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -139,6 +147,16 @@ pub mod material {
                 density_kg_m3: 3400.0,
                 hardness: 7.8,
                 toughness: 2.1,
+            },
+            BEDROCK => MaterialProps {
+                density_kg_m3: 4200.0,
+                hardness: 100.0,
+                toughness: 100.0,
+            },
+            DEEPSLATE => MaterialProps {
+                density_kg_m3: 3050.0,
+                hardness: 8.6,
+                toughness: 2.4,
             },
             RED_SANDSTONE => MaterialProps {
                 density_kg_m3: 2250.0,
@@ -288,6 +306,8 @@ pub mod material {
             STONE | MOSS_STONE => "TAS",
             COAL_ORE => "KOMUR",
             IRON_ORE => "DEMIR",
+            BEDROCK => "KATMAN TASI",
+            DEEPSLATE => "DERIN KAYRAK",
             BASALT => "BAZALT",
             RED_SANDSTONE => "KUMTASI",
             SAND | VOLCANIC_SAND => "KUM",
@@ -363,6 +383,8 @@ pub mod material {
             TREE_WILLOW_BRANCH => "TREE_WILLOW_BRANCH",
             COAL_ORE => "COAL_ORE",
             IRON_ORE => "IRON_ORE",
+            BEDROCK => "BEDROCK",
+            DEEPSLATE => "DEEPSLATE",
             _ => "UNKNOWN",
         }
     }

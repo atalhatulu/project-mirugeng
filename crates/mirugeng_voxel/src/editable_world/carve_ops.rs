@@ -223,12 +223,19 @@ impl EditableMicroWorld {
     }
 
     #[inline]
+    pub fn is_unbreakable_material(m: u8) -> bool {
+        m == material::BEDROCK
+    }
+
+    #[inline]
     pub fn is_hard_rock_material(m: u8) -> bool {
         matches!(
             m,
             material::STONE
                 | material::MOSS_STONE
                 | material::BASALT
+                | material::DEEPSLATE
+                | material::BEDROCK
                 | material::RED_SANDSTONE
                 | material::PACKED_ICE
                 | material::ICE_CORE
@@ -258,8 +265,8 @@ impl EditableMicroWorld {
         let cs = GREEDY_CHUNK_SIZE as i32;
         let min_vx = min_v[0].min(max_v[0]);
         let max_vx = min_v[0].max(max_v[0]);
-        // Y <= 0.0 m ana kaya (bedrock) tabanı korunur.
-        let min_vy = min_v[1].min(max_v[1]).max(1);
+        // Katman taşı (bedrock) tabanı korunur (`-128.0 m`).
+        let min_vy = min_v[1].min(max_v[1]).max(crate::caves::MIN_EDITABLE_VOX_Y);
         let max_vy = min_v[1].max(max_v[1]);
         let min_vz = min_v[2].min(max_v[2]);
         let max_vz = min_v[2].max(max_v[2]);
@@ -322,7 +329,10 @@ impl EditableMicroWorld {
                                 scanned_voxels += 1;
                                 let vx = base_x + lx as i32;
                                 let m = ch.get(lx + 1, ly + 1, lz + 1);
-                                if m == material::AIR || m == material::WATER {
+                                if m == material::AIR
+                                    || m == material::WATER
+                                    || Self::is_unbreakable_material(m)
+                                {
                                     continue;
                                 }
                                 if soft_only && Self::is_hard_rock_material(m) {
@@ -445,8 +455,8 @@ impl EditableMicroWorld {
 
         let min_vx = cvx - r_vox;
         let max_vx = cvx + r_vox;
-        // Y <= 0.0 m ana kaya (bedrock) tabanı: boşluğa düşmeyi önlemek için kazılamaz
-        let min_vy = (cvy - r_vox).max(1);
+        // Katman taşı (bedrock) tabanı (`-128.0 m`): boşluğa düşmeyi önlemek için kazılamaz
+        let min_vy = (cvy - r_vox).max(crate::caves::MIN_EDITABLE_VOX_Y);
         let max_vy = cvy + r_vox;
         let min_vz = cvz - r_vox;
         let max_vz = cvz + r_vox;
@@ -515,7 +525,10 @@ impl EditableMicroWorld {
                                             continue;
                                         }
                                         let m = ch.get(lx + 1, ly + 1, lz + 1);
-                                        if m == material::AIR || m == material::WATER {
+                                        if m == material::AIR
+                                            || m == material::WATER
+                                            || Self::is_unbreakable_material(m)
+                                        {
                                             continue;
                                         }
                                         if is_hard_rock(m) && !can_carve_stone {
@@ -671,7 +684,7 @@ impl EditableMicroWorld {
 
         let is_hard_rock = Self::is_hard_rock_material;
 
-        let min_vy_c = min_vy.max(1);
+        let min_vy_c = min_vy.max(crate::caves::MIN_EDITABLE_VOX_Y);
         if min_vy_c <= max_vy {
             let cx0 = min_vx.div_euclid(cs);
             let cx1 = max_vx.div_euclid(cs);
@@ -719,7 +732,10 @@ impl EditableMicroWorld {
                                             continue;
                                         }
                                         let m = ch.get(lx + 1, ly + 1, lz + 1);
-                                        if m == material::AIR || m == material::WATER {
+                                        if m == material::AIR
+                                            || m == material::WATER
+                                            || Self::is_unbreakable_material(m)
+                                        {
                                             continue;
                                         }
                                         if is_hard_rock(m) && !can_carve_stone {

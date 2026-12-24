@@ -1184,9 +1184,16 @@ impl EditableMicroWorld {
         let wx = (vx as f32 + 0.5) * MICRO_VOXEL_M;
         let wy = (vy as f32 + 0.5) * MICRO_VOXEL_M;
         let wz = (vz as f32 + 0.5) * MICRO_VOXEL_M;
+        if crate::caves::is_bedrock(wx, wy, wz, self.seed) {
+            return material::BEDROCK;
+        }
         let (h, _, local_water_y) = sample_landscape_full_m(wx, wz, self.seed);
         if wy <= h {
-            material::STONE
+            if crate::caves::is_cave_air(wx, wy, wz, h, local_water_y, self.seed) {
+                material::AIR
+            } else {
+                crate::caves::underground_rock_material(wx, wy, wz, self.seed)
+            }
         } else if wy <= local_water_y {
             material::WATER
         } else if let Some(sky) = crate::sky_islands::sample_sky_island_at(wx, wz, self.seed) {

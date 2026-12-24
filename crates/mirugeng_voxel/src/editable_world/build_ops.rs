@@ -18,7 +18,7 @@ impl EditableMicroWorld {
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i64;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i64 - 1).max(x0);
-        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i64).max(1);
+        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i64).max(crate::caves::MIN_EDITABLE_VOX_Y as i64);
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i64 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i64;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i64 - 1).max(z0);
@@ -33,7 +33,7 @@ impl EditableMicroWorld {
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i64;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i64 - 1).max(x0);
-        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i64).max(1);
+        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i64).max(crate::caves::MIN_EDITABLE_VOX_Y as i64);
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i64 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i64;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i64 - 1).max(z0);
@@ -120,7 +120,7 @@ impl EditableMicroWorld {
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i32;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i32 - 1).max(x0);
-        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i32).max(1);
+        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i32).max(crate::caves::MIN_EDITABLE_VOX_Y);
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i32;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i32 - 1).max(z0);
@@ -166,7 +166,7 @@ impl EditableMicroWorld {
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (min_m.x.min(max_m.x) * inv).floor() as i32;
         let x1 = ((min_m.x.max(max_m.x) * inv).ceil() as i32 - 1).max(x0);
-        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i32).max(1);
+        let y0 = ((min_m.y.min(max_m.y) * inv).floor() as i32).max(crate::caves::MIN_EDITABLE_VOX_Y);
         let y1 = ((min_m.y.max(max_m.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (min_m.z.min(max_m.z) * inv).floor() as i32;
         let z1 = ((min_m.z.max(max_m.z) * inv).ceil() as i32 - 1).max(z0);
@@ -207,7 +207,7 @@ impl EditableMicroWorld {
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (bmin.x.min(bmax.x) * inv).floor() as i32;
         let x1 = ((bmin.x.max(bmax.x) * inv).ceil() as i32 - 1).max(x0);
-        let y0 = ((bmin.y.min(bmax.y) * inv).floor() as i32).max(1);
+        let y0 = ((bmin.y.min(bmax.y) * inv).floor() as i32).max(crate::caves::MIN_EDITABLE_VOX_Y);
         let y1 = ((bmin.y.max(bmax.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (bmin.z.min(bmax.z) * inv).floor() as i32;
         let z1 = ((bmin.z.max(bmax.z) * inv).ceil() as i32 - 1).max(z0);
@@ -341,7 +341,7 @@ impl EditableMicroWorld {
         let inv = 1.0 / MICRO_VOXEL_M as f64;
         let x0 = (bmin.x.min(bmax.x) * inv).floor() as i32;
         let x1 = ((bmin.x.max(bmax.x) * inv).ceil() as i32 - 1).max(x0);
-        let y0 = ((bmin.y.min(bmax.y) * inv).floor() as i32).max(1);
+        let y0 = ((bmin.y.min(bmax.y) * inv).floor() as i32).max(crate::caves::MIN_EDITABLE_VOX_Y);
         let y1 = ((bmin.y.max(bmax.y) * inv).ceil() as i32 - 1).max(y0);
         let z0 = (bmin.z.min(bmax.z) * inv).floor() as i32;
         let z1 = ((bmin.z.max(bmax.z) * inv).ceil() as i32 - 1).max(z0);
@@ -490,7 +490,7 @@ impl EditableMicroWorld {
         let mut undo: Vec<(i32, i32, i32, u8)> = Vec::new();
         let mut placed = 0usize;
         let cs = GREEDY_CHUNK_SIZE as i32;
-        let y0_c = y0.max(1);
+        let y0_c = y0.max(crate::caves::MIN_EDITABLE_VOX_Y);
         if y0_c <= y1 {
             let cx0 = x0.div_euclid(cs);
             let cx1 = x1.div_euclid(cs);
@@ -611,7 +611,7 @@ impl EditableMicroWorld {
         let mut placed = 0usize;
         let cs = GREEDY_CHUNK_SIZE as i32;
         let vox_d = MICRO_VOXEL_M as f64;
-        let y0_c = y0.max(1);
+        let y0_c = y0.max(crate::caves::MIN_EDITABLE_VOX_Y);
 
         if y0_c <= y1 {
             let cx0 = x0.div_euclid(cs);
