@@ -111,10 +111,12 @@ impl PlayerController {
         }
     }
 
+    #[allow(dead_code)]
     pub fn add_fall_trauma(&mut self, amount: f32) {
         self.trauma_fall = (self.trauma_fall + amount).clamp(0.0, 1.0);
     }
 
+    #[allow(dead_code)]
     pub fn add_impact_trauma(&mut self, amount: f32) {
         self.trauma_impact = (self.trauma_impact + amount).clamp(0.0, 1.0);
     }
