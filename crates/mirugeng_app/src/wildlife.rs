@@ -5,6 +5,8 @@
 
 use glam::Vec3;
 use mirugeng_render::flora::FloraInstance;
+use mirugeng_voxel::biome_gen::BiomeId;
+use mirugeng_voxel::terrain_noise::sample_biome_at;
 use mirugeng_voxel::{sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M};
 
 pub const SPECIES_ANIMAL_RABBIT: usize = 73;
@@ -23,7 +25,105 @@ const MAX_LAND_ANIMALS: usize = 18;
 const MAX_FISH: usize = 24;
 const MAX_WOLVES: usize = 4;
 const MAX_GOLEMS: usize = 2;
+const MAX_TUNDRA_WOLVES: usize = 6;
+const MAX_DESERT_GOLEMS: usize = 4;
+const DESERT_OASIS_MAX_H_OFFSET_M: f32 = 4.0;
 const HOSTILE_DAY_DESPAWN_DIST_M: f32 = 55.0;
+
+/// Biome-authentic land animal selector.
+/// Returns `None` when the biome/elevation should remain sparse/empty (e.g. open desert dunes).
+pub fn pick_land_animal_for_biome(biome: BiomeId, h: f32, roll: f32) -> Option<WildlifeKind> {
+    let r = roll.clamp(0.0, 0.9999);
+    match biome {
+        BiomeId::Tundra => {
+            // Deep snow: winter rabbits and deer only; NO cows/sheep.
+            if r < 0.65 {
+                Some(WildlifeKind::Rabbit)
+            } else {
+                Some(WildlifeKind::Deer)
+            }
+        }
+        BiomeId::Desert => {
+            // Sparse oasis-only wildlife (rabbits/sheep near water); NO deer/cows on open dunes.
+            if h <= LANDSCAPE_WATER_Y_M + DESERT_OASIS_MAX_H_OFFSET_M {
+                if r < 0.55 {
+                    Some(WildlifeKind::Rabbit)
+                } else {
+                    Some(WildlifeKind::Sheep)
+                }
+            } else {
+                None
+            }
+        }
+        BiomeId::Plains => {
+            // Rich pastoral herds: sheep, cows, rabbits, occasional deer.
+            if r < 0.35 {
+                Some(WildlifeKind::Sheep)
+            } else if r < 0.65 {
+                Some(WildlifeKind::Cow)
+            } else if r < 0.85 {
+                Some(WildlifeKind::Rabbit)
+            } else {
+                Some(WildlifeKind::Deer)
+            }
+        }
+        BiomeId::Taiga => {
+            // Conifer forest: deer and rabbits.
+            if r < 0.55 {
+                Some(WildlifeKind::Deer)
+            } else {
+                Some(WildlifeKind::Rabbit)
+            }
+        }
+        _ => {
+            if r < 0.34 {
+                Some(WildlifeKind::Sheep)
+            } else if r < 0.50 {
+                Some(WildlifeKind::Cow)
+            } else if r < 0.67 {
+                Some(WildlifeKind::Deer)
+            } else {
+                Some(WildlifeKind::Rabbit)
+            }
+        }
+    }
+}
+
+/// Biome-aware coat tint. Tundra rabbits receive a bright snowy-white winter coat.
+pub fn biome_animal_tint(kind: WildlifeKind, biome: BiomeId, t: f32) -> [f32; 3] {
+    match kind {
+        WildlifeKind::Rabbit if biome == BiomeId::Tundra => {
+            [1.24 + t * 0.12, 1.28 + t * 0.12, 1.34 + t * 0.12]
+        }
+        WildlifeKind::Deer if biome == BiomeId::Tundra => {
+            [1.04 + t * 0.10, 1.03 + t * 0.10, 1.06 + t * 0.10]
+        }
+        WildlifeKind::Rabbit => [0.92 + t * 0.14, 0.90 + t * 0.12, 0.88 + t * 0.12],
+        WildlifeKind::Deer => [0.92 + t * 0.14, 0.88 + t * 0.12, 0.84 + t * 0.12],
+        WildlifeKind::Sheep => [0.94 + t * 0.08, 0.93 + t * 0.08, 0.90 + t * 0.08],
+        WildlifeKind::Cow => [0.93 + t * 0.10, 0.91 + t * 0.10, 0.89 + t * 0.10],
+        WildlifeKind::Wolf if biome == BiomeId::Tundra => {
+            [1.08 + t * 0.12, 1.10 + t * 0.12, 1.16 + t * 0.12]
+        }
+        WildlifeKind::Wolf => [0.92 + t * 0.14, 0.92 + t * 0.14, 0.94 + t * 0.12],
+        WildlifeKind::StoneGolem if biome == BiomeId::Desert => {
+            [1.08 + t * 0.14, 0.96 + t * 0.12, 0.78 + t * 0.12]
+        }
+        WildlifeKind::StoneGolem => [0.90 + t * 0.16, 0.91 + t * 0.15, 0.90 + t * 0.15],
+        WildlifeKind::Fish => [1.0, 1.0, 1.0],
+    }
+}
+
+/// Nighttime hostile population caps `(max_wolves, max_golems)` for a biome.
+#[inline]
+pub fn hostile_caps_for_biome(biome: BiomeId) -> (usize, usize) {
+    match biome {
+        BiomeId::Tundra => (MAX_TUNDRA_WOLVES, MAX_GOLEMS),
+        BiomeId::Desert => (MAX_WOLVES, MAX_DESERT_GOLEMS),
+        BiomeId::Taiga => (MAX_WOLVES + 1, MAX_GOLEMS),
+        _ => (MAX_WOLVES, MAX_GOLEMS),
+    }
+}
 
 const LOOT_RABBIT: [(usize, u32); 1] = [(crate::catalog::ITEM_RAW_MEAT, 1)];
 const LOOT_FISH: [(usize, u32); 1] = [(crate::catalog::ITEM_RAW_MEAT, 1)];
@@ -331,22 +431,13 @@ impl WildlifeSystem {
             if ((hx - h).abs() + (hz - h).abs()) * 0.5 > 0.45 {
                 continue;
             }
-            let kind = match land_count % 6 {
-                0 => WildlifeKind::Sheep,
-                1 => WildlifeKind::Cow,
-                2 => WildlifeKind::Deer,
-                3 => WildlifeKind::Sheep,
-                4 => WildlifeKind::Rabbit,
-                _ => WildlifeKind::Rabbit,
+            let biome = sample_biome_at(wx, wz, seed);
+            let roll = self.next_f32();
+            let Some(kind) = pick_land_animal_for_biome(biome, h, roll) else {
+                continue;
             };
             let t = self.next_f32();
-            let tint = match kind {
-                WildlifeKind::Rabbit => [0.92 + t * 0.14, 0.90 + t * 0.12, 0.88 + t * 0.12],
-                WildlifeKind::Deer => [0.92 + t * 0.14, 0.88 + t * 0.12, 0.84 + t * 0.12],
-                WildlifeKind::Sheep => [0.94 + t * 0.08, 0.93 + t * 0.08, 0.90 + t * 0.08],
-                WildlifeKind::Cow => [0.93 + t * 0.10, 0.91 + t * 0.10, 0.89 + t * 0.10],
-                WildlifeKind::Fish | WildlifeKind::Wolf | WildlifeKind::StoneGolem => [1.0, 1.0, 1.0],
-            };
+            let tint = biome_animal_tint(kind, biome, t);
             let yaw = self.next_f32() * std::f32::consts::TAU;
             let timer = 1.5 + self.next_f32() * 4.0;
             let bob_phase = self.next_f32() * std::f32::consts::TAU;
@@ -516,7 +607,10 @@ impl WildlifeSystem {
                 _ => {}
             }
         }
-        if wolves >= MAX_WOLVES && golems >= MAX_GOLEMS {
+        let seed = self.last_seed.unwrap_or(mirugeng_voxel::DEFAULT_WORLD_SEED);
+        let player_biome = sample_biome_at(player_pos.x, player_pos.z, seed);
+        let (max_wolves, max_golems) = hostile_caps_for_biome(player_biome);
+        if wolves >= max_wolves && golems >= max_golems {
             return;
         }
         let (lk_x, lk_z) = blueprint.to_world(blueprint.lake.0, blueprint.lake.1);
@@ -552,11 +646,8 @@ impl WildlifeSystem {
                     }
                 }
                 let t = self.next_f32();
-                let tint = match kind {
-                    WildlifeKind::Wolf => [0.92 + t * 0.14, 0.92 + t * 0.14, 0.94 + t * 0.12],
-                    WildlifeKind::StoneGolem => [0.90 + t * 0.16, 0.91 + t * 0.15, 0.90 + t * 0.15],
-                    _ => [1.0, 1.0, 1.0],
-                };
+                let spawn_biome = sample_biome_at(wx, wz, seed);
+                let tint = biome_animal_tint(kind, spawn_biome, t);
                 let yaw = self.next_f32() * std::f32::consts::TAU;
                 let timer = 1.5 + self.next_f32() * 3.0;
                 let bob_phase = self.next_f32() * std::f32::consts::TAU;
@@ -579,13 +670,13 @@ impl WildlifeSystem {
             false
         };
 
-        while wolves < MAX_WOLVES {
+        while wolves < max_wolves {
             if !try_spawn(WildlifeKind::Wolf, 20.0, 48.0, LIGHT_FEAR_RADIUS_M) {
                 break;
             }
             wolves += 1;
         }
-        while golems < MAX_GOLEMS {
+        while golems < max_golems {
             if !try_spawn(WildlifeKind::StoneGolem, 24.0, 56.0, LIGHT_FEAR_RADIUS_M + 3.0) {
                 break;
             }
@@ -1153,11 +1244,16 @@ mod tests {
 
         let mut saw_sheep = false;
         let mut saw_cow = false;
+        let center_biome = sample_biome_at(center.x, center.z, DEFAULT_WORLD_SEED);
+        let mut saw_any_land = false;
         for e in &sys.entities {
             if e.kind == WildlifeKind::Sheep {
                 saw_sheep = true;
             } else if e.kind == WildlifeKind::Cow {
                 saw_cow = true;
+            }
+            if e.kind != WildlifeKind::Fish {
+                saw_any_land = true;
             }
             let h = sample_landscape_height_m(e.pos.x, e.pos.z, DEFAULT_WORLD_SEED);
             match e.kind {
@@ -1177,8 +1273,11 @@ mod tests {
                 }
             }
         }
-        assert!(saw_sheep, "should spawn at least one sheep");
-        assert!(saw_cow, "should spawn at least one cow");
+        assert!(saw_any_land, "should spawn at least one land animal");
+        if matches!(center_biome, BiomeId::Plains) {
+            assert!(saw_sheep, "should spawn at least one sheep in Plains");
+            assert!(saw_cow, "should spawn at least one cow in Plains");
+        }
     }
 
     #[test]
@@ -1409,7 +1508,9 @@ mod tests {
             "hostiles must not spawn during daytime"
         );
 
-        // Nighttime spawns up to cap (4 wolves, 2 golems).
+        // Nighttime spawns up to biome-authentic cap.
+        let (expected_wolves, expected_golems) =
+            hostile_caps_for_biome(sample_biome_at(player.x, player.z, DEFAULT_WORLD_SEED));
         let _ = sys.update_with_threats(0.05, player, true, &[], &bp, flat_h);
         let wolves = sys.entities.iter().filter(|e| e.kind == WildlifeKind::Wolf).count();
         let golems = sys
@@ -1417,8 +1518,8 @@ mod tests {
             .iter()
             .filter(|e| e.kind == WildlifeKind::StoneGolem)
             .count();
-        assert_eq!(wolves, MAX_WOLVES, "expected {MAX_WOLVES} wolves at night");
-        assert_eq!(golems, MAX_GOLEMS, "expected {MAX_GOLEMS} golems at night");
+        assert_eq!(wolves, expected_wolves, "expected {expected_wolves} wolves at night");
+        assert_eq!(golems, expected_golems, "expected {expected_golems} golems at night");
     }
 
     #[test]
@@ -1536,5 +1637,51 @@ mod tests {
         let flat_h = |_x: f32, _z: f32| LANDSCAPE_WATER_Y_M + 8.0;
         assert!(sys.update_with_threats(f32::NAN, Vec3::ZERO, true, &[], &bp, flat_h).is_empty());
         assert!(sys.update_with_threats(0.05, Vec3::splat(f32::NAN), true, &[], &bp, flat_h).is_empty());
+    }
+
+    #[test]
+    fn test_biome_wildlife_selection_and_tints() {
+        let high_ground = LANDSCAPE_WATER_Y_M + 12.0;
+        let oasis_ground = LANDSCAPE_WATER_Y_M + 2.5;
+
+        // Tundra: rabbits & deer only, never sheep/cows; bright winter rabbit tint.
+        for i in 0..20 {
+            let r = i as f32 / 20.0;
+            let k = pick_land_animal_for_biome(BiomeId::Tundra, high_ground, r).unwrap();
+            assert!(matches!(k, WildlifeKind::Rabbit | WildlifeKind::Deer));
+        }
+        let snow_rabbit = biome_animal_tint(WildlifeKind::Rabbit, BiomeId::Tundra, 0.5);
+        assert!(snow_rabbit[0] > 1.2 && snow_rabbit[2] > 1.3);
+
+        // Desert: empty on open dunes, sparse rabbits/sheep near oasis water.
+        for i in 0..10 {
+            let r = i as f32 / 10.0;
+            assert!(pick_land_animal_for_biome(BiomeId::Desert, high_ground, r).is_none());
+            let oasis = pick_land_animal_for_biome(BiomeId::Desert, oasis_ground, r).unwrap();
+            assert!(matches!(oasis, WildlifeKind::Rabbit | WildlifeKind::Sheep));
+        }
+
+        // Plains: includes sheep, cow, rabbit, and deer.
+        let plains_set: Vec<_> = [0.1, 0.5, 0.75, 0.95]
+            .into_iter()
+            .map(|r| pick_land_animal_for_biome(BiomeId::Plains, high_ground, r).unwrap())
+            .collect();
+        assert!(plains_set.contains(&WildlifeKind::Sheep));
+        assert!(plains_set.contains(&WildlifeKind::Cow));
+        assert!(plains_set.contains(&WildlifeKind::Rabbit));
+        assert!(plains_set.contains(&WildlifeKind::Deer));
+
+        // Taiga: deer and rabbits only.
+        for i in 0..20 {
+            let r = i as f32 / 20.0;
+            let k = pick_land_animal_for_biome(BiomeId::Taiga, high_ground, r).unwrap();
+            assert!(matches!(k, WildlifeKind::Deer | WildlifeKind::Rabbit));
+        }
+
+        // Hostile caps: Tundra gets extra wolves, Desert gets extra stone golems.
+        let (tw, tg) = hostile_caps_for_biome(BiomeId::Tundra);
+        let (dw, dg) = hostile_caps_for_biome(BiomeId::Desert);
+        assert!(tw > MAX_WOLVES && tg == MAX_GOLEMS);
+        assert!(dg > MAX_GOLEMS && dw == MAX_WOLVES);
     }
 }
