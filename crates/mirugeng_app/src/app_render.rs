@@ -2326,6 +2326,40 @@ impl MirugengApp {
             || self.open_station.is_open()
             || self.mode_wheel.open;
         let _ = state.pipeline.ensure_extent(&state.ctx);
+        let effective_covered = if !self.pending_gpu_chunk_uploads.is_empty()
+            || !self.pending_lod0_remesh.is_empty()
+        {
+            let mut set = (*self.covered_parents).clone();
+            for entry in &self.pending_gpu_chunk_uploads {
+                let (mut lod, mut cx, mut cy, mut cz) = entry.0;
+                if cx <= -900_000 {
+                    continue;
+                }
+                while lod + 1 < mirugeng_voxel::LOD_COUNT as u8 {
+                    lod += 1;
+                    cx = cx.div_euclid(2);
+                    cy = cy.div_euclid(2);
+                    cz = cz.div_euclid(2);
+                    set.remove(&(lod, cx, cy, cz));
+                }
+            }
+            for &(mut cx, mut cy, mut cz) in &self.pending_lod0_remesh {
+                let mut lod = 0u8;
+                while lod + 1 < mirugeng_voxel::LOD_COUNT as u8 {
+                    lod += 1;
+                    cx = cx.div_euclid(2);
+                    cy = cy.div_euclid(2);
+                    cz = cz.div_euclid(2);
+                    set.remove(&(lod, cx, cy, cz));
+                }
+            }
+            Some(set)
+        } else {
+            None
+        };
+        let covered_ref = effective_covered
+            .as_ref()
+            .unwrap_or(&self.covered_parents);
         let t_rec = Instant::now();
         self.last_stats = state.pipeline.record_and_blit(
             &state.ctx,
@@ -2335,7 +2369,7 @@ impl MirugengApp {
             cull_cam,
             cull_vp,
             light_vps,
-            &self.covered_parents,
+            covered_ref,
             wireframe,
             eff_shadows,
             eff_clouds,

@@ -1091,6 +1091,16 @@ impl MirugengApp {
                     consider(prev_max[axis] - bmin[axis]);
                 }
             }
+            let cur_center = (bmin + bmax) * 0.5;
+            for plan in &self.build.ghost_plans {
+                let p_center = (plan.bmin + plan.bmax) * 0.5;
+                if (p_center - cur_center).length_squared() <= 144.0 {
+                    consider(plan.bmin[axis] - bmin[axis]);
+                    consider(plan.bmax[axis] - bmax[axis]);
+                    consider(plan.bmin[axis] - bmax[axis]);
+                    consider(plan.bmax[axis] - bmin[axis]);
+                }
+            }
 
             if let Some(shift) = best_shift {
                 bmin[axis] += shift;
@@ -1872,18 +1882,7 @@ impl MirugengApp {
         } else {
             let eye = self.player.eye_position_f64();
             let (fwd, _, _) = self.player.basis();
-            let hit_idx = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0).map(|(i, _)| i);
-            let chosen = hit_idx.or_else(|| {
-                self.build
-                    .ghost_plans
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| (i, ((p.bmin + p.bmax) * 0.5 - eye).length()))
-                    .filter(|&(_, d)| d <= 18.0)
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .map(|(i, _)| i)
-            });
-            let Some(idx) = chosen else {
+            let Some(idx) = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0).map(|(i, _)| i) else {
                 return false;
             };
             vec![idx]
@@ -3159,6 +3158,7 @@ impl MirugengApp {
                 ramp_yaw: self.build.ramp_yaw,
                 ramp_inverted: self.build.ramp_inverted,
             });
+            self.build.last_placed_box = Some((bmin, bmax));
             self.build.paint_cooldown = 0.22;
             self.audio.play(crate::audio::SoundId::UiClick);
             self.toasts.push("HAYALET PLAN EKLENDI (E: DOLDUR)", mirugeng_render::hud::HUD_CYAN);
@@ -4153,6 +4153,7 @@ impl MirugengApp {
                 ramp_yaw: self.build.ramp_yaw,
                 ramp_inverted: self.build.ramp_inverted,
             });
+            self.build.last_placed_box = Some((bmin, bmax));
             self.build.paint_cooldown = 0.22;
             self.audio.play(crate::audio::SoundId::UiClick);
             self.toasts.push("HAYALET PLAN EKLENDI (E: DOLDUR)", mirugeng_render::hud::HUD_CYAN);

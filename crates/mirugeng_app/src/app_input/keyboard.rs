@@ -437,10 +437,8 @@ impl MirugengApp {
                                 }
                             }
                             KeyCode::KeyE => {
-                                let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
-                                    || self.pressed_keys.contains(&KeyCode::ShiftRight);
                                 if self.tool_mode == crate::build_mode::ToolMode::Build
-                                    && self.try_fill_ghost_plans(shift_held)
+                                    && self.try_fill_ghost_plans(false)
                                 {
                                     self.menu_dirty = true;
                                 } else if self.try_interact_bed_under_crosshair() {
