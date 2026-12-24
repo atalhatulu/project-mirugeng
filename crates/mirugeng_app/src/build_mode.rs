@@ -89,6 +89,39 @@ pub struct PlacedDoor {
     pub yaw: u8,
     pub is_open: bool,
     pub undo_edits: Vec<(i32, i32, i32, u8)>,
+    pub open_undo_edits: Vec<(i32, i32, i32, u8)>,
+    pub anim_progress: f32,
+    pub anim_target: f32,
+    pub animating: bool,
+}
+
+impl PlacedDoor {
+    /// Kapı menteşe noktasına (`aabb_min`) göre 90° açılmış haldeki AABB sınırlarını döner.
+    pub fn open_aabb(&self) -> (DVec3, DVec3) {
+        let ext = self.aabb_max - self.aabb_min;
+        let o_min = self.aabb_min;
+        let o_max = DVec3::new(o_min.x + ext.z, o_min.y + ext.y, o_min.z + ext.x);
+        (o_min, o_max)
+    }
+
+    pub fn active_aabb(&self) -> (DVec3, DVec3) {
+        if self.is_open {
+            self.open_aabb()
+        } else {
+            (self.aabb_min, self.aabb_max)
+        }
+    }
+}
+
+/// Hayalet (wireframe) inşa planı.
+#[derive(Debug, Clone)]
+pub struct GhostBuildPlan {
+    pub bmin: DVec3,
+    pub bmax: DVec3,
+    pub shape: BuildShape,
+    pub mat: u8,
+    pub ramp_yaw: u8,
+    pub ramp_inverted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +356,8 @@ pub struct BuildState {
     pub blueprint: Option<BuildBlueprint>,
     pub blueprint_active: bool,
     pub eraser_mode: bool,
+    pub ghost_mode: bool,
+    pub ghost_plans: Vec<GhostBuildPlan>,
     /// `Ctrl+Z` (Geri Al) için son 24 inşa hamlesinin eski voksel ve harcama kayıtları.
     pub undo_stack: Vec<BuildUndoEntry>,
     /// Geri alınan hamleler; yeni bir inşa veya geri al başka bir hamle yapılınca temizlenir.
@@ -351,6 +386,8 @@ impl Default for BuildState {
             blueprint: None,
             blueprint_active: false,
             eraser_mode: false,
+            ghost_mode: false,
+            ghost_plans: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -1542,28 +1579,380 @@ impl MirugengApp {
         self.audio.play(crate::audio::SoundId::UiClick);
     }
 
-    /// İnşa silgisi (`M` veya `Shift + Sol Tık`): bakılan inşa kutusunu temizce kırar ve malzemeyi iade eder.
-    pub(crate) fn perform_build_erase(&mut self) {
-        let Some((hit_pos, hit_normal, _)) = self.raycast_break_target() else {
-            return;
+    /// İnşa edilen bloğun kapladığı AABB içindeki ot/çiçek/mantar gibi yer örtüsünü temizler.
+    pub(crate) fn clear_flora_in_aabb(&mut self, bmin: DVec3, bmax: DVec3) {
+        use mirugeng_render::flora::{
+            SPECIES_BOULDER, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS, SPECIES_LILYPAD,
+            SPECIES_OAK, SPECIES_PINE, SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE,
+            SPECIES_TULIP_CLUSTER,
         };
+        let min_x = (bmin.x - 0.12) as f32;
+        let min_y = (bmin.y - 0.18) as f32;
+        let min_z = (bmin.z - 0.12) as f32;
+        let max_x = (bmax.x + 0.12) as f32;
+        let max_y = (bmax.y + 0.25) as f32;
+        let max_z = (bmax.z + 0.12) as f32;
+        let mut removed_any = false;
+        let mut species_to_check = vec![
+            SPECIES_GRASS,
+            SPECIES_FLOWER,
+            SPECIES_TULIP_CLUSTER,
+            SPECIES_BUSH,
+            SPECIES_OAK,
+            SPECIES_PINE,
+            SPECIES_BOULDER,
+            SPECIES_LILYPAD,
+        ];
+        for sp in SPECIES_PROP_MUSHROOM_BASE..SPECIES_PROP_LOG_BASE {
+            species_to_check.push(sp);
+        }
+        let mut removed_positions = Vec::new();
+        for sp in species_to_check {
+            if sp >= self.flora_lists.len() {
+                continue;
+            }
+            self.flora_lists[sp].retain(|inst| {
+                let x = inst.pos_scale[0];
+                let y = inst.pos_scale[1];
+                let z = inst.pos_scale[2];
+                let inside = x >= min_x
+                    && x <= max_x
+                    && y >= min_y
+                    && y <= max_y
+                    && z >= min_z
+                    && z <= max_z;
+                if inside {
+                    removed_positions.push(Vec3::new(x, y, z));
+                    removed_any = true;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if removed_any {
+            for wp in removed_positions {
+                self.flora_streamer.mark_removed(wp);
+            }
+            if let Some(state) = self.render.as_mut() {
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
+            }
+        }
+    }
+
+    /// Silgi önizlemesi ve silme işlemi için hedeflenen yüzeyin içindeki hizalı blok kutusunu hesaplar.
+    pub(crate) fn resolve_erase_box(&self, hit_pos: DVec3, hit_normal: Vec3) -> (DVec3, DVec3) {
         let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
         let sz_v = self.build.size_m();
-        let (sx, sy, sz) = (sz_v.x, sz_v.y, sz_v.z);
+        let (sx, sy, sz) = (sz_v.x as f64, sz_v.y as f64, sz_v.z as f64);
         let probe = hit_pos - hit_normal.as_dvec3() * (vox * 0.5);
-        let center = glam::DVec3::new(
-            ((probe.x / sx as f64).floor() + 0.5) * sx as f64,
-            ((probe.y / sy as f64).floor() + 0.5) * sy as f64,
-            ((probe.z / sz as f64).floor() + 0.5) * sz as f64,
+        let emin = DVec3::new(
+            (probe.x / sx).floor() * sx,
+            (probe.y / sy).floor() * sy,
+            (probe.z / sz).floor() * sz,
         );
-        let size_m = sx.max(sy).max(sz);
-        let res = self.world.carve_box_async_f64(center, size_m, true);
-        if res.carved_voxels > 0 {
-            let mat = res.dominant_material;
-            let count = res.carved_voxels;
-            if self.game_mode == crate::chat::GameMode::Survival {
-                self.grant_break_drops(mat, count);
+        let emax = DVec3::new(emin.x + sx, emin.y + sy, emin.z + sz);
+        (emin, emax)
+    }
+
+    pub(crate) fn raycast_ghost_plan(&self, eye: DVec3, rd: DVec3, max_dist: f64) -> Option<(usize, f64)> {
+        let mut best: Option<(usize, f64)> = None;
+        for (idx, plan) in self.build.ghost_plans.iter().enumerate() {
+            if let Some(t) = Self::raycast_aabb(eye, rd, plan.bmin, plan.bmax, max_dist) {
+                if best.map_or(true, |(_, bt)| t < bt) {
+                    best = Some((idx, t));
+                }
             }
+        }
+        best
+    }
+
+    pub(crate) fn try_remove_ghost_plan_under_crosshair(&mut self) -> bool {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        let Some((idx, _)) = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0) else {
+            return false;
+        };
+        self.build.ghost_plans.remove(idx);
+        self.build.paint_cooldown = 0.20;
+        self.audio.play(crate::audio::SoundId::UiClick);
+        self.toasts.push("HAYALET PLAN SILINDI", mirugeng_render::hud::HUD_CYAN);
+        self.menu_dirty = true;
+        true
+    }
+
+    /// Hayalet planları oyuncunun elindeki bloklarla greedy şekilde doldurur.
+    pub(crate) fn try_fill_ghost_plans(&mut self, fill_all: bool) -> bool {
+        if self.build.ghost_plans.is_empty() {
+            return false;
+        }
+        let target_indices: Vec<usize> = if fill_all {
+            (0..self.build.ghost_plans.len()).rev().collect()
+        } else {
+            let eye = self.player.eye_position_f64();
+            let (fwd, _, _) = self.player.basis();
+            let Some((idx, _)) = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0) else {
+                return false;
+            };
+            vec![idx]
+        };
+
+        let is_creative = self.game_mode == crate::chat::GameMode::Creative;
+        let exclude = self.player_build_exclude_aabb();
+        let mut filled = 0usize;
+        for idx in target_indices {
+            let Some(plan) = self.build.ghost_plans.get(idx).cloned() else {
+                continue;
+            };
+            let est_voxels = self
+                .build
+                .estimate_preview_voxels(
+                    plan.bmin,
+                    plan.bmax,
+                    plan.shape == BuildShape::Sphere,
+                    false,
+                )
+                .min(mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS + 1);
+            let mat = plan.mat;
+            let item_idx = crate::inventory::item_for_material(mat)
+                .or_else(|| self.build.active_item_idx());
+            if !is_creative {
+                let stock = item_idx
+                    .map(|i| self.inventory.total_voxels_for_item(i))
+                    .unwrap_or(0);
+                if (est_voxels as u64) > stock {
+                    if !fill_all {
+                        let have = crate::inventory::item_amount_for_voxels(stock as usize);
+                        let need = crate::inventory::item_amount_for_voxels(est_voxels);
+                        self.toasts.push(
+                            &format!("YETERSIZ BLOK ({have}/{need})"),
+                            mirugeng_render::hud::HUD_RED,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            let (res, undo) = match plan.shape {
+                BuildShape::Sphere => {
+                    let ext = (plan.bmax - plan.bmin).abs();
+                    let radius = (ext.x.max(ext.y).max(ext.z) * 0.5)
+                        .max(mirugeng_voxel::MICRO_VOXEL_M as f64) as f32;
+                    let c = (plan.bmin + plan.bmax) * 0.5;
+                    self.world.place_sphere_f64_ex(c, radius, mat, exclude)
+                }
+                BuildShape::HollowBox => {
+                    self.world
+                        .place_hollow_box_extents_f64_ex(plan.bmin, plan.bmax, mat, exclude)
+                }
+                BuildShape::Ramp => self.world.place_ramp_oriented_f64_ex(
+                    plan.bmin,
+                    plan.bmax,
+                    mat,
+                    plan.ramp_yaw,
+                    plan.ramp_inverted,
+                    exclude,
+                ),
+                BuildShape::Cylinder => self
+                    .world
+                    .place_cylinder_f64_ex(plan.bmin, plan.bmax, mat, exclude),
+                BuildShape::HollowCylinder => self
+                    .world
+                    .place_hollow_cylinder_f64_ex(plan.bmin, plan.bmax, mat, exclude),
+                BuildShape::Cone => self.world.place_cone_f64_ex(plan.bmin, plan.bmax, mat, exclude),
+                BuildShape::Box => self
+                    .world
+                    .place_box_extents_f64_ex(plan.bmin, plan.bmax, mat, exclude),
+            };
+            if res.carved_voxels > 0 {
+                let voxels = res.carved_voxels as u64;
+                let undo_item = if is_creative {
+                    None
+                } else if let Some(i) = item_idx {
+                    if !self.inventory.consume_voxels_from_item(i, voxels) {
+                        let _ = self.world.apply_undo_edits(&undo);
+                        continue;
+                    }
+                    Some(i)
+                } else {
+                    None
+                };
+                self.build.ghost_plans.remove(idx);
+                self.clear_flora_in_aabb(plan.bmin, plan.bmax);
+                self.build.push_undo(undo, undo_item, voxels, mat);
+                let center = (plan.bmin + plan.bmax) * 0.5;
+                self.apply_carve_result(res, center.as_vec3());
+                filled += 1;
+            }
+        }
+        if filled > 0 {
+            self.play_build_place_sfx(self.build.material());
+            self.toasts.push(
+                &format!("{filled} HAYALET PLAN DOLDURULDU"),
+                mirugeng_render::hud::HUD_GREEN,
+            );
+            self.menu_dirty = true;
+            return true;
+        }
+        false
+    }
+
+    /// Hayalet inşa planlarını camgöbeği (cyan) 3B wireframe küpler olarak çizer.
+    pub(crate) fn append_ghost_plan_wireframes_slice(
+        ghost_plans: &[GhostBuildPlan],
+        flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    ) {
+        if ghost_plans.is_empty() {
+            return;
+        }
+        let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
+        let mut push_edge = |a: DVec3, b: DVec3| {
+            let len = (b - a).length();
+            let steps = (len / 0.35).ceil().clamp(2.0, 10.0) as usize;
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let p = a.lerp(b, t);
+                dst.push(mirugeng_render::flora::FloraInstance {
+                    pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.25],
+                    rot_color: [0.0, 0.25, 0.92, 1.0],
+                });
+            }
+        };
+        for plan in ghost_plans {
+            let (x0, y0, z0) = (plan.bmin.x, plan.bmin.y, plan.bmin.z);
+            let (x1, y1, z1) = (plan.bmax.x, plan.bmax.y, plan.bmax.z);
+            let c000 = DVec3::new(x0, y0, z0);
+            let c100 = DVec3::new(x1, y0, z0);
+            let c010 = DVec3::new(x0, y1, z0);
+            let c110 = DVec3::new(x1, y1, z0);
+            let c001 = DVec3::new(x0, y0, z1);
+            let c101 = DVec3::new(x1, y0, z1);
+            let c011 = DVec3::new(x0, y1, z1);
+            let c111 = DVec3::new(x1, y1, z1);
+            push_edge(c000, c100);
+            push_edge(c010, c110);
+            push_edge(c001, c101);
+            push_edge(c011, c111);
+            push_edge(c000, c010);
+            push_edge(c100, c110);
+            push_edge(c001, c011);
+            push_edge(c101, c111);
+            push_edge(c000, c001);
+            push_edge(c100, c101);
+            push_edge(c010, c011);
+            push_edge(c110, c111);
+        }
+    }
+
+    /// Açılıp kapanan kapıların animasyonunu ilerletir ve bitişte vokselleri dünyaya yazar.
+    pub(crate) fn tick_door_animations(&mut self, dt: f32) -> bool {
+        let mut any_animating = false;
+        for idx in 0..self.placed_doors.len() {
+            if !self.placed_doors[idx].animating {
+                continue;
+            }
+            any_animating = true;
+            let target = self.placed_doors[idx].anim_target;
+            let cur = self.placed_doors[idx].anim_progress;
+            let step = dt * 4.5;
+            let next = if target > cur {
+                (cur + step).min(target)
+            } else {
+                (cur - step).max(target)
+            };
+            self.placed_doors[idx].anim_progress = next;
+            if (next - target).abs() <= 0.001 {
+                self.placed_doors[idx].animating = false;
+                let (is_open, bmin, bmax, pos) = {
+                    let d = &self.placed_doors[idx];
+                    let (amin, amax) = d.active_aabb();
+                    (d.is_open, amin, amax, d.pos)
+                };
+                let (res, undo) =
+                    self.world
+                        .place_box_extents_f64_ex(bmin, bmax, material::WOOD, None);
+                if is_open {
+                    self.placed_doors[idx].open_undo_edits = undo;
+                } else {
+                    self.placed_doors[idx].undo_edits = undo;
+                }
+                if res.carved_voxels > 0 {
+                    self.apply_carve_result(res, pos.as_vec3());
+                }
+            }
+        }
+        any_animating
+    }
+
+    /// Animasyondaki kapıları menteşe etrafında dönen ahşap voksel ızgarası olarak çizer.
+    pub(crate) fn append_door_anim_instances_slice(
+        placed_doors: &[PlacedDoor],
+        flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    ) {
+        let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
+        for d in placed_doors {
+            if !d.animating {
+                continue;
+            }
+            let angle = d.anim_progress * std::f32::consts::FRAC_PI_2;
+            let (sin_a, cos_a) = angle.sin_cos();
+            let hinge = d.aabb_min;
+            let ext = d.aabb_max - d.aabb_min;
+            let nx = (ext.x / 0.25).ceil().max(1.0) as usize;
+            let ny = (ext.y / 0.25).ceil().max(1.0) as usize;
+            let nz = (ext.z / 0.25).ceil().max(1.0) as usize;
+            for iy in 0..ny {
+                let ly = (iy as f32 + 0.5) * (ext.y as f32 / ny as f32);
+                for ix in 0..nx {
+                    let lx = (ix as f32 + 0.5) * (ext.x as f32 / nx as f32);
+                    for iz in 0..nz {
+                        let lz = (iz as f32 + 0.5) * (ext.z as f32 / nz as f32);
+                        let rx = lx * cos_a - lz * sin_a;
+                        let rz = lx * sin_a + lz * cos_a;
+                        dst.push(mirugeng_render::flora::FloraInstance {
+                            pos_scale: [
+                                hinge.x as f32 + rx,
+                                hinge.y as f32 + ly,
+                                hinge.z as f32 + rz,
+                                1.55,
+                            ],
+                            rot_color: [angle, 0.58, 0.36, 0.20],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// İnşa silgisi (`M` veya `Shift + Sol Tık`): bakılan inşa kutusunu veya hayalet planı temizce kırar ve malzemeyi iade eder.
+    pub(crate) fn perform_build_erase(&mut self) {
+        if self.try_remove_ghost_plan_under_crosshair() {
+            return;
+        }
+        let Some((hit_pos, hit_normal, _)) = self.raycast_break_target_with_reach(18.0) else {
+            return;
+        };
+        let (emin, emax) = self.resolve_erase_box(hit_pos, hit_normal);
+        let center = (emin + emax) * 0.5;
+        let (res, undo) = self
+            .world
+            .place_box_extents_f64_ex(emin, emax, material::AIR, None);
+        if res.carved_voxels > 0 {
+            let mut mat = material::STONE;
+            let mut removed_count = 0usize;
+            for &(_, _, _, old_mat) in &undo {
+                if old_mat != material::AIR {
+                    mat = old_mat;
+                    removed_count += 1;
+                }
+            }
+            if self.game_mode == crate::chat::GameMode::Survival && removed_count > 0 {
+                self.grant_break_drops(mat, removed_count);
+            }
+            self.build.push_undo(undo, None, removed_count as u64, mat);
             self.apply_carve_result(res, center.as_vec3());
             self.audio.play(crate::audio::SoundId::BlockBreak);
             self.build.paint_cooldown = 0.20;
@@ -1949,7 +2338,12 @@ impl MirugengApp {
                     yaw,
                     is_open: false,
                     undo_edits: undo.clone(),
+                    open_undo_edits: Vec::new(),
+                    anim_progress: 0.0,
+                    anim_target: 0.0,
+                    animating: false,
                 });
+                self.clear_flora_in_aabb(bmin, bmax);
                 self.apply_carve_result(res, center.as_vec3());
                 self.menu_dirty = true;
                 self.build.last_placed_box = Some((bmin, bmax));
@@ -2273,6 +2667,7 @@ impl MirugengApp {
             self.debris.spawn_campfire_flame(cf_flame, Vec3::ZERO);
             self.gi_dirty = true;
             self.menu_dirty = true;
+            self.clear_flora_in_aabb(bmin, bmax);
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.last_paint_pos = Some((bmin + bmax) * 0.5);
             self.build.paint_cooldown = 0.22;
@@ -2456,6 +2851,24 @@ impl MirugengApp {
         }
         let center = (bmin + bmax) * 0.5;
         let mat = self.build.material();
+        if self.build.ghost_mode {
+            if self.build.ghost_plans.len() >= 64 {
+                self.build.ghost_plans.remove(0);
+            }
+            self.build.ghost_plans.push(GhostBuildPlan {
+                bmin,
+                bmax,
+                shape: self.build.shape,
+                mat,
+                ramp_yaw: self.build.ramp_yaw,
+                ramp_inverted: self.build.ramp_inverted,
+            });
+            self.build.paint_cooldown = 0.22;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.toasts.push("HAYALET PLAN EKLENDI (E: DOLDUR)", mirugeng_render::hud::HUD_CYAN);
+            self.menu_dirty = true;
+            return;
+        }
         if !self.ensure_build_stock(est_voxels, mat) {
             return;
         }
@@ -2515,6 +2928,7 @@ impl MirugengApp {
                 item_idx
             };
             self.menu_dirty = true;
+            self.clear_flora_in_aabb(bmin, bmax);
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.last_paint_pos = Some(center);
             self.build.paint_cooldown = 0.22;
@@ -2647,7 +3061,8 @@ impl MirugengApp {
         let pad = DVec3::splat(0.08);
         let mut best: Option<(usize, f64)> = None;
         for (idx, d) in self.placed_doors.iter().enumerate() {
-            if let Some(t) = Self::raycast_aabb(eye, rd, d.aabb_min - pad, d.aabb_max + pad, max_dist) {
+            let (amin, amax) = d.active_aabb();
+            if let Some(t) = Self::raycast_aabb(eye, rd, amin - pad, amax + pad, max_dist) {
                 if best.map_or(true, |(_, bt)| t < bt) {
                     best = Some((idx, t));
                 }
@@ -3329,13 +3744,15 @@ impl MirugengApp {
             (d.aabb_min, d.aabb_max, d.is_open, d.pos)
         };
         if !was_open {
-            // Aç: kapı paneli voksellerini kaldır
+            // Aç: kapalı kapı paneli voksellerini kaldır ve 90° açılma animasyonunu başlat
             let edits = self.placed_doors[idx].undo_edits.clone();
             let res = self.world.apply_undo_edits(&edits);
             if res.carved_voxels > 0 {
                 self.apply_carve_result(res, pos.as_vec3());
             }
             self.placed_doors[idx].is_open = true;
+            self.placed_doors[idx].anim_target = 1.0;
+            self.placed_doors[idx].animating = true;
             self.toasts.push("KAPI ACILDI", mirugeng_render::hud::HUD_CYAN);
         } else {
             // Kapat: oyuncu kapı eşiğindeyse kapatmayı engelle (boşluk/desync önlenir)
@@ -3352,18 +3769,19 @@ impl MirugengApp {
                     return true;
                 }
             }
-            // Kapat: kapı paneli voksellerini yeniden yerleştir
-            let (res, undo) = self.world.place_box_extents_f64_ex(bmin, bmax, material::WOOD, None);
-            if res.carved_voxels > 0 {
-                self.placed_doors[idx].undo_edits = undo;
-                self.apply_carve_result(res, pos.as_vec3());
-                self.placed_doors[idx].is_open = false;
-                self.toasts.push("KAPI KAPANDI", mirugeng_render::hud::HUD_CYAN);
-            } else {
-                self.toasts.push("KAPI KAPATILAMADI", mirugeng_render::hud::HUD_GOLD);
-                self.audio.play(crate::audio::SoundId::UiClick);
-                return true;
+            // Kapat: açık kapı voksellerini kaldır ve kapanma animasyonunu başlat
+            let open_edits = self.placed_doors[idx].open_undo_edits.clone();
+            if !open_edits.is_empty() {
+                let res = self.world.apply_undo_edits(&open_edits);
+                if res.carved_voxels > 0 {
+                    self.apply_carve_result(res, pos.as_vec3());
+                }
+                self.placed_doors[idx].open_undo_edits.clear();
             }
+            self.placed_doors[idx].is_open = false;
+            self.placed_doors[idx].anim_target = 0.0;
+            self.placed_doors[idx].animating = true;
+            self.toasts.push("KAPI KAPANDI", mirugeng_render::hud::HUD_CYAN);
         }
         self.audio.play(crate::audio::SoundId::HitWood);
         self.menu_dirty = true;
@@ -3482,6 +3900,7 @@ impl MirugengApp {
                 item_idx
             };
             self.menu_dirty = true;
+            self.clear_flora_in_aabb(bmin, bmax);
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.push_undo(undo, undo_item_idx, voxels, mat);
             self.apply_carve_result(res, center.as_vec3());

@@ -9,6 +9,7 @@ pub struct AppSettings {
     // Görüntü
     pub windowed_mode: bool,
     pub window_res_idx: usize,
+    pub fps_limit: u32,
     pub lod_quality: u8,
     pub fsr_mode: u8,
     pub shadows_enabled: bool,
@@ -43,6 +44,7 @@ impl Default for AppSettings {
         Self {
             windowed_mode: true,
             window_res_idx: 0,
+            fps_limit: 0,
             lod_quality: 2,
             fsr_mode: 0,
             shadows_enabled: true,
@@ -130,6 +132,11 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
             "window_res_idx" => {
                 if let Ok(n) = val.parse::<usize>() {
                     s.window_res_idx = n.min(max_res_idx);
+                }
+            }
+            "fps_limit" => {
+                if let Ok(n) = val.parse::<u32>() {
+                    s.fps_limit = if n > 0 { 60 } else { 0 };
                 }
             }
             "lod_quality" => {
@@ -283,6 +290,7 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
         "# Mirugeng kalici ayarlar\n\
          windowed_mode={}\n\
          window_res_idx={}\n\
+         fps_limit={}\n\
          lod_quality={}\n\
          fsr_mode={}\n\
          shadows_enabled={}\n\
@@ -310,6 +318,7 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
          show_chunk_borders={}\n",
         s.windowed_mode,
         s.window_res_idx,
+        s.fps_limit,
         s.lod_quality,
         s.fsr_mode,
         s.shadows_enabled,
@@ -362,6 +371,7 @@ mod tests {
         let expected = AppSettings {
             windowed_mode: false,
             window_res_idx: 1,
+            fps_limit: 60,
             lod_quality: 3,
             fsr_mode: 2,
             shadows_enabled: false,

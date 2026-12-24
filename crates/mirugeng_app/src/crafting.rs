@@ -338,10 +338,11 @@ pub fn is_recipe_discovered(inv: &InventoryState, recipe_idx: usize) -> bool {
     );
     is_starter
         || inv.is_item_discovered(recipe.output)
-        || recipe
-            .inputs
-            .iter()
-            .any(|&(item, _)| inv.is_item_discovered(item))
+        || (!recipe.inputs.is_empty()
+            && recipe
+                .inputs
+                .iter()
+                .all(|&(item, _)| inv.is_item_discovered(item)))
 }
 
 impl InventoryState {
@@ -793,18 +794,32 @@ mod tests {
             );
         }
         let iron_ingot_r = recipe_idx_for(crate::catalog::ITEM_IRON_INGOT);
+        let iron_sword_r = recipe_idx_for(crate::catalog::ITEM_IRON_SWORD);
         let leather_vest_r = recipe_idx_for(crate::catalog::ITEM_LEATHER_VEST);
         assert!(!is_recipe_discovered(&inv, iron_ingot_r));
+        assert!(!is_recipe_discovered(&inv, iron_sword_r));
         assert!(!is_recipe_discovered(&inv, leather_vest_r));
         assert!(!is_recipe_discovered(&inv, usize::MAX));
 
-        // Demir cevheri keşfedilince demir külçe açılır
+        // Sadece odun keşfetmek demir kılıcı AÇMAMALI (eksik malzeme gizli kalmalı)
+        inv.discover_item(2);
+        assert!(!is_recipe_discovered(&inv, iron_sword_r));
+
+        // Sadece demir cevheri keşfetmek demir külçeyi AÇMAMALI (kömür de gerekli)
         inv.discover_item(crate::catalog::ITEM_IRON_ORE);
+        assert!(!is_recipe_discovered(&inv, iron_ingot_r));
+        inv.discover_item(crate::catalog::ITEM_COAL);
         assert!(is_recipe_discovered(&inv, iron_ingot_r));
+
+        // Demir külçe de keşfedilince demir kılıç açılır
+        inv.discover_item(crate::catalog::ITEM_IRON_INGOT);
+        assert!(is_recipe_discovered(&inv, iron_sword_r));
         assert!(!is_recipe_discovered(&inv, leather_vest_r));
 
-        // Deri keşfedilince deri yelek açılır
+        // Deri + lif keşfedilince deri yelek açılır
         inv.discover_item(crate::catalog::ITEM_LEATHER);
+        assert!(!is_recipe_discovered(&inv, leather_vest_r));
+        inv.discover_item(crate::catalog::ITEM_FIBER);
         assert!(is_recipe_discovered(&inv, leather_vest_r));
     }
 }

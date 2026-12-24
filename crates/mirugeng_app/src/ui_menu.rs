@@ -70,6 +70,7 @@ pub struct MenuViewState<'a> {
     pub fly_mode: bool,
     pub windowed_mode: bool,
     pub window_res_label: &'a str,
+    pub fps_limit: u32,
     pub save_file_exists: bool,
     pub creative_mode: bool,
     pub world_seed: u64,
@@ -140,7 +141,7 @@ pub struct HudViewState<'a> {
 pub fn menu_row_count(tab: u8, debug_subtab: u8) -> usize {
     match tab {
         0 => 7, // OYUN
-        1 => 8, // GORUNTU
+        1 => 9, // GORUNTU
         2 => 6, // SES
         3 => 6, // DUNYA
         4 => match debug_subtab % DEBUG_SUBTAB_COUNT {
@@ -296,7 +297,12 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             1 => ("DUSUK", HUD_CYAN),
             _ => ("KAPALI", HUD_RED),
         };
-        let rows: [(&str, Option<(&str, u8)>, u8); 8] = [
+        let fps_val = if st.fps_limit == 60 {
+            ("60 FPS", HUD_CYAN)
+        } else {
+            ("SINIRSIZ", HUD_GREEN)
+        };
+        let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
             ("EKRAN MODU (F11)", Some(screen_val), HUD_WHITE),
             ("COZUNURLUK", Some((st.window_res_label, HUD_GOLD)), HUD_WHITE),
             ("GORUS KALITESI (LOD)", Some(lod_q_val), HUD_WHITE),
@@ -304,6 +310,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             ("GOLGELER (CSM)", Some(csm_val), HUD_WHITE),
             ("GLOBAL AYDINLATMA (GI)", Some(gi_val), HUD_WHITE),
             ("BULUTLAR (F5)", Some(cld_val), HUD_WHITE),
+            ("FPS LIMITI", Some(fps_val), HUD_WHITE),
             ("GORUNTU VARSAYILANI", None, HUD_GOLD),
         ];
         draw_menu_rows(canvas, &rows, st.hovered_idx);

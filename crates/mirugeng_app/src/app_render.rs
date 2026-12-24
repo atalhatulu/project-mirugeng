@@ -634,6 +634,7 @@ impl MirugengApp {
                 self.pending_gpu_chunk_uploads
                     .retain(|e| !swe_evict_keys.contains(&e.0));
             }
+            let doors_animating = self.tick_door_animations(dt);
             if let Some(state) = self.render.as_mut() {
                 for m in moved_bodies {
                     state.pipeline.set_dynamic_chunk_transform(
@@ -664,13 +665,18 @@ impl MirugengApp {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
                 }
+                let has_ghost_plans = !self.build.ghost_plans.is_empty();
                 if debris_dirty
                     || wildlife_dirty
                     || swe_visual_dirty
+                    || doors_animating
+                    || has_ghost_plans
                     || !cluster_impacts.is_empty()
                     || !scrape_events.is_empty()
                 {
                     self.debris.write_flora_instances(&mut self.flora_lists);
+                    Self::append_door_anim_instances_slice(&self.placed_doors, &mut self.flora_lists);
+                    Self::append_ghost_plan_wireframes_slice(&self.build.ghost_plans, &mut self.flora_lists);
                     // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
                     // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
                     if let Some(grid) = self.swe_grid.as_ref() {
@@ -1544,6 +1550,20 @@ impl MirugengApp {
             && !self.mode_wheel.open
             && self.tool_mode == crate::build_mode::ToolMode::Build
         {
+            let shift_held = self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+                || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
+            if self.build.eraser_mode || shift_held {
+                if let Some((hp, hn, _)) = frame_world_hit {
+                    let (emin, emax) = self.resolve_erase_box(hp, hn);
+                    let center = (emin + emax) * 0.5;
+                    let half = ((emax - emin) * 0.5).as_vec3();
+                    let rel = (center - eye_f64).as_vec3();
+                    let packed_u: u32 = 2u32 << 6;
+                    brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
+                    brush_half_ext = [half.x.max(0.0625), half.y.max(0.0625), half.z.max(0.0625)];
+                    self.build_preview_extents = Some(half * 2.0);
+                }
+            } else {
             let (fwd_b, _, _) = self.player.basis();
             let hit = frame_world_hit.map(|(p, n, _)| (p, n));
             if let Some((bmin, bmax, snapped)) = self.resolve_build_box(eye_f64, fwd_b, hit) {
@@ -1624,6 +1644,7 @@ impl MirugengApp {
                     && bmax.z > p_min.z
                     && bmin.z < p_max.z;
             }
+            }
         } else if self.cursor_locked
             && !self.menu_open
             && !self.worlds_panel_open
@@ -1670,6 +1691,20 @@ impl MirugengApp {
                 }
             }
             if hovered_keys.is_empty() && !self.debris.has_held_body() && !self.area_demolish.active {
+                if self.is_discrete_station_selected() {
+                    if let Some((hp, hn, _)) = frame_world_hit {
+                        let (bmin, bmax, _) = self.resolve_single_build_box(hp, hn);
+                        let center = (bmin + bmax) * 0.5;
+                        let half = ((bmax - bmin) * 0.5).as_vec3();
+                        let rel = (center - eye_f64).as_vec3();
+                        let mat_code: u32 = (self.build.mat_idx as u32) & 15;
+                        let packed_u: u32 = mat_code << 8;
+                        brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
+                        brush_half_ext = [half.x.max(0.0625), half.y.max(0.0625), half.z.max(0.0625)];
+                        self.build_preview_extents = Some(half * 2.0);
+                    }
+                }
+                if brush_sphere[3] <= 0.01 {
                 if let Some((t_idx, tt)) =
                     self.raycast_placed_torch(eye_f64, fwd_f64, interact_reach)
                 {
@@ -1729,6 +1764,7 @@ impl MirugengApp {
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -2450,6 +2486,18 @@ impl MirugengApp {
                 if self.max_frames.is_none() {
                     event_loop.exit();
                     return;
+                }
+            }
+        }
+
+        if self.fps_limit > 0 {
+            let target = std::time::Duration::from_secs_f64(1.0 / self.fps_limit as f64);
+            while now.elapsed() < target {
+                let rem = target.saturating_sub(now.elapsed());
+                if rem.as_micros() > 1500 {
+                    std::thread::sleep(rem - std::time::Duration::from_micros(1200));
+                } else {
+                    std::hint::spin_loop();
                 }
             }
         }

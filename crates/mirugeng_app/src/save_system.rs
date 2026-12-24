@@ -872,6 +872,10 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
                 yaw,
                 is_open,
                 undo_edits,
+                open_undo_edits: Vec::new(),
+                anim_progress: if is_open { 1.0 } else { 0.0 },
+                anim_target: if is_open { 1.0 } else { 0.0 },
+                animating: false,
             });
         }
         if is_shl3 && r.len() >= 4 {
@@ -1787,6 +1791,10 @@ mod tests {
                 yaw: 1,
                 is_open: false,
                 undo_edits: vec![(48, 1152, -80, 0), (49, 1153, -80, 0)],
+                open_undo_edits: Vec::new(),
+                anim_progress: 0.0,
+                anim_target: 0.0,
+                animating: false,
             }],
             placed_furnaces: Vec::new(),
             placed_chests: Vec::new(),

@@ -251,6 +251,9 @@ pub struct WildlifeEntity {
     pub hit_flash_t: f32,
     pub attack_cd_t: f32,
     pub kb_vel: Vec3,
+    pub hitstop_t: f32,
+    pub hop_y: f32,
+    pub hop_vy: f32,
 }
 
 #[derive(Default)]
@@ -360,7 +363,7 @@ impl WildlifeSystem {
                 tint,
                 hit_flash_t: 0.0,
                 attack_cd_t: 0.0,
-                kb_vel: Vec3::ZERO,
+                kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
             });
             land_count += 1;
         }
@@ -405,7 +408,7 @@ impl WildlifeSystem {
                 tint: [0.85 + t * 0.25, 0.90 + t * 0.18, 0.92 + t * 0.16],
                 hit_flash_t: 0.0,
                 attack_cd_t: 0.0,
-                kb_vel: Vec3::ZERO,
+                kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
             });
             fish_count += 1;
         }
@@ -563,7 +566,7 @@ impl WildlifeSystem {
                     tint,
                     hit_flash_t: 0.0,
                     attack_cd_t: 0.4,
-                    kb_vel: Vec3::ZERO,
+                    kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
                 });
                 return true;
             }
@@ -662,6 +665,19 @@ impl WildlifeSystem {
                 let e = &mut self.entities[i];
                 e.hit_flash_t = (e.hit_flash_t - dt).max(0.0);
                 e.attack_cd_t = (e.attack_cd_t - dt).max(0.0);
+                if e.hitstop_t > 0.0 {
+                    e.hitstop_t = (e.hitstop_t - dt).max(0.0);
+                    i += 1;
+                    continue;
+                }
+                if e.hop_y > 0.0 || e.hop_vy > 0.0 {
+                    e.hop_y += e.hop_vy * dt;
+                    e.hop_vy -= 18.0 * dt;
+                    if e.hop_y <= 0.0 {
+                        e.hop_y = 0.0;
+                        e.hop_vy = 0.0;
+                    }
+                }
                 if e.kb_vel.is_finite() && e.kb_vel.length_squared() > 0.0025 {
                     let kb_x = e.pos.x + e.kb_vel.x * dt;
                     let kb_z = e.pos.z + e.kb_vel.z * dt;
@@ -679,7 +695,7 @@ impl WildlifeSystem {
                     } else {
                         e.kb_vel = Vec3::ZERO;
                     }
-                    e.kb_vel *= (-7.5 * dt).exp();
+                    e.kb_vel *= (-5.5 * dt).exp();
                     if e.kb_vel.length_squared() <= 0.0025 {
                         e.kb_vel = Vec3::ZERO;
                     }
@@ -1007,16 +1023,24 @@ impl WildlifeSystem {
         }
         e.hp -= dmg;
         e.hit_flash_t = HIT_FLASH_DURATION_S;
+        e.hitstop_t = 0.075;
         let away = Vec3::new(e.pos.x - attacker_pos.x, 0.0, e.pos.z - attacker_pos.z)
             .normalize_or_zero();
         let kb_speed = match e.kind {
-            WildlifeKind::StoneGolem => 3.2,
-            WildlifeKind::Wolf => 6.5,
-            WildlifeKind::Sheep | WildlifeKind::Cow => 3.5,
-            _ => 4.5,
+            WildlifeKind::StoneGolem => 6.5,
+            WildlifeKind::Wolf => 11.0,
+            WildlifeKind::Sheep | WildlifeKind::Cow => 8.5,
+            _ => 10.5,
         };
         if away.length_squared() > 0.01 {
             e.kb_vel = away * kb_speed;
+        }
+        if e.kind != WildlifeKind::Fish {
+            e.hop_vy = if matches!(e.kind, WildlifeKind::StoneGolem) {
+                1.8
+            } else {
+                3.8
+            };
         }
         if e.kind.is_docile() {
             // Docile animals stay calm (stop grazing briefly, do not flee).
@@ -1096,8 +1120,13 @@ impl WildlifeSystem {
             let tint_r = e.tint[0] + (1.80 - e.tint[0]) * flash;
             let tint_g = e.tint[1] + (0.22 - e.tint[1]) * flash;
             let tint_b = e.tint[2] + (0.22 - e.tint[2]) * flash;
+            let jitter = if e.hitstop_t > 0.0 {
+                (e.hitstop_t * 260.0).sin() * 0.03
+            } else {
+                0.0
+            };
             list.push(FloraInstance {
-                pos_scale: [e.pos.x, e.pos.y + bob_y, e.pos.z, 1.0],
+                pos_scale: [e.pos.x + jitter, e.pos.y + bob_y + e.hop_y, e.pos.z, 1.0],
                 rot_color: [e.yaw, tint_r, tint_g, tint_b],
             });
         }
@@ -1161,7 +1190,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
         });
 
         let eye = Vec3::new(0.0, 10.78, 0.0);
@@ -1195,7 +1224,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
         });
         sys.entities.push(WildlifeEntity {
             kind: WildlifeKind::Cow,
@@ -1209,7 +1238,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
         });
 
         let player_right_next = Vec3::new(0.5, 10.0, 2.5);
@@ -1280,7 +1309,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
         });
         let player_far_west = start + Vec3::new(-12.0, 0.0, 0.0);
         for _ in 0..30 {
@@ -1330,7 +1359,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
         });
         let attacker = fpos + Vec3::new(-1.0, 0.0, 0.0);
         assert!(sys.damage_entity(0, 1, attacker).is_none());
@@ -1356,7 +1385,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
         }
     }
 
@@ -1469,7 +1498,7 @@ mod tests {
         assert!(inst.rot_color[1] > 1.5, "hit flash should boost red tint channel");
         assert!(inst.rot_color[2] < 0.35, "hit flash should suppress green tint channel");
 
-        for _ in 0..10 {
+        for _ in 0..16 {
             let _ = sys.update_with_threats(0.05, Vec3::new(0.0, ground_y, 100.0), true, &[], &bp, flat_h);
         }
         assert_eq!(sys.entities[0].hit_flash_t, 0.0, "hit flash should decay to 0");

@@ -213,6 +213,7 @@ pub(crate) struct MirugengApp {
     pub(crate) area_demolish: mining::AreaDemolishState,
     pub(crate) windowed_mode: bool,
     pub(crate) window_res_idx: usize,
+    pub(crate) fps_limit: u32,
     pub(crate) inspected_body_info: Option<(usize, f32, u8)>,
     pub(crate) tool_mode: build_mode::ToolMode,
     pub(crate) mode_wheel: build_mode::ModeWheelState,
@@ -566,6 +567,7 @@ impl MirugengApp {
             area_demolish: mining::AreaDemolishState::default(),
             windowed_mode,
             window_res_idx,
+            fps_limit: 0,
             inspected_body_info: None,
             tool_mode: build_mode::ToolMode::DestroyPhysics,
             mode_wheel: build_mode::ModeWheelState::default(),
@@ -701,6 +703,7 @@ impl MirugengApp {
         app.water_enabled = cfg_apply.water_enabled;
         app.hiz_cull_enabled = cfg_apply.hiz_cull_enabled;
         app.show_chunk_borders = cfg_apply.show_chunk_borders;
+        app.fps_limit = cfg_apply.fps_limit;
         app
     }
 

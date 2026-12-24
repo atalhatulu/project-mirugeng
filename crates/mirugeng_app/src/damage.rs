@@ -238,7 +238,7 @@ impl MirugengApp {
     #[allow(dead_code)]
     pub(crate) fn trigger_melee_hit_feedback(&mut self, killed: bool) {
         self.vitals.trigger_hit_marker();
-        self.vm_hitstop = if killed { 0.042 } else { 0.028 };
+        self.vm_hitstop = if killed { 0.065 } else { 0.045 };
         self.vm_hit_flash = 1.0;
         self.player.trigger_hit_recoil(if killed { 0.30 } else { 0.18 });
     }

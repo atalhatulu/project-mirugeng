@@ -57,6 +57,7 @@ impl MirugengApp {
             window_res_label: crate::WINDOW_RESOLUTIONS
                 [self.window_res_idx.min(crate::WINDOW_RESOLUTIONS.len() - 1)]
                 .2,
+            fps_limit: self.fps_limit,
             save_file_exists: if self.active_world_deleted {
                 false
             } else {
@@ -137,6 +138,9 @@ impl MirugengApp {
                     self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
                 }
                 7 => {
+                    self.fps_limit = if self.fps_limit == 60 { 0 } else { 60 };
+                }
+                8 => {
                     self.lod_quality = 2;
                     self.render_chunks = 256;
                     self.streamer.set_lod_quality(2);
@@ -145,6 +149,7 @@ impl MirugengApp {
                     self.gi_quality = 2;
                     self.gi_dirty = true;
                     self.cloud_mode = 2;
+                    self.fps_limit = 0;
                 }
                 _ => {}
             },
@@ -387,6 +392,7 @@ impl MirugengApp {
         crate::settings::AppSettings {
             windowed_mode: self.windowed_mode,
             window_res_idx: self.window_res_idx,
+            fps_limit: self.fps_limit,
             lod_quality: self.lod_quality,
             fsr_mode: self.fsr_mode,
             shadows_enabled: self.shadows_enabled,

@@ -389,7 +389,17 @@ impl MirugengApp {
                                 self.open_chat();
                             }
                             KeyCode::KeyG => {
-                                if self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.build.ghost_mode = !self.build.ghost_mode;
+                                    let msg = if self.build.ghost_mode {
+                                        "HAYALET PLAN MODU: ACIK (SOL: PLAN | E: DOLDUR | SHIFT+E: HEPSI)"
+                                    } else {
+                                        "HAYALET PLAN MODU: KAPALI"
+                                    };
+                                    self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+                                    self.audio.play(crate::audio::SoundId::UiClick);
+                                    self.menu_dirty = true;
+                                } else if self.tool_mode == crate::build_mode::ToolMode::DestroyPhysics
                                     && (self.area_demolish.active
                                         || self.player.grounded
                                         || self.game_mode == crate::chat::GameMode::Survival)
@@ -408,6 +418,11 @@ impl MirugengApp {
                                     self.menu_dirty = true;
                                 }
                             }
+                            KeyCode::Backspace | KeyCode::Delete => {
+                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    self.perform_build_undo();
+                                }
+                            }
                             KeyCode::KeyI => {
                                 // Ayrı inşa tuşu: Normal ↔ İnşa modu.
                                 self.bow_drawing = false;
@@ -422,7 +437,13 @@ impl MirugengApp {
                                 }
                             }
                             KeyCode::KeyE => {
-                                if self.try_interact_bed_under_crosshair() {
+                                let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                                    || self.pressed_keys.contains(&KeyCode::ShiftRight);
+                                if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.try_fill_ghost_plans(shift_held)
+                                {
+                                    self.menu_dirty = true;
+                                } else if self.try_interact_bed_under_crosshair() {
                                     self.menu_dirty = true;
                                 } else if self.try_interact_door_under_crosshair() {
                                     self.menu_dirty = true;

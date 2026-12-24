@@ -303,6 +303,9 @@ mod tests {
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
             kb_vel: Vec3::ZERO,
+            hitstop_t: 0.0,
+            hop_y: 0.0,
+            hop_vy: 0.0,
         });
 
         proj.spawn_arrow(Vec3::new(0.0, 10.56, 0.0), Vec3::Z, 1.0);
