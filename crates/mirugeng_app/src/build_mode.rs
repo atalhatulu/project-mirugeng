@@ -484,20 +484,18 @@ impl BuildState {
     }
 
     pub fn drag_dir_vec(dir_idx: u8) -> DVec3 {
-        match dir_idx % 4 {
-            0 => DVec3::X,
-            1 => DVec3::Z,
-            2 => DVec3::NEG_X,
-            _ => DVec3::NEG_Z,
+        if dir_idx % 2 == 0 {
+            DVec3::X
+        } else {
+            DVec3::Z
         }
     }
 
     pub fn drag_dir_label(dir_idx: u8) -> &'static str {
-        match dir_idx % 4 {
-            0 => "+X",
-            1 => "+Z",
-            2 => "-X",
-            _ => "-Z",
+        if dir_idx % 2 == 0 {
+            "X (<->)"
+        } else {
+            "Z (<->)"
         }
     }
 
@@ -560,7 +558,7 @@ impl BuildState {
             let denom = 1.0 - b * b;
             let s = if denom > 1e-4 { (b * e - d) / denom } else { 0.0 };
             let step = sz[axis].max(0.0625);
-            let s_snapped = (s.clamp(0.0, 16.0) / step).round() * step;
+            let s_snapped = (s.clamp(-16.0, 16.0) / step).round() * step;
             let mut end = start + dir * s_snapped + self.drag_nudge;
             end[other] = start[other];
             end.y = start.y + (self.drag_extra_y as f64) * step_y;
@@ -2317,7 +2315,7 @@ impl MirugengApp {
         }
     }
 
-    /// `Q` çekme yönü kilidi aktifken hedef yöne bakan ufak sarı 3B yön oku çizer.
+    /// `Q` çekme ekseni kilidi aktifken önizleme üstünde birleşik, çift uçlu sarı 3B ok (`<====>`) çizer.
     pub(crate) fn append_drag_arrow_instances_slice(
         anchor: DVec3,
         dir_idx: u8,
@@ -2326,23 +2324,31 @@ impl MirugengApp {
     ) {
         let dir = BuildState::drag_dir_vec(dir_idx);
         let side = DVec3::new(-dir.z, 0.0, dir.x);
-        let pulse = 0.72 + 0.28 * (world_time * 5.0).sin();
-        let col = [1.0 * pulse, 0.85 * pulse, 0.18 * pulse];
+        let base = anchor + DVec3::Y * 0.42;
+        let pulse = 0.78 + 0.22 * (world_time * 4.5).sin();
+        let col = [1.0 * pulse, 0.84 * pulse, 0.16 * pulse];
         let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
-        for i in 0..5 {
-            let p = anchor + dir * (0.28 + i as f64 * 0.16);
+        // Birleşik gövde (-0.54 m .. +0.54 m, 0.045 m adım -> boşluksuz düz çubuk)
+        for i in -12..=12 {
+            let p = base + dir * (i as f64 * 0.045);
             dst.push(mirugeng_render::flora::FloraInstance {
-                pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.28],
+                pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.42],
                 rot_color: [0.0, col[0], col[1], col[2]],
             });
         }
-        let tip = anchor + dir * 1.04;
-        for sgn in [-1.0_f64, 1.0_f64] {
-            let w = tip - dir * 0.18 + side * (0.16 * sgn);
-            dst.push(mirugeng_render::flora::FloraInstance {
-                pos_scale: [w.x as f32, w.y as f32, w.z as f32, 0.28],
-                rot_color: [0.0, col[0], col[1], col[2]],
-            });
+        // Çift uçlu ok başları (<====>)
+        for end_sgn in [-1.0_f64, 1.0_f64] {
+            let tip = base + dir * (0.58 * end_sgn);
+            for k in 1..=3 {
+                let f = k as f64 * 0.045;
+                for w_sgn in [-1.0_f64, 1.0_f64] {
+                    let wp = tip - dir * (f * end_sgn) + side * (f * 0.9 * w_sgn);
+                    dst.push(mirugeng_render::flora::FloraInstance {
+                        pos_scale: [wp.x as f32, wp.y as f32, wp.z as f32, 0.40],
+                        rot_color: [0.0, col[0], col[1], col[2]],
+                    });
+                }
+            }
         }
     }
 

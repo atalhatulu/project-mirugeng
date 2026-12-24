@@ -532,16 +532,24 @@ impl MirugengApp {
                                             );
                                         } else {
                                             let next = match self.build.drag_dir_lock {
-                                                None => 0,
-                                                Some(d) => (d + 1) % 4,
+                                                None => Some(0),
+                                                Some(0) => Some(1),
+                                                _ => None,
                                             };
-                                            self.build.drag_dir_lock = Some(next);
+                                            self.build.drag_dir_lock = next;
                                             self.build.drag_nudge = glam::DVec3::ZERO;
-                                            let lbl = crate::build_mode::BuildState::drag_dir_label(next);
-                                            self.toasts.push(
-                                                &format!("CEKME YONU: {lbl} (SHIFT+Q: OTO)"),
-                                                mirugeng_render::hud::HUD_GOLD,
-                                            );
+                                            if let Some(d) = next {
+                                                let lbl = crate::build_mode::BuildState::drag_dir_label(d);
+                                                self.toasts.push(
+                                                    &format!("CEKME EKSENI: {lbl}"),
+                                                    mirugeng_render::hud::HUD_GOLD,
+                                                );
+                                            } else {
+                                                self.toasts.push(
+                                                    "CEKME EKSENI: SERBEST (OTO)",
+                                                    mirugeng_render::hud::HUD_CYAN,
+                                                );
+                                            }
                                         }
                                         self.menu_dirty = true;
                                         self.audio.play(crate::audio::SoundId::UiClick);

@@ -534,7 +534,11 @@ impl EditableMicroWorld {
                                         }
                                         let lx = (vx - base_x) as usize;
                                         let old = ch.get(lx + 1, ly + 1, lz + 1);
-                                        if old != material::AIR && old != material::WATER {
+                                        if mat == material::AIR {
+                                            if old == material::AIR || old == material::WATER {
+                                                continue;
+                                            }
+                                        } else if old != material::AIR && old != material::WATER {
                                             continue;
                                         }
                                         if old == mat {
@@ -678,7 +682,11 @@ impl EditableMicroWorld {
                                             continue;
                                         }
                                         let old = ch.get(lx + 1, ly + 1, lz + 1);
-                                        if old != material::AIR && old != material::WATER {
+                                        if mat == material::AIR {
+                                            if old == material::AIR || old == material::WATER {
+                                                continue;
+                                            }
+                                        } else if old != material::AIR && old != material::WATER {
                                             continue;
                                         }
                                         if old == mat {
