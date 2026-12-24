@@ -1584,6 +1584,11 @@ impl MirugengApp {
                     brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
                     brush_half_ext = [half.x.max(0.0625), half.y.max(0.0625), half.z.max(0.0625)];
                     self.build_preview_extents = Some(half * 2.0);
+                    let est_voxels = self
+                        .build
+                        .estimate_preview_voxels(emin, emax, false, self.build.drag_start.is_some());
+                    self.build_preview_cost_units =
+                        crate::inventory::item_amount_for_voxels(est_voxels);
                 }
             } else {
             let (fwd_b, _, _) = self.player.basis();
@@ -1716,6 +1721,11 @@ impl MirugengApp {
                     brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
                     brush_half_ext = [half.x.max(0.0625), half.y.max(0.0625), half.z.max(0.0625)];
                     self.build_preview_extents = Some(half * 2.0);
+                    let est_voxels = self
+                        .build
+                        .estimate_preview_voxels(bmin, bmax, false, self.build.drag_start.is_some());
+                    self.build_preview_cost_units =
+                        crate::inventory::item_amount_for_voxels(est_voxels);
                 }
             }
             if hovered_keys.is_empty() && !self.debris.has_held_body() && !self.area_demolish.active {

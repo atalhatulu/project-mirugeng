@@ -1151,6 +1151,22 @@ impl MirugengApp {
             }
         }
 
+        if n.y >= 0.5 {
+            if let Some((prev_min, prev_max)) = self.build.last_placed_box {
+                let c_cur = (bmin + bmax) * 0.5;
+                let c_prev = (prev_min + prev_max) * 0.5;
+                let horiz2 = (c_cur.x - c_prev.x).powi(2) + (c_cur.z - c_prev.z).powi(2);
+                if horiz2 <= 2.25 {
+                    let dy_bot = prev_min.y - bmin.y;
+                    if dy_bot.abs() <= 0.35 {
+                        bmin.y += dy_bot;
+                        bmax.y += dy_bot;
+                        any_snapped = true;
+                    }
+                }
+            }
+        }
+
         (bmin, bmax, any_snapped)
     }
 
@@ -1464,7 +1480,12 @@ impl MirugengApp {
         // Mevcut bloğa yapışarak (snapped) zemin/duvar uzatılırken zemindeki tümseğe
         // göre yukarı kaldırma — böylece zemin aynı Y düzleminde düz yayılır.
         // (`place_box_filtered_f64` zaten dolu arazi voksellerini atlayıp sadece havayı doldurur.)
-        let (bmin, bmax) = if snapped {
+        let near_prev = self.build.last_placed_box.is_some_and(|(pmn, pmx)| {
+            let c1 = (bmin + bmax) * 0.5;
+            let c2 = (pmn + pmx) * 0.5;
+            (c1.x - c2.x).powi(2) + (c1.z - c2.z).powi(2) <= 2.25
+        });
+        let (bmin, bmax) = if snapped || near_prev {
             (bmin, bmax)
         } else {
             self.clamp_build_box_above_ground(bmin, bmax)
@@ -1570,7 +1591,7 @@ impl MirugengApp {
     /// Sağ tık #1: inşa için başlangıç çapasını seçer. Fare serbestçe gezdirilerek bitiş
     /// hedefi canlı önizlenir; sağ tık #2 hacmi inşa eder, Esc/orta tık iptal eder.
     pub(crate) fn begin_build_selection(&mut self) -> bool {
-        if self.is_discrete_station_selected() {
+        if !self.build.eraser_mode && self.is_discrete_station_selected() {
             self.build.drag_start = None;
         self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
@@ -1808,9 +1829,9 @@ impl MirugengApp {
             (2usize, 0usize, 1usize)
         };
         let mut emin = DVec3::new(
-            (probe.x / sx).floor() * sx,
-            (probe.y / sy).floor() * sy,
-            (probe.z / sz).floor() * sz,
+            ((probe.x - sx * 0.5) / vox).round() * vox,
+            ((probe.y - sy * 0.5) / vox).round() * vox,
+            ((probe.z - sz * 0.5) / vox).round() * vox,
         );
         let mut emax = DVec3::new(emin.x + sx, emin.y + sy, emin.z + sz);
         // Normal ekseninde vurulan yüzeyin KESİNLİKLE İÇİNE hizala.
@@ -1823,32 +1844,61 @@ impl MirugengApp {
             emin[ax_n] = face;
             emax[ax_n] = face + len_n;
         }
-        // Teğet eksenlerde son inşa kutusuna / mevcut kenarlara mıknatısla hizala.
-        if let Some((lmin, lmax)) = self.build.last_placed_box {
-            let l_center = (lmin + lmax) * 0.5;
-            let e_center = (emin + emax) * 0.5;
-            if (l_center - e_center).length_squared() <= 144.0 {
-                for axis in [t1, t2] {
-                    let len = [sx, sy, sz][axis];
-                    let snap_r = (len * 0.55).clamp(0.25, 0.85);
-                    let mut best_shift: Option<f64> = None;
-                    for delta in [
-                        lmin[axis] - emin[axis],
-                        lmax[axis] - emax[axis],
-                        lmin[axis] - emax[axis],
-                        lmax[axis] - emin[axis],
-                    ] {
-                        if delta.abs() <= snap_r
-                            && best_shift.map_or(true, |cur| delta.abs() < cur.abs())
-                        {
-                            best_shift = Some(delta);
-                        }
-                    }
-                    if let Some(shift) = best_shift {
-                        emin[axis] += shift;
-                        emax[axis] += shift;
-                    }
+        // Teğet eksenlerde gerçek voksel dış kenarlarına (dolu -> boş) ve son bloğa mıknatısla hizala.
+        let inner_base = hit_pos - n * (vox * 0.65);
+        let inner_base_solid = self.world.is_solid_at_f64(inner_base);
+        for axis in [t1, t2] {
+            let len = [sx, sy, sz][axis];
+            let snap_r = (len * 0.55).clamp(0.25, 0.85);
+            let max_scan = len * 0.5 + snap_r + vox * 2.0;
+            let steps = ((max_scan / vox).ceil() as i32).clamp(4, 56);
+            let mut best_shift: Option<f64> = None;
+            let mut consider = |delta: f64| {
+                if delta.abs() <= snap_r
+                    && best_shift.map_or(true, |cur| delta.abs() < cur.abs())
+                {
+                    best_shift = Some(delta);
                 }
+            };
+            for sign in [1.0f64, -1.0f64] {
+                let mut prev_solid = inner_base_solid;
+                let mut s = 1;
+                while s <= steps {
+                    let stride = if s <= 6 { 1 } else { 2 };
+                    let next_s = (s + stride - 1).min(steps);
+                    let mut p = inner_base;
+                    p[axis] += sign * (next_s as f64) * vox;
+                    let cur_solid = self.world.is_solid_at_f64(p);
+                    if prev_solid && !cur_solid {
+                        let edge = if sign > 0.0 {
+                            (p[axis] / vox).floor() * vox
+                        } else {
+                            ((p[axis] / vox).floor() + 1.0) * vox
+                        };
+                        if sign > 0.0 {
+                            consider(edge - emax[axis]);
+                        } else {
+                            consider(edge - emin[axis]);
+                        }
+                        break;
+                    }
+                    prev_solid = cur_solid;
+                    s = next_s + 1;
+                }
+            }
+            if let Some((lmin, lmax)) = self.build.last_placed_box {
+                let l_center = (lmin + lmax) * 0.5;
+                let e_center = (emin + emax) * 0.5;
+                if (l_center - e_center).length_squared() <= 144.0 {
+                    consider(lmin[axis] - emin[axis]);
+                    consider(lmax[axis] - emax[axis]);
+                    consider(lmin[axis] - emax[axis]);
+                    consider(lmax[axis] - emin[axis]);
+                }
+            }
+            if let Some(shift) = best_shift {
+                emin[axis] += shift;
+                emax[axis] += shift;
             }
         }
         (emin, emax)
@@ -4220,7 +4270,7 @@ impl MirugengApp {
         if self.build.drag_start.is_none() {
             return;
         }
-        if self.is_discrete_station_selected() {
+        if !self.build.eraser_mode && self.is_discrete_station_selected() {
             self.build.drag_start = None;
         self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
