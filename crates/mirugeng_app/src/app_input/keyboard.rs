@@ -718,6 +718,17 @@ impl MirugengApp {
                                     && self.build.locked_preview.is_some()
                                 {
                                     self.nudge_locked_preview(1, 0, 0, shift_held);
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    let next = self.build.pivot.step_up();
+                                    if next != self.build.pivot {
+                                        self.build.pivot = next;
+                                        self.toasts.push(
+                                            format!("PIVOT: {}", next.label()),
+                                            mirugeng_render::hud::HUD_CYAN,
+                                        );
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                        self.menu_dirty = true;
+                                    }
                                 }
                             }
                             KeyCode::ArrowDown => {
@@ -729,6 +740,17 @@ impl MirugengApp {
                                     && self.build.locked_preview.is_some()
                                 {
                                     self.nudge_locked_preview(-1, 0, 0, shift_held);
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                    let next = self.build.pivot.step_down();
+                                    if next != self.build.pivot {
+                                        self.build.pivot = next;
+                                        self.toasts.push(
+                                            format!("PIVOT: {}", next.label()),
+                                            mirugeng_render::hud::HUD_CYAN,
+                                        );
+                                        self.audio.play(crate::audio::SoundId::UiClick);
+                                        self.menu_dirty = true;
+                                    }
                                 }
                             }
                             KeyCode::ArrowRight => {

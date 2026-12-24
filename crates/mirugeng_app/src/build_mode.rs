@@ -344,9 +344,44 @@ pub struct BuildUndoEntry {
     pub multi_item_costs: Vec<(usize, u64)>,
 }
 
+/// Dikey yerleştirme referans noktası (`ArrowUp` / `ArrowDown` ile değişir).
+/// Yalnızca `Y > 6.25 cm` bloklarda yan yüzeye bakarken aktif olur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildPivot {
+    Bottom,
+    Center,
+    Top,
+}
+
+impl BuildPivot {
+    pub const fn label(self) -> &'static str {
+        match self {
+            BuildPivot::Bottom => "ALT",
+            BuildPivot::Center => "ORTA",
+            BuildPivot::Top => "UST",
+        }
+    }
+
+    pub const fn step_up(self) -> Self {
+        match self {
+            BuildPivot::Bottom => BuildPivot::Center,
+            BuildPivot::Center | BuildPivot::Top => BuildPivot::Top,
+        }
+    }
+
+    pub const fn step_down(self) -> Self {
+        match self {
+            BuildPivot::Top => BuildPivot::Center,
+            BuildPivot::Center | BuildPivot::Bottom => BuildPivot::Bottom,
+        }
+    }
+}
+
 pub struct BuildState {
     /// X, Y, Z eksenleri için bağımsız boyut indeksleri (`CARVE_BOX_SIZES_M`).
     pub size_idx: [usize; 3],
+    /// `ArrowUp` / `ArrowDown`: Dikey hizalama pivotu (`ALT / ORTA / UST`).
+    pub pivot: BuildPivot,
     /// `B` tuşu: İnşa şekli (`Box`, `Sphere`, `HollowBox`, `Ramp`).
     pub shape: BuildShape,
     /// `Q` / `Shift+Q` tuşu: Rampa yönü (`0=+X, 1=-X, 2=+Z, 3=-Z`) ve ters çatı rampası.
@@ -391,6 +426,7 @@ impl Default for BuildState {
     fn default() -> Self {
         Self {
             size_idx: [4, 4, 4], // Varsayılan: 1.00 × 1.00 × 1.00 m
+            pivot: BuildPivot::Bottom,
             shape: BuildShape::Box,
             ramp_yaw: 0,
             ramp_inverted: false,
@@ -478,8 +514,17 @@ impl BuildState {
         // bloğun alt tabanı `hit_pos.y` altına (yerin içine) asla gömülmez!
         let offset = DVec3::new(n.x * half.x, n.y * half.y, n.z * half.z);
         let mut center = hit_pos + offset;
-        if n.y >= -0.25 {
+        let is_side_face = n.y.abs() < 0.5;
+        if sz.y > mirugeng_voxel::MICRO_VOXEL_M as f64 * 1.1 && is_side_face {
+            match self.pivot {
+                BuildPivot::Bottom => center.y = hit_pos.y + half.y,
+                BuildPivot::Center => center.y = hit_pos.y,
+                BuildPivot::Top => center.y = hit_pos.y - half.y,
+            }
+        } else if n.y >= 0.5 {
             center.y = center.y.max(hit_pos.y + half.y);
+        } else if n.y <= -0.5 {
+            center.y = center.y.min(hit_pos.y - half.y);
         }
         (center - half, center + half)
     }

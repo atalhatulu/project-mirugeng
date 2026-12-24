@@ -565,7 +565,7 @@ impl DebrisSystem {
         if let Some(idx) = best_idx {
             let b = &mut self.falling_bodies[idx];
             b.held = true;
-            b.held_unearth_s = 0.0;
+            b.held_unearth_s = 0.25;
             b.resting = false;
             b.anchored = false;
             b.hinge_world = None;
@@ -956,15 +956,17 @@ impl DebrisSystem {
         overflow_evict
     }
 
-    /// Çarpma, sürtünme veya yontma sonrası kendini aşındırmış bir gövdenin yeni alt-chunk anahtarlarını günceller.
+    /// Çarpma, sürtünme veya yontma sonrası kendini aşındırmış bir gövdenin yeni alt-chunk anahtarlarını günceller
+    /// ve önceki GPU alt-chunk anahtarlarını döndürür.
     pub fn apply_remeshed_body(
         &mut self,
         body_id: i32,
         new_origin: Vec3,
         new_sub_chunks: Vec<((u8, i32, i32, i32), Vec3, f32)>,
         keep_held: bool,
-    ) {
+    ) -> Vec<(u8, i32, i32, i32)> {
         if let Some(b) = self.falling_bodies.iter_mut().find(|b| b.id == body_id) {
+            let old_keys = b.sub_chunks.iter().map(|&(k, _, _)| k).collect();
             b.origin = new_origin;
             b.sub_chunks = new_sub_chunks;
             b.held = keep_held;
@@ -975,6 +977,9 @@ impl DebrisSystem {
             b.anchored = false;
             b.age = 0.0;
             b.sleep_timer = 0.0;
+            old_keys
+        } else {
+            Vec::new()
         }
     }
 

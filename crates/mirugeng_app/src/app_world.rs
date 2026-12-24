@@ -1505,8 +1505,14 @@ impl MirugengApp {
             let k = self.debris.alloc_sub_key();
             new_meta.push((k, Vec3::from_array(off), sp));
         }
-        self.debris
+        let old_keys = self
+            .debris
             .apply_remeshed_body(body_id, new_origin, new_meta.clone(), keep_held);
+        if !old_keys.is_empty() {
+            if let Some(state) = self.render.as_mut() {
+                state.pipeline.evict_chunks(&state.ctx, &old_keys);
+            }
+        }
         if upload_gpu {
             self.upload_body_sub_meshes(
                 new_origin,

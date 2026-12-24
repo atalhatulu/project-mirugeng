@@ -518,10 +518,18 @@ impl DebrisSystem {
                         alpha
                     };
                     if was_unearth {
-                        // Yeni koparılan küre/kütle kendi oyuğuna sıkışmasın: ilk fizik adımında
-                        // güvenli tutma noktasına doğrudan çıkar.
+                        // Yeni koparılan veya çukurdan çekilen kütle kendi oyuğuna sıkışmasın:
+                        // önce hedef noktayı, olmazsa dikey kaldırmayı dene.
                         if cand_ok(best_origin, b) {
                             b.origin = best_origin;
+                        } else if let Some(clear) = lift_clear(best_origin, max_lift_m, b) {
+                            b.origin = clear;
+                        } else if let Some(clear) = lift_clear(
+                            Vec3::new(old_origin.x, old_origin.y + 0.125, old_origin.z),
+                            max_lift_m,
+                            b,
+                        ) {
+                            b.origin = clear;
                         } else {
                             b.origin = old_origin;
                             b.held_unearth_s = Self::PHYS_STEP_S;
@@ -539,6 +547,12 @@ impl DebrisSystem {
                         b.origin.y += (target_p.y - b.origin.y) * alpha_y;
                         if !cand_ok(b.origin, b) {
                             if let Some(clear) = lift_clear(b.origin, max_lift_m, b) {
+                                b.origin = clear;
+                            } else if let Some(clear) = lift_clear(
+                                Vec3::new(old_origin.x, old_origin.y + 0.125, old_origin.z),
+                                max_lift_m,
+                                b,
+                            ) {
                                 b.origin = clear;
                             } else {
                                 // Temiz konum bulunamadiysa onceki guvenli konuma don.
