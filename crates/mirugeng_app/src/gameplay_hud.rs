@@ -273,12 +273,14 @@ pub fn compute_ambient_temp_c(
 ) -> i32 {
     let biome = sample_biome_at(pos.x, pos.z, seed);
     let biome_base = match biome {
-        BiomeId::Desert | BiomeId::Badlands => 31.0,
-        BiomeId::Savanna | BiomeId::Jungle => 26.0,
-        BiomeId::Plains | BiomeId::TemperateForest | BiomeId::Swamp => 19.0,
-        BiomeId::Taiga => 10.0,
-        BiomeId::Tundra => -3.0,
-        BiomeId::Volcanic => 29.0,
+        BiomeId::Desert => 38.0,
+        BiomeId::Badlands => 34.0,
+        BiomeId::Savanna | BiomeId::Jungle => 28.0,
+        BiomeId::Plains => 21.0,
+        BiomeId::TemperateForest | BiomeId::Swamp => 17.0,
+        BiomeId::Taiga => 7.0,
+        BiomeId::Tundra => -10.0,
+        BiomeId::Volcanic => 36.0,
     };
     let season_off = match season_idx {
         0 => 4.0,  // Yaz

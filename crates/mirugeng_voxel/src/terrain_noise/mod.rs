@@ -123,14 +123,14 @@ pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32
         let moisture = (0.46 + m_var * 0.20).clamp(0.42, 0.68);
         (0.34, 0.56, moisture, 0.34)
     } else {
-        let warp_x = (fbm2(wx * 0.00045 + 11.3, wz * 0.00045 - 7.1, seed ^ 0xA11A, 2) - 0.5) * 260.0;
-        let warp_z = (fbm2(wx * 0.00045 - 5.9, wz * 0.00045 + 9.4, seed ^ 0xB22B, 2) - 0.5) * 260.0;
+        let warp_x = (fbm2(wx * 0.00025 + 11.3, wz * 0.00025 - 7.1, seed ^ 0xA11A, 2) - 0.5) * 200.0;
+        let warp_z = (fbm2(wx * 0.00025 - 5.9, wz * 0.00025 + 9.4, seed ^ 0xB22B, 2) - 0.5) * 200.0;
         let cwx = wx + warp_x;
         let cwz = wz + warp_z;
-        let t_var = fbm2(cwx * 0.00072 - 4.7, cwz * 0.00072 + 6.2, seed ^ 0xC110, 2);
-        let m_var = fbm2(cwx * 0.00078 + 3.1, cwz * 0.00078 - 2.7, seed ^ 0x151A, 2);
-        let t_c = ((t_var - 0.5) * 1.85 + 0.5).clamp(0.0, 1.0);
-        let m_c = ((m_var - 0.5) * 1.85 + 0.5).clamp(0.0, 1.0);
+        let t_var = fbm2(cwx * 0.00038 - 4.7, cwz * 0.00038 + 6.2, seed ^ 0xC110, 2);
+        let m_var = fbm2(cwx * 0.00055 + 3.1, cwz * 0.00055 - 2.7, seed ^ 0x151A, 2);
+        let t_c = ((t_var - 0.5) * 1.45 + 0.5).clamp(0.0, 1.0);
+        let m_c = ((m_var - 0.5) * 1.45 + 0.5).clamp(0.0, 1.0);
         let alt_cool = if h_m > 105.0 {
             ((h_m - 105.0) / 150.0).clamp(0.0, 0.32)
         } else {

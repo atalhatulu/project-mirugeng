@@ -62,15 +62,15 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
         BiomeId::Taiga
     } else if moisture < 0.14 && temp > 0.76 {
         BiomeId::Volcanic
-    } else if moisture < 0.42 && temp > 0.62 {
-        BiomeId::Desert
-    } else if (abs_lat > 0.44 || temp < 0.72) && moisture < 0.22 && temp > 0.54 {
+    } else if (abs_lat > 0.44 || temp < 0.72) && moisture < 0.18 && temp > 0.64 {
         BiomeId::Badlands
-    } else if moisture < 0.34 && temp > 0.50 {
+    } else if moisture < 0.44 && temp > 0.64 {
+        BiomeId::Desert
+    } else if moisture < 0.28 && temp > 0.56 {
         BiomeId::Savanna
-    } else if moisture > 0.66 && temp > 0.66 {
+    } else if moisture > 0.70 && temp > 0.68 {
         BiomeId::Jungle
-    } else if moisture > 0.74 {
+    } else if moisture > 0.78 {
         BiomeId::Swamp
     } else if moisture < 0.52 {
         BiomeId::Plains
@@ -89,11 +89,13 @@ pub fn classify_biome_dithered(
     wz: f32,
     seed: u64,
 ) -> BiomeId {
-    let dt = (crate::terrain_noise::vnoise2(wx * 0.0042, wz * 0.0042, seed ^ 0xB10E) - 0.5) * 0.026;
-    let dm = (crate::terrain_noise::vnoise2(wx * 0.0038, wz * 0.0038, seed ^ 0xB10F) - 0.5) * 0.032;
+    let dt_macro = (crate::terrain_noise::vnoise2(wx * 0.0042, wz * 0.0042, seed ^ 0xB10E) - 0.5) * 0.044;
+    let dt_micro = (crate::terrain_noise::vnoise2(wx * 0.032, wz * 0.032, seed ^ 0xB11E) - 0.5) * 0.024;
+    let dm_macro = (crate::terrain_noise::vnoise2(wx * 0.0038, wz * 0.0038, seed ^ 0xB10F) - 0.5) * 0.048;
+    let dm_micro = (crate::terrain_noise::vnoise2(wx * 0.030, wz * 0.030, seed ^ 0xB11F) - 0.5) * 0.028;
     classify_biome(
         abs_lat,
-        (temp + dt).clamp(0.0, 1.0),
-        (moisture + dm).clamp(0.0, 1.0),
+        (temp + dt_macro + dt_micro).clamp(0.0, 1.0),
+        (moisture + dm_macro + dm_micro).clamp(0.0, 1.0),
     )
 }

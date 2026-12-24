@@ -219,14 +219,14 @@ impl WeatherSystem {
 
         // Biyom bazlı atmosferik sis tonu yumuşak geçişi
         let target_tint = match biome {
-            BiomeId::Desert => Vec3::new(1.08, 0.99, 0.86),
+            BiomeId::Desert => Vec3::new(1.16, 1.00, 0.78),
             BiomeId::Badlands => Vec3::new(1.10, 0.94, 0.82),
             BiomeId::Savanna => Vec3::new(1.04, 1.00, 0.91),
-            BiomeId::Tundra => Vec3::new(0.90, 0.97, 1.08),
-            BiomeId::Taiga => Vec3::new(0.94, 0.99, 1.04),
+            BiomeId::Tundra => Vec3::new(0.86, 0.95, 1.12),
+            BiomeId::Taiga => Vec3::new(0.90, 0.96, 1.04),
             BiomeId::Jungle => Vec3::new(0.93, 1.04, 0.97),
             BiomeId::Swamp => Vec3::new(0.86, 0.94, 0.88),
-            BiomeId::Plains => Vec3::new(1.01, 1.02, 0.98),
+            BiomeId::Plains => Vec3::new(1.03, 1.04, 0.96),
             BiomeId::Volcanic => Vec3::new(0.96, 0.82, 0.76),
             BiomeId::TemperateForest => Vec3::ONE,
         };

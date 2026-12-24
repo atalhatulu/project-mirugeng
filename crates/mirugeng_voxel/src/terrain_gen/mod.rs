@@ -212,14 +212,14 @@ pub fn generate_landscape_chunk_ex(
                     let (lat, temp) = if !is_island_mode && surf_h > 105.0 {
                         let alt_cool = ((surf_h - 105.0) / 150.0).clamp(0.0, 0.32);
                         let r = wx.hypot(wz);
-                        let spawn_damp = if r < 850.0 {
-                            let s = ((r - 850.0) / (320.0 - 850.0)).clamp(0.0, 1.0);
+                        let spawn_damp = if r < 180.0 {
+                            let s = ((r - 180.0) / (90.0 - 180.0)).clamp(0.0, 1.0);
                             1.0 - s * s * (3.0 - 2.0 * s)
                         } else {
                             1.0
                         };
-                        let t_cooled = (tb - alt_cool * spawn_damp).clamp(0.08, 0.84);
-                        let l_cooled = (lat_base + (tb - t_cooled)).clamp(0.05, 0.96);
+                        let t_cooled = (tb - alt_cool * spawn_damp).clamp(0.02, 0.96);
+                        let l_cooled = (lat_base + (tb - t_cooled)).clamp(0.04, 0.96);
                         (l_cooled, t_cooled)
                     } else {
                         (lat_base, tb)
@@ -332,11 +332,23 @@ pub fn generate_landscape_chunk_ex(
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
                         let depth = surf_h - wy;
-                        let mat = if biome_c == BiomeId::Tundra
-                            && surf_h >= local_water_y - 1.5
-                            && surf_h <= local_water_y + 1.25
-                            && slope < 0.78
-                            && depth < 1.5
+                        let mat = if surf_h < local_water_y - 0.35 && depth < 2.2 {
+                            let bed_n = vnoise2(wx * 0.055 + 9.2, wz * 0.055 - 14.7, seed ^ 0x4B2E)
+                                * 2.0
+                                - 1.0;
+                            let bed_patch = (bed_n + rock_moss_patch * 0.85) * 0.5;
+                            if bed_patch > 0.20 {
+                                material::SAND
+                            } else if bed_patch < -0.20 {
+                                material::DIRT
+                            } else {
+                                material::WET_GRAVEL
+                            }
+                        } else if biome_c == BiomeId::Tundra
+                            && surf_h >= local_water_y - 0.25
+                            && surf_h <= local_water_y + 0.95
+                            && slope < 0.72
+                            && depth < 1.2
                         {
                             material::PACKED_ICE
                         } else if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
@@ -438,9 +450,7 @@ pub fn generate_landscape_chunk_ex(
                         {
                             if is_island_mode && (shore_edge_n < -0.32 || slope > 0.34) {
                                 material::WET_GRAVEL
-                            } else if biome_c == BiomeId::Desert
-                                && (slope >= 0.82 || rock_moss_patch < -0.35)
-                            {
+                            } else if biome_c == BiomeId::Desert && slope >= 1.05 {
                                 material::RED_SANDSTONE
                             } else {
                                 material::SAND
