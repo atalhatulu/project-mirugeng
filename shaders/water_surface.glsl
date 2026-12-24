@@ -412,15 +412,18 @@
                     : 0.0;
                 sub_t = sub_t_water;
                 if (sub_t_water > 0.001) {
-                    // Su altından yukarı bakış: berrak Snell Penceresi + canlı güneş kırılması + doğal TIR halkası
+                    // Su altından yukarı bakış: dalgalı parlak Snell Penceresi + canlı güneş kırılması + doğal TIR halkası
                     float up_cos = max(dot(-wn, view_dir), 0.0);
-                    float snell_win = smoothstep(0.36, 0.64, up_cos);
-                    vec3 tir_col = mix(vec3(0.005, 0.024, 0.036), vec3(0.018, 0.185, 0.205), day_t);
-                    vec3 sky_up = sky_gradient(-view_dir + wn * 0.16, light_dir) * mix(0.55, 0.88, day_t) * vec3(0.72, 0.96, 0.98);
-                    float uw_sun_disc = pow(max(dot(-view_dir + wn * 0.12, light_dir), 0.0), 48.0) * active_int * snell_win;
-                    sky_up += light_col * uw_sun_disc * 1.45;
+                    float snell_win = smoothstep(0.28, 0.66, up_cos);
+                    float uw_wave_glint = pow(clamp(1.0 - abs((w1 * 26.0 + w2 * 34.0)), 0.0, 1.0), 2.4);
+                    vec3 tir_col = mix(vec3(0.004, 0.022, 0.034), vec3(0.014, 0.165, 0.205), day_t);
+                    tir_col += mix(vec3(0.004, 0.02, 0.03), vec3(0.04, 0.24, 0.28), day_t) * uw_wave_glint * 0.45;
+                    vec3 sky_up = sky_gradient(-view_dir + wn * 0.22, light_dir) * mix(0.60, 1.08, day_t) * vec3(0.76, 1.02, 1.05);
+                    sky_up += mix(vec3(0.02, 0.06, 0.08), vec3(0.22, 0.52, 0.56), day_t) * uw_wave_glint * snell_win * 0.55;
+                    float uw_sun_disc = pow(max(dot(-view_dir + wn * 0.14, light_dir), 0.0), 36.0) * active_int * snell_win;
+                    sky_up += light_col * uw_sun_disc * 1.85;
                     vec3 snell_lit = mix(tir_col, sky_up, snell_win);
-                    float snell_alpha = mix(0.74, 0.18, snell_win);
+                    float snell_alpha = mix(0.76, 0.22, snell_win);
                     lit = mix(surf_lit, snell_lit, sub_t_water);
                     out_alpha = mix(surf_alpha, snell_alpha, sub_t_water);
                 } else {

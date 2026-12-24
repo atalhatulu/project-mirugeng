@@ -619,7 +619,7 @@ void main() {
         if (uw_end > 1.2 && light_dir.y > 0.04) {
             int uw_steps = (mode >= 2) ? 24 : 16;
             float u_dt = (uw_end - 1.0) / float(uw_steps);
-            float uw_phase = 0.14 + hg_phase(cos_th, 0.68) * 1.35;
+            float uw_phase = 0.28 + hg_phase(cos_th, 0.58) * 1.55;
             vec3 uw_accum = vec3(0.0);
             for (int i = 0; i < uw_steps; ++i) {
                 float ut = 1.0 + (float(i) + dither) * u_dt;
@@ -630,17 +630,17 @@ void main() {
                 float w_a = sin(surf_p.x * 0.48 + time * 1.35 + sin(surf_p.y * 0.42 - time * 0.95));
                 float w_b = cos(surf_p.y * 0.52 - time * 1.10 + cos(surf_p.x * 0.37 + time * 1.25));
                 // Yüksek kontrastlı ince şeritler (düz sis yerine gerçek süzülen ışık huzmeleri!)
-                float beam_focus = pow(clamp((w_a * w_b) * 0.5 + 0.5, 0.0, 1.0), 4.2);
+                float beam_focus = pow(clamp((w_a * w_b) * 0.5 + 0.5, 0.0, 1.0), 3.4);
                 float vis_csm = sample_csm_visibility(rd * ut, ut);
                 float vis_cld = sample_cloud_shadow_at(up, light_dir, time, min_y, max_y, coverage);
                 float depth_atten = exp(-depth_below * 0.052);
                 vec3 beam_tint = mix(vec3(0.32, 0.78, 0.80), vec3(0.08, 0.42, 0.72), clamp(depth_below / 28.0, 0.0, 1.0));
-                uw_accum += beam_tint * (0.04 + 1.85 * beam_focus) * vis_csm * vis_cld * depth_atten * u_dt;
+                uw_accum += beam_tint * (0.06 + 2.25 * beam_focus) * vis_csm * vis_cld * depth_atten * u_dt;
             }
             float sun_vis = smoothstep(0.04, 0.16, light_dir.y);
             float day_boost = is_day ? 1.0 : 0.22;
-            god_rays = (uw_accum / 56.0) * uw_phase * sun_vis * day_boost * sub_t;
-            god_rays = clamp(god_rays, vec3(0.0), vec3(0.34));
+            god_rays = (uw_accum / 26.0) * uw_phase * sun_vis * day_boost * sub_t;
+            god_rays = clamp(god_rays, vec3(0.0), vec3(0.58));
         }
     } else if (is_day && mode >= 2) {
         // Gokyuzu isik huzmeleri: ULTRA bulut seviyesinde aktif (eskiden mode>=3 bekliyordu,
@@ -673,7 +673,7 @@ void main() {
         }
     }
 
-    float max_ray_a = mix(0.42, 0.26, sub_t);
+    float max_ray_a = mix(0.42, 0.44, sub_t);
     float ray_alpha = clamp(max(god_rays.r, max(god_rays.g, god_rays.b)) * 0.85, 0.0, max_ray_a);
     float total_alpha = clamp(cloud_alpha + ray_alpha * (1.0 - cloud_alpha * 0.65), 0.0, 0.998);
     if (total_alpha < 0.003) {

@@ -473,7 +473,7 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_KELP, vs, is, idxs);
     }
 
-    // 12: SU ALTI DALLANAN MERCAN KÜMESİ (`SPECIES_CORAL`: birebir 6.25 cm voksel gridi)
+    // 12: SU ALTI DALLANAN MERCAN / SÜNGER KÜMESİ (`SPECIES_CORAL`: birebir 6.25 cm voksel gridi)
     {
         let vs = verts.len();
         let is = idxs.len();
@@ -482,19 +482,29 @@ pub(super) fn append_plants_and_trees(
         let mut g = VoxelPropGrid::new();
         let base_col = [0.76, 0.44, 0.52];
         let mid_col = [0.88, 0.50, 0.50];
-        let tip_col = [0.96, 0.60, 0.46];
-        for z in -1..=1i32 {
-            for x in -1..=1i32 {
-                if x.abs() + z.abs() <= 1 {
+        let tip_col = [0.98, 0.66, 0.48];
+        for z in -2..=2i32 {
+            for x in -2..=2i32 {
+                if x.abs() + z.abs() <= 2 {
                     g.set(x, 0, z, base_col, 2.0, 0.0);
                 }
             }
         }
         g.set(0, 1, 0, base_col, 2.0, 0.0);
-        for &(dx, dz, h) in &[(1i32, 1i32, 4i32), (-2, 0, 3), (0, -2, 5), (2, -1, 3)] {
+        g.set(1, 1, 0, base_col, 2.0, 0.0);
+        g.set(-1, 1, 0, base_col, 2.0, 0.0);
+        g.set(0, 1, 1, base_col, 2.0, 0.0);
+        for &(dx, dz, h) in &[
+            (1i32, 1i32, 5i32),
+            (-2, 0, 4),
+            (0, -2, 7),
+            (2, -1, 4),
+            (-1, 2, 5),
+            (0, 0, 6),
+        ] {
             g.set(dx.signum(), 1, dz.signum(), mid_col, 2.0, 0.0);
             for iy in 2..=h {
-                g.set(dx, iy, dz, if iy == h { tip_col } else { mid_col }, 2.0, 0.0);
+                g.set(dx, iy, dz, if iy >= h - 1 { tip_col } else { mid_col }, 2.0, 0.0);
             }
         }
         g.emit(verts, idxs, base_v, V);

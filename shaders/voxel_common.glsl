@@ -128,8 +128,8 @@ vec2 dual_voronoi_caustics(vec2 uv, float t) {
     float web_a = mix(min(c1, c2) * 1.42, (c1 + c2) * 0.56, 0.45);
     float web_b = mix(min(c1, c2) * 1.32, (c1 * 0.45 + c2 * 0.65), 0.52);
     return vec2(
-        pow(clamp(web_a * 1.38, 0.0, 1.0), 2.55),
-        pow(clamp(web_b * 1.36, 0.0, 1.0), 2.75)
+        pow(clamp(web_a * 1.48, 0.0, 1.0), 3.05),
+        pow(clamp(web_b * 1.45, 0.0, 1.0), 3.25)
     );
 }
 

@@ -22,7 +22,7 @@ pub const LIGHT_NO_LUNGE_RADIUS_M: f32 = 5.0;
 pub const HIT_FLASH_DURATION_S: f32 = 0.18;
 
 const MAX_LAND_ANIMALS: usize = 18;
-const MAX_FISH: usize = 36;
+const MAX_FISH: usize = 54;
 const MAX_WOLVES: usize = 4;
 const MAX_GOLEMS: usize = 2;
 const MAX_TUNDRA_WOLVES: usize = 6;
@@ -459,47 +459,61 @@ impl WildlifeSystem {
             land_count += 1;
         }
 
-        // 2. Fish in water around the player (rivers, lakes, and open sea).
+        // 2. Fish schools (2-4 fish of the same species/color) in water around the player.
         let mut f_attempts = 0usize;
+        let mut school_idx = 0usize;
         while fish_count < MAX_FISH && f_attempts < 240 {
             f_attempts += 1;
             let ang = self.next_f32() * std::f32::consts::TAU;
             let dist = 6.0 + self.next_f32() * 52.0;
-            let wx = center.x + ang.cos() * dist;
-            let wz = center.z + ang.sin() * dist;
-            let h = sample_landscape_height_m(wx, wz, seed);
-            let depth = LANDSCAPE_WATER_Y_M - h;
-            if depth <= 0.7 {
+            let bx = center.x + ang.cos() * dist;
+            let bz = center.z + ang.sin() * dist;
+            let bh = sample_landscape_height_m(bx, bz, seed);
+            let bdepth = LANDSCAPE_WATER_Y_M - bh;
+            if bdepth <= 0.7 {
                 continue;
             }
-            let min_y = h + 0.25;
-            let max_y = LANDSCAPE_WATER_Y_M - 0.25;
-            let wy = min_y + self.next_f32() * (max_y - min_y).max(0.0);
-            let t = self.next_f32();
-            let yaw = self.next_f32() * std::f32::consts::TAU;
-            let timer = 2.0 + self.next_f32() * 4.0;
-            let bob_phase = self.next_f32() * std::f32::consts::TAU;
-            let fish_tint = match fish_count % 3 {
-                0 => [1.35, 0.48, 0.14], // Mercan / Turuncu balık
-                1 => [0.16, 0.68, 1.32], // Turkuaz / Mavi tang
-                _ => [1.32, 0.98, 0.18], // Altın koi / Sarı balık
+            let fish_tint = match school_idx % 4 {
+                0 => [1.38, 0.48, 0.14], // Palyaço / Turuncu balık
+                1 => [0.16, 0.68, 1.38], // Kral mavisi tang
+                2 => [1.36, 1.02, 0.18], // Altın koi / Sarı balık
+                _ => [1.28, 0.42, 0.68], // Mercan pembesi balık
             };
-            let _ = t;
-            self.entities.push(WildlifeEntity {
-                kind: WildlifeKind::Fish,
-                pos: Vec3::new(wx, wy, wz),
-                yaw,
-                hp: WildlifeKind::Fish.max_hp(),
-                fleeing: false,
-                grazing: false,
-                timer,
-                bob_phase,
-                tint: fish_tint,
-                hit_flash_t: 0.0,
-                attack_cd_t: 0.0,
-                kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
-            });
-            fish_count += 1;
+            school_idx += 1;
+            let school_size = (2 + (self.next_f32() * 3.0) as usize).min(4).min(MAX_FISH - fish_count);
+            let base_yaw = self.next_f32() * std::f32::consts::TAU;
+            for si in 0..school_size {
+                let s_ang = self.next_f32() * std::f32::consts::TAU;
+                let s_rad = if si == 0 { 0.0 } else { 0.8 + self.next_f32() * 1.4 };
+                let wx = bx + s_ang.cos() * s_rad;
+                let wz = bz + s_ang.sin() * s_rad;
+                let h = sample_landscape_height_m(wx, wz, seed);
+                let depth = LANDSCAPE_WATER_Y_M - h;
+                if depth <= 0.7 {
+                    continue;
+                }
+                let min_y = h + 0.25;
+                let max_y = LANDSCAPE_WATER_Y_M - 0.25;
+                let wy = min_y + self.next_f32() * (max_y - min_y).max(0.0);
+                let yaw = base_yaw + (self.next_f32() - 0.5) * 0.45;
+                let timer = 2.0 + self.next_f32() * 4.0;
+                let bob_phase = self.next_f32() * std::f32::consts::TAU;
+                self.entities.push(WildlifeEntity {
+                    kind: WildlifeKind::Fish,
+                    pos: Vec3::new(wx, wy, wz),
+                    yaw,
+                    hp: WildlifeKind::Fish.max_hp(),
+                    fleeing: false,
+                    grazing: false,
+                    timer,
+                    bob_phase,
+                    tint: fish_tint,
+                    hit_flash_t: 0.0,
+                    attack_cd_t: 0.0,
+                    kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+                });
+                fish_count += 1;
+            }
         }
         if self.entities.is_empty() {
             self.spawn_cooldown = 5.0;

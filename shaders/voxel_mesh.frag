@@ -845,12 +845,12 @@ void main() {
                 float surf_face = smoothstep(-0.15, 0.38, n_lit.y) * (0.30 + 0.70 * max(dot(n_lit, light_dir), 0.0));
                 float depth_att = smoothstep(0.0, 0.30, depth_under) * exp(-depth_under * 0.036);
                 vec3 caustic_col = light_col * vec3(
-                    c_pair.x * 1.04,
-                    mix(c_pair.x, c_pair.y, 0.5) * 1.18,
-                    c_pair.y * 1.12 + c_pair.x * 0.14
+                    c_pair.x * 1.12,
+                    mix(c_pair.x, c_pair.y, 0.5) * 1.24,
+                    c_pair.y * 1.18 + c_pair.x * 0.16
                 );
-                // Yüzeyden bakarken benekli leopar görünümü olmasın; su altında yumuşak doğal ışık kırılması
-                float caust_str = cam_in_water ? 0.24 : 0.07;
+                // Yüzeyden bakarken benekli leopar görünümü olmasın; su altında keskin ve parlak ışık ağı
+                float caust_str = cam_in_water ? 0.58 : 0.07;
                 lit += caustic_col * shadow * active_int * sun_elev * surf_face * depth_att * caust_dist_fade * caust_str * lake_fade;
             }
             vec3 absorb = exp(-depth_under * vec3(0.036, 0.012, 0.011));
@@ -863,12 +863,12 @@ void main() {
     // Kamera su altına girerken yumuşak geçiş (sığda kristal turkuaz, derinde zengin safir-teal su altı görüşü)
     if (sub_t > 0.001) {
         float cam_depth = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 34.0, 0.0, 1.0);
-        vec3 shallow_fog = mix(vec3(0.005, 0.024, 0.036), vec3(0.028, 0.235, 0.240), day_t);
-        vec3 deep_fog = mix(vec3(0.002, 0.010, 0.024), vec3(0.007, 0.075, 0.135), day_t);
+        vec3 shallow_fog = mix(vec3(0.005, 0.026, 0.040), vec3(0.022, 0.255, 0.295), day_t);
+        vec3 deep_fog = mix(vec3(0.002, 0.010, 0.024), vec3(0.005, 0.068, 0.135), day_t);
         vec3 uw_col = mix(shallow_fog, deep_fog, cam_depth);
         float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 3.2) * (is_day ? 1.0 : 0.18);
         uw_col += vec3(0.05, 0.28, 0.29) * uw_sun * (1.0 - cam_depth * 0.55) * 0.65;
-        vec3 transmittance_uw = exp(-dist * vec3(0.024, 0.0075, 0.0085));
+        vec3 transmittance_uw = exp(-dist * vec3(0.032, 0.0105, 0.0090));
         vec3 uw_lit = lit * transmittance_uw + uw_col * (vec3(1.0) - transmittance_uw);
         lit = mix(lit, uw_lit, sub_t);
     }

@@ -187,28 +187,34 @@ vec3 uw_motes(vec2 uv, float aspect, float t, float day_t, float depth_m, float 
     float light_level = mix(0.14, 1.0, day_t) * exp(-depth_m * 0.025);
     vec3 mote_col = mix(vec3(0.24, 0.62, 0.76), vec3(0.74, 0.98, 1.00), exp(-depth_m * 0.08));
 
-    for (int layer = 0; layer < 2; ++layer) {
-        float scale = (layer == 0) ? 14.0 : 24.0;
-        float speed = (layer == 0) ? 0.036 : 0.022;
+    for (int layer = 0; layer < 3; ++layer) {
+        bool is_bubble = (layer == 2);
+        float scale = (layer == 0) ? 14.0 : ((layer == 1) ? 24.0 : 18.0);
+        float speed = (layer == 0) ? 0.036 : ((layer == 1) ? 0.022 : 0.075);
         vec2 p = vec2(uv.x * aspect, uv.y) * scale;
         p.y += t * speed * scale; // Yükselen mikro kabarcıklar / planktonlar
         vec2 cell = floor(p);
         vec2 f = fract(p) - 0.5;
 
         float r1 = uw_hash21(cell + float(layer) * 41.3);
-        if (r1 > 0.84) {
+        float thresh = is_bubble ? 0.90 : 0.84;
+        if (r1 > thresh) {
             float r2 = uw_hash21(cell + vec2(17.7, 63.1) + float(layer) * 19.1);
             float r3 = uw_hash21(cell + vec2(91.3, 12.9) + float(layer) * 7.7);
             vec2 center = vec2(
-                (r2 - 0.5) * 0.58 + sin(t * (0.9 + r3 * 1.1) + r1 * 62.8) * 0.12,
+                (r2 - 0.5) * 0.58 + sin(t * (is_bubble ? 2.4 : (0.9 + r3 * 1.1)) + r1 * 62.8) * (is_bubble ? 0.08 : 0.12),
                 (r3 - 0.5) * 0.58
             );
             float d = length(f - center);
-            float rad = mix(0.035, 0.085, (r1 - 0.84) / 0.16);
-            float glow = smoothstep(rad, rad * 0.15, d);
+            float rad = is_bubble
+                ? mix(0.055, 0.115, (r1 - thresh) / (1.0 - thresh))
+                : mix(0.035, 0.085, (r1 - thresh) / (1.0 - thresh));
+            float glow = is_bubble
+                ? (smoothstep(rad, rad * 0.62, d) - smoothstep(rad * 0.58, rad * 0.25, d) * 0.72 + smoothstep(rad * 0.38, 0.0, d) * 0.22)
+                : smoothstep(rad, rad * 0.15, d);
             float pulse = 0.65 + 0.35 * sin(t * (1.8 + r2 * 2.4) + r3 * 40.0);
-            float layer_w = (layer == 0) ? 0.24 : 0.14;
-            acc += mote_col * glow * pulse * layer_w;
+            float layer_w = (layer == 0) ? 0.24 : ((layer == 1) ? 0.14 : 0.34);
+            acc += (is_bubble ? vec3(0.76, 0.97, 1.0) : mote_col) * glow * pulse * layer_w;
         }
     }
     return acc * light_level * sub_t;
