@@ -2344,8 +2344,8 @@ impl MirugengApp {
         let focus_delta = ((target_focus - self.dof_focus_dist) * focus_alpha).clamp(-max_focus_step, max_focus_step);
         self.dof_focus_dist = (self.dof_focus_dist + focus_delta).clamp(0.6, 120.0);
         let dof_strength = match self.dof_mode {
-            1 => 0.38,
-            2 => 0.72,
+            1 => 0.36,
+            2 => 0.56,
             _ => 0.0,
         };
         {

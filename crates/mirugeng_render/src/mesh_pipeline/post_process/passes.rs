@@ -442,16 +442,17 @@ mod tests {
     }
 
     fn dof_near_gate(focus_d: f32) -> f32 {
-        1.0 - smoothstep(10.0, 20.0, focus_d)
+        let t = 1.0 - smoothstep(10.0, 20.0, focus_d);
+        t * t * (3.0 - 2.0 * t)
     }
 
     fn dof_bg_factor(z_lin: f32, focus_d: f32) -> f32 {
-        smoothstep(focus_d * 1.25 + 1.5, focus_d * 3.0 + 14.0, z_lin)
+        smoothstep(focus_d * 1.35 + 2.0, focus_d * 3.4 + 20.0, z_lin)
     }
 
     #[test]
     fn test_dof_modes_separate_radius_and_blend_without_quadratic_collapse() {
-        let focus_d = 4.0f32;
+        let focus_d = 6.0f32;
         assert_eq!(dof_bg_factor(focus_d, focus_d), 0.0);
 
         let bg_f = dof_bg_factor(60.0, focus_d) * dof_near_gate(focus_d);
@@ -460,29 +461,29 @@ mod tests {
         let eval = |strength: f32, bg: f32| -> (bool, f32, f32) {
             let active = strength > 0.001;
             let rad_px = if active {
-                bg * (2.0 + (3.8 - 2.0) * strength.clamp(0.0, 1.0))
+                bg * (1.6 + (2.8 - 1.6) * strength.clamp(0.0, 1.0))
             } else {
                 0.0
             };
-            let blend_w = (bg * strength.clamp(0.0, 1.0)).clamp(0.0, 0.72);
+            let blend_w = (bg * strength.clamp(0.0, 1.0)).clamp(0.0, 0.60);
             (active, rad_px, blend_w)
         };
 
         let (off_a, off_r, off_w) = eval(0.0, bg_f);
-        let (low_a, low_r, low_w) = eval(0.38, bg_f);
-        let (mid_a, mid_r, mid_w) = eval(0.72, bg_f);
+        let (low_a, low_r, low_w) = eval(0.36, bg_f);
+        let (mid_a, mid_r, mid_w) = eval(0.56, bg_f);
 
         assert!(!off_a && off_r == 0.0 && off_w == 0.0);
         assert!(low_a && mid_a);
-        assert!(low_r > 2.2 && mid_r > low_r + 0.5);
-        assert!(low_w > 0.3 && mid_w > low_w + 0.25);
+        assert!(low_r > 1.9 && mid_r > low_r + 0.2);
+        assert!(low_w > 0.30 && mid_w > low_w + 0.15 && mid_w <= 0.60);
 
         // Açık manzarada (yakın odak yok) hiperfokal geçit DoF'u tamamen kapatır
         for open_focus in [35.0f32, 120.0f32] {
             let open_bg = dof_bg_factor(200.0, open_focus) * dof_near_gate(open_focus);
             assert_eq!(open_bg, 0.0);
-            assert_eq!(eval(0.38, open_bg).2, 0.0);
-            assert_eq!(eval(0.72, open_bg).2, 0.0);
+            assert_eq!(eval(0.36, open_bg).2, 0.0);
+            assert_eq!(eval(0.56, open_bg).2, 0.0);
         }
     }
 }
