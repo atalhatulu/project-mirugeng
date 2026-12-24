@@ -274,7 +274,7 @@ void main() {
             cur += delta;
         }
         float d0 = texture(aux_tex, v_uv).r;
-        float fg_boost = (d0 >= 0.9999995) ? 0.52 : 1.0;
+        float fg_boost = (d0 >= 0.9999995) ? 0.92 : 0.35;
         float radial = exp(-sd * 1.48) * smoothstep(1.38, 0.02, sd);
         float shaft = clamp((accum / 6.5) * radial * fg_boost, 0.0, 1.5);
         out_color = vec4(shaft, 0.0, 0.0, 1.0);
@@ -370,8 +370,8 @@ void main() {
         bool use_depth = (pc.params.z > 0.5);
         float d0 = use_depth ? texture(aux_tex, v_uv).r : 1.0;
         bool sky0 = !use_depth || (d0 >= 0.9999995);
-        // Kamera bulut tabanının altında ve su üstündeyken yakın ağaç/kuş/arazi üzerine yarım-çözünürlük bulut sızmasın
-        if (use_depth && !sky0 && pc.params.y > 0.5 && d0 < 0.99995) {
+        // Kamera bulut tabanının altında ve su üstündeyken hiçbir ön-plan/ağaç pikseline yarım-çözünürlük bulut sızmasın
+        if (use_depth && !sky0 && pc.params.y > 0.5) {
             discard;
         }
         vec2 off = ts * 1.15;

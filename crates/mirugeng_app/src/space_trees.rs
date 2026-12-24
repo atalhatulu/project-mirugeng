@@ -203,7 +203,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     nodes.push(BranchNode {
         pos: cur_pos,
         parent: None,
-        radius: trunk_base_r * 1.24,
+        radius: trunk_base_r * 1.46,
         depth: 0,
     });
 
@@ -217,9 +217,9 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
         cur_pos += dir * trunk_step;
         let parent = nodes.len() - 1;
         let mut r = trunk_base_r * (1.0 - tf * 0.68).max(0.26);
-        if cur_pos.y < 1.5 {
-            let flare = (1.0 - (cur_pos.y / 1.50).clamp(0.0, 1.0)).powi(2);
-            r *= 1.0 + flare * 0.26;
+        if cur_pos.y < 2.2 {
+            let flare = (1.0 - (cur_pos.y / 2.20).clamp(0.0, 1.0)).powi(2);
+            r *= 1.0 + flare * 0.48;
         }
         nodes.push(BranchNode {
             pos: cur_pos,
@@ -231,6 +231,30 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     }
 
     let trunk_node_count = nodes.len();
+
+    // Sağlıklı ağaçlarda gövde tabanına kısa kök payandaları (root buttresses) ekle
+    if !is_dead_snag {
+        let buttress_count = 3 + ((variant_idx) % 2);
+        let b_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
+        for bi in 0..buttress_count {
+            let bang = b_phase + (bi as f32 / buttress_count as f32) * std::f32::consts::TAU + rng_range(&mut rng, -0.22, 0.22);
+            let b_reach = trunk_base_r * rng_range(&mut rng, 1.65, 2.25);
+            let b_h = rng_range(&mut rng, 0.55, 0.85);
+            let b_idx = nodes.len();
+            nodes.push(BranchNode {
+                pos: Vec3::new(bang.cos() * (b_reach * 0.45), b_h, bang.sin() * (b_reach * 0.45)),
+                parent: Some(0),
+                radius: (trunk_base_r * 0.54).max(0.11),
+                depth: 1,
+            });
+            nodes.push(BranchNode {
+                pos: Vec3::new(bang.cos() * b_reach, 0.04, bang.sin() * b_reach),
+                parent: Some(b_idx),
+                radius: (trunk_base_r * 0.34).max(0.08),
+                depth: 2,
+            });
+        }
+    }
 
     // 2. Arketipe göre benzersiz ağaç iskeleti üretimi (kopya koni görüntüsü biter!)
     let golden_angle = 2.399_963_2f32;
@@ -350,16 +374,23 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
 
             let r_main = rng_range(&mut rng, 1.35, 1.95);
             let r_sub = rng_range(&mut rng, 1.05, 1.55);
+            let r_inner = r_main * 0.80;
             clusters.push(LeafCluster {
                 center: tip_pos + Vec3::new(0.0, 0.32, 0.0),
-                rad: Vec3::new(r_main, r_main * 0.56, r_main),
+                rad: Vec3::new(r_main, r_main * 0.68, r_main),
                 alt_tone: li % 2 == 0 || t > 0.45,
                 hang_len: 0.0,
             });
             clusters.push(LeafCluster {
                 center: fork_tip + Vec3::new(0.0, 0.24, 0.0),
-                rad: Vec3::new(r_sub, r_sub * 0.54, r_sub),
+                rad: Vec3::new(r_sub, r_sub * 0.64, r_sub),
                 alt_tone: li % 2 == 1,
+                hang_len: 0.0,
+            });
+            clusters.push(LeafCluster {
+                center: mid_pos + Vec3::new(0.0, 0.42, 0.0),
+                rad: Vec3::new(r_inner, r_inner * 0.68, r_inner),
+                alt_tone: li % 2 == 0,
                 hang_len: 0.0,
             });
             limb_phase += golden_angle;
@@ -379,8 +410,8 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
             hang_len: 0.0,
         });
     } else if archetype == TreeArchetype::Birch {
-        // Huş: zarif ince gövde, yüksekte açılan dik çatallar ve aydınlık havalı yaprak kümeleri
-        let limb_count = 5usize;
+        // Huş: zarif ince gövde, yüksekte açılan dik çatallar ve örtüşen aydınlık yaprak kümeleri
+        let limb_count = 7usize;
         let mut limb_phase = rng_range(&mut rng, 0.0, std::f32::consts::TAU);
         for li in 0..limb_count {
             let t = li as f32 / limb_count as f32;
@@ -401,6 +432,7 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
             let rise = rng_range(&mut rng, 0.65, 1.05);
             let dir = Vec3::new(ang.cos(), rise, ang.sin()).normalize();
             let tip_pos = origin + dir * len_b;
+            let mid_pos = origin + dir * (len_b * 0.52);
             nodes.push(BranchNode {
                 pos: tip_pos,
                 parent: Some(trunk_i),
@@ -413,6 +445,12 @@ fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
                 center: tip_pos + Vec3::new(0.0, 0.28, 0.0),
                 rad: Vec3::new(rad_xy, rad_y, rad_xy),
                 alt_tone: li % 2 == 0,
+                hang_len: 0.0,
+            });
+            clusters.push(LeafCluster {
+                center: mid_pos + Vec3::new(0.0, 0.34, 0.0),
+                rad: Vec3::new(rad_xy * 0.78, rad_y * 0.78, rad_xy * 0.78),
+                alt_tone: li % 2 == 1,
                 hang_len: 0.0,
             });
             limb_phase += golden_angle;

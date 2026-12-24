@@ -605,7 +605,7 @@ impl VoxelMeshPipeline {
                 ctx.device.cmd_end_rendering(cmd);
 
                 let below_clouds =
-                    cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && cam_pos.y > 64.5;
+                    cam_pos.y < (self.debug_cfg.cloud_min_y as f64 - 8.0) && self.last_cam_depth >= -0.5;
                 self.post_process.blend_half_res_clouds(
                     ctx,
                     cmd,

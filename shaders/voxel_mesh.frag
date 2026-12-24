@@ -490,12 +490,13 @@ void main() {
         vec3 off_l = voxel_round_offset(raw_n, cell_f, 0.46);
         vec3 axis_y = cross(v_local_axis_z, v_local_axis_x);
         vec3 off_w = v_local_axis_x * off_l.x + axis_y * off_l.y + v_local_axis_z * off_l.z;
-        float round_w = soft_mode * 0.90 * exp(-dist * 0.030);
+        float round_scale = is_leaf_mat ? 0.38 : 0.72;
+        float round_w = soft_mode * round_scale * exp(-dist * 0.030);
         n_lit = normalize(n_lit + off_w * round_w);
     }
     if (fol_soft > 0.001) {
-        // Dik voksel yüzlerindeki sert yön değişimini yumuşak yaprak normaline doğru yuvarla.
-        vec3 fol_soft_n = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.35, abs(n_lit.y) + 0.75, n_lit.z * 0.35)), 0.50 * fol_soft));
+        // Dik voksel yüzlerindeki sert yön değişimini aşırıya kaçmadan yumuşat (6.25 cm hacmini koru).
+        vec3 fol_soft_n = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.35, abs(n_lit.y) + 0.75, n_lit.z * 0.35)), 0.24 * fol_soft));
         n_lit = fol_soft_n;
     }
     if (grass_step_side > 0.001) {
@@ -566,7 +567,7 @@ void main() {
     float ndotl = max(ndotl_raw, 0.0);
     if (fol_soft > 0.001) {
         float wrapped = max((ndotl_raw + fol_wrap_w) / (1.0 + fol_wrap_w), 0.0);
-        ndotl = mix(ndotl, wrapped, fol_soft);
+        ndotl = mix(ndotl, wrapped, fol_soft * 0.55);
     }
     float geom_ndotl = dot(n, light_dir);
     float csm_gate_lo = mix(0.02, -0.35, fol_soft);

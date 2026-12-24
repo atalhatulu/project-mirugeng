@@ -300,15 +300,16 @@ void main() {
         vec3 off_l = voxel_round_offset(lg, cell_f, 0.46);
         vec3 axis_y = cross(v_local_axis_z, v_local_axis_x);
         vec3 off_w = v_local_axis_x * off_l.x + axis_y * off_l.y + v_local_axis_z * off_l.z;
-        float round_w = fol_soft * 0.92 * exp(-dist_pre * 0.030);
+        float round_scale = is_atomic_tree_leaf ? 0.34 : 0.52;
+        float round_w = fol_soft * round_scale * exp(-dist_pre * 0.030);
         n = normalize(n + off_w * round_w);
     }
     // Çimen ve eğrelti aydınlatma normalini zemin normaline (0,1,0) doğru yumuşat:
     // böylece yer örtüsü zeminin ışığı ve gölgesiyle tek parça gibi kaynaşır (yapıştırılmış kutu gibi durmaz!).
     vec3 n_lit = is_ground_foliage ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft))) : n;
     if (is_foliage_surface && fol_soft > 0.001) {
-        // Sert dik yaprak yüzü normallerini yumuşak taç normaline doğru yuvarla.
-        n_lit = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.45, n_lit.y + 0.55, n_lit.z * 0.45)), 0.42 * fol_soft));
+        // Sert dik yaprak yüzü normallerini aşırıya kaçmadan taç normaline doğru yumuşat.
+        n_lit = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.45, n_lit.y + 0.55, n_lit.z * 0.45)), 0.22 * fol_soft));
     }
 
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
@@ -326,7 +327,7 @@ void main() {
     float ndotl = max(ndotl_raw, 0.0);
     if (fol_soft_mask > 0.001) {
         float wrapped = max((ndotl_raw + fol_wrap_w) / (1.0 + fol_wrap_w), 0.0);
-        ndotl = mix(ndotl, wrapped, fol_soft_mask);
+        ndotl = mix(ndotl, wrapped, fol_soft_mask * 0.55);
     }
     // Yaprak ve ladin iğnelerinden arkadan sıcak güneş süzülmesi (thin-foliage backlit translucency)
     float fol_tip_mask = is_ground_foliage
@@ -461,8 +462,8 @@ void main() {
         // Kök tabanı zeminin yosun yeşiliyle birebir kaynaşır, üst uçlar soluk nane yerine doğal zengin Alp yeşiline açılır
         vec3 tinted_blade = mix(terrain_col * 1.05, base_col * mix(vec3(0.86, 0.94, 0.84), vec3(1.06, 1.08, 0.92), smoothstep(0.24, 0.85, macro_g)), mix(0.72, 0.40, fol_soft));
         grounded_col = mix(terrain_col * 0.94, tinted_blade, smoothstep(0.0, 0.52, root_h));
-        float base_ao_f = mix(0.72, 0.64, day_t);
-        root_ao = mix(base_ao_f, mix(1.0, 0.82, fol_soft), smoothstep(0.0, 0.48, root_h)) * max(v_ao, 0.46);
+        float base_ao_f = mix(0.54, 0.42, day_t);
+        root_ao = mix(base_ao_f, 1.0, smoothstep(0.0, 0.55, root_h)) * max(v_ao, 0.40);
     } else if (is_solid_prop_f && !in_underwater_flora) {
         // Kaya ve devrik kütüklerde zemine temas eden alt kenarda yumuşak toprak/yosun gölgesi (havada/yapıştırılmış hissi biter)
         float prop_h = clamp(v_local_vox.y / 3.5, 0.0, 1.0);
@@ -476,7 +477,7 @@ void main() {
     } else if (is_atomic_tree_f && !in_underwater_flora) {
         // Taç içi yapraklarda ince temas AO derinleştirmesi (gündüz odaklı, gece okunaklı).
         float leaf_contact = smoothstep(0.72, 0.40, v_ao) * (1.0 - smoothstep(0.32, 0.14, v_ao));
-        root_ao = max(v_ao, 0.42) * (1.0 - leaf_contact * 0.09 * day_t);
+        root_ao = max(v_ao, 0.34) * (1.0 - leaf_contact * 0.16 * day_t);
     }
 
     // Dinamik hava karı + yüksek Alp dağ yamacı kar örtüsü (126 m üstünde ladin dallarının üstü karla kaplanır!)
@@ -517,7 +518,8 @@ void main() {
         float fol_root_h = is_ground_foliage ? clamp(v_uv_kind.y, 0.0, 1.0) : 0.45;
         float tip_w = fol_soft_mask * smoothstep(0.25, 1.0, fol_root_h);
         grounded_col = mix(grounded_col, grounded_col + vec3(0.026, 0.028, -0.006), 0.42 * tip_w * (is_ground_foliage ? 1.0 : 0.55));
-        root_ao = mix(root_ao, max(root_ao, 0.66), fol_soft_mask * 0.75);
+        float soft_ao_floor = is_ground_foliage ? 0.48 : 0.34;
+        root_ao = mix(root_ao, max(root_ao, soft_ao_floor), fol_soft_mask * 0.35);
     }
 
     // Lineer albedo dönüşümü + Gece Purkinje tonlaması (voxel_mesh.frag ile %100 uyumlu!)

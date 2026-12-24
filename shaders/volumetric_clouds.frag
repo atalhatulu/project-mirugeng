@@ -372,7 +372,7 @@ void main() {
     vec3 multi_tw = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_sky, 0.45));
     vec3 multi_ng = mix(vec3(0.0025, 0.0055, 0.015), vec3(0.0010, 0.0022, 0.007), pow(up_sky, 0.55));
     vec3 sky_hor_exact = single_sc + mix(mix(multi_ng, multi_day, day_t), multi_tw, twilight_t * 0.72);
-    float hor_blend = pow(1.0 - up_sky, 6.0) * mix(0.28, 0.45, day_t);
+    float hor_blend = pow(1.0 - up_sky, 6.0) * mix(0.18, 0.32, day_t);
     sky_hor_exact = mix(sky_hor_exact, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
     if (rd.y < 0.0) {
         vec3 ground_fog = mix(vec3(0.0015, 0.003, 0.008), fog_lin * 0.42, day_t * atmo_vis);
@@ -572,7 +572,7 @@ void main() {
 
                 float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
                 float light_energy = clamp(beer0 * 0.65 + beer1 * 0.35, 0.0, 1.0);
-                vec3 valley_col = mix(shadow_cool * 0.48, shadow_cool * 0.72, smoothstep(0.0, 0.45, h_frac));
+                vec3 valley_col = mix(shadow_cool * 0.40, shadow_cool * 0.66, smoothstep(0.0, 0.45, h_frac));
                 vec3 anvil_base = mix(shadow_cool * 0.28, shadow_cool * 0.44, h_frac);
                 vec3 sky_lit = mix(shadow_cool * (top_down ? 0.52 : 0.66), sky_top * 1.04, pow(h_frac, 0.62));
                 float amb_lit = mix(top_down ? 0.18 : 0.32, 1.0, light_energy);
@@ -583,13 +583,13 @@ void main() {
                 vec3 scatter = (direct + amb) * 0.78;
                 scatter += vec3(0.62, 0.78, 1.05) * lightning * (0.28 + 0.55 * (1.0 - h_frac));
 
-                float dist_fade = exp(-t * 0.00012);
+                float dist_fade = exp(-t * 0.000075);
                 scatter = mix(sky_hor_exact, scatter, dist_fade);
 
                 float near_fade = smoothstep(3.0, 18.0, t);
                 // Dağ sırtlarına değen bulut denizinde keskin kesişim çizgisini önleyen yumuşak temas geçişi
                 float contact_fade = smoothstep(0.0, 24.0, t_scene - t);
-                float far_fade = (1.0 - smoothstep(10000.0, 20000.0, t)) * smoothstep(0.0, 0.045, abs(rd.y) + 0.015);
+                float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t)) * smoothstep(0.012, 0.090, abs(rd.y));
                 float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * 0.020, 0.72);
                 float step_trans = exp(-step_ext);
                 accum_light += transmittance * scatter * (1.0 - step_trans);
