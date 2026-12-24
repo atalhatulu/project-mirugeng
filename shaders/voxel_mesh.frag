@@ -393,7 +393,7 @@ void main() {
             float shore_wet = smoothstep(SEA_LEVEL + 1.15 + wet_wave, SEA_LEVEL + 0.04, v_world_pos.y);
             float wet_darken = is_sand_mat ? 0.54 : (is_rock_mat ? 0.60 : 0.68);
             tex_col *= mix(1.0, wet_darken, shore_wet);
-            wet_spec = max(wet_spec, shore_wet * (is_sand_mat ? 0.68 : (is_rock_mat ? 0.60 : 0.42)));
+            wet_spec = max(wet_spec, shore_wet * (is_sand_mat ? 0.26 : (is_rock_mat ? 0.34 : 0.22)));
         }
     }
 
@@ -436,7 +436,9 @@ void main() {
         float dyn_wet = scene.weather_params.z * (1.0 - snow_mask) * open_sky;
         if (dyn_wet > 0.01) {
             float puddle = smoothstep(0.45, 0.82, n.y) * smoothstep(0.42, 0.72, n_macro);
-            float wet_mat_scale = (is_grass_mat || is_leaf_mat) ? 0.16 : ((is_dirt_mat || is_wood_mat) ? 0.34 : 0.85);
+            float wet_mat_scale = (is_grass_mat || is_leaf_mat)
+                ? 0.14
+                : ((is_sand_mat || is_dirt_mat || is_wood_mat) ? 0.26 : 0.42);
             float wet_luma = dot(tex_col, vec3(0.299, 0.587, 0.114));
             float wet_dark_guard = mix(0.30, 1.0, smoothstep(0.18, 0.44, wet_luma)) * mix(0.26, 1.0, smoothstep(0.15, 0.55, abs(n.y)));
             tex_col *= mix(1.0, 0.80, dyn_wet * (0.45 + 0.40 * puddle) * wet_dark_guard);
@@ -761,10 +763,10 @@ void main() {
             lit = mix(lit, env_sky * mix(0.35, 0.95, day_t), clamp(f_env * mat_env_refl * (1.0 - overcast * 0.35), 0.0, 0.62));
         }
         if (wet_spec > 0.001) {
-            float w_rough = mix(0.28, 0.09, clamp(wet_spec, 0.0, 1.0));
-            float w_sp = ggx_spec(n_lit, view_dir, light_dir, w_rough, 0.04) * wet_spec * active_int * shadow * ndotl;
-            float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 4.0) * wet_spec * 0.14 * (1.0 - overcast * 0.35);
-            lit += light_col * w_sp * 0.65 + sky_gradient(reflect(-view_dir, n_lit), light_dir) * w_fr * mix(0.12, 0.72, day_t);
+            float w_rough = mix(0.62, 0.34, clamp(wet_spec, 0.0, 1.0));
+            float w_sp = min(ggx_spec(n_lit, view_dir, light_dir, w_rough, 0.03), 1.4) * wet_spec * active_int * shadow * ndotl;
+            float w_fr = pow(1.0 - max(dot(n_lit, view_dir), 0.0), 4.0) * wet_spec * 0.08 * (1.0 - overcast * 0.35);
+            lit += light_col * w_sp * 0.32 + sky_gradient(reflect(-view_dir, n_lit), light_dir) * w_fr * mix(0.10, 0.48, day_t);
         }
     }
 
