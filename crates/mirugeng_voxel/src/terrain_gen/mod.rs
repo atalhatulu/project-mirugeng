@@ -691,9 +691,10 @@ pub fn generate_landscape_chunk_ex(
                             continue;
                         }
                         let depth_top = sky.top_y - wy;
-                        let mat = if sky.is_core
+                        let mat = if (sky.is_core
                             && wy < sky.top_y - 4.0
-                            && wy > sky.bottom_y + 3.0
+                            && wy > sky.bottom_y + 3.0)
+                            || (wy < sky.bottom_y + 4.5 && vein > 0.78 && sky.center_dist01 < 0.72)
                         {
                             material::CRYSTAL
                         } else if is_pond_bed && depth_top < 1.8 {
@@ -721,6 +722,8 @@ pub fn generate_landscape_chunk_ex(
                             }
                         } else if vein > 0.62 {
                             material::MOSS_STONE
+                        } else if vein < 0.24 {
+                            material::BASALT
                         } else {
                             material::STONE
                         };

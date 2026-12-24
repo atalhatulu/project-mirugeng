@@ -9,7 +9,7 @@
 use crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
 use crate::terrain_noise::{active_world_gen_config, hash2_seed, vnoise2};
 
-pub const SKY_CELL_M: f32 = 512.0;
+pub const SKY_CELL_M: f32 = 840.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkyIslandTheme {
@@ -42,6 +42,7 @@ struct SkyBody {
     theme: SkyIslandTheme,
     seed_salt: u64,
     wf_dir: (f32, f32),
+    keel_off: (f32, f32),
 }
 
 #[inline]
@@ -74,15 +75,15 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
                 150.0f32,
                 120.0f32,
                 LANDSCAPE_WATER_Y_M + 205.0,
-                52.0f32,
-                42.0f32,
-                9.5f32,
+                58.0f32,
+                48.0f32,
+                11.5f32,
                 SkyIslandTheme::EmeraldMeadow,
                 3usize,
             )
         } else {
             let spawn_r = cell_hash(cell_x, cell_z, base_salt ^ 0x01);
-            if spawn_r > 0.55 {
+            if spawn_r > 0.36 {
                 return;
             }
             let r_jx = cell_hash(cell_x, cell_z, base_salt ^ 0x02);
@@ -93,17 +94,17 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             let r_thm = cell_hash(cell_x, cell_z, base_salt ^ 0x07);
             let r_sat = cell_hash(cell_x, cell_z, base_salt ^ 0x08);
 
-            let cx = x0 + 110.0 + r_jx * (SKY_CELL_M - 220.0);
-            let cz = z0 + 110.0 + r_jz * (SKY_CELL_M - 220.0);
+            let cx = x0 + 180.0 + r_jx * (SKY_CELL_M - 360.0);
+            let cz = z0 + 180.0 + r_jz * (SKY_CELL_M - 360.0);
             let is_high = r_band > 0.72;
             let by = if is_high {
                 LANDSCAPE_WATER_Y_M + 455.0 + ((r_band - 0.72) / 0.28) * 75.0
             } else {
                 LANDSCAPE_WATER_Y_M + 195.0 + (r_band / 0.72) * 90.0
             };
-            let rad = 34.0 + r_rad * 34.0;
-            let dep = 26.0 + r_dep * 30.0;
-            let dome = 6.0 + r_rad * 7.0;
+            let rad = 36.0 + r_rad * 48.0;
+            let dep = 28.0 + r_dep * 38.0;
+            let dome = 6.5 + r_rad * 8.0;
             let thm = if is_high && r_thm < 0.55 {
                 SkyIslandTheme::AlpineSnow
             } else if r_thm < 0.36 {
@@ -113,7 +114,13 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             } else {
                 SkyIslandTheme::AlpineSnow
             };
-            let sats = if r_sat > 0.5 { 3 } else { 2 };
+            let sats = if r_sat > 0.66 {
+                4
+            } else if r_sat > 0.33 {
+                3
+            } else {
+                2
+            };
             (cx, cz, by, rad, dep, dome, thm, sats)
         };
 
@@ -123,6 +130,10 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
 
     let wf_ang = cell_hash(cell_x, cell_z, main_salt ^ 0x333) * std::f32::consts::TAU;
     let wf_dir = (wf_ang.cos(), wf_ang.sin());
+    let keel_off = (
+        (cell_hash(cell_x, cell_z, main_salt ^ 0x444) - 0.5) * radius * 0.52,
+        (cell_hash(cell_x, cell_z, main_salt ^ 0x445) - 0.5) * radius * 0.52,
+    );
 
     out.push(SkyBody {
         cx: main_cx,
@@ -135,6 +146,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         theme,
         seed_salt: main_salt,
         wf_dir,
+        keel_off,
     });
 
     for si in 0..sat_count {
@@ -152,7 +164,15 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             cell_z.wrapping_add(si as i32 * 29),
             s_salt ^ 0x15,
         ) - 0.5)
-            * 30.0;
+            * 48.0;
+        let sat_keel = (
+            (cell_hash(cell_x, cell_z.wrapping_add(si as i32 * 31), s_salt ^ 0x16) - 0.5)
+                * sat_r
+                * 0.52,
+            (cell_hash(cell_x.wrapping_add(si as i32 * 37), cell_z, s_salt ^ 0x17) - 0.5)
+                * sat_r
+                * 0.52,
+        );
         let dist = radius * dist_mult + sat_r * 0.5;
         out.push(SkyBody {
             cx: main_cx + ang.cos() * dist,
@@ -165,6 +185,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             theme,
             seed_salt: s_salt,
             wf_dir,
+            keel_off: sat_keel,
         });
     }
 }
@@ -185,9 +206,14 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         let wf_x = body.cx + body.wf_dir.0 * (body.radius * 0.96);
         let wf_z = body.cz + body.wf_dir.1 * (body.radius * 0.96);
         let wf_d2 = (wx - wf_x) * (wx - wf_x) + (wz - wf_z) * (wz - wf_z);
-        if wf_d2 <= 2.1 * 2.1 {
+        if wf_d2 <= 2.4 * 2.4 {
             let fall_bot = (body.base_y - body.depth - 75.0).max(LANDSCAPE_WATER_Y_M + 2.0);
-            waterfall_y_range = Some((fall_bot, pond_y));
+            let wf_dist = wf_d2.sqrt();
+            let r_norm = (wf_dist / 2.4).clamp(0.0, 1.0);
+            let mist_n = fbm2_simple(wx * 0.25 + 5.1, wz * 0.25 - 3.7, body.seed_salt ^ 0x555);
+            let col_bot =
+                fall_bot + (pond_y - fall_bot) * (r_norm * r_norm * 0.65) + mist_n * 10.0 * r_norm;
+            waterfall_y_range = Some((col_bot.min(pond_y - 1.5), pond_y));
         }
     }
 
@@ -228,11 +254,26 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     let edge_t = (1.0 - r01).clamp(0.0, 1.0);
     let hill_n = fbm2_simple(wx * 0.035 - 2.3, wz * 0.035 + 6.9, body.seed_salt ^ 0x203) - 0.5;
     let stal_n = fbm2_simple(wx * 0.055 + 9.2, wz * 0.055 - 4.8, body.seed_salt ^ 0x204);
+    let ridge_n = 1.0 - (fbm2_simple(wx * 0.045 - 6.1, wz * 0.045 + 3.4, body.seed_salt ^ 0x205) * 2.0 - 1.0).abs();
 
-    let mut top_y = body.base_y + (1.0 - r01 * r01) * body.top_dome + hill_n * 6.0 * edge_t.sqrt();
-    let bottom_y = body.base_y
-        - edge_t.powf(0.72) * body.depth
-        - stal_n * 8.0 * edge_t;
+    // Şelale yönünün tersinde hafif sırt kabarması
+    let back_dot = (-(dx * body.wf_dir.0 + dz * body.wf_dir.1) / body.radius.max(1.0)).clamp(0.0, 1.0);
+    let mut top_y = body.base_y
+        + (1.0 - r01 * r01) * body.top_dome
+        + back_dot * 3.8 * edge_t
+        + hill_n * 6.0 * edge_t.sqrt();
+
+    // Asimetrik alt kaya omurgası + kırıklı kaya dişleri + basamaklı teras
+    let kdx = dx - body.keel_off.0;
+    let kdz = dz - body.keel_off.1;
+    let keel_r01 = ((kdx * kdx + kdz * kdz).sqrt() / body.radius.max(1.0)).clamp(0.0, 1.0);
+    let keel_t = (1.0 - keel_r01).clamp(0.0, 1.0);
+    let raw_depth = edge_t.powf(0.72) * (0.62 * body.depth)
+        + keel_t.powf(0.85) * (0.48 * body.depth)
+        + (stal_n * 7.5 + ridge_n * 6.5) * edge_t;
+    let terraced_depth = (raw_depth / 5.5).floor() * 5.5;
+    let final_depth = raw_depth * 0.65 + terraced_depth * 0.35;
+    let bottom_y = body.base_y - final_depth;
 
     let mut water_y: Option<f32> = None;
     if has_water_feature {
@@ -249,7 +290,7 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             let pz = wz - pond_cz;
             let along = px * body.wf_dir.0 + pz * body.wf_dir.1;
             let perp = (px * -body.wf_dir.1 + pz * body.wf_dir.0).abs();
-            let ch_len = body.radius * 0.78;
+            let ch_len = body.radius * 1.02;
             if along >= 0.0 && along <= ch_len && perp < 2.2 {
                 let carved = pond_y - 1.1;
                 if carved < top_y {
@@ -349,10 +390,10 @@ pub fn sample_sky_island_at(wx: f32, wz: f32, seed: u64) -> Option<SkyIslandSamp
 pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> Option<(f32, f32)> {
     let wx1 = wx0 + span;
     let wz1 = wz0 + span;
-    let cx0 = ((wx0 - 160.0) / SKY_CELL_M).floor() as i32;
-    let cx1 = ((wx1 + 160.0) / SKY_CELL_M).floor() as i32;
-    let cz0 = ((wz0 - 160.0) / SKY_CELL_M).floor() as i32;
-    let cz1 = ((wz1 + 160.0) / SKY_CELL_M).floor() as i32;
+    let cx0 = ((wx0 - 240.0) / SKY_CELL_M).floor() as i32;
+    let cx1 = ((wx1 + 240.0) / SKY_CELL_M).floor() as i32;
+    let cz0 = ((wz0 - 240.0) / SKY_CELL_M).floor() as i32;
+    let cz1 = ((wz1 + 240.0) / SKY_CELL_M).floor() as i32;
 
     let mut bodies = Vec::with_capacity(8);
     let mut out_min = f32::MAX;
