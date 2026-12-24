@@ -1189,6 +1189,18 @@ impl EditableMicroWorld {
             material::STONE
         } else if wy <= local_water_y {
             material::WATER
+        } else if let Some(sky) = crate::sky_islands::sample_sky_island_at(wx, wz, self.seed) {
+            if sky.has_solid && wy >= sky.bottom_y && wy <= sky.top_y {
+                material::STONE
+            } else if sky.water_y.is_some_and(|wy_s| wy > sky.top_y && wy <= wy_s)
+                || sky
+                    .waterfall_y_range
+                    .is_some_and(|(fb, ft)| wy >= fb && wy <= ft)
+            {
+                material::WATER
+            } else {
+                material::AIR
+            }
         } else {
             material::AIR
         }

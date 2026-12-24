@@ -502,8 +502,16 @@ impl InfiniteChunkStreamer {
             fwd_xz
         };
         // Yüksekte uçarken ince LOD'ların boş gökyüzünde kalmasını önle: zemin yüksekliğine çıpala!
-        let ground_y =
+        // Oyuncu bir uçan adanın üstündeyse/yakınındaysa adayı zemin kabul et (LOD 0 aktif olsun).
+        let mut ground_y =
             sample_landscape_height_m(player_pos.x, player_pos.z, self.seed).max(LANDSCAPE_WATER_Y_M);
+        if let Some(sky) =
+            crate::sky_islands::sample_sky_island_at(player_pos.x, player_pos.z, self.seed)
+        {
+            if sky.has_solid && player_pos.y >= sky.bottom_y - 12.0 {
+                ground_y = ground_y.max(sky.top_y);
+            }
+        }
         let agl = (player_pos.y - ground_y).max(0.0);
         let min_active_lod: u8 = match self.last_min_lod {
             0 => {
@@ -1475,6 +1483,7 @@ impl InfiniteChunkStreamer {
                                     &self.loaded,
                                     &self.true_covered_parents,
                                     &self.col_bounds,
+                                    &self.sky_col_bounds,
                                     k,
                                 )
                             {
@@ -1519,6 +1528,7 @@ impl InfiniteChunkStreamer {
                                     &self.loaded,
                                     &self.true_covered_parents,
                                     &self.col_bounds,
+                                    &self.sky_col_bounds,
                                     p,
                                 ) {
                                     let inserted = self.true_covered_parents.insert(p);
@@ -1614,6 +1624,17 @@ impl InfiniteChunkStreamer {
                                     }
                                 }
                             }
+                            if let Some(&(s_min, s_max)) =
+                                self.sky_col_bounds.get(&(child_lod, chx, chz))
+                            {
+                                for dy in 0..2 {
+                                    let chy = cy * 2 + dy;
+                                    if chy >= s_min && chy <= s_max {
+                                        candidates[child_lod as usize]
+                                            .insert((child_lod, chx, chy, chz));
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1622,7 +1643,13 @@ impl InfiniteChunkStreamer {
                 scratch.clear();
                 scratch.extend(candidates[lod].iter().copied());
                 for &p in &scratch {
-                    if is_parent_covered_fast(&self.loaded, &covered_all, &self.col_bounds, p) {
+                    if is_parent_covered_fast(
+                        &self.loaded,
+                        &covered_all,
+                        &self.col_bounds,
+                        &self.sky_col_bounds,
+                        p,
+                    ) {
                         covered_all.insert(p);
                         if let Some(gp) = parent_key(p) {
                             candidates[gp.0 as usize].insert(gp);

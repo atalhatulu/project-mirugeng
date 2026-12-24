@@ -18,6 +18,14 @@ pub enum SkyIslandTheme {
     AncientMoss,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkyUndersideShape {
+    CragSpire,
+    LayeredSlab,
+    TwinFang,
+    ArchVault,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SkyIslandSample {
     pub has_solid: bool,
@@ -43,6 +51,8 @@ struct SkyBody {
     seed_salt: u64,
     wf_dir: (f32, f32),
     keel_off: (f32, f32),
+    underside: SkyUndersideShape,
+    has_waterfall: bool,
 }
 
 #[inline]
@@ -134,6 +144,18 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         (cell_hash(cell_x, cell_z, main_salt ^ 0x444) - 0.5) * radius * 0.52,
         (cell_hash(cell_x, cell_z, main_salt ^ 0x445) - 0.5) * radius * 0.52,
     );
+    let underside = match (cell_hash(cell_x, cell_z, main_salt ^ 0x446) * 4.0) as u32 {
+        0 => SkyUndersideShape::CragSpire,
+        1 => SkyUndersideShape::LayeredSlab,
+        2 => SkyUndersideShape::TwinFang,
+        _ => SkyUndersideShape::ArchVault,
+    };
+    let has_waterfall = if cell_x == 0 && cell_z == 0 {
+        true
+    } else {
+        theme != SkyIslandTheme::AlpineSnow
+            && cell_hash(cell_x, cell_z, main_salt ^ 0x447) < 0.35
+    };
 
     out.push(SkyBody {
         cx: main_cx,
@@ -147,6 +169,8 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         seed_salt: main_salt,
         wf_dir,
         keel_off,
+        underside,
+        has_waterfall,
     });
 
     for si in 0..sat_count {
@@ -173,6 +197,12 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
                 * sat_r
                 * 0.52,
         );
+        let sat_underside = match (cell_hash(cell_x, cell_z, s_salt ^ 0x18) * 4.0) as u32 {
+            0 => SkyUndersideShape::CragSpire,
+            1 => SkyUndersideShape::LayeredSlab,
+            2 => SkyUndersideShape::TwinFang,
+            _ => SkyUndersideShape::ArchVault,
+        };
         let dist = radius * dist_mult + sat_r * 0.5;
         out.push(SkyBody {
             cx: main_cx + ang.cos() * dist,
@@ -186,6 +216,8 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             seed_salt: s_salt,
             wf_dir,
             keel_off: sat_keel,
+            underside: sat_underside,
+            has_waterfall: false,
         });
     }
 }
@@ -195,10 +227,10 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     let dx = wx - body.cx;
     let dz = wz - body.cz;
 
-    // Gölet + tahliye kanalı + kenar şelalesi (ana adalar, karlı zirveler hariç)
-    let has_water_feature = body.is_main && body.theme != SkyIslandTheme::AlpineSnow;
+    // Gölet + gömülü tahliye kanalı + nadir/kısa kenar şelalesi
+    let has_water_feature = body.has_waterfall;
     let mut waterfall_y_range: Option<(f32, f32)> = None;
-    let pond_y = body.base_y + body.top_dome * 0.68;
+    let pond_y = body.base_y + 0.55;
     let pond_cx = body.cx + body.wf_dir.0 * (body.radius * 0.18);
     let pond_cz = body.cz + body.wf_dir.1 * (body.radius * 0.18);
     let pond_r = (body.radius * 0.26).clamp(8.0, 16.0);
@@ -207,12 +239,12 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         let wf_z = body.cz + body.wf_dir.1 * (body.radius * 0.96);
         let wf_d2 = (wx - wf_x) * (wx - wf_x) + (wz - wf_z) * (wz - wf_z);
         if wf_d2 <= 2.4 * 2.4 {
-            let fall_bot = (body.base_y - body.depth - 75.0).max(LANDSCAPE_WATER_Y_M + 2.0);
+            let fall_bot = (body.base_y - body.depth * 0.65 - 22.0).max(LANDSCAPE_WATER_Y_M + 8.0);
             let wf_dist = wf_d2.sqrt();
             let r_norm = (wf_dist / 2.4).clamp(0.0, 1.0);
             let mist_n = fbm2_simple(wx * 0.25 + 5.1, wz * 0.25 - 3.7, body.seed_salt ^ 0x555);
             let col_bot =
-                fall_bot + (pond_y - fall_bot) * (r_norm * r_norm * 0.65) + mist_n * 10.0 * r_norm;
+                fall_bot + (pond_y - fall_bot) * (r_norm * r_norm * 0.65) + mist_n * 8.0 * r_norm;
             waterfall_y_range = Some((col_bot.min(pond_y - 1.5), pond_y));
         }
     }
@@ -263,18 +295,42 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         + back_dot * 3.8 * edge_t
         + hill_n * 6.0 * edge_t.sqrt();
 
-    // Asimetrik alt kaya omurgası + kırıklı kaya dişleri + basamaklı teras
+    // 4 farklı prosedürel alt kaya arketipi
     let kdx = dx - body.keel_off.0;
     let kdz = dz - body.keel_off.1;
     let keel_r01 = ((kdx * kdx + kdz * kdz).sqrt() / body.radius.max(1.0)).clamp(0.0, 1.0);
     let keel_t = (1.0 - keel_r01).clamp(0.0, 1.0);
-    let raw_depth = edge_t.powf(0.72) * (0.62 * body.depth)
-        + keel_t.powf(0.85) * (0.48 * body.depth)
-        + (stal_n * 7.5 + ridge_n * 6.5) * edge_t;
-    let terraced_depth = (raw_depth / 5.5).floor() * 5.5;
-    let final_depth = raw_depth * 0.65 + terraced_depth * 0.35;
-    let bottom_y = body.base_y - final_depth;
+    let bottom_y = match body.underside {
+        SkyUndersideShape::CragSpire => {
+            let raw_depth = edge_t.powf(0.72) * (0.62 * body.depth)
+                + keel_t.powf(0.85) * (0.48 * body.depth)
+                + (stal_n * 7.5 + ridge_n * 6.5) * edge_t;
+            let terraced_depth = (raw_depth / 5.5).floor() * 5.5;
+            body.base_y - (raw_depth * 0.65 + terraced_depth * 0.35)
+        }
+        SkyUndersideShape::LayeredSlab => {
+            let slab_d = body.depth * 0.42;
+            let rim_step = (edge_t * 3.2).clamp(0.0, 1.0);
+            let raw_depth = rim_step.powf(0.45) * slab_d + (stal_n - 0.5) * 4.5 * edge_t;
+            let terraced_depth = (raw_depth / 3.5).floor() * 3.5;
+            body.base_y - (raw_depth * 0.45 + terraced_depth * 0.55)
+        }
+        SkyUndersideShape::TwinFang => {
+            let k2dx = dx + body.keel_off.0 * 0.9;
+            let k2dz = dz + body.keel_off.1 * 0.9;
+            let k2_r01 = ((k2dx * k2dx + k2dz * k2dz).sqrt() / body.radius.max(1.0)).clamp(0.0, 1.0);
+            let k2_t = (1.0 - k2_r01).clamp(0.0, 1.0);
+            let fang = (keel_t.powf(1.35) * 0.78 + k2_t.powf(1.45) * 0.68) * body.depth;
+            body.base_y - (edge_t * 0.25 * body.depth + fang + ridge_n * 5.5 * edge_t)
+        }
+        SkyUndersideShape::ArchVault => {
+            let ring_t = (1.0 - ((r01 - 0.62).abs() / 0.42).clamp(0.0, 1.0)).powf(0.75);
+            let raw_depth = ring_t * (0.68 * body.depth) + edge_t * 0.18 * body.depth + stal_n * 4.0 * edge_t;
+            body.base_y - raw_depth
+        }
+    };
 
+    let orig_top_y = top_y;
     let mut water_y: Option<f32> = None;
     if has_water_feature {
         let dp = ((wx - pond_cx).powi(2) + (wz - pond_cz).powi(2)).sqrt();
@@ -292,11 +348,13 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             let perp = (px * -body.wf_dir.1 + pz * body.wf_dir.0).abs();
             let ch_len = body.radius * 1.02;
             if along >= 0.0 && along <= ch_len && perp < 2.2 {
-                let carved = pond_y - 1.1;
+                // Su her zaman yerel çimen/kaya yatağının içinde aksın (dışarı taşan cam duvar yok!)
+                let chan_water_y = pond_y.min(orig_top_y - 0.15);
+                let carved = chan_water_y - 0.95;
                 if carved < top_y {
                     top_y = carved;
                 }
-                water_y = Some(pond_y);
+                water_y = Some(chan_water_y);
             }
         }
     }
@@ -421,7 +479,7 @@ pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> O
                     }
                     hit = true;
                 }
-                if b.is_main && b.theme != SkyIslandTheme::AlpineSnow {
+                if b.has_waterfall {
                     let wf_x = b.cx + b.wf_dir.0 * (b.radius * 0.96);
                     let wf_z = b.cz + b.wf_dir.1 * (b.radius * 0.96);
                     if wx1 >= wf_x - 4.0
@@ -430,8 +488,8 @@ pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> O
                         && wz0 <= wf_z + 4.0
                     {
                         let fall_bot =
-                            (b.base_y - b.depth - 75.0).max(LANDSCAPE_WATER_Y_M + 2.0) - 2.0;
-                        let pond_y = b.base_y + b.top_dome * 0.68 + 1.0;
+                            (b.base_y - b.depth * 0.65 - 22.0).max(LANDSCAPE_WATER_Y_M + 8.0) - 2.0;
+                        let pond_y = b.base_y + 1.5;
                         if fall_bot < out_min {
                             out_min = fall_bot;
                         }
@@ -542,5 +600,43 @@ mod tests {
             !mesh.water_indices.is_empty(),
             "Şelale chunk'ı boş olmayan su mesh'i üretmeli"
         );
+    }
+
+    #[test]
+    fn test_editable_world_get_voxel_and_collision_on_sky_island() {
+        let seed = 42_1337u64;
+        let world = crate::editable_world::EditableMicroWorld::new(seed);
+        let sky = sample_sky_island_at(150.0, 120.0, seed).expect("Gösteri adası bulunmalı");
+        assert!(world.is_solid_at(glam::Vec3::new(150.0, sky.top_y - 0.5, 120.0)));
+        assert!(!world.is_solid_at(glam::Vec3::new(150.0, sky.top_y + 1.5, 120.0)));
+    }
+
+    #[test]
+    fn test_sky_islands_generate_multiple_underside_shapes() {
+        let prev = active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+            size_idx: 4,
+            ..Default::default()
+        });
+        let seed = 42_1337u64;
+        let mut saw = [false; 4];
+        let mut bodies = Vec::new();
+        for cz in -8..=8 {
+            for cx in -8..=8 {
+                bodies.clear();
+                push_cell_bodies(cx, cz, seed, &mut bodies);
+                for b in &bodies {
+                    let idx = match b.underside {
+                        SkyUndersideShape::CragSpire => 0,
+                        SkyUndersideShape::LayeredSlab => 1,
+                        SkyUndersideShape::TwinFang => 2,
+                        SkyUndersideShape::ArchVault => 3,
+                    };
+                    saw[idx] = true;
+                }
+            }
+        }
+        crate::terrain_noise::set_active_world_gen_config(prev);
+        assert!(saw.iter().filter(|&&v| v).count() >= 3);
     }
 }

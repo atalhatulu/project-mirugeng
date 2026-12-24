@@ -85,6 +85,7 @@ impl MirugengApp {
             } else {
                 &self.pressed_keys
             };
+            let player_feet_y = self.player.feet_pos.y as f32;
             self.player.update_sprint_exhaustion(self.vitals.energy);
             self.player.update_with_terrain_queries_f64(
                 dt,
@@ -95,7 +96,16 @@ impl MirugengApp {
                         || flora_colliders_ref.is_solid_point(p)
                 },
                 |p| world_ref.is_water_at(p),
-                |x, z| sample_landscape_height_m(x, z, seed),
+                |x, z| {
+                    let h = sample_landscape_height_m(x, z, seed);
+                    if let Some(sky) = mirugeng_voxel::sky_islands::sample_sky_island_at(x, z, seed)
+                    {
+                        if sky.has_solid && player_feet_y >= sky.bottom_y - 12.0 {
+                            return h.max(sky.top_y);
+                        }
+                    }
+                    h
+                },
             );
             let eye_now = self.player.eye_position();
             let (fwd_now, right_now, up_now) = self.player.basis();
@@ -319,7 +329,16 @@ impl MirugengApp {
                             is_night,
                             &light_sources,
                             &bp,
-                            |x, z| sample_landscape_height_m(x, z, seed),
+                            |x, z| {
+                    let h = sample_landscape_height_m(x, z, seed);
+                    if let Some(sky) = mirugeng_voxel::sky_islands::sample_sky_island_at(x, z, seed)
+                    {
+                        if sky.has_solid && self.player.feet_pos.y as f32 >= sky.bottom_y - 12.0 {
+                            return h.max(sky.top_y);
+                        }
+                    }
+                    h
+                },
                         );
                     });
                 }

@@ -200,6 +200,7 @@ pub(super) fn is_parent_covered_fast(
     loaded: &HashSet<ChunkKey>,
     covered: &HashSet<ChunkKey>,
     col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    sky_col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
     key: ChunkKey,
 ) -> bool {
     let (lod, cx, cy, cz) = key;
@@ -211,12 +212,16 @@ pub(super) fn is_parent_covered_fast(
         let chz = cz * 2 + dz;
         for dx in 0..2 {
             let chx = cx * 2 + dx;
-            let Some(&(c_min, c_max)) = col_bounds.get(&(child_lod, chx, chz)) else {
+            let ground_b = col_bounds.get(&(child_lod, chx, chz)).copied();
+            let sky_b = sky_col_bounds.get(&(child_lod, chx, chz)).copied();
+            if ground_b.is_none() && sky_b.is_none() {
                 return false;
-            };
+            }
             for dy in 0..2 {
                 let chy = cy * 2 + dy;
-                if chy >= c_min && chy <= c_max {
+                let in_ground = ground_b.is_some_and(|(c_min, c_max)| chy >= c_min && chy <= c_max);
+                let in_sky = sky_b.is_some_and(|(s_min, s_max)| chy >= s_min && chy <= s_max);
+                if in_ground || in_sky {
                     let child_key = (child_lod, chx, chy, chz);
                     if !loaded.contains(&child_key) && !covered.contains(&child_key) {
                         return false;
