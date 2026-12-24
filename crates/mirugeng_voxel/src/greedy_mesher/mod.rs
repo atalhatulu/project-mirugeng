@@ -586,22 +586,37 @@ fn greedy_mesh_chunk_with_scratch(
                             // by == 31 / 32 iken bit 34+ her zaman 0 olduğundan sahte tavan duvarları üretilmez.
                             let max_above = (PADDED_SIZE - 1).saturating_sub(by);
                             let check_bits = max_above.min(skirt_depth);
+                            let self_occ_y = if voxel_m >= 1.0 {
+                                cols_y[bx][bz] | water_y[bx][bz]
+                            } else {
+                                cols_y[bx][bz]
+                            };
+                            let nbr_occ_y = if voxel_m >= 1.0 {
+                                cols_y[nx][nz] | water_y[nx][nz]
+                            } else {
+                                cols_y[nx][nz]
+                            };
                             let self_near_top = check_bits > 0 && {
                                 let above_mask = ((1u64 << check_bits) - 1) << (by + 1);
-                                (cols_y[bx][bz] & above_mask) != above_mask
+                                (self_occ_y & above_mask) != above_mask
                             };
-                            let nbr_steep_near_top = if cols_y[bx][bz] != cols_y[nx][nz] {
-                                let cliff_bits = max_above.min(6);
+                            let nbr_steep_near_top = if self_occ_y != nbr_occ_y {
+                                let cliff_bits = if voxel_m >= 2.0 {
+                                    max_above.min(2)
+                                } else {
+                                    max_above.min(6)
+                                };
                                 cliff_bits > 0 && {
                                     let above_mask = ((1u64 << cliff_bits) - 1) << (by + 1);
-                                    (cols_y[nx][nz] & above_mask) != above_mask
+                                    (nbr_occ_y & above_mask) != above_mask
                                 }
                             } else {
                                 false
                             };
                             // Mağara ağzı / ters çıkıntı (overhang) eteği: üstü katı ama altında
                             // `skirt_depth` voksel içinde hava bulunan dış ±X / ±Z dudaklarını da kapat.
-                            let below_bits = by.min(skirt_depth);
+                            // Bit 0 (`ly = 0` alt padding) asla hava boşluğu sayılmaz.
+                            let below_bits = by.saturating_sub(1).min(skirt_depth);
                             let self_near_overhang = below_bits > 0 && {
                                 let below_mask = ((1u64 << below_bits) - 1) << (by - below_bits);
                                 (cols_y[bx][bz] & below_mask) != below_mask

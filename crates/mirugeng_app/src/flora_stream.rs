@@ -194,12 +194,12 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let grove_n = smooth_noise2(wx * 0.014 - 2.1, wz * 0.014 + 8.4, seed ^ 0x6A0E);
             let density_v = forest_n * 0.76 + grove_n * 0.24;
             let biome_min: f32 = match biome {
-                BiomeId::Plains => 0.68,
+                BiomeId::Plains => 0.51,
                 BiomeId::TemperateForest => 0.34,
                 BiomeId::Taiga => 0.34,
                 BiomeId::Swamp => 0.46,
                 BiomeId::Jungle => 0.28,
-                BiomeId::Savanna => 0.72,
+                BiomeId::Savanna => 0.58,
                 BiomeId::Tundra => 0.48,
                 BiomeId::Desert => 0.32,
                 BiomeId::Badlands | BiomeId::Volcanic => 1.0,
@@ -342,7 +342,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
     {
         let hg = hash2_u64(cx, cz, cell_seed ^ 0x6A07_E15D);
         let r_prob = ((hg & 0xFFFF) as f32) / 65535.0;
-        if r_prob <= 0.72 {
+        if r_prob <= 0.88 {
             let jx = ((((hg >> 16) & 0xFFFF) as f32 / 65535.0) - 0.5) * (FLORA_CELL_SIZE_M * 0.68);
             let jz = ((((hg >> 32) & 0xFFFF) as f32 / 65535.0) - 0.5) * (FLORA_CELL_SIZE_M * 0.68);
             let gcx = x0 + FLORA_CELL_SIZE_M * 0.5 + jx;
@@ -358,12 +358,12 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                     BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
                 ) && ch > LANDSCAPE_WATER_Y_M + 2.0
                     && ch <= 124.0
-                    && forest_d < 0.48
+                    && forest_d < 0.56
                 {
                     let hx = sample_landscape_height_m(gcx + 2.5, gcz, seed);
                     let hz = sample_landscape_height_m(gcx, gcz + 2.5, seed);
-                    if ((hx - ch).abs() + (hz - ch).abs()) / 2.5 <= 0.42 {
-                        let count = 2 + (((hg >> 48) as usize) % 3);
+                    if ((hx - ch).abs() + (hz - ch).abs()) / 2.5 <= 0.58 {
+                        let count = 3 + (((hg >> 48) as usize) % 4);
                         for ti in 0..count {
                             let ht = hash2_u64(
                                 cx.wrapping_mul(31).wrapping_add(ti as i32),

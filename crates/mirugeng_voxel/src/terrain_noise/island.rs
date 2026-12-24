@@ -412,5 +412,12 @@ pub(super) fn sample_island_1km_m(wx: f32, wz: f32, seed: u64) -> (f32, f32, f32
     let sea_off = cfg.terrain_sea_offset_m();
     h += sea_off;
 
-    (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 220.0), river_factor, LANDSCAPE_WATER_Y_M)
+    let knee_y = LANDSCAPE_WATER_Y_M + 245.0;
+    let headroom = 70.0;
+    if h > knee_y {
+        let excess = h - knee_y;
+        h = knee_y + headroom * (excess / (excess + headroom));
+    }
+
+    (h.clamp(4.0, LANDSCAPE_WATER_Y_M + 320.0), river_factor, LANDSCAPE_WATER_Y_M)
 }

@@ -30,7 +30,7 @@ use queue::{
 /// 2 km ada L3 iskeleti (|cx|, |cz| <= 20) VRAM'de kalıcı tutulur (~12 MB);
 /// yakın L0/L1/L2 chunk'ları ise RAM'de pişmiş-mesh LRU önbelleğinde (en fazla 1.500 chunk ≈ ~60 MB) saklanır.
 const ISLAND_L3_PIN_HALF: i32 = 20;
-const MAX_RAM_MESH_CACHE: usize = 1500;
+const MAX_RAM_MESH_CACHE: usize = 3200;
 
 /// 4 halkalı (`12.5 cm .. 1.0 m`, canlı kalite ayarlı) 3B (X, Y, Z) sonsuz asenkron Greedy-Mesh akış yöneticisi.
 pub struct InfiniteChunkStreamer {
@@ -856,7 +856,7 @@ impl InfiniteChunkStreamer {
                                 let dist_xz = dx.hypot(dz);
                                 if dist_xz > span * 1.6 {
                                     let dot = (dx * fwd_xz.x + dz * fwd_xz.z) / dist_xz;
-                                    let min_dot = if lod == 3 { -0.18 } else { 0.08 };
+                                    let min_dot = if lod == 3 { -0.18 } else { -0.16 };
                                     if dot < min_dot {
                                         continue;
                                     }
@@ -1002,7 +1002,7 @@ impl InfiniteChunkStreamer {
                             if clear_lod
                                 && centers_changed
                                 && !player_underground
-                                && (1..=7).contains(&lod)
+                                && (1..=4).contains(&lod)
                             {
                                 let p_span = span * 2.0;
                                 let px0 = cx.div_euclid(2) as f32 * p_span;
@@ -1247,13 +1247,13 @@ impl InfiniteChunkStreamer {
             // bunu işçi kuyruğuna eklemeden önce yap ki işçiler gereksiz yere aynı chunk'ı tekrar üretip
             // önbelleği ham (oyulmamış) araziyle ezmesin!
             let t_ca = std::time::Instant::now();
-            if centers_changed && !self.mesh_cache.is_empty() {
+            if (centers_changed || cone_turned) && !self.mesh_cache.is_empty() {
                 let cur_tick = self.update_tick;
                 let mut cache_hits: Vec<ChunkKey> = self
                     .pending
                     .iter()
                     .copied()
-                    .filter(|k| (1..=2).contains(&k.0) && self.mesh_cache.contains_key(k))
+                    .filter(|k| (1..=5).contains(&k.0) && self.mesh_cache.contains_key(k))
                     .collect();
                 // Deterministik, oyuncuya yakın önce: bütçe dolunca kalanlar işçilere gider.
                 cache_hits.sort_unstable_by_key(|k| {
@@ -1463,8 +1463,8 @@ impl InfiniteChunkStreamer {
                         if !res.mesh.is_empty() {
                             drained_non_empty += 1;
                             drained_bytes += mesh_bytes(&res.mesh);
-                            // Yakın (LOD 1..=2) boş olmayan pişmiş mesh'i RAM LRU önbelleğine kaydet
-                            if (1..=2).contains(&res.key.0) {
+                            // Yakın ve orta (LOD 1..=5) boş olmayan pişmiş mesh'i RAM LRU önbelleğine kaydet
+                            if (1..=5).contains(&res.key.0) {
                                 self.mesh_cache.insert(
                                     res.key,
                                     (
