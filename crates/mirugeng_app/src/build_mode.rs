@@ -96,12 +96,29 @@ pub struct PlacedDoor {
 }
 
 impl PlacedDoor {
-    /// Kapı menteşe noktasına (`aabb_min`) göre 90° açılmış haldeki AABB sınırlarını döner.
+    /// Kapı menteşe noktasına göre 90° açılmış haldeki AABB sınırlarını döner.
+    /// `append_door_anim_instances_slice` ile birebir aynı menteşe ve dönüş işaretini kullanır.
     pub fn open_aabb(&self) -> (DVec3, DVec3) {
         let ext = self.aabb_max - self.aabb_min;
-        let o_min = self.aabb_min;
-        let o_max = DVec3::new(o_min.x + ext.z, o_min.y + ext.y, o_min.z + ext.x);
-        (o_min, o_max)
+        if ext.x >= ext.z {
+            let t = ext.z;
+            let w = ext.x;
+            let px = self.aabb_min.x;
+            let pz = self.aabb_min.z + t * 0.5;
+            (
+                DVec3::new(px - t * 0.5, self.aabb_min.y, pz),
+                DVec3::new(px + t * 0.5, self.aabb_max.y, pz + w),
+            )
+        } else {
+            let t = ext.x;
+            let w = ext.z;
+            let px = self.aabb_min.x + t * 0.5;
+            let pz = self.aabb_min.z;
+            (
+                DVec3::new(px, self.aabb_min.y, pz - t * 0.5),
+                DVec3::new(px + w, self.aabb_max.y, pz + t * 0.5),
+            )
+        }
     }
 
     pub fn active_aabb(&self) -> (DVec3, DVec3) {
@@ -1230,9 +1247,9 @@ impl MirugengApp {
         if self.is_door_selected() {
             let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
             let (dw, dd) = if self.build.ramp_yaw % 2 == 0 {
-                (1.0, vox * 3.0) // ~0.1875 m thickness
+                (1.0, vox * 2.0) // 0.125 m ince kapı paneli
             } else {
-                (vox * 3.0, 1.0)
+                (vox * 2.0, 1.0)
             };
             let dh = 2.0;
             let n = hit_normal.as_dvec3();
@@ -1693,7 +1710,18 @@ impl MirugengApp {
         } else {
             let eye = self.player.eye_position_f64();
             let (fwd, _, _) = self.player.basis();
-            let Some((idx, _)) = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0) else {
+            let hit_idx = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0).map(|(i, _)| i);
+            let chosen = hit_idx.or_else(|| {
+                self.build
+                    .ghost_plans
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (i, ((p.bmin + p.bmax) * 0.5 - eye).length()))
+                    .filter(|&(_, d)| d <= 18.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(i, _)| i)
+            });
+            let Some(idx) = chosen else {
                 return false;
             };
             vec![idx]
@@ -1701,6 +1729,11 @@ impl MirugengApp {
 
         let is_creative = self.game_mode == crate::chat::GameMode::Creative;
         let exclude = self.player_build_exclude_aabb();
+        let active_hand_block = self
+            .inventory
+            .active_stack()
+            .filter(|s| crate::inventory::is_voxel_block_item(s.item))
+            .map(|s| s.item);
         let mut filled = 0usize;
         for idx in target_indices {
             let Some(plan) = self.build.ghost_plans.get(idx).cloned() else {
@@ -1715,9 +1748,12 @@ impl MirugengApp {
                     false,
                 )
                 .min(mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS + 1);
-            let mat = plan.mat;
-            let item_idx = crate::inventory::item_for_material(mat)
+            let item_idx = active_hand_block
+                .or_else(|| crate::inventory::item_for_material(plan.mat))
                 .or_else(|| self.build.active_item_idx());
+            let mat = item_idx
+                .map(crate::inventory::material_for_item)
+                .unwrap_or(plan.mat);
             if !is_creative {
                 let stock = item_idx
                     .map(|i| self.inventory.total_voxels_for_item(i))
@@ -1847,6 +1883,63 @@ impl MirugengApp {
         }
     }
 
+    /// Kapı panelini (ince ahşap gövde + üstte 2 cam pencere + iki yüzde kapı kolu) yerleştirir.
+    fn stamp_door_voxels(
+        &mut self,
+        bmin: DVec3,
+        bmax: DVec3,
+        exclude: Option<(DVec3, DVec3)>,
+    ) -> (mirugeng_voxel::editable_world::CarveResult, Vec<(i32, i32, i32, u8)>) {
+        let (mut res, mut undo) = self
+            .world
+            .place_box_extents_f64_ex(bmin, bmax, material::WOOD, exclude);
+        if res.carved_voxels == 0 {
+            return (res, undo);
+        }
+        let ext = bmax - bmin;
+        let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
+        let wy0 = bmin.y + 1.1875;
+        let wy1 = (bmin.y + 1.75).min(bmax.y - 0.125);
+        let hy0 = bmin.y + 0.9375;
+        let hy1 = bmin.y + 1.0625;
+        if ext.x >= ext.z {
+            for (u0, u1) in [(0.1875, 0.4375), (0.5625, 0.8125)] {
+                let pmin = DVec3::new(bmin.x + u0, wy0, bmin.z);
+                let pmax = DVec3::new(bmin.x + u1, wy1, bmax.z);
+                let (r2, u2) = self
+                    .world
+                    .place_box_extents_f64_ex(pmin, pmax, material::CRYSTAL, exclude);
+                res.dirty_chunks.extend(r2.dirty_chunks);
+                undo.extend(u2);
+            }
+            let hmin = DVec3::new(bmax.x - 0.25, hy0, bmin.z - vox);
+            let hmax = DVec3::new(bmax.x - 0.125, hy1, bmax.z + vox);
+            let (rh, uh) = self
+                .world
+                .place_box_extents_f64_ex(hmin, hmax, material::BASALT, exclude);
+            res.dirty_chunks.extend(rh.dirty_chunks);
+            undo.extend(uh);
+        } else {
+            for (u0, u1) in [(0.1875, 0.4375), (0.5625, 0.8125)] {
+                let pmin = DVec3::new(bmin.x, wy0, bmin.z + u0);
+                let pmax = DVec3::new(bmax.x, wy1, bmin.z + u1);
+                let (r2, u2) = self
+                    .world
+                    .place_box_extents_f64_ex(pmin, pmax, material::CRYSTAL, exclude);
+                res.dirty_chunks.extend(r2.dirty_chunks);
+                undo.extend(u2);
+            }
+            let hmin = DVec3::new(bmin.x - vox, hy0, bmax.z - 0.25);
+            let hmax = DVec3::new(bmax.x + vox, hy1, bmax.z - 0.125);
+            let (rh, uh) = self
+                .world
+                .place_box_extents_f64_ex(hmin, hmax, material::BASALT, exclude);
+            res.dirty_chunks.extend(rh.dirty_chunks);
+            undo.extend(uh);
+        }
+        (res, undo)
+    }
+
     /// Açılıp kapanan kapıların animasyonunu ilerletir ve bitişte vokselleri dünyaya yazar.
     pub(crate) fn tick_door_animations(&mut self, dt: f32) -> bool {
         let mut any_animating = false;
@@ -1871,9 +1964,7 @@ impl MirugengApp {
                     let (amin, amax) = d.active_aabb();
                     (d.is_open, amin, amax, d.pos)
                 };
-                let (res, undo) =
-                    self.world
-                        .place_box_extents_f64_ex(bmin, bmax, material::WOOD, None);
+                let (res, undo) = self.stamp_door_voxels(bmin, bmax, None);
                 if is_open {
                     self.placed_doors[idx].open_undo_edits = undo;
                 } else {
@@ -1887,7 +1978,7 @@ impl MirugengApp {
         any_animating
     }
 
-    /// Animasyondaki kapıları menteşe etrafında dönen ahşap voksel ızgarası olarak çizer.
+    /// Animasyondaki kapıları menteşe etrafında dönen ince pencereli ve kollu ahşap panel olarak çizer.
     pub(crate) fn append_door_anim_instances_slice(
         placed_doors: &[PlacedDoor],
         flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT],
@@ -1899,29 +1990,40 @@ impl MirugengApp {
             }
             let angle = d.anim_progress * std::f32::consts::FRAC_PI_2;
             let (sin_a, cos_a) = angle.sin_cos();
-            let hinge = d.aabb_min;
             let ext = d.aabb_max - d.aabb_min;
-            let nx = (ext.x / 0.25).ceil().max(1.0) as usize;
-            let ny = (ext.y / 0.25).ceil().max(1.0) as usize;
-            let nz = (ext.z / 0.25).ceil().max(1.0) as usize;
+            let x_wide = ext.x >= ext.z;
+            let (w, t, px, pz) = if x_wide {
+                (ext.x as f32, ext.z as f32, d.aabb_min.x as f32, (d.aabb_min.z + ext.z * 0.5) as f32)
+            } else {
+                (ext.z as f32, ext.x as f32, (d.aabb_min.x + ext.x * 0.5) as f32, d.aabb_min.z as f32)
+            };
+            let h = ext.y as f32;
+            let py = d.aabb_min.y as f32;
+            let nw = (w / 0.25).ceil().max(1.0) as usize;
+            let ny = (h / 0.25).ceil().max(1.0) as usize;
             for iy in 0..ny {
-                let ly = (iy as f32 + 0.5) * (ext.y as f32 / ny as f32);
-                for ix in 0..nx {
-                    let lx = (ix as f32 + 0.5) * (ext.x as f32 / nx as f32);
-                    for iz in 0..nz {
-                        let lz = (iz as f32 + 0.5) * (ext.z as f32 / nz as f32);
-                        let rx = lx * cos_a - lz * sin_a;
-                        let rz = lx * sin_a + lz * cos_a;
-                        dst.push(mirugeng_render::flora::FloraInstance {
-                            pos_scale: [
-                                hinge.x as f32 + rx,
-                                hinge.y as f32 + ly,
-                                hinge.z as f32 + rz,
-                                1.55,
-                            ],
-                            rot_color: [angle, 0.58, 0.36, 0.20],
-                        });
-                    }
+                let ly = (iy as f32 + 0.5) * (h / ny as f32);
+                let in_win_y = ly >= 1.1875 && ly <= 1.75;
+                for iw in 0..nw {
+                    let lu = (iw as f32 + 0.5) * (w / nw as f32);
+                    let in_win_u = (0.1875..=0.4375).contains(&lu) || (0.5625..=0.8125).contains(&lu);
+                    let col = if in_win_y && in_win_u {
+                        [0.65, 0.85, 0.98]
+                    } else if (ly - 1.0).abs() < 0.13 && lu > w - 0.30 {
+                        [0.18, 0.20, 0.24]
+                    } else {
+                        [0.58, 0.36, 0.20]
+                    };
+                    let (rx, rz) = if x_wide {
+                        (lu * cos_a, lu * sin_a)
+                    } else {
+                        (lu * sin_a, lu * cos_a)
+                    };
+                    let sc = if in_win_y && in_win_u { 0.85 } else { (t / 0.14).max(1.0) };
+                    dst.push(mirugeng_render::flora::FloraInstance {
+                        pos_scale: [px + rx, py + ly, pz + rz, sc],
+                        rot_color: [angle, col[0], col[1], col[2]],
+                    });
                 }
             }
         }
@@ -2325,7 +2427,7 @@ impl MirugengApp {
             let (bmin, bmax, _) = self.resolve_single_build_box(hit_pos, hit_normal);
             let exclude = self.player_build_exclude_aabb();
             let yaw = self.build.ramp_yaw % 4;
-            let (res, undo) = self.world.place_box_extents_f64_ex(bmin, bmax, material::WOOD, exclude);
+            let (res, undo) = self.stamp_door_voxels(bmin, bmax, exclude);
             if res.carved_voxels > 0 {
                 if !is_creative {
                     let _ = self.inventory.remove_item(crate::catalog::ITEM_DOOR, 1);
@@ -3841,6 +3943,24 @@ impl MirugengApp {
         self.build.drag_start = None;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
+        if self.build.ghost_mode {
+            if self.build.ghost_plans.len() >= 64 {
+                self.build.ghost_plans.remove(0);
+            }
+            self.build.ghost_plans.push(GhostBuildPlan {
+                bmin,
+                bmax,
+                shape: self.build.shape,
+                mat,
+                ramp_yaw: self.build.ramp_yaw,
+                ramp_inverted: self.build.ramp_inverted,
+            });
+            self.build.paint_cooldown = 0.22;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.toasts.push("HAYALET PLAN EKLENDI (E: DOLDUR)", mirugeng_render::hud::HUD_CYAN);
+            self.menu_dirty = true;
+            return;
+        }
         if !self.ensure_build_stock(est_voxels, mat) {
             return;
         }

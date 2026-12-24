@@ -830,13 +830,9 @@ where
     let y = pos_scale[1] as f64;
     let z = pos_scale[2] as f64;
     // Bitkiler genellikle yüzeye `h - 0.0625` gömülür; sığ 1-2 voksel kazıda bile havada kalmaması için yakın örnekleme.
-    const SAMPLE_OFFSETS: [(f64, f64, f64); 6] = [
-        (0.0, -0.08, 0.0),
+    const SAMPLE_OFFSETS: [(f64, f64, f64); 2] = [
+        (0.0, -0.05, 0.0),
         (0.0, -0.125, 0.0),
-        (0.09, -0.10, 0.0),
-        (-0.09, -0.10, 0.0),
-        (0.0, -0.10, 0.09),
-        (0.0, -0.10, -0.09),
     ];
     for (ox, oy, oz) in SAMPLE_OFFSETS {
         if is_solid(DVec3::new(x + ox, y + oy, z + oz)) {
@@ -1174,10 +1170,10 @@ mod tests {
         assert_eq!(hits.len(), 2, "only grass and mushroom should lose support: {hits:?}");
         assert!(hits.iter().any(|&(sp, _)| sp == SPECIES_GRASS));
         assert!(hits.iter().any(|&(sp, _)| sp == SPECIES_PROP_MUSHROOM_BASE));
-        // Only the 3 in-bounds ground instances (flower: 1 hit, grass: 6 misses, mushroom: 6 misses) = 13 probes.
+        // Only the 3 in-bounds ground instances (flower: 1 hit, grass: 2 misses, mushroom: 2 misses) = 5 probes.
         assert_eq!(
             probes.get(),
-            13,
+            5,
             "non-ground and out-of-bounds instances must never call is_solid"
         );
 

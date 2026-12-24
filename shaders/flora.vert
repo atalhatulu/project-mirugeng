@@ -366,18 +366,24 @@ void main() {
             vec2 wv = scene.wind_params.xy;
             float wl = length(wv);
             vec2 wdir = (wl > 0.05) ? (wv / wl) : normalize(vec2(1.0, 0.35));
-            vec2 wperp = vec2(-wdir.y, wdir.x);
             vec2 wp = world_base.xz;
+            vec2 h_rnd = fract(sin(vec2(dot(wp, vec2(127.1, 311.7)), dot(wp, vec2(269.5, 183.3)))) * 43758.5453);
+            float p_ang = (h_rnd.x - 0.5) * 1.32;
+            float pca = cos(p_ang);
+            float psa = sin(p_ang);
+            vec2 pdir = vec2(wdir.x * pca - wdir.y * psa, wdir.x * psa + wdir.y * pca);
+            vec2 pperp = vec2(-pdir.y, pdir.x);
             float along = dot(wp, wdir);
-            float across = dot(wp, wperp);
-            float ph = along * 0.045 - time * 1.1 + 0.9 * sin(across * 0.021 + time * 0.13);
-            float gust = pow(0.5 + 0.5 * sin(ph), 2.0) * (0.55 + 0.45 * sin(along * 0.013 - time * 0.37));
-            float flutter = sin(time * 2.3 + dot(wp, vec2(0.9, 0.7)) * 0.8) * 0.12;
+            float p_freq = 0.82 + h_rnd.y * 0.42;
+            float p_phase = h_rnd.x * 6.28318;
+            float ph = along * 0.14 - time * (1.35 * p_freq) + p_phase;
+            float gust = pow(0.5 + 0.5 * sin(ph), 1.8) * (0.55 + 0.45 * sin(along * 0.035 - time * 0.55 + p_phase * 0.5));
+            float flutter = sin(time * (2.6 * p_freq) + p_phase * 1.7) * 0.18;
             float strength = 0.55 + min(wl, 6.0) * 0.12;
-            float amp = w_coef * strength * (0.015 + 0.10 * clamp(gust, 0.0, 1.0) + 0.02 * flutter);
-            rot_p.xz += wdir * amp;
+            float amp = w_coef * strength * (0.015 + 0.105 * clamp(gust, 0.0, 1.0) + 0.025 * flutter);
+            rot_p.xz += pdir * amp;
             rot_p.y -= abs(amp) * 0.22;
-            rot_p.xz += wperp * amp * 0.18 * flutter;
+            rot_p.xz += pperp * amp * 0.22 * flutter;
         }
     }
 

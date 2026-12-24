@@ -1595,7 +1595,7 @@ impl MirugengApp {
                 let stock_units =
                     crate::inventory::item_amount_for_voxels(total_stock_voxels as usize);
                 let is_creative = self.game_mode == crate::chat::GameMode::Creative;
-                let insufficient = if is_creative {
+                let insufficient = if is_creative || self.build.ghost_mode {
                     false
                 } else {
                     est_voxels as u64 > total_stock_voxels
@@ -1610,7 +1610,7 @@ impl MirugengApp {
                 // bits 8..11: mat_idx (0..=11 BUILD_MATERIALS indeksi)
                 let state_code: u32 = if invalid {
                     2
-                } else if dragging || locked || bp_active {
+                } else if dragging || locked || bp_active || self.build.ghost_mode {
                     1
                 } else {
                     0

@@ -253,9 +253,10 @@ void main() {
             col += sun_corona_col * pow(sdot, 96.0) * 0.36 * sun_vis * disk_att;
             float sun_disk = smoothstep(0.9986, 0.99915, sdot);
             float sun_core = smoothstep(0.9992, 0.99965, sdot);
-            vec3 limb_col = mix(vec3(4.8, 3.6, 1.9), vec3(5.6, 2.1, 0.65), sunset_t);
-            vec3 core_col = mix(vec3(7.5, 6.8, 5.2), vec3(7.2, 3.8, 1.4), sunset_t);
-            col += mix(limb_col, core_col, sun_core) * sun_disk * sun_vis * disk_att;
+            float limb_d = pow(clamp((sdot - 0.9986) / (1.0 - 0.9986), 0.0, 1.0), 0.45);
+            vec3 limb_col = mix(vec3(4.2, 2.7, 1.2), vec3(5.8, 1.8, 0.45), sunset_t);
+            vec3 core_col = mix(vec3(8.0, 7.1, 5.2), vec3(7.4, 3.6, 1.2), sunset_t);
+            col += mix(limb_col, core_col, max(sun_core, limb_d * 0.65)) * sun_disk * sun_vis * disk_att;
         }
 
         // Kraterli, kabartmalı & hâleli Ay diski (lineer HDR: disk ~2.2 -> yumuşak ay halesi)
@@ -278,11 +279,14 @@ void main() {
                     float maria = fbm_cloud(mp * 2.1 + vec2(4.2, -2.9));
                     float highland = fbm_cloud(mp * 6.5 - vec2(1.8, 5.1));
                     float craters = moon_crater_layer(mp, 5.5) + moon_crater_layer(mp + vec2(3.7, -1.9), 11.5) * 0.55;
-                    float relief_shade = clamp(dot(m_norm, normalize(vec3(0.32, 0.24, 0.92))) * 0.45 + 0.65 + craters, 0.25, 1.25);
-                    float limb = 0.72 + 0.28 * nz;
-                    vec3 moon_albedo = mix(vec3(0.34, 0.37, 0.44), vec3(0.78, 0.82, 0.88), smoothstep(0.34, 0.70, maria));
-                    moon_albedo *= mix(0.88, 1.10, highland) * relief_shade * limb;
-                    vec3 moon_hdr = moon_albedo * 2.35;
+                    vec3 m_light = normalize(vec3(0.68, 0.30, 0.66));
+                    float term_ndotl = clamp(dot(m_norm, m_light), 0.0, 1.0);
+                    float earthshine = 0.08;
+                    float relief_shade = clamp((earthshine + term_ndotl * 1.15) * (1.0 + craters * 0.85), 0.06, 1.35);
+                    float limb = 0.64 + 0.36 * nz;
+                    vec3 moon_albedo = mix(vec3(0.24, 0.28, 0.36), vec3(0.84, 0.88, 0.94), smoothstep(0.32, 0.68, maria));
+                    moon_albedo *= mix(0.84, 1.14, highland) * relief_shade * limb;
+                    vec3 moon_hdr = moon_albedo * 2.55;
                     col = mix(col, moon_hdr, edge_aa * moon_vis * moon_att);
                 }
             }
@@ -308,7 +312,7 @@ void main() {
                     float cl1 = fbm_cloud(c_uv1);
                     float dist_fade1 = exp(-t_c1 * 0.000022);
                     float mask1 = smoothstep(0.48, 0.78, cl1) * smoothstep(0.03, 0.18, abs(rd.y)) * dist_fade1;
-                    col = mix(col, cloud_col, mask1 * mix(0.18, 0.38, day_t) * hi_vis);
+                    col = mix(col, cloud_col, mask1 * mix(0.32, 0.68, day_t) * hi_vis);
                 }
             }
             // Katman 2: 10,600 m yüksek jet-stream sirüs şeritleri

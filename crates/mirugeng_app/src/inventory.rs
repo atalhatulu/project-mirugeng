@@ -561,30 +561,13 @@ pub struct InventoryState {
 
 impl Default for InventoryState {
     fn default() -> Self {
-        let mut inv = Self::empty();
-        // Başlangıç / test yükü: hotbar'da bol inşa malzemesi (özellikle TAŞ 1000 adet).
-        // 0=YIKIM, 1=TAS, 2=AHSAP, 3=KIZIL KUMTASI, 4=BAZALT, 5=TOPRAK, 6=CIMEN,
-        // 7=KUM, 8=KAR, 9=BUZ, 10=ISIK KURESI, 11=AYNA, 12=PRIZMA
-        let hotbar_items: [usize; 9] = [1, 5, 2, 6, 7, 8, 9, 3, 4];
-        for (slot, &item) in hotbar_items.iter().enumerate() {
-            inv.slots[slot] = Some(ItemStack::new(item, max_stack_for(item)));
-        }
-        let extras: [usize; 4] = [10, 11, 12, 0];
-        for (i, &item) in extras.iter().enumerate() {
-            inv.slots[INV_HOTBAR_SLOTS + i] =
-                Some(ItemStack::new(item, max_stack_for(item)));
-        }
-        inv
+        Self::empty()
     }
 }
 
 impl InventoryState {
     pub fn new_survival() -> Self {
-        let mut inv = Self::empty();
-        // Survival baslangic: yalnizca Yikim/Fizik (el) slotu, 100.000 ucretsiz blok yok.
-        inv.slots[0] = Some(ItemStack::new(0, 1));
-        inv.discover_item(0);
-        inv
+        Self::empty()
     }
 
     pub fn empty() -> Self {

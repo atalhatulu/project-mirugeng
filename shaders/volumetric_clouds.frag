@@ -370,7 +370,7 @@ void main() {
 
     vec3 multi_day = mix(vec3(0.18, 0.34, 0.56), vec3(0.032, 0.105, 0.34), pow(up_sky, 0.55));
     vec3 multi_tw = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_sky, 0.45));
-    vec3 multi_ng = mix(vec3(0.004, 0.008, 0.020), vec3(0.0018, 0.0038, 0.011), pow(up_sky, 0.55));
+    vec3 multi_ng = mix(vec3(0.0025, 0.0055, 0.015), vec3(0.0010, 0.0022, 0.007), pow(up_sky, 0.55));
     vec3 sky_hor_exact = single_sc + mix(mix(multi_ng, multi_day, day_t), multi_tw, twilight_t * 0.72);
     float hor_blend = pow(1.0 - up_sky, 6.0) * mix(0.28, 0.45, day_t);
     sky_hor_exact = mix(sky_hor_exact, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
@@ -672,7 +672,7 @@ void main() {
 
     float max_ray_a = mix(0.42, 0.26, sub_t);
     float ray_alpha = clamp(max(god_rays.r, max(god_rays.g, god_rays.b)) * 0.85, 0.0, max_ray_a);
-    float total_alpha = clamp(cloud_alpha + ray_alpha * (1.0 - cloud_alpha * 0.65), 0.0, 0.98);
+    float total_alpha = clamp(cloud_alpha + ray_alpha * (1.0 - cloud_alpha * 0.65), 0.0, 0.998);
     if (total_alpha < 0.003) {
         out_color = vec4(0.0);
         return;

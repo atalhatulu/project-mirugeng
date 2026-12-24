@@ -20,7 +20,7 @@ pub const LIGHT_NO_LUNGE_RADIUS_M: f32 = 5.0;
 pub const HIT_FLASH_DURATION_S: f32 = 0.18;
 
 const MAX_LAND_ANIMALS: usize = 18;
-const MAX_FISH: usize = 8;
+const MAX_FISH: usize = 24;
 const MAX_WOLVES: usize = 4;
 const MAX_GOLEMS: usize = 2;
 const HOSTILE_DAY_DESPAWN_DIST_M: f32 = 55.0;
@@ -396,6 +396,12 @@ impl WildlifeSystem {
             let yaw = self.next_f32() * std::f32::consts::TAU;
             let timer = 2.0 + self.next_f32() * 4.0;
             let bob_phase = self.next_f32() * std::f32::consts::TAU;
+            let fish_tint = match fish_count % 3 {
+                0 => [1.35, 0.48, 0.14], // Mercan / Turuncu balık
+                1 => [0.16, 0.68, 1.32], // Turkuaz / Mavi tang
+                _ => [1.32, 0.98, 0.18], // Altın koi / Sarı balık
+            };
+            let _ = t;
             self.entities.push(WildlifeEntity {
                 kind: WildlifeKind::Fish,
                 pos: Vec3::new(wx, wy, wz),
@@ -405,7 +411,7 @@ impl WildlifeSystem {
                 grazing: false,
                 timer,
                 bob_phase,
-                tint: [0.85 + t * 0.25, 0.90 + t * 0.18, 0.92 + t * 0.16],
+                tint: fish_tint,
                 hit_flash_t: 0.0,
                 attack_cd_t: 0.0,
                 kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
@@ -1098,7 +1104,7 @@ impl WildlifeSystem {
             let bob_y = match e.kind {
                 WildlifeKind::Rabbit => (e.bob_phase.sin().abs()) * if e.fleeing { 0.22 } else { 0.07 },
                 WildlifeKind::Deer => (e.bob_phase.sin().abs()) * if e.fleeing { 0.10 } else { 0.03 },
-                WildlifeKind::Fish => e.bob_phase.sin() * 0.05,
+                WildlifeKind::Fish => e.bob_phase.sin() * 0.18,
                 WildlifeKind::Sheep => {
                     if e.grazing {
                         -0.025 + e.bob_phase.sin() * 0.015

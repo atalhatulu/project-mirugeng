@@ -391,7 +391,8 @@ impl MirugengApp {
                                         }
                                         return;
                                     }
-                                    let buildable = self.is_discrete_station_selected()
+                                    let buildable = self.build.ghost_mode
+                                        || self.is_discrete_station_selected()
                                         || self.is_water_bucket_selected()
                                         || self
                                             .inventory

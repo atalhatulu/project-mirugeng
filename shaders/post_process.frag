@@ -482,13 +482,13 @@ void main() {
         float aspect = ts.y / max(ts.x, 1e-6);
         float day_t = pc.sun_screen.w;
         // Beer-Lambert derinlik soğurması: yüzeyde berrak soğuk Alp mavisi -> derinde koyu fiyort derinliği
-        vec3 shallow_tint = vec3(0.80, 0.94, 1.00);
-        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.045, 0.014, 0.010));
-        vec3 deep_tint = max(deep_absorb, vec3(0.10, 0.34, 0.52));
+        vec3 shallow_tint = vec3(0.84, 0.96, 1.00);
+        vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.042, 0.012, 0.009));
+        vec3 deep_tint = max(deep_absorb, vec3(0.12, 0.38, 0.58));
         vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 24.0, uw_depth));
-        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.54);
+        uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.42);
 
-        uw_add = uw_god_rays(base_uv, aspect, uw_depth, uw_time, uw_sub) * 0.85
+        uw_add = uw_god_rays(base_uv, aspect, uw_depth, uw_time, uw_sub) * 1.15
                + uw_motes(v_uv, aspect, uw_time, day_t, uw_depth, uw_sub);
 
         vec2 dv_uw = v_uv - vec2(0.5);
