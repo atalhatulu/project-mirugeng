@@ -102,12 +102,12 @@ pub fn lod_cy_range(lod: usize, ccy: i32) -> (i32, i32) {
             (pmin * 2, (pmax + 1) * 2 - 1)
         }
         6 => {
-            // LOD 6 (128 m): 0..512 m (LOD 7'nin 0..=1 aralığıyla tam 2× hizalı)
-            (0, 3)
+            // LOD 6 (128 m): 0..768 m (bulut üstü yüksek uçan adaları kapsar)
+            (0, 5)
         }
         _ => {
-            // LOD 7 (256 m): 0..512 m (tüm dağ zirvelerini kapsar, yeraltı israfı 0)
-            (0, 1)
+            // LOD 7 (256 m): 0..768 m (tüm dağ zirveleri ve yüksek uçan adaları kapsar)
+            (0, 2)
         }
     }
 }

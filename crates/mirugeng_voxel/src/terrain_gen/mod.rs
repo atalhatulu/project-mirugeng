@@ -122,8 +122,16 @@ pub fn generate_landscape_chunk_ex(
     });
 
     let sky_margin = voxel_m * 2.0;
+    let sky_bounds = crate::sky_islands::sky_island_column_y_bounds(
+        base_x - voxel_m,
+        base_z - voxel_m,
+        chunk_m + voxel_m * 2.0,
+        seed,
+    );
+    let in_sky_band = sky_bounds
+        .is_some_and(|(smin, smax)| base_y + chunk_m + voxel_m >= smin && base_y - voxel_m <= smax);
     // Tamamen gökyüzünde (hava) VEYA tüm komşularıyla birlikte yerin altında gömülü chunk'ları erken atla
-    if base_y > max_h.max(max_water_y) + sky_margin {
+    if base_y > max_h.max(max_water_y) + sky_margin && !in_sky_band {
         return chunk;
     }
     let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
@@ -648,6 +656,63 @@ pub fn generate_landscape_chunk_ex(
                             chunk.set(lx, ly, lz, material::WATER);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // 3. Katman 1: Uçan Adalar (Zelda/Terraria tarzı çift yüzey + kristal çekirdek ankrajı)
+    if in_sky_band {
+        let surf_thick = if voxel_m >= 16.0 {
+            voxel_m * 0.7
+        } else {
+            voxel_m * 1.35
+        };
+        for lz in 0..PADDED_SIZE {
+            let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+            for lx in 0..PADDED_SIZE {
+                let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+                let Some(sky) = crate::sky_islands::sample_sky_island_at(wx, wz, seed) else {
+                    continue;
+                };
+                if base_y + chunk_m + voxel_m < sky.bottom_y || base_y - voxel_m > sky.top_y {
+                    continue;
+                }
+                let ly_min = (((sky.bottom_y - base_y) / voxel_m + 0.5).floor() as isize)
+                    .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                let ly_max = (((sky.top_y - base_y) / voxel_m + 0.5).ceil() as isize)
+                    .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                let vein = vnoise2(wx * 0.065 + 4.1, wz * 0.065 - 7.3, seed ^ 0x51A7);
+                for ly in ly_min..=ly_max {
+                    let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                    if wy < sky.bottom_y || wy > sky.top_y {
+                        continue;
+                    }
+                    let depth_top = sky.top_y - wy;
+                    let mat = if sky.is_core
+                        && wy < sky.top_y - 4.0
+                        && wy > sky.bottom_y + 3.0
+                    {
+                        material::CRYSTAL
+                    } else if depth_top < surf_thick {
+                        match sky.theme {
+                            crate::sky_islands::SkyIslandTheme::EmeraldMeadow => material::GRASS,
+                            crate::sky_islands::SkyIslandTheme::AlpineSnow => material::SNOW,
+                            crate::sky_islands::SkyIslandTheme::AncientMoss => material::MOSS_TURF,
+                        }
+                    } else if depth_top < 2.8 {
+                        match sky.theme {
+                            crate::sky_islands::SkyIslandTheme::AlpineSnow => {
+                                material::TUNDRA_GROUND
+                            }
+                            _ => material::DIRT,
+                        }
+                    } else if vein > 0.62 {
+                        material::MOSS_STONE
+                    } else {
+                        material::STONE
+                    };
+                    chunk.set(lx, ly, lz, mat);
                 }
             }
         }

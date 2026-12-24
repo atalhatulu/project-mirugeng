@@ -8,6 +8,7 @@ pub mod biome_gen;
 pub mod chunk_streamer;
 pub mod editable_world;
 pub mod greedy_mesher;
+pub mod sky_islands;
 pub mod terrain_gen;
 pub mod terrain_noise;
 

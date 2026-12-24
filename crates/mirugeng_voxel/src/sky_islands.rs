@@ -1,0 +1,343 @@
+//! Katman 1: Deterministik hücre-bazlı uçan adalar (Zelda/Terraria tarzı çift-yüzey profili).
+//!
+//! - Her `512 × 512 m` makro hücrede 0 veya 1 ana ada + 2–3 uydu adacık bulunur.
+//! - İki dikey bant kullanılır (bulut göbeğini boş bırakmak için):
+//!   - Alçak (bulut altı): `LANDSCAPE_WATER_Y_M + 195..285 m` (`259..349 m`)
+//!   - Yüksek (bulut üstü): `LANDSCAPE_WATER_Y_M + 455..530 m` (`519..594 m`)
+//! - `(0, 0)` hücresinde spawn yakınında garantili bir gösteri adası yer alır.
+
+use crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
+use crate::terrain_noise::{active_world_gen_config, hash2_seed, vnoise2};
+
+pub const SKY_CELL_M: f32 = 512.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkyIslandTheme {
+    EmeraldMeadow,
+    AlpineSnow,
+    AncientMoss,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SkyIslandSample {
+    pub bottom_y: f32,
+    pub top_y: f32,
+    pub center_dist01: f32,
+    pub is_core: bool,
+    pub theme: SkyIslandTheme,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SkyBody {
+    cx: f32,
+    cz: f32,
+    base_y: f32,
+    radius: f32,
+    depth: f32,
+    top_dome: f32,
+    is_main: bool,
+    theme: SkyIslandTheme,
+    seed_salt: u64,
+}
+
+#[inline]
+fn cell_hash(cx: i32, cz: i32, salt: u64) -> f32 {
+    hash2_seed(cx, cz, salt)
+}
+
+#[inline]
+fn fbm2_simple(x: f32, z: f32, seed: u64) -> f32 {
+    let n0 = vnoise2(x, z, seed);
+    let n1 = vnoise2(x * 2.07 + 13.3, z * 2.07 - 9.1, seed ^ 0x517C);
+    let n2 = vnoise2(x * 4.13 - 7.4, z * 4.13 + 17.8, seed ^ 0xA29F);
+    n0 * 0.58 + n1 * 0.28 + n2 * 0.14
+}
+
+fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>) {
+    let is_island = active_world_gen_config().is_island_mode();
+    if is_island && (cell_x != 0 || cell_z != 0) {
+        return;
+    }
+
+    let x0 = cell_x as f32 * SKY_CELL_M;
+    let z0 = cell_z as f32 * SKY_CELL_M;
+    let base_salt = seed ^ 0x51A7_151A;
+
+    let (main_cx, main_cz, base_y, radius, depth, top_dome, theme, sat_count) =
+        if cell_x == 0 && cell_z == 0 {
+            // Spawn yakınında garantili alçak gösteri adası
+            (
+                150.0f32,
+                120.0f32,
+                LANDSCAPE_WATER_Y_M + 205.0,
+                52.0f32,
+                42.0f32,
+                9.5f32,
+                SkyIslandTheme::EmeraldMeadow,
+                3usize,
+            )
+        } else {
+            let spawn_r = cell_hash(cell_x, cell_z, base_salt ^ 0x01);
+            if spawn_r > 0.55 {
+                return;
+            }
+            let r_jx = cell_hash(cell_x, cell_z, base_salt ^ 0x02);
+            let r_jz = cell_hash(cell_x, cell_z, base_salt ^ 0x03);
+            let r_band = cell_hash(cell_x, cell_z, base_salt ^ 0x04);
+            let r_rad = cell_hash(cell_x, cell_z, base_salt ^ 0x05);
+            let r_dep = cell_hash(cell_x, cell_z, base_salt ^ 0x06);
+            let r_thm = cell_hash(cell_x, cell_z, base_salt ^ 0x07);
+            let r_sat = cell_hash(cell_x, cell_z, base_salt ^ 0x08);
+
+            let cx = x0 + 110.0 + r_jx * (SKY_CELL_M - 220.0);
+            let cz = z0 + 110.0 + r_jz * (SKY_CELL_M - 220.0);
+            let is_high = r_band > 0.72;
+            let by = if is_high {
+                LANDSCAPE_WATER_Y_M + 455.0 + ((r_band - 0.72) / 0.28) * 75.0
+            } else {
+                LANDSCAPE_WATER_Y_M + 195.0 + (r_band / 0.72) * 90.0
+            };
+            let rad = 34.0 + r_rad * 34.0;
+            let dep = 26.0 + r_dep * 30.0;
+            let dome = 6.0 + r_rad * 7.0;
+            let thm = if is_high && r_thm < 0.55 {
+                SkyIslandTheme::AlpineSnow
+            } else if r_thm < 0.36 {
+                SkyIslandTheme::EmeraldMeadow
+            } else if r_thm < 0.72 {
+                SkyIslandTheme::AncientMoss
+            } else {
+                SkyIslandTheme::AlpineSnow
+            };
+            let sats = if r_sat > 0.5 { 3 } else { 2 };
+            (cx, cz, by, rad, dep, dome, thm, sats)
+        };
+
+    let main_salt = base_salt
+        ^ ((cell_x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        ^ ((cell_z as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
+
+    out.push(SkyBody {
+        cx: main_cx,
+        cz: main_cz,
+        base_y,
+        radius,
+        depth,
+        top_dome,
+        is_main: true,
+        theme,
+        seed_salt: main_salt,
+    });
+
+    for si in 0..sat_count {
+        let s_salt = main_salt.wrapping_add((si as u64 + 1).wrapping_mul(0x94D0_49BB_1331_11EB));
+        let ang = (si as f32 / sat_count as f32) * std::f32::consts::TAU
+            + (cell_hash(cell_x.wrapping_add(si as i32 * 13), cell_z, s_salt ^ 0x11) - 0.5) * 0.9;
+        let dist_mult = 1.18
+            + cell_hash(cell_x, cell_z.wrapping_add(si as i32 * 19), s_salt ^ 0x12) * 0.67;
+        let sat_r =
+            10.0 + cell_hash(cell_x.wrapping_sub(si as i32 * 7), cell_z, s_salt ^ 0x13) * 12.0;
+        let sat_d =
+            10.0 + cell_hash(cell_x, cell_z.wrapping_sub(si as i32 * 11), s_salt ^ 0x14) * 12.0;
+        let y_off = (cell_hash(
+            cell_x.wrapping_add(si as i32 * 23),
+            cell_z.wrapping_add(si as i32 * 29),
+            s_salt ^ 0x15,
+        ) - 0.5)
+            * 30.0;
+        let dist = radius * dist_mult + sat_r * 0.5;
+        out.push(SkyBody {
+            cx: main_cx + ang.cos() * dist,
+            cz: main_cz + ang.sin() * dist,
+            base_y: base_y + y_off,
+            radius: sat_r,
+            depth: sat_d,
+            top_dome: 3.0 + (sat_r - 10.0) * 0.25,
+            is_main: false,
+            theme,
+            seed_salt: s_salt,
+        });
+    }
+}
+
+#[inline]
+fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
+    let dx = wx - body.cx;
+    let dz = wz - body.cz;
+    let warp_margin = body.radius * 0.28 + 8.0;
+    let max_r = body.radius + warp_margin;
+    if dx * dx + dz * dz > max_r * max_r {
+        return None;
+    }
+
+    let warp_x = (fbm2_simple(wx * 0.022 + 3.1, wz * 0.022 - 5.7, body.seed_salt ^ 0x201) - 0.5)
+        * (body.radius * 0.34);
+    let warp_z = (fbm2_simple(wx * 0.022 - 8.4, wz * 0.022 + 4.2, body.seed_salt ^ 0x202) - 0.5)
+        * (body.radius * 0.34);
+    let eff_d = ((dx + warp_x).powi(2) + (dz + warp_z).powi(2)).sqrt();
+    let r01 = eff_d / body.radius.max(1.0);
+    if r01 >= 1.0 {
+        return None;
+    }
+
+    let edge_t = (1.0 - r01).clamp(0.0, 1.0);
+    let hill_n = fbm2_simple(wx * 0.035 - 2.3, wz * 0.035 + 6.9, body.seed_salt ^ 0x203) - 0.5;
+    let stal_n = fbm2_simple(wx * 0.055 + 9.2, wz * 0.055 - 4.8, body.seed_salt ^ 0x204);
+
+    let top_y = body.base_y + (1.0 - r01 * r01) * body.top_dome + hill_n * 6.0 * edge_t.sqrt();
+    let bottom_y = body.base_y
+        - edge_t.powf(0.72) * body.depth
+        - stal_n * 8.0 * edge_t;
+
+    if bottom_y >= top_y - 0.5 {
+        return None;
+    }
+
+    let is_core = body.is_main && r01 < 0.22;
+    Some(SkyIslandSample {
+        bottom_y,
+        top_y,
+        center_dist01: r01,
+        is_core,
+        theme: body.theme,
+    })
+}
+
+/// Dünya `(wx, wz)` sütununda uçan ada varsa üst/alt yüzey profilini döner.
+pub fn sample_sky_island_at(wx: f32, wz: f32, seed: u64) -> Option<SkyIslandSample> {
+    let cell_x = (wx / SKY_CELL_M).floor() as i32;
+    let cell_z = (wz / SKY_CELL_M).floor() as i32;
+    let mut bodies = Vec::with_capacity(12);
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            push_cell_bodies(cell_x + dx, cell_z + dz, seed, &mut bodies);
+        }
+    }
+    let mut best: Option<SkyIslandSample> = None;
+    for b in &bodies {
+        if let Some(s) = eval_body(b, wx, wz) {
+            best = match best {
+                None => Some(s),
+                Some(prev) => Some(SkyIslandSample {
+                    bottom_y: prev.bottom_y.min(s.bottom_y),
+                    top_y: prev.top_y.max(s.top_y),
+                    center_dist01: prev.center_dist01.min(s.center_dist01),
+                    is_core: prev.is_core || s.is_core,
+                    theme: if s.top_y >= prev.top_y {
+                        s.theme
+                    } else {
+                        prev.theme
+                    },
+                }),
+            };
+        }
+    }
+    best
+}
+
+/// `[wx0, wx0 + span] × [wz0, wz0 + span]` sütunu herhangi bir uçan adayla kesişiyorsa
+/// güvenli `(min_bottom_y, max_top_y)` dikey aralığını döner; yoksa `None`.
+pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> Option<(f32, f32)> {
+    let wx1 = wx0 + span;
+    let wz1 = wz0 + span;
+    let cx0 = ((wx0 - 160.0) / SKY_CELL_M).floor() as i32;
+    let cx1 = ((wx1 + 160.0) / SKY_CELL_M).floor() as i32;
+    let cz0 = ((wz0 - 160.0) / SKY_CELL_M).floor() as i32;
+    let cz1 = ((wz1 + 160.0) / SKY_CELL_M).floor() as i32;
+
+    let mut bodies = Vec::with_capacity(8);
+    let mut out_min = f32::MAX;
+    let mut out_max = f32::MIN;
+    let mut hit = false;
+
+    for cz in cz0..=cz1 {
+        for cx in cx0..=cx1 {
+            bodies.clear();
+            push_cell_bodies(cx, cz, seed, &mut bodies);
+            for b in &bodies {
+                let pad = b.radius * 1.28 + 8.0;
+                if wx1 >= b.cx - pad
+                    && wx0 <= b.cx + pad
+                    && wz1 >= b.cz - pad
+                    && wz0 <= b.cz + pad
+                {
+                    let b_min = b.base_y - b.depth - 9.0;
+                    let b_max = b.base_y + b.top_dome + 4.0;
+                    if b_min < out_min {
+                        out_min = b_min;
+                    }
+                    if b_max > out_max {
+                        out_max = b_max;
+                    }
+                    hit = true;
+                }
+            }
+        }
+    }
+
+    if hit {
+        Some((out_min, out_max))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::greedy_mesher::greedy_mesh_chunk;
+    use crate::terrain_gen::generate_landscape_chunk_ex;
+
+    #[test]
+    fn test_spawn_nearby_sky_island_exists_and_has_conical_profile() {
+        let seed = 42_1337u64;
+        let center = sample_sky_island_at(150.0, 120.0, seed)
+            .expect("Spawn yakınındaki gösteri adası var olmalı");
+        assert!(center.bottom_y < center.top_y);
+        assert!(center.is_core, "Merkezde gökyüzü ankraj çekirdeği olmalı");
+        assert!(center.top_y - center.bottom_y > 30.0);
+
+        // Gerçek chunk + greedy mesh üretimi
+        let vox_m = 0.5f32;
+        let span = 32.0 * vox_m;
+        let cx = (150.0 / span).floor() as i32;
+        let cy = (center.top_y / span).floor() as i32;
+        let cz = (120.0 / span).floor() as i32;
+        let chunk = generate_landscape_chunk_ex(cx, cy, cz, vox_m, seed, false, false, false);
+        let mesh = greedy_mesh_chunk(&chunk, cy as f32 * span, vox_m);
+        assert!(
+            !mesh.indices.is_empty(),
+            "Uçan ada chunk'ı boş olmayan mesh üretmeli"
+        );
+    }
+
+    #[test]
+    fn test_sky_islands_have_both_below_and_above_cloud_bands() {
+        let prev = active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+            size_idx: 4, // sonsuz dünya
+            ..Default::default()
+        });
+        let seed = 42_1337u64;
+        let mut saw_low = false;
+        let mut saw_high = false;
+        let mut bodies = Vec::new();
+        for cz in -6..=6 {
+            for cx in -6..=6 {
+                bodies.clear();
+                push_cell_bodies(cx, cz, seed, &mut bodies);
+                for b in &bodies {
+                    if b.base_y < 360.0 {
+                        saw_low = true;
+                    }
+                    if b.base_y > 500.0 {
+                        saw_high = true;
+                    }
+                }
+            }
+        }
+        crate::terrain_noise::set_active_world_gen_config(prev);
+        assert!(saw_low, "Bulut altı ada bandı üretilmeli");
+        assert!(saw_high, "Bulut üstü ada bandı üretilmeli");
+    }
+}

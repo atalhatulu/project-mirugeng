@@ -714,7 +714,12 @@ impl EditableMicroWorld {
                             straight_grounded = true;
                             break;
                         }
-                        if !is_solid_mat(reader.get(vx, py, vz)) {
+                        let bm = reader.get(vx, py, vz);
+                        if bm == crate::material::CRYSTAL {
+                            straight_grounded = true;
+                            break;
+                        }
+                        if !is_solid_mat(bm) {
                             break;
                         }
                         if dy == MAX_DOWN_ANCHOR_DROP {
@@ -760,6 +765,10 @@ impl EditableMicroWorld {
                         }
 
                         let m = reader.get(x, y, z);
+                        if m == crate::material::CRYSTAL {
+                            is_anchored = true;
+                            break;
+                        }
                         if !is_solid_mat(m) {
                             continue;
                         }
