@@ -425,12 +425,23 @@ pub fn generate_landscape_chunk_ex(
                             } else {
                                 material::BASALT
                             }
+                        } else if biome_c == BiomeId::Desert
+                            && surf_h >= local_water_y - 0.2
+                            && surf_h <= local_water_y + 2.2
+                            && slope < 0.60
+                            && depth < 1.6
+                        {
+                            material::GRASS
                         } else if (biome_c == BiomeId::Desert || is_coastal_beach)
                             && slope < 1.30
-                            && depth < 2.4
+                            && depth < 2.6
                         {
                             if is_island_mode && (shore_edge_n < -0.32 || slope > 0.34) {
                                 material::WET_GRAVEL
+                            } else if biome_c == BiomeId::Desert
+                                && (slope >= 0.82 || rock_moss_patch < -0.35)
+                            {
+                                material::RED_SANDSTONE
                             } else {
                                 material::SAND
                             }

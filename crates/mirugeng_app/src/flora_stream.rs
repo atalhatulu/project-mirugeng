@@ -185,8 +185,13 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let biome = sample_biome_at(wx, wz, seed);
             if matches!(
                 biome,
-                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
+                BiomeId::Badlands | BiomeId::Volcanic
             ) {
+                continue;
+            }
+            if matches!(biome, BiomeId::Desert)
+                && (h < LANDSCAPE_WATER_Y_M + 0.4 || h > LANDSCAPE_WATER_Y_M + 3.2)
+            {
                 continue;
             }
 
@@ -201,7 +206,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 BiomeId::Jungle => 0.28,
                 BiomeId::Savanna => 0.72,
                 BiomeId::Tundra => 0.52,
-                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic => 1.0,
+                BiomeId::Desert => 0.40,
+                BiomeId::Badlands | BiomeId::Volcanic => 1.0,
             };
             let min_density = if h < LANDSCAPE_WATER_Y_M + 3.0 {
                 biome_min.max(0.56)
@@ -227,7 +233,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let tint_b = 0.88 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.18;
 
             let variant_idx = match biome {
-                BiomeId::Plains | BiomeId::Savanna => r_var % 3,
+                BiomeId::Plains | BiomeId::Savanna | BiomeId::Desert => r_var % 3,
                 BiomeId::Taiga | BiomeId::Tundra => 3 + (r_var % 3),
                 BiomeId::Swamp => 8 + (((h0 >> 48) as usize) % 2),
                 BiomeId::Jungle => {
@@ -255,6 +261,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 (0.42 + r_fine * 0.12, 0.41 + r_fine * 0.12, 0.44 + r_fine * 0.12)
             } else if matches!(biome, BiomeId::Savanna) {
                 (tint_r * 1.05, tint_g * 0.98, tint_b * 0.82)
+            } else if matches!(biome, BiomeId::Desert) {
+                (tint_r * 1.04, tint_g * 1.04, tint_b * 0.78)
             } else if matches!(biome, BiomeId::Tundra) {
                 (1.18 + r_fine * 0.14, 1.26 + r_fine * 0.14, 1.36 + r_fine * 0.14)
             } else {
@@ -450,6 +458,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 0.44
             } else if matches!(biome, BiomeId::Tundra) {
                 0.30
+            } else if matches!(biome, BiomeId::Desert) {
+                0.24
             } else if h > 118.0 || h < LANDSCAPE_WATER_Y_M + 3.0 {
                 0.40
             } else if h > 96.0 {
@@ -485,19 +495,22 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Çöl / Kötütoprak çakıl öbekleri ve çok nadir eski taş harabeler
-            // (SPECIES_PROP_CACTUS_BASE + 0..1 yosunlu harabe/anıt, +3 çakıl öbeğidir).
+            // Çöl: gerçek 6.25 cm kaktüsler (SPECIES_PROP_CACTUS_BASE + 0..1) ve sıcak kum çakılları (+3).
             if matches!(biome, BiomeId::Desert | BiomeId::Badlands) {
-                if slope < 0.42 && r1 > 0.992 {
+                if matches!(biome, BiomeId::Desert)
+                    && h > LANDSCAPE_WATER_Y_M + 2.0
+                    && slope < 0.52
+                    && r1 > 0.72
+                {
                     let c_vi = ((h0 >> 20) as usize) % 2;
                     out.entries.push((
                         SPECIES_PROP_CACTUS_BASE + c_vi,
                         FloraInstance {
                             pos_scale: [wx, h - 0.0625, wz, 1.0],
-                            rot_color: [yaw, 0.86 + r1 * 0.14, 0.82 + r0 * 0.12, 0.72 + r1 * 0.14],
+                            rot_color: [yaw, 0.88 + r1 * 0.18, 0.92 + r0 * 0.16, 0.84 + r1 * 0.14],
                         },
                     ));
-                } else if slope < 0.65 && r1 > 0.78 && r1 <= 0.88 {
+                } else if slope < 0.65 && r1 > 0.58 && r1 <= 0.72 {
                     out.entries.push((
                         SPECIES_PROP_CACTUS_BASE + 3,
                         FloraInstance {
@@ -645,7 +658,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             let biome = sample_biome_at(wx, wz, seed);
             if matches!(
                 biome,
-                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
+                BiomeId::Badlands | BiomeId::Volcanic
             ) {
                 continue;
             }
@@ -703,6 +716,37 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             }
 
             if h < LANDSCAPE_WATER_Y_M + 1.25 || slope > 0.58 {
+                continue;
+            }
+
+            if matches!(biome, BiomeId::Desert) {
+                if h <= LANDSCAPE_WATER_Y_M + 2.2 {
+                    if r1 < 0.55 {
+                        out.entries.push((
+                            SPECIES_GRASS,
+                            FloraInstance {
+                                pos_scale: [wx, h - 0.0625, wz, 1.0],
+                                rot_color: [yaw, 0.88 + r1 * 0.18, 0.98 + r0 * 0.14, 0.66 + r1 * 0.12],
+                            },
+                        ));
+                    }
+                } else if r1 > 0.88 {
+                    out.entries.push((
+                        SPECIES_BUSH,
+                        FloraInstance {
+                            pos_scale: [wx, h - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 0.96 + r0 * 0.10, 0.78 + r1 * 0.10, 0.46 + r0 * 0.10],
+                        },
+                    ));
+                } else if r1 < 0.10 {
+                    out.entries.push((
+                        SPECIES_GRASS,
+                        FloraInstance {
+                            pos_scale: [wx, h - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 1.06, 0.88, 0.50],
+                        },
+                    ));
+                }
                 continue;
             }
 
