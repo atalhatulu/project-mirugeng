@@ -166,7 +166,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             if h <= LANDSCAPE_WATER_Y_M + 0.5 || h > MAX_FLORA_HEIGHT_M {
                 continue;
             }
-            if h < LANDSCAPE_WATER_Y_M + 2.0 {
+            if h < LANDSCAPE_WATER_Y_M + 2.85 {
                 continue;
             }
 
@@ -185,13 +185,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let biome = sample_biome_at(wx, wz, seed);
             if matches!(
                 biome,
-                BiomeId::Badlands | BiomeId::Volcanic
+                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
             ) {
-                continue;
-            }
-            if matches!(biome, BiomeId::Desert)
-                && (h < LANDSCAPE_WATER_Y_M + 0.4 || h > LANDSCAPE_WATER_Y_M + 3.2)
-            {
                 continue;
             }
 
@@ -748,7 +743,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             }
 
             if matches!(biome, BiomeId::Desert) {
-                if h <= LANDSCAPE_WATER_Y_M + 3.2 {
+                if h <= LANDSCAPE_WATER_Y_M + 1.85 {
                     if r1 < 0.62 {
                         out.entries.push((
                             SPECIES_GRASS,
@@ -866,6 +861,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             // Gür 3 boy çayır otu halısı (doğal açıklık patikaları hariç geniş yeşil örtü)
             let grass_prob = match biome {
                 BiomeId::Tundra => 0.18,
+                BiomeId::Savanna => 0.52,
                 BiomeId::Plains => 0.92,
                 BiomeId::Jungle => 0.84,
                 BiomeId::TemperateForest | BiomeId::Swamp => 0.78,
@@ -882,7 +878,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 };
                 let (gr, gg, gb) = match biome {
                     BiomeId::Plains => (0.94 + r1 * 0.20, 1.04 + r0 * 0.14, 0.76 + r1 * 0.14),
-                    BiomeId::Savanna => (1.04 + r1 * 0.16, 0.94 + r0 * 0.14, 0.56 + r1 * 0.12),
+                    BiomeId::Savanna => (1.08 + r1 * 0.12, 0.96 + r0 * 0.10, 0.54 + r1 * 0.10),
                     BiomeId::Tundra => (1.12, 1.18, 1.44 + r1 * 0.08),
                     BiomeId::Taiga => (0.78 + r1 * 0.16, 0.90 + r0 * 0.16, 0.84 + r1 * 0.14),
                     _ => (0.86 + r1 * 0.24, 0.94 + r0 * 0.18, 0.80 + r1 * 0.18),

@@ -549,10 +549,10 @@ impl crate::MirugengApp {
                 let arg = rest.split_whitespace().next().unwrap_or("");
                 if let Some((target, label)) = parse_biome_arg(arg) {
                     let origin = self.player.feet_pos;
-                    let step = 48.0f32;
+                    let step = 64.0f32;
                     let mut found_center = None;
                     let mut found_edge = None;
-                    'search: for ring in 1..=70i32 {
+                    'search: for ring in 1..=80i32 {
                         let r = ring as f32 * step;
                         for i in -ring..=ring {
                             let d = i as f32 * step;

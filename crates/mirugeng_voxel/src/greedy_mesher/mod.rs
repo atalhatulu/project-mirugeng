@@ -287,9 +287,9 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
         material::SAVANNA_GRASS => {
             if normal_id == 2 {
-                [146, 134, 58, 0] // sıcak altın-zeytin savan otu
+                [102, 102, 56, 0] // doğal sıcak zeytin-okra savan otu
             } else {
-                [124, 114, 52, 0]
+                [86, 86, 48, 0]
             }
         }
         material::TAIGA_GRASS => {
