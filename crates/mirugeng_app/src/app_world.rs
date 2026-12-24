@@ -2160,16 +2160,31 @@ impl MirugengApp {
         if self.pending_gpu_chunk_uploads.is_empty() {
             return;
         }
-        // Lod0 (kullanıcıya en yakın / düzenlenen) önce; CoarseLod sonra. Kararlı sıralama.
+        // En yakın LOD0 -> LOD1 -> ... önceliğiyle sırala; kuyruk birikirse bütçeyi esnet.
+        let eye = self.player.eye_position_f64().as_vec3();
         self.pending_gpu_chunk_uploads
             .make_contiguous()
-            .sort_by_key(|e| e.0 .0 != 0);
-        const MAX_GPU_UPLOADS_PER_FRAME: usize = 12;
+            .sort_by_key(|e| {
+                let half = 16.0 * e.2;
+                let dx = e.1[0] + half - eye.x;
+                let dy = e.1[1] + half - eye.y;
+                let dz = e.1[2] + half - eye.z;
+                let d2 = (dx * dx + dy * dy + dz * dz) as i64;
+                (e.0 .0, d2)
+            });
+        let qlen = self.pending_gpu_chunk_uploads.len();
+        let max_uploads_per_frame = if qlen > 200 {
+            48
+        } else if qlen > 64 {
+            28
+        } else {
+            16
+        };
         if let Some(state) = self.render.as_mut() {
             let mut batch: Vec<(ChunkKey, [f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)> =
-                Vec::with_capacity(MAX_GPU_UPLOADS_PER_FRAME);
+                Vec::with_capacity(max_uploads_per_frame);
             let mut evicts = Vec::new();
-            while batch.len() < MAX_GPU_UPLOADS_PER_FRAME {
+            while batch.len() < max_uploads_per_frame {
                 let Some((key, origin, vox_m, mesh)) = self.pending_gpu_chunk_uploads.pop_front()
                 else {
                     break;

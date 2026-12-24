@@ -587,6 +587,13 @@ impl VoxelMeshPipeline {
     }
 
     /// Menzil dışına çıkan chunk'ların Arena dilimlerini `FRAMES_IN_FLIGHT + 1` ertelenmiş serbest bırakma kuyruğuna alır.
+    pub fn has_ready_chunk(&self, key: (u8, i32, i32, i32)) -> bool {
+        if self.dynamic_chunks.get(&key).is_some_and(|d| d.gpu_ready) {
+            return true;
+        }
+        self.chunks.iter().any(|c| !c.disabled && c.key == key)
+    }
+
     pub fn evict_chunks(&mut self, _ctx: &VulkanContext, keys: &[(u8, i32, i32, i32)]) {
         if keys.is_empty() {
             return;

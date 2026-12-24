@@ -2371,7 +2371,11 @@ impl MirugengApp {
                     cx = cx.div_euclid(2);
                     cy = cy.div_euclid(2);
                     cz = cz.div_euclid(2);
-                    set.remove(&(lod, cx, cy, cz));
+                    let anc = (lod, cx, cy, cz);
+                    if state.pipeline.has_ready_chunk(anc) {
+                        set.remove(&anc);
+                        break;
+                    }
                 }
             }
             for &(mut cx, mut cy, mut cz) in &self.pending_lod0_remesh {
@@ -2381,7 +2385,11 @@ impl MirugengApp {
                     cx = cx.div_euclid(2);
                     cy = cy.div_euclid(2);
                     cz = cz.div_euclid(2);
-                    set.remove(&(lod, cx, cy, cz));
+                    let anc = (lod, cx, cy, cz);
+                    if state.pipeline.has_ready_chunk(anc) {
+                        set.remove(&anc);
+                        break;
+                    }
                 }
             }
             Some(set)

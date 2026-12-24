@@ -266,7 +266,13 @@ impl VoxelMeshPipeline {
                     cx = cx.div_euclid(2);
                     cy = cy.div_euclid(2);
                     cz = cz.div_euclid(2);
-                    not_ready_parents.insert((lod, cx, cy, cz));
+                    let anc = (lod, cx, cy, cz);
+                    let anc_ready = self.dynamic_chunks.get(&anc).is_some_and(|d| d.gpu_ready)
+                        || self.chunks.iter().any(|c| !c.disabled && c.key == anc);
+                    if anc_ready {
+                        not_ready_parents.insert(anc);
+                        break;
+                    }
                 }
             }
         }
