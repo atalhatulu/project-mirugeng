@@ -351,6 +351,11 @@ pub fn generate_landscape_chunk_ex(
                             && depth < 1.2
                         {
                             material::PACKED_ICE
+                        } else if biome_c == BiomeId::Tundra
+                            && slope >= 1.25
+                            && depth < surf_thick.max(2.6)
+                        {
+                            material::BASALT
                         } else if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
                             || abs_lat_c > 0.955)
                             && slope < 1.85
@@ -363,7 +368,7 @@ pub fn generate_landscape_chunk_ex(
                             && depth < surf_thick.max(2.0)
                         {
                             if biome_c == BiomeId::Tundra {
-                                if rock_moss_patch < -0.38 || slope > 1.10 {
+                                if (slope > 0.75 && rock_moss_patch < -0.25) || slope > 1.05 {
                                     material::TUNDRA_GROUND
                                 } else {
                                     material::SNOW
@@ -448,7 +453,10 @@ pub fn generate_landscape_chunk_ex(
                             && slope < 1.30
                             && depth < 2.6
                         {
-                            if is_island_mode && (shore_edge_n < -0.32 || slope > 0.34) {
+                            if is_island_mode
+                                && biome_c != BiomeId::Desert
+                                && (shore_edge_n < -0.32 || slope > 0.34)
+                            {
                                 material::WET_GRAVEL
                             } else if biome_c == BiomeId::Desert && slope >= 1.05 {
                                 material::RED_SANDSTONE
@@ -571,7 +579,7 @@ pub fn generate_landscape_chunk_ex(
                         } else if depth < surf_thick {
                             match biome_c {
                                 BiomeId::Plains => {
-                                    if slope > 0.62 && rock_moss_patch < -0.05 {
+                                    if slope > 0.88 && rock_moss_patch < -0.35 {
                                         material::DIRT
                                     } else {
                                         material::GRASS
@@ -585,7 +593,13 @@ pub fn generate_landscape_chunk_ex(
                                     }
                                 }
                                 BiomeId::Taiga => {
-                                    if slope > 0.85 && rock_moss_patch > 0.0 {
+                                    if slope > 0.72 && rock_moss_patch > -0.10 {
+                                        material::MOSS_STONE
+                                    } else if (river_f > 0.18 || slope > 0.58)
+                                        && rock_moss_patch < -0.22
+                                    {
+                                        material::DIRT
+                                    } else if rock_moss_patch > 0.36 {
                                         material::MOSS_STONE
                                     } else {
                                         material::TAIGA_GRASS
