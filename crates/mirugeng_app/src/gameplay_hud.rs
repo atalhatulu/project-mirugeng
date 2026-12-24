@@ -1050,6 +1050,16 @@ impl MinimapCache {
             (map_y + s / 2) as f32,
             yaw_rad,
         );
+
+        // Alt ortada aktif biyom etiketi
+        let cur_biome = mirugeng_voxel::terrain_noise::sample_biome_at(player_pos.x, player_pos.z, seed);
+        let b_lbl = biome_short_label(cur_biome);
+        let bw = b_lbl.len() * 6 + 8;
+        let bx = map_x + (s.saturating_sub(bw)) / 2;
+        let by = map_y + s - 13;
+        canvas.fill_rect(bx, by, bw, 11, HUD_BG);
+        canvas.draw_rect_border(bx, by, bw, 11, 1, HUD_BORDER);
+        canvas.draw_text_at(bx + 4, by + 2, b_lbl, HUD_CYAN, 1);
     }
 
     fn rebuild_terrain(
@@ -1280,6 +1290,22 @@ impl MinimapCache {
                 }
             }
         }
+    }
+}
+
+pub fn biome_short_label(b: mirugeng_voxel::biome_gen::BiomeId) -> &'static str {
+    use mirugeng_voxel::biome_gen::BiomeId;
+    match b {
+        BiomeId::Taiga => "SOGUK ORMAN",
+        BiomeId::Tundra => "KAR",
+        BiomeId::Desert => "COL",
+        BiomeId::Plains => "CAYIR",
+        BiomeId::TemperateForest => "ORMAN",
+        BiomeId::Swamp => "BATAKLIK",
+        BiomeId::Jungle => "TROPIK",
+        BiomeId::Savanna => "SAVAN",
+        BiomeId::Badlands => "KANYON",
+        BiomeId::Volcanic => "VOLKAN",
     }
 }
 

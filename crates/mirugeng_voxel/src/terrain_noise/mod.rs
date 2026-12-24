@@ -123,27 +123,29 @@ pub fn sample_planet_climate(wx: f32, wz: f32, h_m: f32, seed: u64) -> (f32, f32
         let moisture = (0.46 + m_var * 0.20).clamp(0.42, 0.68);
         (0.34, 0.56, moisture, 0.34)
     } else {
-        let warp_x = (fbm2(wx * 0.00028 + 11.3, wz * 0.00028 - 7.1, seed ^ 0xA11A, 2) - 0.5) * 680.0;
-        let warp_z = (fbm2(wx * 0.00028 - 5.9, wz * 0.00028 + 9.4, seed ^ 0xB22B, 2) - 0.5) * 680.0;
+        let warp_x = (fbm2(wx * 0.00095 + 11.3, wz * 0.00095 - 7.1, seed ^ 0xA11A, 2) - 0.5) * 220.0;
+        let warp_z = (fbm2(wx * 0.00095 - 5.9, wz * 0.00095 + 9.4, seed ^ 0xB22B, 2) - 0.5) * 220.0;
         let cwx = wx + warp_x;
         let cwz = wz + warp_z;
-        let t_var = fbm2(cwx * 0.00042 - 4.7, cwz * 0.00042 + 6.2, seed ^ 0xC110, 3);
-        let m_var = fbm2(cwx * 0.00048 + 3.1, cwz * 0.00048 - 2.7, seed ^ 0x151A, 3);
+        let t_var = fbm2(cwx * 0.00145 - 4.7, cwz * 0.00145 + 6.2, seed ^ 0xC110, 3);
+        let m_var = fbm2(cwx * 0.00160 + 3.1, cwz * 0.00160 - 2.7, seed ^ 0x151A, 3);
+        let t_c = ((t_var - 0.5) * 2.15 + 0.5).clamp(0.0, 1.0);
+        let m_c = ((m_var - 0.5) * 2.15 + 0.5).clamp(0.0, 1.0);
         let alt_cool = if h_m > 105.0 {
             ((h_m - 105.0) / 150.0).clamp(0.0, 0.32)
         } else {
             0.0
         };
-        let mut temp = (0.08 + t_var * 0.76 - alt_cool).clamp(0.08, 0.84);
-        let mut moisture = (0.14 + m_var * 0.72).clamp(0.14, 0.86);
+        let mut temp = (0.04 + t_c * 0.88 - alt_cool).clamp(0.04, 0.92);
+        let mut moisture = (0.08 + m_c * 0.84).clamp(0.08, 0.92);
         let mut abs_lat = (1.0 - temp).clamp(0.05, 0.96);
 
         let r = wx.hypot(wz);
-        if r < 850.0 {
-            let spawn_t = smoothstep_f32(850.0, 320.0, r);
-            temp = temp * (1.0 - spawn_t) + 0.52 * spawn_t;
+        if r < 220.0 {
+            let spawn_t = smoothstep_f32(220.0, 110.0, r);
+            temp = temp * (1.0 - spawn_t) + 0.30 * spawn_t;
             moisture = moisture * (1.0 - spawn_t) + 0.54 * spawn_t;
-            abs_lat = abs_lat * (1.0 - spawn_t) + 0.38 * spawn_t;
+            abs_lat = abs_lat * (1.0 - spawn_t) + 0.42 * spawn_t;
         }
         (abs_lat, temp, moisture, abs_lat)
     }

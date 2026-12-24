@@ -124,8 +124,8 @@ fn test_infinite_world_has_diverse_biomes_far_from_spawn() {
 
         let spawn_biome = sample_biome_at(0.0, 0.0, seed);
         assert!(
-            matches!(spawn_biome, BiomeId::Plains | BiomeId::TemperateForest),
-            "Başlangıç (0,0) ılıman çayır/orman olmalı: {spawn_biome:?}"
+            matches!(spawn_biome, BiomeId::Taiga | BiomeId::Plains | BiomeId::TemperateForest),
+            "Başlangıç (0,0) soğuk orman/ılıman çayır/orman olmalı: {spawn_biome:?}"
         );
 
         let mut seen: Vec<BiomeId> = Vec::new();

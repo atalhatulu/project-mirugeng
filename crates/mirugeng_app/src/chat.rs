@@ -115,6 +115,7 @@ impl ChatState {
             ("time", &["zaman"]),
             ("weather", &["hava"]),
             ("tp", &["teleport", "isinla"]),
+            ("tpbiome", &["biyom"]),
             ("heal", &["iyilestir", "can"]),
             ("save", &["kaydet"]),
             ("load", &["yukle"]),
@@ -544,6 +545,55 @@ impl crate::MirugengApp {
                         .push_line("KULLANIM: /TP <X> <Y> <Z>", ChatLineKind::Error);
                 }
             }
+            "tpbiome" | "biyom" => {
+                let arg = rest.split_whitespace().next().unwrap_or("");
+                if let Some((target, label)) = parse_biome_arg(arg) {
+                    let origin = self.player.feet_pos;
+                    let step = 32.0f32;
+                    let mut found = None;
+                    'search: for ring in 1..=80i32 {
+                        let r = ring as f32 * step;
+                        let samples = (ring * 2).max(2);
+                        for i in -ring..=ring {
+                            let d = i as f32 * step;
+                            let candidates = [
+                                (origin.x as f32 + d, origin.z as f32 - r),
+                                (origin.x as f32 + d, origin.z as f32 + r),
+                                (origin.x as f32 - r, origin.z as f32 + d),
+                                (origin.x as f32 + r, origin.z as f32 + d),
+                            ];
+                            let _ = samples;
+                            for (wx, wz) in candidates {
+                                if mirugeng_voxel::terrain_noise::sample_biome_at(wx, wz, self.seed) == target {
+                                    let h = mirugeng_voxel::sample_landscape_height_m(wx, wz, self.seed);
+                                    if h > mirugeng_voxel::LANDSCAPE_WATER_Y_M + 2.0 {
+                                        found = Some((wx, h, wz));
+                                        break 'search;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some((wx, h, wz)) = found {
+                        self.player.feet_pos = glam::DVec3::new(wx as f64, (h + 1.5) as f64, wz as f64);
+                        self.player.vel_y = 0.0;
+                        self.player.glide_vel = glam::Vec3::ZERO;
+                        self.player.grounded = false;
+                        self.chat.push_line(
+                            &format!("ISINLANDI [{label}]: {wx:.1}, {:.1}, {wz:.1}", h + 1.5),
+                            ChatLineKind::Success,
+                        );
+                        self.menu_dirty = true;
+                    } else {
+                        self.chat.push_line("BIYOM BULUNAMADI (2.5 KM ICINDE).", ChatLineKind::Error);
+                    }
+                } else {
+                    self.chat.push_line(
+                        "KULLANIM: /TPBIOME ORMAN|KAR|COL|CAYIR",
+                        ChatLineKind::Error,
+                    );
+                }
+            }
             "weather" | "hava" => {
                 let arg = rest.split_whitespace().next().unwrap_or("");
                 if let Some(mode) = parse_weather_arg(arg) {
@@ -639,6 +689,23 @@ impl crate::MirugengApp {
         self.chat
             .push_line(&format!("GAMEMODE: {}", mode.label()), ChatLineKind::Success);
         println!("[Mirugeng] Gamemode: {}", mode.label());
+    }
+}
+
+pub fn parse_biome_arg(arg: &str) -> Option<(mirugeng_voxel::biome_gen::BiomeId, &'static str)> {
+    use mirugeng_voxel::biome_gen::BiomeId;
+    match arg.trim().to_ascii_lowercase().as_str() {
+        "orman" | "soguk" | "taiga" => Some((BiomeId::Taiga, "SOGUK ORMAN")),
+        "kar" | "tundra" | "buz" | "snow" => Some((BiomeId::Tundra, "KAR")),
+        "col" | "desert" | "kum" => Some((BiomeId::Desert, "COL")),
+        "cayir" | "yesil" | "ova" | "plains" => Some((BiomeId::Plains, "CAYIR")),
+        "iliman" | "forest" => Some((BiomeId::TemperateForest, "ORMAN")),
+        "bataklik" | "swamp" => Some((BiomeId::Swamp, "BATAKLIK")),
+        "tropik" | "jungle" => Some((BiomeId::Jungle, "TROPIK")),
+        "savan" | "savanna" => Some((BiomeId::Savanna, "SAVAN")),
+        "kanyon" | "badlands" => Some((BiomeId::Badlands, "KANYON")),
+        "volkan" | "volcanic" => Some((BiomeId::Volcanic, "VOLKAN")),
+        _ => None,
     }
 }
 
