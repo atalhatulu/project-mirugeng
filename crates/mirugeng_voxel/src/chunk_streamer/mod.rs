@@ -973,12 +973,13 @@ impl InfiniteChunkStreamer {
                                 if !player_underwater
                                     && !player_underground
                                     && col_max_h <= LANDSCAPE_WATER_Y_M + 0.5
-                                    && col_min_h < LANDSCAPE_WATER_Y_M - 8.0
                                 {
                                     let dist_xz = (wx0 + 0.5 * span - player_pos.x)
                                         .hypot(wz0 + 0.5 * span - player_pos.z);
-                                    if lod >= 1 || dist_xz > 48.0 {
-                                        col_min_h = LANDSCAPE_WATER_Y_M - 8.0;
+                                    if lod >= 2 {
+                                        col_min_h = col_min_h.max(LANDSCAPE_WATER_Y_M - 1.5);
+                                    } else if lod == 1 || dist_xz > 36.0 {
+                                        col_min_h = col_min_h.max(LANDSCAPE_WATER_Y_M - 4.0);
                                     }
                                 }
 
@@ -1012,7 +1013,14 @@ impl InfiniteChunkStreamer {
                                 } else if lod == 2 {
                                     let top = (((col_max_h + 2.5) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 6.0) / span).floor() as i32)
+                                    let bot_pad = if !player_underwater
+                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.5
+                                    {
+                                        1.5
+                                    } else {
+                                        6.0
+                                    };
+                                    let surf_bot = (((col_min_h - bot_pad) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot
@@ -1023,7 +1031,14 @@ impl InfiniteChunkStreamer {
                                 } else if lod == 3 {
                                     let top = (((col_max_h + 4.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
-                                    let surf_bot = (((col_min_h - 8.0) / span).floor() as i32)
+                                    let bot_pad = if !player_underwater
+                                        && col_max_h <= LANDSCAPE_WATER_Y_M + 0.5
+                                    {
+                                        1.5
+                                    } else {
+                                        8.0
+                                    };
+                                    let surf_bot = (((col_min_h - bot_pad) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = if !player_underground {
                                         surf_bot

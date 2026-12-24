@@ -154,7 +154,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         true
     } else {
         theme != SkyIslandTheme::AlpineSnow
-            && cell_hash(cell_x, cell_z, main_salt ^ 0x447) < 0.35
+            && cell_hash(cell_x, cell_z, main_salt ^ 0x447) < 0.22
     };
 
     out.push(SkyBody {
@@ -227,24 +227,24 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     let dx = wx - body.cx;
     let dz = wz - body.cz;
 
-    // Gölet + gömülü tahliye kanalı + nadir/kısa kenar şelalesi
+    // Sığ gölet + gömülü tahliye kanalı + nadir/ince kenar şelalesi
     let has_water_feature = body.has_waterfall;
     let mut waterfall_y_range: Option<(f32, f32)> = None;
-    let pond_y = body.base_y + 0.55;
+    let pond_y = body.base_y + body.top_dome * 0.74;
     let pond_cx = body.cx + body.wf_dir.0 * (body.radius * 0.18);
     let pond_cz = body.cz + body.wf_dir.1 * (body.radius * 0.18);
     let pond_r = (body.radius * 0.26).clamp(8.0, 16.0);
     if has_water_feature {
-        let wf_x = body.cx + body.wf_dir.0 * (body.radius * 0.96);
-        let wf_z = body.cz + body.wf_dir.1 * (body.radius * 0.96);
+        let wf_x = body.cx + body.wf_dir.0 * (body.radius * 1.01);
+        let wf_z = body.cz + body.wf_dir.1 * (body.radius * 1.01);
         let wf_d2 = (wx - wf_x) * (wx - wf_x) + (wz - wf_z) * (wz - wf_z);
-        if wf_d2 <= 2.4 * 2.4 {
+        if wf_d2 <= 1.35 * 1.35 {
             let fall_bot = (body.base_y - body.depth * 0.65 - 22.0).max(LANDSCAPE_WATER_Y_M + 8.0);
             let wf_dist = wf_d2.sqrt();
-            let r_norm = (wf_dist / 2.4).clamp(0.0, 1.0);
+            let r_norm = (wf_dist / 1.35).clamp(0.0, 1.0);
             let mist_n = fbm2_simple(wx * 0.25 + 5.1, wz * 0.25 - 3.7, body.seed_salt ^ 0x555);
             let col_bot =
-                fall_bot + (pond_y - fall_bot) * (r_norm * r_norm * 0.65) + mist_n * 8.0 * r_norm;
+                fall_bot + (pond_y - fall_bot) * (r_norm * r_norm * 0.65) + mist_n * 6.0 * r_norm;
             waterfall_y_range = Some((col_bot.min(pond_y - 1.5), pond_y));
         }
     }
@@ -335,22 +335,25 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     if has_water_feature {
         let dp = ((wx - pond_cx).powi(2) + (wz - pond_cz).powi(2)).sqrt();
         if dp < pond_r {
-            let t = 1.0 - (dp / pond_r) * (dp / pond_r);
-            let carved = pond_y - 2.8 * t;
-            if carved < top_y {
-                top_y = carved;
-            }
+            let dp_norm = (dp / pond_r).clamp(0.0, 1.0);
+            let bowl = 1.0 - dp_norm * dp_norm;
+            let target_bed = pond_y - 1.6 * bowl * bowl;
+            top_y = top_y.min(target_bed);
             water_y = Some(pond_y);
         } else {
+            if dp < pond_r * 1.5 && orig_top_y > pond_y + 0.6 {
+                let s = ((dp - pond_r) / (pond_r * 0.5)).clamp(0.0, 1.0);
+                let st = s * s * (3.0 - 2.0 * s);
+                top_y = (pond_y + 0.35) * (1.0 - st) + top_y * st;
+            }
             let px = wx - pond_cx;
             let pz = wz - pond_cz;
             let along = px * body.wf_dir.0 + pz * body.wf_dir.1;
             let perp = (px * -body.wf_dir.1 + pz * body.wf_dir.0).abs();
-            let ch_len = body.radius * 1.02;
-            if along >= 0.0 && along <= ch_len && perp < 2.2 {
-                // Su her zaman yerel çimen/kaya yatağının içinde aksın (dışarı taşan cam duvar yok!)
+            let ch_len = body.radius * 1.05;
+            if along >= 0.0 && along <= ch_len && perp < 1.8 {
                 let chan_water_y = pond_y.min(orig_top_y - 0.15);
-                let carved = chan_water_y - 0.95;
+                let carved = chan_water_y - 0.85;
                 if carved < top_y {
                     top_y = carved;
                 }
@@ -480,16 +483,16 @@ pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> O
                     hit = true;
                 }
                 if b.has_waterfall {
-                    let wf_x = b.cx + b.wf_dir.0 * (b.radius * 0.96);
-                    let wf_z = b.cz + b.wf_dir.1 * (b.radius * 0.96);
-                    if wx1 >= wf_x - 4.0
-                        && wx0 <= wf_x + 4.0
-                        && wz1 >= wf_z - 4.0
-                        && wz0 <= wf_z + 4.0
+                    let wf_x = b.cx + b.wf_dir.0 * (b.radius * 1.01);
+                    let wf_z = b.cz + b.wf_dir.1 * (b.radius * 1.01);
+                    if wx1 >= wf_x - 2.5
+                        && wx0 <= wf_x + 2.5
+                        && wz1 >= wf_z - 2.5
+                        && wz0 <= wf_z + 2.5
                     {
                         let fall_bot =
                             (b.base_y - b.depth * 0.65 - 22.0).max(LANDSCAPE_WATER_Y_M + 8.0) - 2.0;
-                        let pond_y = b.base_y + 1.5;
+                        let pond_y = b.base_y + b.top_dome * 0.74 + 1.0;
                         if fall_bot < out_min {
                             out_min = fall_bot;
                         }
@@ -581,8 +584,8 @@ mod tests {
         let pond = sample_sky_island_at(pond_x, pond_z, seed).expect("Gölet noktası bulunmalı");
         assert!(pond.water_y.is_some(), "Ana adada gölet suyu olmalı");
 
-        let wf_x = main.cx + main.wf_dir.0 * (main.radius * 0.96);
-        let wf_z = main.cz + main.wf_dir.1 * (main.radius * 0.96);
+        let wf_x = main.cx + main.wf_dir.0 * (main.radius * 1.01);
+        let wf_z = main.cz + main.wf_dir.1 * (main.radius * 1.01);
         let wf = sample_sky_island_at(wf_x, wf_z, seed).expect("Şelale noktası bulunmalı");
         let (fbot, ftop) = wf
             .waterfall_y_range

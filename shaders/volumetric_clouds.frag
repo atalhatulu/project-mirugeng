@@ -568,13 +568,15 @@ void main() {
                 float e0 = beer0 * (0.45 + 3.10 * phase_ms0) * powder * mix(0.62, 1.28, sun_face);
                 float e1 = beer1 * (0.55 + 1.85 * phase_ms1) * 0.62;
                 float e2 = beer2 * (0.65 + 1.20 * phase_ms2) * 0.34;
-                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2));
+                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2)) * (top_down ? 1.18 : 1.0);
 
                 float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
                 float light_energy = clamp(beer0 * 0.65 + beer1 * 0.35, 0.0, 1.0);
                 vec3 valley_col = mix(shadow_cool * 0.40, shadow_cool * 0.66, smoothstep(0.0, 0.45, h_frac));
                 vec3 anvil_base = mix(shadow_cool * 0.28, shadow_cool * 0.44, h_frac);
-                vec3 sky_lit = mix(shadow_cool * (top_down ? 0.52 : 0.66), sky_top * 1.04, pow(h_frac, 0.62));
+                vec3 sky_lit = top_down
+                    ? mix(shadow_cool * 0.64, sky_top * 1.18, pow(h_frac, 0.50))
+                    : mix(shadow_cool * 0.66, sky_top * 1.04, pow(h_frac, 0.62));
                 float amb_lit = mix(top_down ? 0.18 : 0.32, 1.0, light_energy);
                 vec3 amb = mix(mix(valley_col, anvil_base, overcast), sky_lit, amb_lit * pow(h_frac, 0.48));
                 // Gün doğumu/batımında bulut alt yüzeylerinde sıcak şeftali sekme parıltısı
@@ -590,7 +592,8 @@ void main() {
                 // Dağ sırtlarına değen bulut denizinde keskin kesişim çizgisini önleyen yumuşak temas geçişi
                 float contact_fade = smoothstep(0.0, 24.0, t_scene - t);
                 float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t)) * smoothstep(0.012, 0.090, abs(rd.y));
-                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * 0.020, 0.72);
+                float ext_mul = top_down ? 0.048 : 0.020;
+                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, 0.85);
                 float step_trans = exp(-step_ext);
                 accum_light += transmittance * scatter * (1.0 - step_trans);
                 transmittance *= step_trans;

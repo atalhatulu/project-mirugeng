@@ -23,7 +23,7 @@ use mirugeng_voxel::{sample_landscape_height_m, LANDSCAPE_WATER_Y_M};
 
 pub const FLORA_CELL_SIZE_M: f32 = 128.0;
 /// 13×13 = 169 makro hücre ≈ 1.66 km × 1.66 km oyuncu merkezli canlı pencere.
-pub const FLORA_CELL_RADIUS: i32 = 6;
+pub const FLORA_CELL_RADIUS: i32 = 8;
 /// 5×5 = 25 detay hücre (çimen, eğrelti, sazlık, çiçek).
 pub const DETAIL_CELL_RADIUS: i32 = 2;
 /// Kare başına üretilecek maksimum makro hücre sayısı (sıfır-takılma bütçesi).

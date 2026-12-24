@@ -282,7 +282,7 @@ impl VoxelMeshPipeline {
                     } else if is_prop {
                         135.0
                     } else if is_tree {
-                        520.0
+                        920.0
                     } else {
                         BASE_FADE[sp]
                     };

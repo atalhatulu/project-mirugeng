@@ -401,6 +401,9 @@ impl WildlifeSystem {
     /// Lazily spawns a starter set of land animals (rabbits, deer, sheep, cows) and lake fish.
     pub fn ensure_spawned_around(&mut self, center: Vec3, seed: u64) {
         self.last_seed = Some(seed);
+        if center.y > LANDSCAPE_WATER_Y_M + 140.0 {
+            return;
+        }
         if self.spawned && (!self.entities.is_empty() || self.spawn_cooldown > 0.0) {
             return;
         }
@@ -423,7 +426,7 @@ impl WildlifeSystem {
             let wx = center.x + ang.cos() * dist;
             let wz = center.z + ang.sin() * dist;
             let h = sample_landscape_height_m(wx, wz, seed);
-            if h < LANDSCAPE_WATER_Y_M + 1.0 {
+            if h < LANDSCAPE_WATER_Y_M + 1.0 || h > LANDSCAPE_WATER_Y_M + 135.0 {
                 continue;
             }
             let hx = sample_landscape_height_m(wx + 2.0, wz, seed);
@@ -634,7 +637,10 @@ impl WildlifeSystem {
                     continue;
                 }
                 let h = terrain_height(wx, wz);
-                if !Self::is_valid_step(kind, h) || h < LANDSCAPE_WATER_Y_M + 1.0 {
+                if !Self::is_valid_step(kind, h)
+                    || h < LANDSCAPE_WATER_Y_M + 1.0
+                    || h > LANDSCAPE_WATER_Y_M + 135.0
+                {
                     continue;
                 }
                 let hx = terrain_height(wx + 2.0, wz);

@@ -477,8 +477,8 @@ void main() {
             );
             float base_sigma = max(scene.fog_color_density.w, 0.00018);
             float fog_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * base_sigma * 0.82);
-            float hor_blend = smoothstep(-0.042, -0.001, rd.y);
-            vec3 sea_final = mix(sea_col, hor_sky, clamp(max(fog_t, hor_blend * 0.92), 0.0, 1.0));
+            float hor_blend = smoothstep(-0.048, -0.0005, rd.y);
+            vec3 sea_final = mix(sea_col, col, clamp(max(fog_t, hor_blend), 0.0, 1.0));
             col = sea_final;
         }
 
