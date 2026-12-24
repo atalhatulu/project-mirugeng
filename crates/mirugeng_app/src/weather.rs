@@ -118,21 +118,21 @@ impl WeatherSystem {
                 let cycle = (raw_c * 0.5 + 0.5).clamp(0.0, 1.0);
                 match biome {
                     BiomeId::Tundra => {
-                        let s = (0.28 + cycle * 0.68).clamp(0.28, 0.95);
+                        let s = ((cycle - 0.38) * 1.55).clamp(0.0, 0.95);
                         let w = if s > 0.55 {
                             Vec2::new(3.8, 1.9)
                         } else {
-                            Vec2::new(2.2, 1.0)
+                            Vec2::new(2.0, 0.9)
                         };
                         (0.0, s, w, false)
                     }
                     BiomeId::Taiga => {
-                        let s = ((moisture * 0.42 + cycle * 0.68 - 0.52) * 1.4).clamp(0.0, 0.95);
+                        let s = ((moisture * 0.30 + cycle * 0.72 - 0.62) * 1.45).clamp(0.0, 0.78);
                         (0.0, s, Vec2::new(2.6, 1.2), false)
                     }
                     BiomeId::Jungle => {
-                        let r = ((moisture * 0.35 + cycle * 0.85 - 0.58) * 1.45).clamp(0.0, 1.0);
-                        let storm = r > 0.82;
+                        let r = ((moisture * 0.35 + cycle * 0.85 - 0.54) * 1.45).clamp(0.0, 1.0);
+                        let storm = r > 0.78;
                         let w = if storm {
                             Vec2::new(6.8, 2.9)
                         } else {
@@ -141,7 +141,7 @@ impl WeatherSystem {
                         (r, 0.0, w, storm)
                     }
                     BiomeId::Swamp => {
-                        let r = ((moisture * 0.45 + cycle * 0.72 - 0.50) * 1.35).clamp(0.0, 0.92);
+                        let r = ((moisture * 0.42 + cycle * 0.68 - 0.50) * 1.40).clamp(0.0, 0.90);
                         let storm = r > 0.80;
                         let w = if storm {
                             Vec2::new(4.8, 2.0)
@@ -151,16 +151,17 @@ impl WeatherSystem {
                         (r, 0.0, w, storm)
                     }
                     BiomeId::TemperateForest => {
-                        let drive = (moisture * 0.48 + cycle * 0.65 - 0.58).clamp(0.0, 1.0);
-                        (drive, 0.0, Vec2::new(2.6, 1.1), false)
+                        let r = ((moisture * 0.35 + cycle * 0.70 - 0.62) * 1.45).clamp(0.0, 0.88);
+                        let storm = r > 0.80;
+                        (r, 0.0, if storm { Vec2::new(5.4, 2.2) } else { Vec2::new(2.6, 1.1) }, storm)
                     }
                     BiomeId::Plains => {
-                        let drive = (moisture * 0.40 + cycle * 0.58 - 0.60).clamp(0.0, 0.75);
-                        (drive, 0.0, Vec2::new(3.2, 1.3), false)
+                        let r = ((moisture * 0.25 + cycle * 0.75 - 0.68) * 1.45).clamp(0.0, 0.68);
+                        (r, 0.0, Vec2::new(2.8, 1.1), false)
                     }
                     BiomeId::Savanna => {
-                        let drive = ((moisture * 0.40 + cycle * 0.45 - 0.62) * 1.2).clamp(0.0, 0.45);
-                        (drive, 0.0, Vec2::new(4.2, 1.4), false)
+                        let r = ((moisture * 0.25 + cycle * 0.55 - 0.68) * 1.2).clamp(0.0, 0.38);
+                        (r, 0.0, Vec2::new(4.2, 1.4), false)
                     }
                     BiomeId::Badlands => (0.0, 0.0, Vec2::new(4.8, 1.9), false),
                     BiomeId::Desert => (0.0, 0.0, Vec2::new(5.0, 1.8), false),

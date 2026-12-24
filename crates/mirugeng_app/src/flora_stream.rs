@@ -232,8 +232,29 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let tint_b = 0.88 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.18;
 
             let variant_idx = match biome {
-                BiomeId::Plains | BiomeId::Savanna | BiomeId::Desert => r_var % 3,
-                BiomeId::Taiga | BiomeId::Tundra => 3 + (r_var % 3),
+                BiomeId::Plains | BiomeId::Savanna => r_var % 3,
+                BiomeId::Taiga => {
+                    if r_kind < 0.14 {
+                        7
+                    } else if r_kind < 0.34 {
+                        6
+                    } else if r_kind < 0.46 {
+                        8
+                    } else {
+                        3 + (r_var % 3)
+                    }
+                }
+                BiomeId::Tundra => {
+                    if r_kind < 0.12 {
+                        7
+                    } else if r_kind < 0.37 {
+                        6
+                    } else if r_kind < 0.49 {
+                        8
+                    } else {
+                        3 + (r_var % 3)
+                    }
+                }
                 BiomeId::Swamp => 8 + (((h0 >> 48) as usize) % 2),
                 BiomeId::Jungle => {
                     if r_kind < 0.45 {
@@ -243,31 +264,29 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                     }
                 }
                 _ => {
-                    if r_kind < 0.08 {
-                        7
-                    } else if blue_grove > 0.60 && r_kind < 0.58 {
+                    if r_kind < 0.10 {
                         6
-                    } else if r_kind < 0.52 {
-                        r_var % 3
                     } else {
-                        3 + (r_var % 3)
+                        r_var % 3
                     }
                 }
             };
-            let (tint_r, tint_g, tint_b) = if variant_idx == 7 {
+            let (tint_r, tint_g, tint_b) = if matches!(biome, BiomeId::Tundra) {
+                if variant_idx == 7 {
+                    (0.84 + r_fine * 0.10, 0.88 + r_fine * 0.10, 0.94 + r_fine * 0.10)
+                } else {
+                    (1.10, 1.16, 1.44 + r_fine * 0.08)
+                }
+            } else if variant_idx == 7 {
                 (0.76 + r_fine * 0.14, 0.74 + r_fine * 0.12, 0.72 + r_fine * 0.12)
             } else if variant_idx == 9 {
                 (0.42 + r_fine * 0.12, 0.41 + r_fine * 0.12, 0.44 + r_fine * 0.12)
             } else if matches!(biome, BiomeId::Savanna) {
                 (tint_r * 1.05, tint_g * 0.98, tint_b * 0.82)
-            } else if matches!(biome, BiomeId::Desert) {
-                (tint_r * 1.04, tint_g * 1.04, tint_b * 0.78)
             } else if matches!(biome, BiomeId::Plains) {
                 (tint_r * 1.06, tint_g * 1.12, tint_b * 0.86)
             } else if matches!(biome, BiomeId::Taiga) {
                 (tint_r * 0.86, tint_g * 0.96, tint_b * 0.94)
-            } else if matches!(biome, BiomeId::Tundra) {
-                (1.10, 1.16, 1.42 + r_fine * 0.08)
             } else {
                 (tint_r, tint_g, tint_b)
             };
@@ -375,8 +394,13 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                             let variant_idx = match g_biome {
                                 BiomeId::Plains | BiomeId::Savanna => ((ht >> 48) as usize) % 3,
                                 BiomeId::Swamp => 8 + (((ht >> 48) as usize) % 2),
-                                BiomeId::Taiga | BiomeId::Tundra => 3 + (((ht >> 48) as usize) % 3),
-                                _ => ((ht >> 48) as usize) % 6,
+                                BiomeId::Taiga | BiomeId::Tundra => match ((ht >> 40) as usize) % 8 {
+                                    0 => 7,
+                                    1 | 2 => 6,
+                                    3 => 8,
+                                    _ => 3 + (((ht >> 48) as usize) % 3),
+                                },
+                                _ => ((ht >> 48) as usize) % 3,
                             };
                             let my_r = 2.4 * scale;
                             let sx = (wx / SPATIAL_CELL_M).floor() as i32;
