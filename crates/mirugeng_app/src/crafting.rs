@@ -27,7 +27,7 @@ pub struct Recipe {
 // 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
 // 31=WaterBucket 32=RawMeat 33=Bed 34=Door 35=Furnace 36=Fiber 37=Seeds 38=Petal 39=Stick 40=Leather 41=Wool 42=Bow 43=Arrow
 // 44=Chest 45=Workbench 46=Bandage 47=LeatherVest 48=Shield
-pub const RECIPES: [Recipe; 34] = [
+pub const RECIPES: [Recipe; 48] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
@@ -166,6 +166,124 @@ pub const RECIPES: [Recipe; 34] = [
             (crate::catalog::ITEM_IRON_ORE, 2),
             (crate::catalog::ITEM_COAL, 1),
         ],
+    },
+    Recipe {
+        name: "BAKIR KULCE",
+        output: crate::catalog::ITEM_COPPER_INGOT,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: true,
+        inputs: &[
+            (crate::catalog::ITEM_COPPER_ORE, 2),
+            (crate::catalog::ITEM_COAL, 1),
+        ],
+    },
+    Recipe {
+        name: "ALTIN KULCE",
+        output: crate::catalog::ITEM_GOLD_INGOT,
+        output_count: 1,
+        category: RecipeCategory::Survival,
+        requires_campfire: true,
+        inputs: &[
+            (crate::catalog::ITEM_GOLD_ORE, 2),
+            (crate::catalog::ITEM_COAL, 1),
+        ],
+    },
+    Recipe {
+        name: "BAKIR BALTA",
+        output: crate::catalog::ITEM_COPPER_AXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_COPPER_INGOT, 3)],
+    },
+    Recipe {
+        name: "BAKIR KAZMA",
+        output: crate::catalog::ITEM_COPPER_PICKAXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_COPPER_INGOT, 3)],
+    },
+    Recipe {
+        name: "BAKIR KUREK",
+        output: crate::catalog::ITEM_COPPER_SHOVEL,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_COPPER_INGOT, 1)],
+    },
+    Recipe {
+        name: "BAKIR KILIC",
+        output: crate::catalog::ITEM_COPPER_SWORD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 1), (crate::catalog::ITEM_COPPER_INGOT, 2)],
+    },
+    Recipe {
+        name: "ALTIN BALTA",
+        output: crate::catalog::ITEM_GOLD_AXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_GOLD_INGOT, 3)],
+    },
+    Recipe {
+        name: "ALTIN KAZMA",
+        output: crate::catalog::ITEM_GOLD_PICKAXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_GOLD_INGOT, 3)],
+    },
+    Recipe {
+        name: "ALTIN KUREK",
+        output: crate::catalog::ITEM_GOLD_SHOVEL,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_GOLD_INGOT, 1)],
+    },
+    Recipe {
+        name: "ALTIN KILIC",
+        output: crate::catalog::ITEM_GOLD_SWORD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 1), (crate::catalog::ITEM_GOLD_INGOT, 2)],
+    },
+    Recipe {
+        name: "KRISTAL BALTA",
+        output: crate::catalog::ITEM_CRYSTAL_AXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_CRYSTAL_SHARD, 3)],
+    },
+    Recipe {
+        name: "KRISTAL KAZMA",
+        output: crate::catalog::ITEM_CRYSTAL_PICKAXE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_CRYSTAL_SHARD, 3)],
+    },
+    Recipe {
+        name: "KRISTAL KUREK",
+        output: crate::catalog::ITEM_CRYSTAL_SHOVEL,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 2), (crate::catalog::ITEM_CRYSTAL_SHARD, 1)],
+    },
+    Recipe {
+        name: "KRISTAL KILIC",
+        output: crate::catalog::ITEM_CRYSTAL_SWORD,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(2, 1), (crate::catalog::ITEM_CRYSTAL_SHARD, 2)],
     },
     Recipe {
         name: "SIKISTIRILMIS BUZ",
@@ -312,10 +430,22 @@ pub fn recipe_requires_workbench(recipe_idx: usize) -> bool {
     };
     matches!(
         recipe.output,
-        crate::catalog::ITEM_IRON_AXE
+        crate::catalog::ITEM_COPPER_AXE
+            | crate::catalog::ITEM_COPPER_PICKAXE
+            | crate::catalog::ITEM_COPPER_SHOVEL
+            | crate::catalog::ITEM_COPPER_SWORD
+            | crate::catalog::ITEM_IRON_AXE
             | crate::catalog::ITEM_IRON_PICKAXE
             | crate::catalog::ITEM_IRON_SHOVEL
             | crate::catalog::ITEM_IRON_SWORD
+            | crate::catalog::ITEM_GOLD_AXE
+            | crate::catalog::ITEM_GOLD_PICKAXE
+            | crate::catalog::ITEM_GOLD_SHOVEL
+            | crate::catalog::ITEM_GOLD_SWORD
+            | crate::catalog::ITEM_CRYSTAL_AXE
+            | crate::catalog::ITEM_CRYSTAL_PICKAXE
+            | crate::catalog::ITEM_CRYSTAL_SHOVEL
+            | crate::catalog::ITEM_CRYSTAL_SWORD
             | crate::catalog::ITEM_WATER_BUCKET
             | crate::catalog::ITEM_LEATHER_VEST
     )
@@ -506,10 +636,22 @@ impl crate::MirugengApp {
                         | crate::catalog::ItemRole::StonePickaxe
                         | crate::catalog::ItemRole::StoneShovel
                         | crate::catalog::ItemRole::StoneSword
+                        | crate::catalog::ItemRole::CopperAxe
+                        | crate::catalog::ItemRole::CopperPickaxe
+                        | crate::catalog::ItemRole::CopperShovel
+                        | crate::catalog::ItemRole::CopperSword
                         | crate::catalog::ItemRole::IronAxe
                         | crate::catalog::ItemRole::IronPickaxe
                         | crate::catalog::ItemRole::IronShovel
                         | crate::catalog::ItemRole::IronSword
+                        | crate::catalog::ItemRole::GoldAxe
+                        | crate::catalog::ItemRole::GoldPickaxe
+                        | crate::catalog::ItemRole::GoldShovel
+                        | crate::catalog::ItemRole::GoldSword
+                        | crate::catalog::ItemRole::CrystalAxe
+                        | crate::catalog::ItemRole::CrystalPickaxe
+                        | crate::catalog::ItemRole::CrystalShovel
+                        | crate::catalog::ItemRole::CrystalSword
                         | crate::catalog::ItemRole::WaterBucket
                         | crate::catalog::ItemRole::Bow
                 )

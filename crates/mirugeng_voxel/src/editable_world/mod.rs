@@ -1184,8 +1184,8 @@ impl EditableMicroWorld {
         let wx = (vx as f32 + 0.5) * MICRO_VOXEL_M;
         let wy = (vy as f32 + 0.5) * MICRO_VOXEL_M;
         let wz = (vz as f32 + 0.5) * MICRO_VOXEL_M;
-        if crate::caves::is_bedrock(wx, wy, wz, self.seed) {
-            return material::BEDROCK;
+        if crate::caves::is_mantle_crust(wx, wy, wz, self.seed) {
+            return material::MANTLE_CRUST;
         }
         let (h, _, local_water_y) = sample_landscape_full_m(wx, wz, self.seed);
         if wy <= h {

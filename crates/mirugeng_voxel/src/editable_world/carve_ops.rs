@@ -224,7 +224,7 @@ impl EditableMicroWorld {
 
     #[inline]
     pub fn is_unbreakable_material(m: u8) -> bool {
-        m == material::BEDROCK
+        m == material::MANTLE_CRUST
     }
 
     #[inline]
@@ -235,7 +235,7 @@ impl EditableMicroWorld {
                 | material::MOSS_STONE
                 | material::BASALT
                 | material::DEEPSLATE
-                | material::BEDROCK
+                | material::MANTLE_CRUST
                 | material::RED_SANDSTONE
                 | material::PACKED_ICE
                 | material::ICE_CORE
@@ -243,6 +243,9 @@ impl EditableMicroWorld {
                 | material::PRISM
                 | material::COAL_ORE
                 | material::IRON_ORE
+                | material::COPPER_ORE
+                | material::GOLD_ORE
+                | material::CRYSTAL_ORE
         )
     }
 

@@ -44,6 +44,28 @@ pub const ITEM_WORKBENCH: usize = 45;
 pub const ITEM_BANDAGE: usize = 46;
 pub const ITEM_LEATHER_VEST: usize = 47;
 pub const ITEM_SHIELD: usize = 48;
+pub const ITEM_COPPER_ORE: usize = 49;
+pub const ITEM_COPPER_INGOT: usize = 50;
+pub const ITEM_COPPER_AXE: usize = 51;
+pub const ITEM_COPPER_PICKAXE: usize = 52;
+pub const ITEM_COPPER_SHOVEL: usize = 53;
+pub const ITEM_COPPER_SWORD: usize = 54;
+pub const ITEM_GOLD_ORE: usize = 55;
+pub const ITEM_GOLD_INGOT: usize = 56;
+pub const ITEM_GOLD_AXE: usize = 57;
+pub const ITEM_GOLD_PICKAXE: usize = 58;
+pub const ITEM_GOLD_SHOVEL: usize = 59;
+pub const ITEM_GOLD_SWORD: usize = 60;
+pub const ITEM_CRYSTAL_SHARD: usize = 61;
+pub const ITEM_CRYSTAL_AXE: usize = 62;
+pub const ITEM_CRYSTAL_PICKAXE: usize = 63;
+pub const ITEM_CRYSTAL_SHOVEL: usize = 64;
+pub const ITEM_CRYSTAL_SWORD: usize = 65;
+
+const HUD_ICON_COPPER: u8 = HUD_ICON_FLAME;
+const HUD_ICON_COPPER_DARK: u8 = HUD_ICON_BARK;
+const HUD_ICON_GOLD_DARK: u8 = HUD_ICON_WOOD;
+const HUD_ICON_CRYSTAL_DARK: u8 = HUD_ICON_CRYSTAL;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogKind {
@@ -68,6 +90,18 @@ pub enum ItemRole {
     IronPickaxe,
     IronShovel,
     IronSword,
+    CopperAxe,
+    CopperPickaxe,
+    CopperShovel,
+    CopperSword,
+    GoldAxe,
+    GoldPickaxe,
+    GoldShovel,
+    GoldSword,
+    CrystalAxe,
+    CrystalPickaxe,
+    CrystalShovel,
+    CrystalSword,
     ConsumableFood,
     WaterBucket,
     Bow,
@@ -89,6 +123,18 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
         | ItemRole::IronSword => 220,
+        ItemRole::CopperAxe
+        | ItemRole::CopperPickaxe
+        | ItemRole::CopperShovel
+        | ItemRole::CopperSword => 150,
+        ItemRole::GoldAxe
+        | ItemRole::GoldPickaxe
+        | ItemRole::GoldShovel
+        | ItemRole::GoldSword => 160,
+        ItemRole::CrystalAxe
+        | ItemRole::CrystalPickaxe
+        | ItemRole::CrystalShovel
+        | ItemRole::CrystalSword => 420,
         ItemRole::Shield => 120,
         ItemRole::Standard
         | ItemRole::ConsumableFood
@@ -118,7 +164,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 49] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 66] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -609,6 +655,176 @@ pub const CATALOG_ITEMS: [CatalogEntry; 49] = [
         primary_col: HUD_ICON_WOOD,
         accent_col: HUD_ICON_STEEL,
     },
+    CatalogEntry {
+        name: "BAKIR CEVHERI",
+        short: "B.CEV",
+        subtitle: "HAM BAKIR CEVHERI",
+        kind: CatalogKind::Block(material::COPPER_ORE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_ICON_STONE,
+        accent_col: HUD_ICON_COPPER,
+    },
+    CatalogEntry {
+        name: "BAKIR KULCE",
+        short: "BAKIR",
+        subtitle: "ISLENMIS METAL",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR BALTA",
+        short: "B.BLT",
+        subtitle: "ODUN 3.9X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CopperAxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR KAZMA",
+        short: "B.KZM",
+        subtitle: "KAYA 3.9X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CopperPickaxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR KUREK",
+        short: "B.KRK",
+        subtitle: "GENIS KAZI 1.8M",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CopperShovel,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR KILIC",
+        short: "B.KLC",
+        subtitle: "BAKIR SILAH",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CopperSword,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "ALTIN CEVHERI",
+        short: "A.CEV",
+        subtitle: "HAM ALTIN CEVHERI",
+        kind: CatalogKind::Block(material::GOLD_ORE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_ICON_STONE,
+        accent_col: HUD_GOLD,
+    },
+    CatalogEntry {
+        name: "ALTIN KULCE",
+        short: "ALTIN",
+        subtitle: "DEGERLI METAL",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN BALTA",
+        short: "A.BLT",
+        subtitle: "ODUN 5.8X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::GoldAxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN KAZMA",
+        short: "A.KZM",
+        subtitle: "KAYA 5.8X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::GoldPickaxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN KUREK",
+        short: "A.KRK",
+        subtitle: "GENIS KAZI 2.2M",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::GoldShovel,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN KILIC",
+        short: "A.KLC",
+        subtitle: "ALTIN SILAH",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::GoldSword,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DERIN KRISTAL",
+        short: "KRST",
+        subtitle: "PARLAYAN DERIN PARCA",
+        kind: CatalogKind::Block(material::CRYSTAL_ORE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Special,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL BALTA",
+        short: "K.BLT",
+        subtitle: "ODUN 6.4X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CrystalAxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL KAZMA",
+        short: "K.KZM",
+        subtitle: "KAYA 6.4X HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CrystalPickaxe,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL KUREK",
+        short: "K.KRK",
+        subtitle: "GENIS KAZI 2.5M",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CrystalShovel,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL KILIC",
+        short: "K.KLC",
+        subtitle: "UST SEVIYE SILAH",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::CrystalSword,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç, yiyecek, düşen eşya veya istasyon).
@@ -641,24 +857,20 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             }
             return;
         }
-        ItemRole::WoodAxe | ItemRole::StoneAxe | ItemRole::IronAxe => {
-            let is_wood = entry.role == ItemRole::WoodAxe;
-            let is_iron = entry.role == ItemRole::IronAxe;
-            let head_col = if is_wood {
-                HUD_ICON_WOOD
-            } else if is_iron {
-                HUD_ICON_STEEL
-            } else {
-                HUD_ICON_STONE
+        ItemRole::WoodAxe
+        | ItemRole::StoneAxe
+        | ItemRole::CopperAxe
+        | ItemRole::IronAxe
+        | ItemRole::GoldAxe
+        | ItemRole::CrystalAxe => {
+            let (head_col, dark_col, edge_col) = match entry.role {
+                ItemRole::WoodAxe => (HUD_ICON_WOOD, HUD_ICON_BARK, HUD_ICON_YELLOW),
+                ItemRole::CopperAxe => (HUD_ICON_COPPER, HUD_ICON_COPPER_DARK, HUD_ICON_SAND),
+                ItemRole::IronAxe => (HUD_ICON_STEEL, HUD_ICON_BASALT, HUD_WHITE),
+                ItemRole::GoldAxe => (HUD_GOLD, HUD_ICON_GOLD_DARK, HUD_WHITE),
+                ItemRole::CrystalAxe => (HUD_CYAN, HUD_ICON_CRYSTAL_DARK, HUD_WHITE),
+                _ => (HUD_ICON_STONE, HUD_ICON_STONE_DARK, HUD_WHITE),
             };
-            let dark_col = if is_wood {
-                HUD_ICON_BARK
-            } else if is_iron {
-                HUD_ICON_BASALT
-            } else {
-                HUD_ICON_STONE_DARK
-            };
-            let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
             // Dikey voksel balta ikonu: koyu siluet kontur + ahşap sap + deri sargı + X-ip + kavisli bıçak
             let cx = x + (size * 56 / 100);
             let sw = (size / 7).max(2);
@@ -689,24 +901,20 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.fill_rect(cx, by + 4, sw, 2, HUD_ICON_SAND);
             return;
         }
-        ItemRole::WoodPickaxe | ItemRole::StonePickaxe | ItemRole::IronPickaxe => {
-            let is_wood = entry.role == ItemRole::WoodPickaxe;
-            let is_iron = entry.role == ItemRole::IronPickaxe;
-            let head_col = if is_wood {
-                HUD_ICON_WOOD
-            } else if is_iron {
-                HUD_ICON_STEEL
-            } else {
-                HUD_ICON_STONE
+        ItemRole::WoodPickaxe
+        | ItemRole::StonePickaxe
+        | ItemRole::CopperPickaxe
+        | ItemRole::IronPickaxe
+        | ItemRole::GoldPickaxe
+        | ItemRole::CrystalPickaxe => {
+            let (head_col, dark_col, edge_col) = match entry.role {
+                ItemRole::WoodPickaxe => (HUD_ICON_WOOD, HUD_ICON_BARK, HUD_ICON_YELLOW),
+                ItemRole::CopperPickaxe => (HUD_ICON_COPPER, HUD_ICON_COPPER_DARK, HUD_ICON_SAND),
+                ItemRole::IronPickaxe => (HUD_ICON_STEEL, HUD_ICON_BASALT, HUD_WHITE),
+                ItemRole::GoldPickaxe => (HUD_GOLD, HUD_ICON_GOLD_DARK, HUD_WHITE),
+                ItemRole::CrystalPickaxe => (HUD_CYAN, HUD_ICON_CRYSTAL_DARK, HUD_WHITE),
+                _ => (HUD_ICON_STONE, HUD_ICON_STONE_DARK, HUD_WHITE),
             };
-            let dark_col = if is_wood {
-                HUD_ICON_BARK
-            } else if is_iron {
-                HUD_ICON_BASALT
-            } else {
-                HUD_ICON_STONE_DARK
-            };
-            let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
             // Dikey sap + koyu kontur + deri kavrama + X-ip + kavisli çift uçlu kazma başı
             let cx = x + (size / 2).saturating_sub(1);
             let sw = (size / 8).max(2);
@@ -728,24 +936,20 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.fill_rect(cx.saturating_sub(1), top_y, sw + 2, 3, HUD_GOLD);
             return;
         }
-        ItemRole::WoodShovel | ItemRole::StoneShovel | ItemRole::IronShovel => {
-            let is_wood = entry.role == ItemRole::WoodShovel;
-            let is_iron = entry.role == ItemRole::IronShovel;
-            let head_col = if is_wood {
-                HUD_ICON_WOOD
-            } else if is_iron {
-                HUD_ICON_STEEL
-            } else {
-                HUD_ICON_STONE
+        ItemRole::WoodShovel
+        | ItemRole::StoneShovel
+        | ItemRole::CopperShovel
+        | ItemRole::IronShovel
+        | ItemRole::GoldShovel
+        | ItemRole::CrystalShovel => {
+            let (head_col, dark_col, edge_col) = match entry.role {
+                ItemRole::WoodShovel => (HUD_ICON_WOOD, HUD_ICON_BARK, HUD_ICON_YELLOW),
+                ItemRole::CopperShovel => (HUD_ICON_COPPER, HUD_ICON_COPPER_DARK, HUD_ICON_SAND),
+                ItemRole::IronShovel => (HUD_ICON_STEEL, HUD_ICON_BASALT, HUD_WHITE),
+                ItemRole::GoldShovel => (HUD_GOLD, HUD_ICON_GOLD_DARK, HUD_WHITE),
+                ItemRole::CrystalShovel => (HUD_CYAN, HUD_ICON_CRYSTAL_DARK, HUD_WHITE),
+                _ => (HUD_ICON_STONE, HUD_ICON_STONE_DARK, HUD_WHITE),
             };
-            let dark_col = if is_wood {
-                HUD_ICON_BARK
-            } else if is_iron {
-                HUD_ICON_BASALT
-            } else {
-                HUD_ICON_STONE_DARK
-            };
-            let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
             // Üst T-sap + koyu kontur + deri sargı + geniş sivri kepçe
             let cx = x + (size / 2).saturating_sub(1);
             let sw = (size / 8).max(2);
@@ -767,24 +971,20 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.fill_rect(cx.saturating_sub(1), ky.saturating_sub(1), sw + 2, 2, HUD_GOLD);
             return;
         }
-        ItemRole::WoodSword | ItemRole::StoneSword | ItemRole::IronSword => {
-            let is_wood = entry.role == ItemRole::WoodSword;
-            let is_iron = entry.role == ItemRole::IronSword;
-            let blade_col = if is_wood {
-                HUD_ICON_WOOD
-            } else if is_iron {
-                HUD_ICON_STEEL
-            } else {
-                HUD_ICON_STONE
+        ItemRole::WoodSword
+        | ItemRole::StoneSword
+        | ItemRole::CopperSword
+        | ItemRole::IronSword
+        | ItemRole::GoldSword
+        | ItemRole::CrystalSword => {
+            let (blade_col, dark_col, edge_col) = match entry.role {
+                ItemRole::WoodSword => (HUD_ICON_WOOD, HUD_ICON_BARK, HUD_ICON_YELLOW),
+                ItemRole::CopperSword => (HUD_ICON_COPPER, HUD_ICON_COPPER_DARK, HUD_ICON_SAND),
+                ItemRole::IronSword => (HUD_ICON_STEEL, HUD_ICON_BASALT, HUD_WHITE),
+                ItemRole::GoldSword => (HUD_GOLD, HUD_ICON_GOLD_DARK, HUD_WHITE),
+                ItemRole::CrystalSword => (HUD_CYAN, HUD_ICON_CRYSTAL_DARK, HUD_WHITE),
+                _ => (HUD_ICON_STONE, HUD_ICON_STONE_DARK, HUD_WHITE),
             };
-            let dark_col = if is_wood {
-                HUD_ICON_BARK
-            } else if is_iron {
-                HUD_ICON_BASALT
-            } else {
-                HUD_ICON_STONE_DARK
-            };
-            let edge_col = if is_wood { HUD_ICON_YELLOW } else { HUD_WHITE };
             // Dikey kılıç: koyu kontur + parlak sivri namlu + siperlik + kabza + topuz
             let cx = x + (size / 2).saturating_sub(2);
             let bw = 4usize;
@@ -1338,6 +1538,27 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                     canvas.fill_rect(bx + s.saturating_sub(8), by + s / 2, 4, 3, HUD_ICON_WOOD);
                     canvas.fill_rect(bx + 4, by + s.saturating_sub(7), 3, 3, HUD_GOLD);
                 }
+                material::COPPER_ORE => {
+                    canvas.fill_rect(bx, by, s, s, HUD_ICON_STONE);
+                    canvas.fill_rect(bx, by, s, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + 3, by + 4, 4, 3, HUD_ICON_COPPER);
+                    canvas.fill_rect(bx + s.saturating_sub(8), by + s / 2, 4, 3, HUD_ICON_COPPER_DARK);
+                    canvas.fill_rect(bx + 4, by + s.saturating_sub(7), 3, 3, HUD_ICON_SAND);
+                }
+                material::GOLD_ORE => {
+                    canvas.fill_rect(bx, by, s, s, HUD_ICON_STONE);
+                    canvas.fill_rect(bx, by, s, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + 3, by + 4, 4, 3, HUD_GOLD);
+                    canvas.fill_rect(bx + s.saturating_sub(8), by + s / 2, 4, 3, HUD_ICON_GOLD_DARK);
+                    canvas.fill_rect(bx + 4, by + s.saturating_sub(7), 3, 3, HUD_WHITE);
+                }
+                material::CRYSTAL_ORE => {
+                    canvas.fill_rect(bx, by, s, s, HUD_ICON_BASALT);
+                    canvas.fill_rect(bx, by, s, 2, HUD_CYAN);
+                    canvas.fill_rect(bx + 3, by + 4, 4, 4, HUD_CYAN);
+                    canvas.fill_rect(bx + s.saturating_sub(8), by + s / 2, 4, 4, HUD_WHITE);
+                    canvas.fill_rect(bx + 4, by + s.saturating_sub(7), 3, 3, HUD_ICON_CRYSTAL_DARK);
+                }
                 material::PACKED_ICE => {
                     canvas.fill_rect(bx + 2, by + 3, 4, 2, HUD_WHITE);
                     canvas.fill_rect(bx + s / 2, by + s / 2, 3, 2, HUD_WHITE);
@@ -1364,8 +1585,21 @@ mod tests {
 
     #[test]
     fn test_faz1_catalog_entries_and_durability() {
-        assert_eq!(CATALOG_ITEMS.len(), 49);
+        assert_eq!(CATALOG_ITEMS.len(), 66);
         assert_eq!(ITEM_SHIELD, 48);
+        assert_eq!(ITEM_COPPER_ORE, 49);
+        assert_eq!(ITEM_COPPER_SWORD, 54);
+        assert_eq!(ITEM_GOLD_ORE, 55);
+        assert_eq!(ITEM_GOLD_SWORD, 60);
+        assert_eq!(ITEM_CRYSTAL_SHARD, 61);
+        assert_eq!(ITEM_CRYSTAL_SWORD, 65);
+        assert_eq!(max_durability_for(ItemRole::CopperPickaxe), 150);
+        assert_eq!(max_durability_for(ItemRole::GoldPickaxe), 160);
+        assert_eq!(max_durability_for(ItemRole::CrystalPickaxe), 420);
+        assert_eq!(CATALOG_ITEMS[ITEM_COPPER_ORE].name, "BAKIR CEVHERI");
+        assert_eq!(CATALOG_ITEMS[ITEM_GOLD_ORE].name, "ALTIN CEVHERI");
+        assert_eq!(CATALOG_ITEMS[ITEM_CRYSTAL_SHARD].name, "DERIN KRISTAL");
+        assert_eq!(CATALOG_ITEMS[ITEM_CRYSTAL_SWORD].role, ItemRole::CrystalSword);
         assert_eq!(max_durability_for(ItemRole::Shield), 120);
         assert_eq!(CATALOG_ITEMS[ITEM_CHEST].name, "SANDIK");
         assert_eq!(CATALOG_ITEMS[ITEM_WORKBENCH].name, "CALISMA MASASI");

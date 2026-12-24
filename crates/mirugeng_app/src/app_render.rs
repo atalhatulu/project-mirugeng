@@ -1290,29 +1290,44 @@ impl MirugengApp {
             Some(
                 crate::catalog::ItemRole::WoodSword
                     | crate::catalog::ItemRole::StoneSword
+                    | crate::catalog::ItemRole::CopperSword
                     | crate::catalog::ItemRole::IronSword
+                    | crate::catalog::ItemRole::GoldSword
+                    | crate::catalog::ItemRole::CrystalSword
             )
         );
         let swing_dur = match active_role_opt {
             Some(
                 crate::catalog::ItemRole::WoodSword
                 | crate::catalog::ItemRole::StoneSword
-                | crate::catalog::ItemRole::IronSword,
+                | crate::catalog::ItemRole::CopperSword
+                | crate::catalog::ItemRole::IronSword
+                | crate::catalog::ItemRole::GoldSword
+                | crate::catalog::ItemRole::CrystalSword,
             ) => 0.22f32,
             Some(
                 crate::catalog::ItemRole::WoodPickaxe
                 | crate::catalog::ItemRole::StonePickaxe
-                | crate::catalog::ItemRole::IronPickaxe,
+                | crate::catalog::ItemRole::CopperPickaxe
+                | crate::catalog::ItemRole::IronPickaxe
+                | crate::catalog::ItemRole::GoldPickaxe
+                | crate::catalog::ItemRole::CrystalPickaxe,
             ) => 0.28,
             Some(
                 crate::catalog::ItemRole::WoodAxe
                 | crate::catalog::ItemRole::StoneAxe
-                | crate::catalog::ItemRole::IronAxe,
+                | crate::catalog::ItemRole::CopperAxe
+                | crate::catalog::ItemRole::IronAxe
+                | crate::catalog::ItemRole::GoldAxe
+                | crate::catalog::ItemRole::CrystalAxe,
             ) => 0.32,
             Some(
                 crate::catalog::ItemRole::WoodShovel
                 | crate::catalog::ItemRole::StoneShovel
-                | crate::catalog::ItemRole::IronShovel,
+                | crate::catalog::ItemRole::CopperShovel
+                | crate::catalog::ItemRole::IronShovel
+                | crate::catalog::ItemRole::GoldShovel
+                | crate::catalog::ItemRole::CrystalShovel,
             ) => 0.34,
             _ => 0.30,
         };

@@ -6,8 +6,8 @@
 use glam::{DVec3, Vec3};
 
 use crate::catalog::{
-    ITEM_BERRY, ITEM_COAL, ITEM_COOKED_FOOD, ITEM_FURNACE, ITEM_IRON_INGOT, ITEM_IRON_ORE,
-    ITEM_RAW_MEAT, ITEM_STICK,
+    ITEM_BERRY, ITEM_COAL, ITEM_COOKED_FOOD, ITEM_COPPER_INGOT, ITEM_COPPER_ORE, ITEM_FURNACE,
+    ITEM_GOLD_INGOT, ITEM_GOLD_ORE, ITEM_IRON_INGOT, ITEM_IRON_ORE, ITEM_RAW_MEAT, ITEM_STICK,
 };
 
 /// Ahşap blok katalog indeksi (`CATALOG_ITEMS[2]`).
@@ -44,6 +44,14 @@ pub fn smelt_recipe(item_id: usize) -> Option<SmeltRecipe> {
         ITEM_IRON_ORE => Some(SmeltRecipe {
             output_item: ITEM_IRON_INGOT,
             cook_duration: 8.0,
+        }),
+        ITEM_COPPER_ORE => Some(SmeltRecipe {
+            output_item: ITEM_COPPER_INGOT,
+            cook_duration: 7.0,
+        }),
+        ITEM_GOLD_ORE => Some(SmeltRecipe {
+            output_item: ITEM_GOLD_INGOT,
+            cook_duration: 9.0,
         }),
         ITEM_WOOD_BLOCK => Some(SmeltRecipe {
             output_item: ITEM_COAL,

@@ -36,8 +36,10 @@ pub enum HarvestClass {
     Wood,
     /// Taş, yosunlu taş, kızıl kumtaşı, sıkı buz, kömür — Kazma ideal, kürek kıramaz.
     SoftRock,
-    /// Bazalt, kristal, prizma, buz çekirdeği, demir cevheri — Taş/Demir Kazma gerekli.
+    /// Bazalt, kristal, prizma, buz çekirdeği, demir/bakır cevheri — Taş/Bakır/Demir Kazma gerekli.
     HardRock,
+    /// Derin kayrak, altın ve derin kristal cevheri — en az Demir Kazma gerekli.
+    DeepRock,
     /// Yaprak, çiçek, ot, kamış — Kılıç veya el hızlı.
     Foliage,
     /// Diğer malzemeler.
@@ -50,7 +52,10 @@ pub enum ToolHarvestTier {
     Hand = 0,
     Wood = 1,
     Stone = 2,
-    Iron = 3,
+    Copper = 3,
+    Iron = 4,
+    Gold = 5,
+    Crystal = 6,
 }
 
 /// Belirli bir alet + malzeme çifti için tek doğruluk kaynağı değerlendirmesi.
@@ -71,7 +76,10 @@ pub fn is_shovel_item(active_item: Option<usize>) -> bool {
         Some(
             crate::catalog::ITEM_WOOD_SHOVEL
                 | crate::catalog::ITEM_STONE_SHOVEL
+                | crate::catalog::ITEM_COPPER_SHOVEL
                 | crate::catalog::ITEM_IRON_SHOVEL
+                | crate::catalog::ITEM_GOLD_SHOVEL
+                | crate::catalog::ITEM_CRYSTAL_SHOVEL
         )
     )
 }
@@ -83,7 +91,10 @@ pub fn is_sword_item(active_item: Option<usize>) -> bool {
         Some(
             crate::catalog::ITEM_WOOD_SWORD
                 | crate::catalog::ITEM_STONE_SWORD
+                | crate::catalog::ITEM_COPPER_SWORD
                 | crate::catalog::ITEM_IRON_SWORD
+                | crate::catalog::ITEM_GOLD_SWORD
+                | crate::catalog::ITEM_CRYSTAL_SWORD
         )
     )
 }
@@ -92,11 +103,29 @@ pub fn is_sword_item(active_item: Option<usize>) -> bool {
 pub fn tool_tier(active_item: Option<usize>) -> ToolHarvestTier {
     match active_item {
         Some(
+            crate::catalog::ITEM_CRYSTAL_AXE
+                | crate::catalog::ITEM_CRYSTAL_PICKAXE
+                | crate::catalog::ITEM_CRYSTAL_SHOVEL
+                | crate::catalog::ITEM_CRYSTAL_SWORD,
+        ) => ToolHarvestTier::Crystal,
+        Some(
+            crate::catalog::ITEM_GOLD_AXE
+                | crate::catalog::ITEM_GOLD_PICKAXE
+                | crate::catalog::ITEM_GOLD_SHOVEL
+                | crate::catalog::ITEM_GOLD_SWORD,
+        ) => ToolHarvestTier::Gold,
+        Some(
             crate::catalog::ITEM_IRON_AXE
                 | crate::catalog::ITEM_IRON_PICKAXE
                 | crate::catalog::ITEM_IRON_SHOVEL
                 | crate::catalog::ITEM_IRON_SWORD,
         ) => ToolHarvestTier::Iron,
+        Some(
+            crate::catalog::ITEM_COPPER_AXE
+                | crate::catalog::ITEM_COPPER_PICKAXE
+                | crate::catalog::ITEM_COPPER_SHOVEL
+                | crate::catalog::ITEM_COPPER_SWORD,
+        ) => ToolHarvestTier::Copper,
         Some(
             crate::catalog::ITEM_STONE_AXE
                 | crate::catalog::ITEM_STONE_PICKAXE
@@ -121,11 +150,17 @@ pub fn harvest_class_of(mat: u8) -> HarvestClass {
         HarvestClass::Wood
     } else if matches!(
         mat,
+        material::DEEPSLATE | material::GOLD_ORE | material::CRYSTAL_ORE | material::MANTLE_CRUST
+    ) {
+        HarvestClass::DeepRock
+    } else if matches!(
+        mat,
         material::BASALT
             | material::CRYSTAL
             | material::PRISM
             | material::ICE_CORE
             | material::IRON_ORE
+            | material::COPPER_ORE
     ) {
         HarvestClass::HardRock
     } else if matches!(
@@ -163,7 +198,10 @@ pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
         Some(
             crate::catalog::ITEM_WOOD_AXE
                 | crate::catalog::ITEM_STONE_AXE
+                | crate::catalog::ITEM_COPPER_AXE
                 | crate::catalog::ITEM_IRON_AXE
+                | crate::catalog::ITEM_GOLD_AXE
+                | crate::catalog::ITEM_CRYSTAL_AXE
         )
     );
     let is_pick = matches!(
@@ -171,17 +209,33 @@ pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
         Some(
             crate::catalog::ITEM_WOOD_PICKAXE
                 | crate::catalog::ITEM_STONE_PICKAXE
+                | crate::catalog::ITEM_COPPER_PICKAXE
                 | crate::catalog::ITEM_IRON_PICKAXE
+                | crate::catalog::ITEM_GOLD_PICKAXE
+                | crate::catalog::ITEM_CRYSTAL_PICKAXE
         )
     );
     let is_shovel = is_shovel_item(active_item);
     let is_sword = is_sword_item(active_item);
 
+    if mat == material::MANTLE_CRUST {
+        return HarvestEval {
+            speed_mult: 0.0,
+            can_harvest: false,
+            wrong_tool_penalty: true,
+            blocked_by_tool: true,
+            class: HarvestClass::DeepRock,
+        };
+    }
+
     match class {
         HarvestClass::SoftSoil => {
             let speed_mult = if is_shovel {
                 match tier {
+                    ToolHarvestTier::Crystal => 6.4,
+                    ToolHarvestTier::Gold => 5.8,
                     ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Copper => 4.1,
                     ToolHarvestTier::Stone => 3.8,
                     ToolHarvestTier::Wood => 2.6,
                     ToolHarvestTier::Hand => 1.0,
@@ -200,7 +254,10 @@ pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
         HarvestClass::Wood => {
             if is_axe {
                 let speed_mult = match tier {
+                    ToolHarvestTier::Crystal => 6.4,
+                    ToolHarvestTier::Gold => 5.8,
                     ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Copper => 3.9,
                     ToolHarvestTier::Stone => 3.4,
                     ToolHarvestTier::Wood => 2.1,
                     ToolHarvestTier::Hand => 1.0,
@@ -233,7 +290,10 @@ pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
         HarvestClass::SoftRock => {
             if is_pick {
                 let speed_mult = match tier {
+                    ToolHarvestTier::Crystal => 6.4,
+                    ToolHarvestTier::Gold => 5.8,
                     ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Copper => 3.9,
                     ToolHarvestTier::Stone => 3.2,
                     ToolHarvestTier::Wood => 2.2,
                     ToolHarvestTier::Hand => 1.0,
@@ -266,10 +326,12 @@ pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
         }
         HarvestClass::HardRock => {
             if is_pick && tier >= ToolHarvestTier::Stone {
-                let speed_mult = if tier == ToolHarvestTier::Iron {
-                    4.6
-                } else {
-                    3.2
+                let speed_mult = match tier {
+                    ToolHarvestTier::Crystal => 6.4,
+                    ToolHarvestTier::Gold => 5.8,
+                    ToolHarvestTier::Iron => 4.6,
+                    ToolHarvestTier::Copper => 3.9,
+                    _ => 3.2,
                 };
                 HarvestEval {
                     speed_mult,
@@ -304,10 +366,37 @@ pub fn evaluate_harvest(active_item: Option<usize>, mat: u8) -> HarvestEval {
                 }
             }
         }
+        HarvestClass::DeepRock => {
+            if is_pick && tier >= ToolHarvestTier::Iron {
+                let speed_mult = match tier {
+                    ToolHarvestTier::Crystal => 6.2,
+                    ToolHarvestTier::Gold => 5.2,
+                    _ => 4.0,
+                };
+                HarvestEval {
+                    speed_mult,
+                    can_harvest: true,
+                    wrong_tool_penalty: false,
+                    blocked_by_tool: false,
+                    class,
+                }
+            } else {
+                HarvestEval {
+                    speed_mult: 0.28,
+                    can_harvest: false,
+                    wrong_tool_penalty: true,
+                    blocked_by_tool: true,
+                    class,
+                }
+            }
+        }
         HarvestClass::Foliage => {
             let speed_mult = if is_sword {
                 match tier {
+                    ToolHarvestTier::Crystal => 3.4,
+                    ToolHarvestTier::Gold => 3.1,
                     ToolHarvestTier::Iron => 2.6,
+                    ToolHarvestTier::Copper => 2.4,
                     ToolHarvestTier::Stone => 2.2,
                     ToolHarvestTier::Wood => 1.8,
                     ToolHarvestTier::Hand => 1.3,
@@ -563,6 +652,10 @@ pub fn is_pickaxe_material(mat: u8) -> bool {
             | material::PRISM
             | material::COAL_ORE
             | material::IRON_ORE
+            | material::COPPER_ORE
+            | material::GOLD_ORE
+            | material::CRYSTAL_ORE
+            | material::DEEPSLATE
     )
 }
 
@@ -744,6 +837,11 @@ mod tests {
         assert!(evaluate_harvest(wood_pick, material::IRON_ORE).blocked_by_tool);
         assert!(evaluate_harvest(stone_pick, material::IRON_ORE).can_harvest);
         assert!(evaluate_harvest(iron_pick, material::BASALT).can_harvest);
+        assert!(evaluate_harvest(Some(crate::catalog::ITEM_COPPER_PICKAXE), material::COPPER_ORE).can_harvest);
+        assert!(evaluate_harvest(Some(crate::catalog::ITEM_COPPER_PICKAXE), material::GOLD_ORE).blocked_by_tool);
+        assert!(evaluate_harvest(iron_pick, material::GOLD_ORE).can_harvest);
+        assert!(evaluate_harvest(Some(crate::catalog::ITEM_CRYSTAL_PICKAXE), material::CRYSTAL_ORE).can_harvest);
+        assert!(evaluate_harvest(Some(crate::catalog::ITEM_CRYSTAL_PICKAXE), material::MANTLE_CRUST).blocked_by_tool);
 
         // Balta odunda hızlı, kılıç yapraklarda hızlı
         assert!(evaluate_harvest(iron_axe, material::WOOD).speed_mult > 4.0);

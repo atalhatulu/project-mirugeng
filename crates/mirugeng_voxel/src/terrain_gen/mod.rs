@@ -37,30 +37,6 @@ fn organic_edge_noise(wx: f32, wz: f32, seed: u64) -> f32 {
     (n0 * 0.58 + n1 * 0.28 + n2 * 0.14) * 2.0 - 1.0
 }
 
-/// `STONE` içinde deterministik, seyrek 3B kömür ve demir cevheri damarları üretir.
-#[inline]
-fn maybe_ore_vein(wx: f32, wy: f32, wz: f32, depth: f32, slope: f32, seed: u64) -> Option<u8> {
-    if depth <= 4.5 {
-        return None;
-    }
-    let s = ((seed & 0xFFFF) as f32) * 0.013;
-    // Kömür: daha yaygın, orta boy cepler
-    let coal_n = (wx * 0.21 + s).sin() * (wy * 0.24 - s * 0.7).cos() * (wz * 0.22 + s * 1.1).sin();
-    if coal_n > 0.76 {
-        return Some(material::COAL_ORE);
-    }
-    // Demir: daha nadir, küçük cepler, biraz daha derin veya dik uçurumlarda
-    if depth > 2.2 || slope > 0.95 {
-        let iron_n = (wx * 0.29 - s * 1.3 + 4.1).sin()
-            * (wy * 0.31 + s * 0.9 - 2.3).sin()
-            * (wz * 0.28 - s * 0.5 + 7.7).cos();
-        if iron_n > 0.84 {
-            return Some(material::IRON_ORE);
-        }
-    }
-    None
-}
-
 /// Bir `(cx, cy, cz)` chunk'ını verilen `voxel_m` ölçeğinde üretir (yakın 12.5cm + orta 50cm + uzak 2m).
 pub fn generate_landscape_chunk(
     cx: i32,
@@ -159,9 +135,9 @@ pub fn generate_landscape_chunk_with_seabed_cull(
     if base_y > max_h.max(max_water_y) + sky_margin && !in_sky_band {
         return chunk;
     }
-    // Tamamen katman taşı (bedrock) altındaki chunk'ları sıfır üçgenle doldur
-    if !in_sky_band && base_y + chunk_m <= crate::caves::BEDROCK_TOP_Y_M {
-        return PaddedChunk::new_filled(material::BEDROCK);
+    // Tamamen manto kabuğu altındaki chunk'ları sıfır üçgenle doldur
+    if !in_sky_band && base_y + chunk_m <= crate::caves::MANTLE_CRUST_TOP_Y_M {
+        return PaddedChunk::new_filled(material::MANTLE_CRUST);
     }
     let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
     let underground_skip = is_below_skipped(base_y + chunk_m);
@@ -394,8 +370,8 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                 for ly in min_ly..=max_ly {
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
-                        if crate::caves::is_bedrock(wx, wy, wz, seed) {
-                            chunk.set(lx, ly, lz, material::BEDROCK);
+                        if crate::caves::is_mantle_crust(wx, wy, wz, seed) {
+                            chunk.set(lx, ly, lz, material::MANTLE_CRUST);
                             continue;
                         }
                         if caves_allowed
@@ -711,7 +687,8 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                             mat
                         };
                         let mat = if mat == material::STONE || mat == material::DEEPSLATE {
-                            maybe_ore_vein(wx, wy, wz, depth, slope, seed).unwrap_or(mat)
+                            crate::caves::sample_ore_vein(wx, wy, wz, depth, slope, seed)
+                                .unwrap_or(mat)
                         } else {
                             mat
                         };

@@ -292,7 +292,19 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
         | ItemRole::IronAxe
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
-        | ItemRole::IronSword => return 3.5,
+        | ItemRole::IronSword
+        | ItemRole::CopperAxe
+        | ItemRole::CopperPickaxe
+        | ItemRole::CopperShovel
+        | ItemRole::CopperSword
+        | ItemRole::GoldAxe
+        | ItemRole::GoldPickaxe
+        | ItemRole::GoldShovel
+        | ItemRole::GoldSword
+        | ItemRole::CrystalAxe
+        | ItemRole::CrystalPickaxe
+        | ItemRole::CrystalShovel
+        | ItemRole::CrystalSword => return 3.5,
         ItemRole::ConsumableFood => return 0.25,
         ItemRole::WaterBucket => return 4.0,
         ItemRole::Bow => return 2.2,
@@ -355,12 +367,30 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
             | ItemRole::IronPickaxe
             | ItemRole::IronShovel
             | ItemRole::IronSword
+            | ItemRole::CopperAxe
+            | ItemRole::CopperPickaxe
+            | ItemRole::CopperShovel
+            | ItemRole::CopperSword
+            | ItemRole::GoldAxe
+            | ItemRole::GoldPickaxe
+            | ItemRole::GoldShovel
+            | ItemRole::GoldSword
+            | ItemRole::CrystalAxe
+            | ItemRole::CrystalPickaxe
+            | ItemRole::CrystalShovel
+            | ItemRole::CrystalSword
             | ItemRole::WaterBucket
             | ItemRole::Bow
             | ItemRole::LeatherVest
             | ItemRole::Shield => return 1,
             ItemRole::Standard => {
-                if item_idx == crate::catalog::ITEM_IRON_INGOT
+                if matches!(
+                    item_idx,
+                    crate::catalog::ITEM_IRON_INGOT
+                        | crate::catalog::ITEM_COPPER_INGOT
+                        | crate::catalog::ITEM_GOLD_INGOT
+                        | crate::catalog::ITEM_CRYSTAL_SHARD
+                )
                     || matches!(
                         item_idx,
                         crate::catalog::ITEM_FIBER
@@ -415,6 +445,24 @@ pub fn material_for_item(item_idx: usize) -> u8 {
         | ItemRole::IronSword => {
             return material::IRON_ORE;
         }
+        ItemRole::CopperAxe
+        | ItemRole::CopperPickaxe
+        | ItemRole::CopperShovel
+        | ItemRole::CopperSword => {
+            return material::COPPER_ORE;
+        }
+        ItemRole::GoldAxe
+        | ItemRole::GoldPickaxe
+        | ItemRole::GoldShovel
+        | ItemRole::GoldSword => {
+            return material::GOLD_ORE;
+        }
+        ItemRole::CrystalAxe
+        | ItemRole::CrystalPickaxe
+        | ItemRole::CrystalShovel
+        | ItemRole::CrystalSword => {
+            return material::CRYSTAL_ORE;
+        }
         ItemRole::ConsumableFood => return material::RED_FLOWER,
         ItemRole::WaterBucket => return material::WATER,
         ItemRole::Bow => return material::WOOD,
@@ -459,9 +507,13 @@ pub fn item_for_material(mat: u8) -> Option<usize> {
             .position(|e| matches!(e.kind, CatalogKind::Block(bm) if bm == m))
     };
     match mat {
-        material::AIR | material::WATER => None,
+        material::AIR | material::WATER | material::MANTLE_CRUST => None,
         material::COAL_ORE => Some(crate::catalog::ITEM_COAL),
         material::IRON_ORE => Some(crate::catalog::ITEM_IRON_ORE),
+        material::COPPER_ORE => Some(crate::catalog::ITEM_COPPER_ORE),
+        material::GOLD_ORE => Some(crate::catalog::ITEM_GOLD_ORE),
+        material::CRYSTAL_ORE => Some(crate::catalog::ITEM_CRYSTAL_SHARD),
+        material::DEEPSLATE => find_block(material::BASALT),
         material::RED_FLOWER | material::YELLOW_FLOWER | material::PURPLE_FLOWER => {
             Some(crate::catalog::ITEM_BERRY)
         }
@@ -1070,6 +1122,18 @@ impl InventoryState {
             ItemRole::IronAxe | ItemRole::IronPickaxe | ItemRole::IronShovel | ItemRole::IronSword => {
                 crate::catalog::ITEM_IRON_INGOT
             }
+            ItemRole::CopperAxe
+            | ItemRole::CopperPickaxe
+            | ItemRole::CopperShovel
+            | ItemRole::CopperSword => crate::catalog::ITEM_COPPER_INGOT,
+            ItemRole::GoldAxe
+            | ItemRole::GoldPickaxe
+            | ItemRole::GoldShovel
+            | ItemRole::GoldSword => crate::catalog::ITEM_GOLD_INGOT,
+            ItemRole::CrystalAxe
+            | ItemRole::CrystalPickaxe
+            | ItemRole::CrystalShovel
+            | ItemRole::CrystalSword => crate::catalog::ITEM_CRYSTAL_SHARD,
             _ => return Err(None),
         };
         if !self.remove_item(mat, 1) {
@@ -1963,6 +2027,18 @@ fn draw_craft_tab(
             ItemRole::IronPickaxe => "DEMIR KAZMA (KAYA 4.6X)",
             ItemRole::IronShovel => "DEMIR KUREK (GENIS KAZI 2.0M)",
             ItemRole::IronSword => "DEMIR KILIC (GUCLU SILAH)",
+            ItemRole::CopperAxe => "BAKIR BALTA (ODUN 3.9X)",
+            ItemRole::CopperPickaxe => "BAKIR KAZMA (KAYA 3.9X)",
+            ItemRole::CopperShovel => "BAKIR KUREK (GENIS KAZI 1.8M)",
+            ItemRole::CopperSword => "BAKIR KILIC (BAKIR SILAH)",
+            ItemRole::GoldAxe => "ALTIN BALTA (ODUN 5.8X)",
+            ItemRole::GoldPickaxe => "ALTIN KAZMA (KAYA 5.8X)",
+            ItemRole::GoldShovel => "ALTIN KUREK (GENIS KAZI 2.2M)",
+            ItemRole::GoldSword => "ALTIN KILIC (ALTIN SILAH)",
+            ItemRole::CrystalAxe => "KRISTAL BALTA (ODUN 6.4X)",
+            ItemRole::CrystalPickaxe => "KRISTAL KAZMA (KAYA 6.4X)",
+            ItemRole::CrystalShovel => "KRISTAL KUREK (GENIS KAZI 2.5M)",
+            ItemRole::CrystalSword => "KRISTAL KILIC (UST SILAH)",
             ItemRole::ConsumableFood => "YIYECEK (ACLIK / CAN)",
             ItemRole::WaterBucket => "SU DOK (SINIRLI AKIS)",
             ItemRole::Bandage => "BANDAJ (+25 CAN)",

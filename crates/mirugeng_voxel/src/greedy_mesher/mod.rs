@@ -335,7 +335,17 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::TREE_WILLOW_BRANCH => [58, 50, 44, 0],
         material::COAL_ORE => [46, 48, 52, 0],  // koyu kömür benekli arduvaz
         material::IRON_ORE => [118, 96, 84, 0], // sıcak pas/gümüş benekli demir cevheri
-        material::BEDROCK => [26, 26, 30, 0],   // kırılmaz derin katman taşı
+        material::COPPER_ORE => [166, 98, 62, 0], // sıcak bakır damarı
+        material::GOLD_ORE => [212, 174, 58, 0],  // metalik altın damarı
+        material::CRYSTAL_ORE => [96, 214, 232, 2], // parlayan derin kristal cevheri (emissive)
+        material::MANTLE_CRUST => {
+            let band = ((world_y_m * 0.15).floor() as i32).rem_euclid(3);
+            match band {
+                0 => [28, 22, 24, 0],
+                1 => [36, 24, 22, 0],
+                _ => [24, 20, 26, 0],
+            }
+        }
         material::DEEPSLATE => {
             let band = ((world_y_m * 0.10).floor() as i32).rem_euclid(4);
             match band {
@@ -678,6 +688,8 @@ fn greedy_mesh_chunk_with_scratch(
                         (((wy_m * 0.09).floor() as i32).rem_euclid(6) as u32) + 1
                     } else if mat == material::DEEPSLATE {
                         (((wy_m * 0.10).floor() as i32).rem_euclid(4) as u32) + 1
+                    } else if mat == material::MANTLE_CRUST {
+                        (((wy_m * 0.15).floor() as i32).rem_euclid(3) as u32) + 1
                     } else {
                         0
                     };

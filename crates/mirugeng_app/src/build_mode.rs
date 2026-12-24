@@ -8,7 +8,7 @@ use crate::{MirugengApp, CARVE_BOX_SIZES_M};
 
 pub const BUILD_UNDO_CAP: usize = 24;
 
-pub const BUILD_MATERIALS: [u8; 14] = [
+pub const BUILD_MATERIALS: [u8; 18] = [
     material::STONE,
     material::WOOD,
     material::RED_SANDSTONE,
@@ -23,6 +23,10 @@ pub const BUILD_MATERIALS: [u8; 14] = [
     material::PRISM,
     material::COAL_ORE,
     material::IRON_ORE,
+    material::COPPER_ORE,
+    material::GOLD_ORE,
+    material::CRYSTAL_ORE,
+    material::DEEPSLATE,
 ];
 
 /// Ekili ekinlerin büyüme evrelerini kendi 6.25 cm mikro-voksel tür slotlarına (`81..=83`) yazar.

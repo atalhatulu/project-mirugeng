@@ -9,10 +9,13 @@ use mirugeng_render::flora::{
 use mirugeng_voxel::material;
 
 use crate::catalog::{
-    ITEM_BERRY, ITEM_CAMPFIRE, ITEM_COAL, ITEM_COOKED_FOOD, ITEM_IRON_AXE, ITEM_IRON_ORE,
-    ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD, ITEM_RAW_MEAT, ITEM_STONE_AXE,
-    ITEM_STONE_PICKAXE, ITEM_STONE_SHOVEL, ITEM_STONE_SWORD, ITEM_WOOD_AXE, ITEM_WOOD_PICKAXE,
-    ITEM_WOOD_SHOVEL, ITEM_WOOD_SWORD,
+    ITEM_BERRY, ITEM_CAMPFIRE, ITEM_COAL, ITEM_COOKED_FOOD, ITEM_COPPER_AXE, ITEM_COPPER_ORE,
+    ITEM_COPPER_PICKAXE, ITEM_COPPER_SHOVEL, ITEM_COPPER_SWORD, ITEM_CRYSTAL_AXE,
+    ITEM_CRYSTAL_PICKAXE, ITEM_CRYSTAL_SHARD, ITEM_CRYSTAL_SHOVEL, ITEM_CRYSTAL_SWORD,
+    ITEM_GOLD_AXE, ITEM_GOLD_ORE, ITEM_GOLD_PICKAXE, ITEM_GOLD_SHOVEL, ITEM_GOLD_SWORD,
+    ITEM_IRON_AXE, ITEM_IRON_ORE, ITEM_IRON_PICKAXE, ITEM_IRON_SHOVEL, ITEM_IRON_SWORD,
+    ITEM_RAW_MEAT, ITEM_STONE_AXE, ITEM_STONE_PICKAXE, ITEM_STONE_SHOVEL, ITEM_STONE_SWORD,
+    ITEM_WOOD_AXE, ITEM_WOOD_PICKAXE, ITEM_WOOD_SHOVEL, ITEM_WOOD_SWORD,
 };
 
 const SPECIES_DROP_PICKAXE: usize = 69;
@@ -61,16 +64,48 @@ pub(super) struct ItemDrop {
 /// Yerdeki eşyayı (`item` + `mat`) uygun 3B drop flora slotuna yönlendirir.
 /// Önce spesifik eşya rolleri (alet, yiyecek, meşale/kamp ateşi), ardından blok/malzeme türü kontrol edilir.
 pub fn drop_species_for_item(item: usize, mat: u8) -> usize {
-    if matches!(item, ITEM_WOOD_PICKAXE | ITEM_STONE_PICKAXE | ITEM_IRON_PICKAXE) {
+    if matches!(
+        item,
+        ITEM_WOOD_PICKAXE
+            | ITEM_STONE_PICKAXE
+            | ITEM_COPPER_PICKAXE
+            | ITEM_IRON_PICKAXE
+            | ITEM_GOLD_PICKAXE
+            | ITEM_CRYSTAL_PICKAXE
+    ) {
         return SPECIES_DROP_PICKAXE;
     }
-    if matches!(item, ITEM_WOOD_SWORD | ITEM_STONE_SWORD | ITEM_IRON_SWORD) {
+    if matches!(
+        item,
+        ITEM_WOOD_SWORD
+            | ITEM_STONE_SWORD
+            | ITEM_COPPER_SWORD
+            | ITEM_IRON_SWORD
+            | ITEM_GOLD_SWORD
+            | ITEM_CRYSTAL_SWORD
+    ) {
         return SPECIES_DROP_SWORD;
     }
-    if matches!(item, ITEM_WOOD_SHOVEL | ITEM_STONE_SHOVEL | ITEM_IRON_SHOVEL) {
+    if matches!(
+        item,
+        ITEM_WOOD_SHOVEL
+            | ITEM_STONE_SHOVEL
+            | ITEM_COPPER_SHOVEL
+            | ITEM_IRON_SHOVEL
+            | ITEM_GOLD_SHOVEL
+            | ITEM_CRYSTAL_SHOVEL
+    ) {
         return SPECIES_DROP_SHOVEL;
     }
-    if matches!(item, 0 | ITEM_WOOD_AXE | ITEM_STONE_AXE | ITEM_IRON_AXE) {
+    if matches!(
+        item,
+        0 | ITEM_WOOD_AXE
+            | ITEM_STONE_AXE
+            | ITEM_COPPER_AXE
+            | ITEM_IRON_AXE
+            | ITEM_GOLD_AXE
+            | ITEM_CRYSTAL_AXE
+    ) {
         return SPECIES_DROP_TOOL;
     }
     if matches!(item, ITEM_RAW_MEAT | ITEM_COOKED_FOOD) {
@@ -93,18 +128,24 @@ pub fn drop_species_for_item(item: usize, mat: u8) -> usize {
     {
         return SPECIES_DROP_LOG;
     }
-    if matches!(item, 1 | 3 | 4 | ITEM_COAL | ITEM_IRON_ORE)
-        || matches!(
-            mat,
-            material::STONE
-                | material::BASALT
-                | material::RED_SANDSTONE
-                | material::COAL_ORE
-                | material::IRON_ORE
-                | material::MOSS_STONE
-                | material::WET_GRAVEL
-        )
-    {
+    if matches!(
+        item,
+        1 | 3 | 4 | ITEM_COAL | ITEM_IRON_ORE | ITEM_COPPER_ORE | ITEM_GOLD_ORE | ITEM_CRYSTAL_SHARD
+    ) || matches!(
+        mat,
+        material::STONE
+            | material::BASALT
+            | material::DEEPSLATE
+            | material::MANTLE_CRUST
+            | material::RED_SANDSTONE
+            | material::COAL_ORE
+            | material::IRON_ORE
+            | material::COPPER_ORE
+            | material::GOLD_ORE
+            | material::CRYSTAL_ORE
+            | material::MOSS_STONE
+            | material::WET_GRAVEL
+    ) {
         return SPECIES_DROP_STONE;
     }
     SPECIES_DROP_BLOCK
@@ -953,6 +994,11 @@ fn material_debris_color(mat: u8) -> [f32; 3] {
         material::STONE | material::WET_GRAVEL => [0.46, 0.48, 0.50],
         material::COAL_ORE => [0.16, 0.17, 0.19],
         material::IRON_ORE => [0.58, 0.48, 0.42],
+        material::COPPER_ORE => [0.76, 0.42, 0.25],
+        material::GOLD_ORE => [0.85, 0.68, 0.22],
+        material::CRYSTAL_ORE => [0.36, 0.84, 0.92],
+        material::DEEPSLATE => [0.20, 0.22, 0.26],
+        material::MANTLE_CRUST => [0.14, 0.10, 0.12],
         material::MOSS_STONE => [0.36, 0.43, 0.35],
         material::BASALT => [0.24, 0.26, 0.29],
         material::SAND => [0.68, 0.64, 0.54],

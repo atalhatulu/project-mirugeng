@@ -1,4 +1,4 @@
-//! Katman -1: Yeraltı kaya katmanları, katman taşı (bedrock) ve 3B mağara ağları.
+//! Katman -1: Yeraltı kaya katmanları, manto kabuğu ve 3B mağara ağları.
 //!
 //! Derinlik bantları deniz seviyesine (`LANDSCAPE_WATER_Y_M = 0.0`) göre sabitlenir;
 //! yüzey mağara ağızları ise yerel `surf_h` değerine göre göreceli açılır. Böylece
@@ -7,8 +7,8 @@
 use crate::material;
 use crate::terrain_noise::vnoise2;
 
-/// Katman taşı (bedrock) tavan yüksekliği (metre, deniz seviyesi = 0.0 m).
-pub const BEDROCK_TOP_Y_M: f32 = -128.0;
+/// Gezegen manto kabuğu tavan yüksekliği (metre, deniz seviyesi = 0.0 m).
+pub const MANTLE_CRUST_TOP_Y_M: f32 = -128.0;
 /// Üst taştan derin kayrağa (`DEEPSLATE`) geçiş derinliği (metre).
 pub const DEEPSLATE_START_Y_M: f32 = -42.0;
 /// Kazı ve inşa işlemlerinin inebileceği en alt `12.5 cm` voksel Y indeksi (`-128.0 / 0.125`).
@@ -65,24 +65,24 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Verilen dünya koordinatı katman taşı (bedrock) bölgesinde mi?
+/// Verilen dünya koordinatı kırılmaz manto kabuğu bölgesinde mi?
 #[inline]
-pub fn is_bedrock(wx: f32, wy: f32, wz: f32, seed: u64) -> bool {
-    if wy <= BEDROCK_TOP_Y_M {
+pub fn is_mantle_crust(wx: f32, wy: f32, wz: f32, seed: u64) -> bool {
+    if wy <= MANTLE_CRUST_TOP_Y_M {
         return true;
     }
-    if wy >= BEDROCK_TOP_Y_M + 3.0 {
+    if wy >= MANTLE_CRUST_TOP_Y_M + 3.0 {
         return false;
     }
     let n = vnoise2(wx * 0.18, wz * 0.18, seed ^ 0xBED0_1001);
-    wy <= BEDROCK_TOP_Y_M + n * 3.0
+    wy <= MANTLE_CRUST_TOP_Y_M + n * 3.0
 }
 
-/// Yeraltı ana kaya malzemesini döndürür (`BEDROCK`, `DEEPSLATE` veya `STONE`).
+/// Yeraltı ana kaya malzemesini döndürür (`MANTLE_CRUST`, `DEEPSLATE` veya `STONE`).
 #[inline]
 pub fn underground_rock_material(wx: f32, wy: f32, wz: f32, seed: u64) -> u8 {
-    if is_bedrock(wx, wy, wz, seed) {
-        return material::BEDROCK;
+    if is_mantle_crust(wx, wy, wz, seed) {
+        return material::MANTLE_CRUST;
     }
     let n = vnoise2(wx * 0.04, wz * 0.04, seed ^ 0xD339_2002) * 2.0 - 1.0;
     let transition_y = DEEPSLATE_START_Y_M + n * 5.0;
@@ -91,6 +91,57 @@ pub fn underground_rock_material(wx: f32, wy: f32, wz: f32, seed: u64) -> u8 {
     } else {
         material::STONE
     }
+}
+
+/// Deniz seviyesine (`wy = 0.0 m`) sabitlenmiş 3B cevher damarı örneklemesi.
+#[inline]
+pub fn sample_ore_vein(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    depth: f32,
+    slope: f32,
+    seed: u64,
+) -> Option<u8> {
+    if wy <= MANTLE_CRUST_TOP_Y_M + 2.5 || (depth <= 3.5 && slope <= 0.95) {
+        return None;
+    }
+    // 1. Derin Kristal: yalnızca derin kayrak / manto üstü (-124 .. -60 m)
+    if wy <= -60.0 && wy >= -124.0 && depth > 8.0 {
+        let n = vnoise3(wx * 0.16, wy * 0.16, wz * 0.16, seed ^ 0xC115_7A10);
+        if n > 0.69 {
+            return Some(material::CRYSTAL_ORE);
+        }
+    }
+    // 2. Altın: derin metal damarları (-115 .. -24 m)
+    if wy <= -24.0 && wy >= -115.0 && depth > 6.0 {
+        let n = vnoise3(wx * 0.15, wy * 0.15, wz * 0.15, seed ^ 0x601D_0E01);
+        if n > 0.66 {
+            return Some(material::GOLD_ORE);
+        }
+    }
+    // 3. Demir: orta derinlik (-90 .. +40 m)
+    if wy <= 40.0 && wy >= -90.0 && (depth > 3.5 || slope > 0.95) {
+        let n = vnoise3(wx * 0.14, wy * 0.14, wz * 0.14, seed ^ 0x1A04_0E02);
+        if n > 0.62 {
+            return Some(material::IRON_ORE);
+        }
+    }
+    // 4. Bakır: bol üst-orta maden (-45 .. +65 m)
+    if wy <= 65.0 && wy >= -45.0 {
+        let n = vnoise3(wx * 0.13, wy * 0.13, wz * 0.13, seed ^ 0xC099_0E03);
+        if n > 0.58 {
+            return Some(material::COPPER_ORE);
+        }
+    }
+    // 5. Kömür: yaygın yakıt cevheri (-60 .. +180 m)
+    if wy <= 180.0 && wy >= -60.0 {
+        let n = vnoise3(wx * 0.11, wy * 0.11, wz * 0.11, seed ^ 0xC0A1_0E04);
+        if n > 0.56 {
+            return Some(material::COAL_ORE);
+        }
+    }
+    None
 }
 
 /// 3B tünel (spaghetti) + derin salon (cheese) mağara boşluğu sorgusu.
@@ -103,8 +154,8 @@ pub fn is_cave_air(
     local_water_y: f32,
     seed: u64,
 ) -> bool {
-    // 1. Katman taşı zonu asla oyulmaz.
-    if wy <= BEDROCK_TOP_Y_M + 2.5 || wy > surf_h {
+    // 1. Manto kabuğu zonu asla oyulmaz.
+    if wy <= MANTLE_CRUST_TOP_Y_M + 2.5 || wy > surf_h {
         return false;
     }
     // 2. Deniz ve nehir tabanı çatısı korunur (sular mağaraya dolmasın).
@@ -140,7 +191,7 @@ pub fn is_cave_air(
     } else {
         smoothstep(3.5, 11.5, depth)
     };
-    let floor_fade = smoothstep(BEDROCK_TOP_Y_M + 2.5, BEDROCK_TOP_Y_M + 10.0, wy);
+    let floor_fade = smoothstep(MANTLE_CRUST_TOP_Y_M + 2.5, MANTLE_CRUST_TOP_Y_M + 10.0, wy);
     let thresh = base_thresh * surface_fade * floor_fade;
     if tunnel_r2 < thresh {
         return true;
@@ -151,7 +202,7 @@ pub fn is_cave_air(
         let ch = vnoise3(wx * 0.011, wy * 0.016, wz * 0.011, seed ^ 0xC4E5_3303);
         let detail = vnoise3(wx * 0.035, wy * 0.040, wz * 0.035, seed ^ 0xC4E5_4404) * 0.14;
         let top_fade = 1.0 - smoothstep(-32.0, -18.0, wy);
-        let bot_fade = smoothstep(BEDROCK_TOP_Y_M + 4.0, BEDROCK_TOP_Y_M + 18.0, wy);
+        let bot_fade = smoothstep(MANTLE_CRUST_TOP_Y_M + 4.0, MANTLE_CRUST_TOP_Y_M + 18.0, wy);
         let chamber_val = (ch + detail) * top_fade * bot_fade;
         if chamber_val > 0.64 {
             return true;
@@ -166,20 +217,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_bedrock_floor_is_solid_and_never_carved() {
+    fn test_mantle_crust_floor_is_solid_and_never_carved() {
         let seed = 421_337u64;
         for i in -4..=4 {
             let wx = i as f32 * 17.5;
             let wz = i as f32 * -13.2;
-            assert!(is_bedrock(wx, BEDROCK_TOP_Y_M, wz, seed));
-            assert!(is_bedrock(wx, BEDROCK_TOP_Y_M - 8.0, wz, seed));
+            assert!(is_mantle_crust(wx, MANTLE_CRUST_TOP_Y_M, wz, seed));
+            assert!(is_mantle_crust(wx, MANTLE_CRUST_TOP_Y_M - 8.0, wz, seed));
             assert_eq!(
-                underground_rock_material(wx, BEDROCK_TOP_Y_M - 1.0, wz, seed),
-                material::BEDROCK
+                underground_rock_material(wx, MANTLE_CRUST_TOP_Y_M - 1.0, wz, seed),
+                material::MANTLE_CRUST
             );
-            assert!(!is_cave_air(wx, BEDROCK_TOP_Y_M, wz, 40.0, 0.0, seed));
-            assert!(!is_cave_air(wx, BEDROCK_TOP_Y_M + 2.0, wz, 40.0, 0.0, seed));
+            assert!(!is_cave_air(wx, MANTLE_CRUST_TOP_Y_M, wz, 40.0, 0.0, seed));
+            assert!(!is_cave_air(wx, MANTLE_CRUST_TOP_Y_M + 2.0, wz, 40.0, 0.0, seed));
         }
+    }
+
+    #[test]
+    fn test_ore_veins_respect_sea_level_depth_bands() {
+        let seed = 421_337u64;
+        let mut seen_crystal = false;
+        let mut seen_gold = false;
+        let mut seen_iron = false;
+        let mut seen_copper = false;
+        let mut seen_coal = false;
+        for iz in 0..24 {
+            for ix in 0..24 {
+                let wx = ix as f32 * 4.3;
+                let wz = iz as f32 * 4.7;
+                // Yüzeyde (y = 0) derin cevherler (kristal / altın) asla çıkmamalı.
+                let shallow = sample_ore_vein(wx, 0.0, wz, 15.0, 0.2, seed);
+                assert_ne!(shallow, Some(material::CRYSTAL_ORE));
+                assert_ne!(shallow, Some(material::GOLD_ORE));
+                let high = sample_ore_vein(wx, 10.0, wz, 15.0, 0.2, seed);
+                assert_ne!(high, Some(material::GOLD_ORE));
+                assert_ne!(high, Some(material::CRYSTAL_ORE));
+                for wy in [-95.0f32, -80.0, -50.0, -30.0, -10.0, 20.0] {
+                    match sample_ore_vein(wx, wy, wz, 25.0, 0.3, seed) {
+                        Some(material::CRYSTAL_ORE) => seen_crystal = true,
+                        Some(material::GOLD_ORE) => seen_gold = true,
+                        Some(material::IRON_ORE) => seen_iron = true,
+                        Some(material::COPPER_ORE) => seen_copper = true,
+                        Some(material::COAL_ORE) => seen_coal = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(seen_crystal && seen_gold && seen_iron && seen_copper && seen_coal);
     }
 
     #[test]

@@ -365,8 +365,10 @@ impl MirugengApp {
             }
         }
         let damage = match self.inventory.active_stack().map(|s| s.item) {
+            Some(crate::catalog::ITEM_CRYSTAL_SWORD) => 6,
+            Some(crate::catalog::ITEM_GOLD_SWORD) => 5,
             Some(crate::catalog::ITEM_IRON_SWORD) => 4,
-            Some(crate::catalog::ITEM_STONE_SWORD) => 3,
+            Some(crate::catalog::ITEM_COPPER_SWORD | crate::catalog::ITEM_STONE_SWORD) => 3,
             Some(crate::catalog::ITEM_WOOD_SWORD | crate::catalog::ITEM_STONE_AXE) => 2,
             _ => 1,
         };

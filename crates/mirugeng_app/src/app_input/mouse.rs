@@ -370,7 +370,10 @@ impl MirugengApp {
                                                 crate::catalog::CATALOG_ITEMS[s.item].role,
                                                 crate::catalog::ItemRole::WoodSword
                                                     | crate::catalog::ItemRole::StoneSword
+                                                    | crate::catalog::ItemRole::CopperSword
                                                     | crate::catalog::ItemRole::IronSword
+                                                    | crate::catalog::ItemRole::GoldSword
+                                                    | crate::catalog::ItemRole::CrystalSword
                                             )
                                         });
                                         if is_sword {
@@ -407,7 +410,10 @@ impl MirugengApp {
                                                 crate::catalog::CATALOG_ITEMS[s.item].role,
                                                 crate::catalog::ItemRole::WoodSword
                                                     | crate::catalog::ItemRole::StoneSword
+                                                    | crate::catalog::ItemRole::CopperSword
                                                     | crate::catalog::ItemRole::IronSword
+                                                    | crate::catalog::ItemRole::GoldSword
+                                                    | crate::catalog::ItemRole::CrystalSword
                                             )
                                         });
                                         if is_sword && self.swing_anim_t <= 0.0 {

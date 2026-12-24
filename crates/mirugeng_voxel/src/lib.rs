@@ -14,8 +14,8 @@ pub mod terrain_gen;
 pub mod terrain_noise;
 
 pub use caves::{
-    is_bedrock, is_cave_air, underground_rock_material, BEDROCK_TOP_Y_M, DEEPSLATE_START_Y_M,
-    MIN_EDITABLE_VOX_Y,
+    is_cave_air, is_mantle_crust, sample_ore_vein, underground_rock_material, DEEPSLATE_START_Y_M,
+    MANTLE_CRUST_TOP_Y_M, MIN_EDITABLE_VOX_Y,
 };
 
 pub use editable_world::{
@@ -111,8 +111,11 @@ pub mod material {
     pub const TREE_WILLOW_BRANCH: u8 = 49;
     pub const COAL_ORE: u8 = 50;
     pub const IRON_ORE: u8 = 51;
-    pub const BEDROCK: u8 = 52;
+    pub const MANTLE_CRUST: u8 = 52;
     pub const DEEPSLATE: u8 = 53;
+    pub const COPPER_ORE: u8 = 54;
+    pub const GOLD_ORE: u8 = 55;
+    pub const CRYSTAL_ORE: u8 = 56;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,7 +151,7 @@ pub mod material {
                 hardness: 7.8,
                 toughness: 2.1,
             },
-            BEDROCK => MaterialProps {
+            MANTLE_CRUST => MaterialProps {
                 density_kg_m3: 4200.0,
                 hardness: 100.0,
                 toughness: 100.0,
@@ -157,6 +160,21 @@ pub mod material {
                 density_kg_m3: 3050.0,
                 hardness: 8.6,
                 toughness: 2.4,
+            },
+            COPPER_ORE => MaterialProps {
+                density_kg_m3: 3200.0,
+                hardness: 7.4,
+                toughness: 1.9,
+            },
+            GOLD_ORE => MaterialProps {
+                density_kg_m3: 3900.0,
+                hardness: 8.2,
+                toughness: 2.2,
+            },
+            CRYSTAL_ORE => MaterialProps {
+                density_kg_m3: 3100.0,
+                hardness: 9.0,
+                toughness: 2.6,
             },
             RED_SANDSTONE => MaterialProps {
                 density_kg_m3: 2250.0,
@@ -306,8 +324,11 @@ pub mod material {
             STONE | MOSS_STONE => "TAS",
             COAL_ORE => "KOMUR",
             IRON_ORE => "DEMIR",
-            BEDROCK => "KATMAN TASI",
+            MANTLE_CRUST => "MANTO KABUGU",
             DEEPSLATE => "DERIN KAYRAK",
+            COPPER_ORE => "BAKIR",
+            GOLD_ORE => "ALTIN",
+            CRYSTAL_ORE => "KRISTAL",
             BASALT => "BAZALT",
             RED_SANDSTONE => "KUMTASI",
             SAND | VOLCANIC_SAND => "KUM",
@@ -383,8 +404,11 @@ pub mod material {
             TREE_WILLOW_BRANCH => "TREE_WILLOW_BRANCH",
             COAL_ORE => "COAL_ORE",
             IRON_ORE => "IRON_ORE",
-            BEDROCK => "BEDROCK",
+            MANTLE_CRUST => "MANTLE_CRUST",
             DEEPSLATE => "DEEPSLATE",
+            COPPER_ORE => "COPPER_ORE",
+            GOLD_ORE => "GOLD_ORE",
+            CRYSTAL_ORE => "CRYSTAL_ORE",
             _ => "UNKNOWN",
         }
     }

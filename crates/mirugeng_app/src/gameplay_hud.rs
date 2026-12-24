@@ -351,7 +351,16 @@ pub fn survival_starter_checklist_5(
         || inv.count_item(crate::catalog::ITEM_STONE_SWORD) > 0
         || inv.count_item(crate::catalog::ITEM_IRON_AXE) > 0
         || inv.count_item(crate::catalog::ITEM_IRON_PICKAXE) > 0
-        || inv.count_item(crate::catalog::ITEM_IRON_SWORD) > 0;
+        || inv.count_item(crate::catalog::ITEM_IRON_SWORD) > 0
+        || inv.count_item(crate::catalog::ITEM_COPPER_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_COPPER_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_COPPER_SWORD) > 0
+        || inv.count_item(crate::catalog::ITEM_GOLD_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_GOLD_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_GOLD_SWORD) > 0
+        || inv.count_item(crate::catalog::ITEM_CRYSTAL_AXE) > 0
+        || inv.count_item(crate::catalog::ITEM_CRYSTAL_PICKAXE) > 0
+        || inv.count_item(crate::catalog::ITEM_CRYSTAL_SWORD) > 0;
     let has_stone = inv.count_item(1) > 0;
     let has_shelter = has_placed_bed
         || has_placed_fire
