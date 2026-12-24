@@ -46,6 +46,10 @@
             if (n.y < -0.5 && !cam_in_water) {
                 discard;
             }
+            // Su altındayken deniz seviyesi altındaki dikey chunk/LOD su ek yüzlerini (şeffaf perde artefaktını) gizle.
+            if (cam_in_water && abs(n.y) < 0.45 && v_world_pos.y <= SEA_LEVEL_Y + 0.05) {
+                discard;
+            }
             bool is_waterfall = abs(n.y) < 0.45;
             vec2 wp = v_world_pos.xz;
             vec2 wind_v = scene.wind_params.xy;

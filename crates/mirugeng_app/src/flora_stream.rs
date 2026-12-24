@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 use glam::Vec3;
 use mirugeng_render::flora::{
     FloraInstance, FLORA_SPECIES_COUNT, PROP_LOG_VARIANTS, PROP_MUSHROOM_VARIANTS,
-    PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_FLOWER, SPECIES_GRASS,
-    SPECIES_LILYPAD, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_CACTUS_BASE,
+    PROP_ROCK_VARIANTS, SPECIES_BOULDER, SPECIES_BUSH, SPECIES_CORAL, SPECIES_FLOWER, SPECIES_GRASS,
+    SPECIES_KELP, SPECIES_LILYPAD, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_CACTUS_BASE,
     SPECIES_PROP_LOG_BASE, SPECIES_PROP_MUSHROOM_BASE, SPECIES_PROP_ROCK_BASE, SPECIES_TREE_BASE,
     SPECIES_TULIP_CLUSTER, TREE_LOD_COUNT,
 };
@@ -219,7 +219,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            let blue_grove = smooth_noise2(wx * 0.0058 + 19.2, wz * 0.0058 - 11.4, seed ^ 0xB1AC);
+            let _blue_grove = smooth_noise2(wx * 0.0058 + 19.2, wz * 0.0058 - 11.4, seed ^ 0xB1AC);
 
             let r_kind = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
             let r_var = ((h0 >> 48) as usize) % 6;
@@ -696,7 +696,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            if h < LANDSCAPE_WATER_Y_M - 3.2 || h > 132.0 {
+            if h < LANDSCAPE_WATER_Y_M - 16.0 || h > 132.0 {
                 continue;
             }
             let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
@@ -710,10 +710,10 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 continue;
             }
 
-            // Göl ve durgun sığ sular üzerinde nilüfer / lotus kümeleri
+            // Göl ve deniz içi: yüzey nilüferleri + uzun sallanan yosun ormanları (`SPECIES_KELP`) + renkli mercanlar (`SPECIES_CORAL`)
             if h < LANDSCAPE_WATER_Y_M - 0.20 {
                 let depth = LANDSCAPE_WATER_Y_M - h;
-                if depth <= 2.6 {
+                if depth <= 2.6 && !matches!(biome, BiomeId::Tundra | BiomeId::Desert) {
                     let lily_patch = smooth_noise2(wx * 0.055 - 4.3, wz * 0.055 + 6.7, seed ^ 0x1117);
                     let lily_prob = if matches!(biome, BiomeId::Swamp) { 0.48 } else { 0.26 };
                     if lily_patch > 0.58 && r1 < lily_prob {
@@ -728,6 +728,48 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                             FloraInstance {
                                 pos_scale: [wx, LANDSCAPE_WATER_Y_M, wz, 1.0],
                                 rot_color: [yaw, lr, lg, lb],
+                            },
+                        ));
+                    }
+                }
+                if depth >= 0.85 && depth <= 15.0 {
+                    let kelp_patch =
+                        smooth_noise2(wx * 0.035 + 7.1, wz * 0.035 - 5.3, seed ^ 0x4E1B);
+                    let coral_patch =
+                        smooth_noise2(wx * 0.048 - 9.2, wz * 0.048 + 4.8, seed ^ 0xC04A);
+                    if kelp_patch > 0.44 && r1 < 0.62 {
+                        let max_scale = ((depth - 0.35) / 1.25).clamp(0.7, 2.2);
+                        let k_scale = (1.0 + r0 * 1.35).min(max_scale);
+                        out.entries.push((
+                            SPECIES_KELP,
+                            FloraInstance {
+                                pos_scale: [wx, h - 0.0625, wz, k_scale],
+                                rot_color: [
+                                    yaw,
+                                    0.74 + r1 * 0.20,
+                                    0.92 + r0 * 0.18,
+                                    0.72 + r1 * 0.18,
+                                ],
+                            },
+                        ));
+                    } else if depth >= 1.2
+                        && depth <= 10.0
+                        && !matches!(biome, BiomeId::Tundra)
+                        && coral_patch > 0.62
+                        && r1 >= 0.62
+                        && r1 < 0.86
+                    {
+                        let (cr, cg, cb) = match (h0 >> 24) & 3 {
+                            0 => (0.98, 0.46, 0.56), // Mercan pembe
+                            1 => (0.98, 0.64, 0.26), // Sıcak turuncu
+                            2 => (0.78, 0.48, 0.96), // Menekşe
+                            _ => (0.36, 0.88, 0.86), // Turkuaz mercan
+                        };
+                        out.entries.push((
+                            SPECIES_CORAL,
+                            FloraInstance {
+                                pos_scale: [wx, h - 0.0625, wz, 1.0],
+                                rot_color: [yaw, cr, cg, cb],
                             },
                         ));
                     }

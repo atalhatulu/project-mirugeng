@@ -22,7 +22,7 @@ pub const LIGHT_NO_LUNGE_RADIUS_M: f32 = 5.0;
 pub const HIT_FLASH_DURATION_S: f32 = 0.18;
 
 const MAX_LAND_ANIMALS: usize = 18;
-const MAX_FISH: usize = 24;
+const MAX_FISH: usize = 36;
 const MAX_WOLVES: usize = 4;
 const MAX_GOLEMS: usize = 2;
 const MAX_TUNDRA_WOLVES: usize = 6;
@@ -459,22 +459,14 @@ impl WildlifeSystem {
             land_count += 1;
         }
 
-        // 2. Fish in the main island lake or nearby deep water.
-        let bp = IslandBlueprint::from_seed(seed);
-        let (lk_x, lk_z) = bp.to_world(bp.lake.0, bp.lake.1);
-        let lake_r = bp.lake.2.max(18.0);
+        // 2. Fish in water around the player (rivers, lakes, and open sea).
         let mut f_attempts = 0usize;
-        while fish_count < MAX_FISH && f_attempts < 200 {
+        while fish_count < MAX_FISH && f_attempts < 240 {
             f_attempts += 1;
-            let (base_x, base_z, max_r) = if f_attempts < 120 {
-                (lk_x, lk_z, lake_r * 0.85)
-            } else {
-                (center.x, center.z, 75.0)
-            };
             let ang = self.next_f32() * std::f32::consts::TAU;
-            let dist = self.next_f32() * max_r;
-            let wx = base_x + ang.cos() * dist;
-            let wz = base_z + ang.sin() * dist;
+            let dist = 6.0 + self.next_f32() * 52.0;
+            let wx = center.x + ang.cos() * dist;
+            let wz = center.z + ang.sin() * dist;
             let h = sample_landscape_height_m(wx, wz, seed);
             let depth = LANDSCAPE_WATER_Y_M - h;
             if depth <= 0.7 {
