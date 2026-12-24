@@ -470,6 +470,11 @@ void main() {
         base_tint_rgb = vec3(0.92, 0.86, 0.78);
     }
     v_color = base_tint_rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
+    if (!is_placed_obj && !is_item_drop && inst_rot_color.w > 1.15 && in_color_tint.a > 0.1) {
+        float frost = clamp((inst_rot_color.w - 1.15) * 2.2, 0.0, 0.88);
+        vec3 snow_tint = vec3(0.84, 0.90, 0.96) * (0.92 + 0.14 * inst_rnd);
+        v_color = mix(clamp(v_color, 0.0, 1.0), snow_tint, frost * clamp(in_color_tint.a, 0.0, 1.0));
+    }
     if (is_atomic_tree && abs(scene.planet_seed_params.z - 1.0) < 0.25) {
         // V (LOD Hata Ayıklama) modunda her ağaç kendi LOD renginde + voksel ızgarasıyla görünür
         vec3 lod_dbg = (pc.cascade_pad.z == 1u) ? vec3(0.16, 0.90, 0.42)

@@ -268,7 +268,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             } else if matches!(biome, BiomeId::Taiga) {
                 (tint_r * 0.86, tint_g * 0.96, tint_b * 0.94)
             } else if matches!(biome, BiomeId::Tundra) {
-                (1.18 + r_fine * 0.14, 1.26 + r_fine * 0.14, 1.36 + r_fine * 0.14)
+                (1.10, 1.16, 1.42 + r_fine * 0.08)
             } else {
                 (tint_r, tint_g, tint_b)
             };
@@ -810,7 +810,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             let fern_n = smooth_noise2(wx * 0.038 + 14.2, wz * 0.038 - 6.1, seed ^ 0xFE41);
             if forest_d > 0.34 && slope < 0.48 && fern_n > 0.54 && r1 > 0.74 && r1 <= 0.88 {
                 let (br, bg, bb) = if matches!(biome, BiomeId::Tundra) {
-                    (0.76 + r1 * 0.12, 0.84 + r0 * 0.12, 0.94 + r1 * 0.10)
+                    (1.10, 1.16, 1.50 + r1 * 0.06)
                 } else {
                     (0.82 + r1 * 0.22, 0.88 + r0 * 0.18, 0.80 + r1 * 0.16)
                 };
@@ -857,7 +857,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 let (gr, gg, gb) = match biome {
                     BiomeId::Plains => (0.94 + r1 * 0.20, 1.04 + r0 * 0.14, 0.76 + r1 * 0.14),
                     BiomeId::Savanna => (1.04 + r1 * 0.16, 0.94 + r0 * 0.14, 0.56 + r1 * 0.12),
-                    BiomeId::Tundra => (0.76 + r1 * 0.14, 0.84 + r0 * 0.12, 0.94 + r1 * 0.10),
+                    BiomeId::Tundra => (1.12, 1.18, 1.52 + r1 * 0.06),
                     BiomeId::Taiga => (0.78 + r1 * 0.16, 0.90 + r0 * 0.16, 0.84 + r1 * 0.14),
                     _ => (0.86 + r1 * 0.24, 0.94 + r0 * 0.18, 0.80 + r1 * 0.18),
                 };

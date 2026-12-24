@@ -287,7 +287,7 @@ impl VoxelMeshPipeline {
         // Dalgalı Bayer 4x4 LOD Cross-Fade: yeni örtülen ebeveynler ~0.45 sn boyunca erirken çocuklar tamamlayıcı biçimde belirir.
         let mut newly_covered: Vec<(u8, i32, i32, i32)> = Vec::new();
         for &p_key in covered_parents {
-            if !not_ready_parents.contains(&p_key) && !self.prev_covered_parents.contains(&p_key) {
+            if p_key.0 >= 3 && !not_ready_parents.contains(&p_key) && !self.prev_covered_parents.contains(&p_key) {
                 newly_covered.push(p_key);
             }
         }
@@ -298,7 +298,7 @@ impl VoxelMeshPipeline {
             if !covered_parents.contains(p_key) || not_ready_parents.contains(p_key) {
                 return false;
             }
-            *t += fade_dt * 2.2;
+            *t += fade_dt * 3.8;
             *t < 1.0
         });
         self.prev_covered_parents.clear();
