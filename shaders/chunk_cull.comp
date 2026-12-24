@@ -119,6 +119,22 @@ void main() {
         return;
     }
 
+    // 1.5 GPU Fog-Cutoff Culling (voxel_mesh.frag hor_fade = 1.0 ile %100 senkron, sıfır pop-in)
+    float base_sigma = scene.fog_color_density.w;
+    float cam_y = scene.cam_pos_time.y;
+    if (base_sigma > 0.000005 && cam_y < 2900.0) {
+        float base_hor_end = 3.85 / max(base_sigma, 0.00010);
+        float high_alt_hor = smoothstep(900.0, 2600.0, cam_y);
+        float hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
+        float fog_cutoff = hor_end * 0.96;
+        vec2 closest_xz = clamp(vec2(0.0), bmin.xz, bmax.xz);
+        if (length(closest_xz) > fog_cutoff) {
+            cmds[cmd_idx].instanceCount = 0u;
+            atomicAdd(stats.frustum_culled_draws, 1u);
+            return;
+        }
+    }
+
     // 2. GPU Hi-Z Occlusion Culling (önceki karenin derinlik piramidine göre sıkı muhafazakâr test)
     if (pc.hiz_params.w > 0.5 && !crosses_near) {
         uv_min = clamp(uv_min - vec2(0.0018), vec2(0.0), vec2(1.0));
