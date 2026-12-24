@@ -280,6 +280,9 @@ pub(crate) struct MirugengApp {
     pub(crate) bloom_enabled: bool,
     pub(crate) god_rays_enabled: bool,
     pub(crate) auto_exposure_enabled: bool,
+    pub(crate) dof_mode: u8,
+    pub(crate) camera_feel_enabled: bool,
+    pub(crate) dof_focus_dist: f32,
     pub(crate) mirror_bounces: u32,
     pub(crate) path_tracing: bool,
 }
@@ -631,6 +634,9 @@ impl MirugengApp {
             bloom_enabled: true,
             god_rays_enabled: true,
             auto_exposure_enabled: true,
+            dof_mode: 1,
+            camera_feel_enabled: true,
+            dof_focus_dist: 42.0,
             mirror_bounces: 4,
             path_tracing: false,
         };
@@ -690,6 +696,8 @@ impl MirugengApp {
         app.god_rays_enabled = cfg_apply.god_rays_enabled;
         app.bloom_enabled = cfg_apply.bloom_enabled;
         app.auto_exposure_enabled = cfg_apply.auto_exposure_enabled;
+        app.dof_mode = cfg_apply.dof_mode;
+        app.camera_feel_enabled = cfg_apply.camera_feel_enabled;
         app.cirrus_enabled = cfg_apply.cirrus_enabled;
         app.mirror_bounces = cfg_apply.mirror_bounces;
         app.fog_density_mult = cfg_apply.fog_density_mult;

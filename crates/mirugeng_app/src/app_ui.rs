@@ -49,6 +49,8 @@ impl MirugengApp {
             god_rays_enabled: self.god_rays_enabled,
             bloom_enabled: self.bloom_enabled,
             auto_exposure_enabled: self.auto_exposure_enabled,
+            dof_mode: self.dof_mode,
+            camera_feel_enabled: self.camera_feel_enabled,
             path_tracing: self.path_tracing,
             auto_sun: self.auto_sun,
             sun_phase: phase,
@@ -141,6 +143,12 @@ impl MirugengApp {
                     self.fps_limit = if self.fps_limit == 60 { 0 } else { 60 };
                 }
                 8 => {
+                    self.dof_mode = (self.dof_mode as i32 + step).rem_euclid(3) as u8;
+                }
+                9 => {
+                    self.camera_feel_enabled = !self.camera_feel_enabled;
+                }
+                10 => {
                     self.lod_quality = 2;
                     self.render_chunks = 256;
                     self.streamer.set_lod_quality(2);
@@ -150,6 +158,8 @@ impl MirugengApp {
                     self.gi_dirty = true;
                     self.cloud_mode = 2;
                     self.fps_limit = 0;
+                    self.dof_mode = 1;
+                    self.camera_feel_enabled = true;
                 }
                 _ => {}
             },
@@ -401,6 +411,8 @@ impl MirugengApp {
             god_rays_enabled: self.god_rays_enabled,
             bloom_enabled: self.bloom_enabled,
             auto_exposure_enabled: self.auto_exposure_enabled,
+            dof_mode: self.dof_mode,
+            camera_feel_enabled: self.camera_feel_enabled,
             cirrus_enabled: self.cirrus_enabled,
             mirror_bounces: self.mirror_bounces,
             master_volume: self.audio.master_volume,

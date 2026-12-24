@@ -27,6 +27,8 @@ pub(in crate::mesh_pipeline) struct PostPushConstants {
     underwater: [f32; 4],
     /// `xy`: kırılmış güneş ekran UV'si, `z`: güneş görünürlüğü (0..1), `w`: day_t (0..1)
     sun_screen: [f32; 4],
+    /// `x`: DoF gücü (0..1), `y`: odak mesafesi (m), `z`: z_near (m), `w`: reserved
+    dof: [f32; 4],
 }
 
 pub(in crate::mesh_pipeline) struct PostProcessResources {
@@ -162,6 +164,11 @@ impl PostProcessResources {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl = unsafe {
             ctx.device
@@ -174,7 +181,7 @@ impl PostProcessResources {
 
         let pool_size = vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(16);
+            .descriptor_count(24);
         let pool = unsafe {
             ctx.device
                 .create_descriptor_pool(
@@ -393,6 +400,10 @@ impl PostProcessResources {
                 .sampler(s1)
                 .image_view(v1)
                 .image_layout(l1);
+            let info2 = vk::DescriptorImageInfo::default()
+                .sampler(depth_sampler)
+                .image_view(depth_view)
+                .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(self.sets[idx])
@@ -404,6 +415,11 @@ impl PostProcessResources {
                     .dst_binding(1)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&info1)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.sets[idx])
+                    .dst_binding(2)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&info2)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -514,12 +530,17 @@ impl PostProcessResources {
             exp_t
         };
 
+        let target = target.clamp(0.78, 1.52);
         if !self.exposure_initialized {
             self.smoothed_exposure = target;
             self.exposure_initialized = true;
         } else {
-            let alpha = 1.0 - (-dt * 1.85).exp();
-            self.smoothed_exposure += (target - self.smoothed_exposure) * alpha;
+            // Asimetrik göz adaptasyonu + slew-rate clamp: ani gölge/ışık geçişlerinde parlama pompası 0
+            let rate = if target > self.smoothed_exposure { 1.15 } else { 1.95 };
+            let alpha = 1.0 - (-dt * rate).exp();
+            let max_step = 0.28 * dt;
+            let delta = ((target - self.smoothed_exposure) * alpha).clamp(-max_step, max_step);
+            self.smoothed_exposure = (self.smoothed_exposure + delta).clamp(0.78, 1.52);
         }
         self.smoothed_exposure
     }

@@ -4,12 +4,14 @@ layout(location = 0) in vec2 v_uv;
 
 layout(set = 0, binding = 0) uniform sampler2D src_tex;
 layout(set = 0, binding = 1) uniform sampler2D aux_tex;
+layout(set = 0, binding = 2) uniform sampler2D depth_tex;
 
 layout(push_constant) uniform PostPush {
     vec4 params;     // x: mode (0=down, 1=blurH, 2=blurV, 3=final), y: exposure, z: bloom_str, w: threshold
     vec4 texel_fxaa; // x: 1/w, y: 1/h, z: fxaa_on, w: vignette_str
     vec4 underwater; // x: cam_depth (< -0.5 su altı), y: water_depth_m, z: time, w: submerge_t (0..1)
     vec4 sun_screen; // xy: kırılmış güneş ekran UV, z: güneş görünürlüğü (0..1), w: day_t (0..1)
+    vec4 dof;        // x: dof_strength (0..1), y: focus_dist_m, z: z_near (m), w: reserved
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -120,7 +122,31 @@ vec3 above_water_god_rays(vec2 uv) {
 }
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
-    vec3 hdr = max(texture(src_tex, uv).rgb, vec3(0.0)) * exposure + bloom_and_rays;
+    vec3 src_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
+    if (pc.dof.x > 0.001 && pc.dof.y < 36.0) {
+        float raw_z = texture(depth_tex, uv).r;
+        float z_lin = pc.dof.z / max(1.0 - raw_z, 1e-6);
+        float focus_d = max(pc.dof.y, 0.6);
+        float bg_coc = smoothstep(focus_d * 1.18 + 1.4, focus_d * 2.8 + 14.0, z_lin) * clamp(pc.dof.x, 0.0, 1.0);
+        if (bg_coc > 0.015) {
+            const vec2 POISSON8[8] = vec2[8](
+                vec2(-0.707, -0.707), vec2( 0.000, -1.000), vec2( 0.707, -0.707), vec2(-1.000,  0.000),
+                vec2( 1.000,  0.000), vec2(-0.707,  0.707), vec2( 0.000,  1.000), vec2( 0.707,  0.707)
+            );
+            vec2 rad = bg_coc * 3.2 * pc.texel_fxaa.xy;
+            vec3 acc = src_hdr;
+            float w_sum = 1.0;
+            for (int i = 0; i < 8; ++i) {
+                vec2 suv = clamp(uv + POISSON8[i] * rad, vec2(0.001), vec2(0.999));
+                float tap_z = texture(depth_tex, suv).r;
+                float w_d = step(raw_z - 0.00025, tap_z);
+                acc += max(texture(src_tex, suv).rgb, vec3(0.0)) * w_d;
+                w_sum += w_d;
+            }
+            src_hdr = acc / max(w_sum, 1.0);
+        }
+    }
+    vec3 hdr = src_hdr * exposure + bloom_and_rays;
     vec3 srgb = agx_tonemap_srgb(hdr);
     return apply_stylized_grade(srgb);
 }

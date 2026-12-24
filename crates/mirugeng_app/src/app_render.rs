@@ -2331,6 +2331,12 @@ impl MirugengApp {
         let prof_has = |k: &str| prof.split(',').any(|x| x == k);
         let eff_shadows = shadows_enabled && !prof_has("noshadow");
         let eff_clouds = cloud_mode;
+        self.player.camera_feel_enabled = self.camera_feel_enabled;
+        self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
+            || self.tool_mode == crate::build_mode::ToolMode::Build;
+        let target_focus = 42.0f32;
+        let focus_alpha = 1.0 - (-dt * 6.5).exp();
+        self.dof_focus_dist += (target_focus - self.dof_focus_dist) * focus_alpha;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
@@ -2350,6 +2356,12 @@ impl MirugengApp {
             mirror_bounces: self.mirror_bounces,
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
+            dof_strength: match self.dof_mode {
+                1 => 0.35,
+                2 => 0.68,
+                _ => 0.0,
+            },
+            dof_focus_dist: self.dof_focus_dist,
         });
         let center_overlay_open = self.menu_open
             || self.worlds_panel_open

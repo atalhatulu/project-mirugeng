@@ -31,6 +31,10 @@ pub struct RenderDebugConfig {
     pub path_tracing: bool,
     /// Yumuşak voksel modu: final post-process'te hafif yumuşak odak (keskin köşeler/silüetler erir).
     pub soft_voxels: bool,
+    /// Post-process alan derinliği (DoF) gücü (`0.0` = kapalı, `0.35` = hafif, `0.68` = orta).
+    pub dof_strength: f32,
+    /// Yumuşatılmış merkez odak mesafesi (metre).
+    pub dof_focus_dist: f32,
 }
 
 impl Default for RenderDebugConfig {
@@ -54,6 +58,8 @@ impl Default for RenderDebugConfig {
             mirror_bounces: 4,
             path_tracing: false,
             soft_voxels: false,
+            dof_strength: 0.35,
+            dof_focus_dist: 42.0,
         }
     }
 }

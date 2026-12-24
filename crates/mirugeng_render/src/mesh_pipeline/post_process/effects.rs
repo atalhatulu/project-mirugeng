@@ -68,6 +68,7 @@ impl PostProcessResources {
             ],
             underwater: [0.0; 4],
             sun_screen: [0.0; 4],
+            dof: [0.0; 4],
         };
         unsafe {
             ctx.device.cmd_pipeline_barrier2(
@@ -171,6 +172,7 @@ impl PostProcessResources {
                 texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
                 underwater: [0.0; 4],
                 sun_screen: [0.0; 4],
+                dof: [0.0; 4],
             };
             self.draw_fullscreen_pass(
                 ctx,
@@ -216,6 +218,7 @@ impl PostProcessResources {
                 texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
                 underwater: [0.0; 4],
                 sun_screen: [0.0; 4],
+                dof: [0.0; 4],
             };
             ctx.device.cmd_begin_rendering(cmd, &ri);
             ctx.device.cmd_set_viewport(cmd, 0, &[full_vp]);
@@ -309,6 +312,7 @@ impl PostProcessResources {
                 texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
                 underwater: [0.0; 4],
                 sun_screen,
+                dof: [0.0; 4],
             };
             self.draw_fullscreen_pass(
                 ctx,
@@ -353,6 +357,7 @@ impl PostProcessResources {
                 texel_fxaa: [inv_w, inv_h, 0.0, 0.0],
                 underwater: [0.0; 4],
                 sun_screen,
+                dof: [0.0; 4],
             };
             ctx.device.cmd_begin_rendering(cmd, &ri);
             ctx.device.cmd_set_viewport(cmd, 0, &[full_vp]);

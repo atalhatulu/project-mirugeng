@@ -54,6 +54,12 @@ pub struct PlayerController {
     last_fall_impact_mps: f32,
     hit_recoil: f32,
     knockback_vel: Vec3,
+    pub camera_feel_enabled: bool,
+    pub suppressing_shake: bool,
+    trauma_fall: f32,
+    trauma_impact: f32,
+    shake_time: f32,
+    smoothed_z_near: f32,
 }
 
 impl PlayerController {
@@ -96,7 +102,21 @@ impl PlayerController {
             last_fall_impact_mps: 0.0,
             hit_recoil: 0.0,
             knockback_vel: Vec3::ZERO,
+            camera_feel_enabled: true,
+            suppressing_shake: false,
+            trauma_fall: 0.0,
+            trauma_impact: 0.0,
+            shake_time: 0.0,
+            smoothed_z_near: 0.06,
         }
+    }
+
+    pub fn add_fall_trauma(&mut self, amount: f32) {
+        self.trauma_fall = (self.trauma_fall + amount).clamp(0.0, 1.0);
+    }
+
+    pub fn add_impact_trauma(&mut self, amount: f32) {
+        self.trauma_impact = (self.trauma_impact + amount).clamp(0.0, 1.0);
     }
 
     pub fn adjust_fly_speed(&mut self, notches: f32) {
@@ -251,14 +271,27 @@ impl PlayerController {
     }
 
     pub fn basis(&self) -> (Vec3, Vec3, Vec3) {
+        let suppress = if self.suppressing_shake { 0.25 } else { 1.0 };
+        let (fall_p, imp_p, imp_r) = if self.camera_feel_enabled {
+            let tf = self.trauma_fall * self.trauma_fall * suppress;
+            let ti = self.trauma_impact * self.trauma_impact * suppress;
+            let st = self.shake_time;
+            (
+                tf * (st * 19.0).sin() * 0.022,
+                ti * (st * 37.0).sin() * 0.018,
+                ti * (st * 29.0 + 1.3).cos() * 0.024,
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         let (sy, cy) = self.yaw.sin_cos();
-        let eff_pitch = (self.pitch + self.hit_recoil * 0.0045).clamp(-1.54, 1.54);
+        let eff_pitch = (self.pitch + self.hit_recoil * 0.0045 + fall_p + imp_p).clamp(-1.54, 1.54);
         let (sp, cp) = eff_pitch.sin_cos();
         let fwd_flat = Vec3::new(cy, 0.0, sy);
         let base_right = fwd_flat.cross(Vec3::Y).normalize();
         let forward = Vec3::new(cy * cp, sp, sy * cp).normalize();
         let base_up = base_right.cross(forward).normalize();
-        let (sr, cr) = (self.roll + self.hit_recoil * 0.0065).sin_cos();
+        let (sr, cr) = (self.roll + self.hit_recoil * 0.0065 + imp_r).sin_cos();
         let right = base_right * cr + base_up * sr;
         let up = base_up * cr - base_right * sr;
         (forward, right, up)
@@ -270,11 +303,10 @@ impl PlayerController {
     /// böylece 800..3000 m dağ tepesinde yürürken taş/duvar içine girip yer altını göstermez!
     pub fn view_proj(&self, aspect: f32, ground_y: f32) -> (Mat4, Mat4) {
         let eye_y = self.eye_position_f64().y as f32;
-        let alt_agl = (eye_y - ground_y).max(0.0);
+        let _alt_agl = (eye_y - ground_y).max(0.0);
         let (forward, _, up) = self.basis();
         let view = Mat4::look_to_rh(Vec3::ZERO, forward, up);
-        // 0.06 m yakın düzlem köşe mesafesi (~0.10 m) -> kazılan dar tünellerde tavan/duvar içi kesilme 0!
-        let z_near = (0.06 + (alt_agl - 400.0).max(0.0) * 0.002).min(250.0);
+        let z_near = self.smoothed_z_near;
         let z_far = (110_000.0 + eye_y.max(0.0) * 12.0).min(25_000_000.0);
         let mut proj = Mat4::perspective_rh(self.fov_y_radians, aspect.max(0.1), z_near, z_far);
         proj.y_axis.y *= -1.0; // Vulkan NDC Y-down
@@ -482,8 +514,25 @@ impl PlayerController {
         is_water: W,
         sample_height: H,
     ) {
+        self.shake_time += dt;
+        self.trauma_fall = (self.trauma_fall - dt * 1.8).max(0.0);
+        self.trauma_impact = (self.trauma_impact - dt * 2.4).max(0.0);
+        let alt_agl_cam = (self.feet_pos.y as f32 + self.eye_height - sample_height(self.feet_pos.x as f32, self.feet_pos.z as f32)).max(0.0);
+        let target_z_near = (0.06 + (alt_agl_cam - 400.0).max(0.0) * 0.002).min(250.0);
+        self.smoothed_z_near += (target_z_near - self.smoothed_z_near) * (1.0 - (-dt * 10.0).exp());
+
         let speed_fov_bonus = if self.glide_mode {
             ((self.glide_vel.length() - 22.0).max(0.0) * 0.24).clamp(0.0, 18.0)
+        } else if self.camera_feel_enabled {
+            let sprinting = !self.fly_mode && self.grounded && !self.crouching && !self.sprint_exhausted
+                && keys.contains(&KeyCode::KeyW) && keys.contains(&KeyCode::ControlLeft);
+            let sprint_bonus = if sprinting { 4.2 } else { 0.0 };
+            let fall_bonus = if !self.fly_mode {
+                ((-self.vel_y - 8.0).max(0.0) * 0.25).clamp(0.0, 3.5)
+            } else {
+                0.0
+            };
+            sprint_bonus + fall_bonus
         } else {
             0.0
         };
@@ -517,8 +566,18 @@ impl PlayerController {
             return;
         }
 
-        self.roll += (0.0 - self.roll) * (dt * 10.0).min(1.0);
+        let strafe_dir = (if keys.contains(&KeyCode::KeyD) { 1.0f32 } else { 0.0 })
+            - (if keys.contains(&KeyCode::KeyA) { 1.0f32 } else { 0.0 });
+        let target_roll = if self.camera_feel_enabled && !keys.contains(&KeyCode::KeyZ) {
+            ((-self.yaw_rate * 0.0045) + strafe_dir * 0.011).clamp(-0.026, 0.026)
+        } else {
+            0.0
+        };
+        self.roll += (target_roll - self.roll) * (1.0 - (-dt * 10.0).exp());
         self.yaw_rate *= (-dt * 12.0).exp();
+        if !self.camera_feel_enabled || keys.contains(&KeyCode::KeyZ) {
+            self.bob_amp += (0.0 - self.bob_amp) * (dt * 12.0).min(1.0);
+        }
 
         let (forward, right, _) = self.basis();
         if self.fly_mode {

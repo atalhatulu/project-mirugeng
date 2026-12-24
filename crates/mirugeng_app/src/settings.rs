@@ -18,6 +18,8 @@ pub struct AppSettings {
     pub god_rays_enabled: bool,
     pub bloom_enabled: bool,
     pub auto_exposure_enabled: bool,
+    pub dof_mode: u8,
+    pub camera_feel_enabled: bool,
     pub cirrus_enabled: bool,
     pub mirror_bounces: u32,
     // Ses
@@ -53,6 +55,8 @@ impl Default for AppSettings {
             god_rays_enabled: true,
             bloom_enabled: true,
             auto_exposure_enabled: true,
+            dof_mode: 1,
+            camera_feel_enabled: true,
             cirrus_enabled: true,
             mirror_bounces: 2,
             master_volume: 0.80,
@@ -179,6 +183,16 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
                     s.auto_exposure_enabled = b;
                 }
             }
+            "dof_mode" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    s.dof_mode = n.min(2);
+                }
+            }
+            "camera_feel_enabled" => {
+                if let Some(b) = parse_bool(val) {
+                    s.camera_feel_enabled = b;
+                }
+            }
             "cirrus_enabled" => {
                 if let Some(b) = parse_bool(val) {
                     s.cirrus_enabled = b;
@@ -299,6 +313,8 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
          god_rays_enabled={}\n\
          bloom_enabled={}\n\
          auto_exposure_enabled={}\n\
+         dof_mode={}\n\
+         camera_feel_enabled={}\n\
          cirrus_enabled={}\n\
          mirror_bounces={}\n\
          master_volume={:.3}\n\
@@ -327,6 +343,8 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
         s.god_rays_enabled,
         s.bloom_enabled,
         s.auto_exposure_enabled,
+        s.dof_mode,
+        s.camera_feel_enabled,
         s.cirrus_enabled,
         s.mirror_bounces,
         s.master_volume.clamp(0.0, 1.0),
@@ -380,6 +398,8 @@ mod tests {
             god_rays_enabled: false,
             bloom_enabled: false,
             auto_exposure_enabled: false,
+            dof_mode: 2,
+            camera_feel_enabled: false,
             cirrus_enabled: false,
             mirror_bounces: 4,
             master_volume: 0.42,

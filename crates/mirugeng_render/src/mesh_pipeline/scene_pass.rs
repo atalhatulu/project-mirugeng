@@ -978,6 +978,12 @@ impl VoxelMeshPipeline {
                 underwater_params,
                 sun_screen_post,
                 self.debug_cfg.soft_voxels,
+                [
+                    if wireframe { 0.0 } else { self.debug_cfg.dof_strength },
+                    self.debug_cfg.dof_focus_dist,
+                    0.06,
+                    0.0,
+                ],
             );
 
             if self.timestamp_pool != vk::QueryPool::null() {

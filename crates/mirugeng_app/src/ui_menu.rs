@@ -64,6 +64,8 @@ pub struct MenuViewState<'a> {
     pub god_rays_enabled: bool,
     pub bloom_enabled: bool,
     pub auto_exposure_enabled: bool,
+    pub dof_mode: u8,
+    pub camera_feel_enabled: bool,
     pub path_tracing: bool,
     pub auto_sun: bool,
     pub sun_phase: &'a str,
@@ -143,7 +145,7 @@ pub struct HudViewState<'a> {
 pub fn menu_row_count(tab: u8, debug_subtab: u8) -> usize {
     match tab {
         0 => 7, // OYUN
-        1 => 9, // GORUNTU
+        1 => 11, // GORUNTU
         2 => 6, // SES
         3 => 6, // DUNYA
         4 => match debug_subtab % DEBUG_SUBTAB_COUNT {
@@ -304,7 +306,13 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
         } else {
             ("SINIRSIZ", HUD_GREEN)
         };
-        let rows: [(&str, Option<(&str, u8)>, u8); 9] = [
+        let dof_val = match st.dof_mode {
+            1 => ("HAFIF", HUD_CYAN),
+            2 => ("ORTA", HUD_GOLD),
+            _ => ("KAPALI", HUD_MUTED),
+        };
+        let feel_val = on_off(st.camera_feel_enabled, HUD_GREEN, HUD_RED);
+        let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
             ("EKRAN MODU (F11)", Some(screen_val), HUD_WHITE),
             ("COZUNURLUK", Some((st.window_res_label, HUD_GOLD)), HUD_WHITE),
             ("GORUS KALITESI (LOD)", Some(lod_q_val), HUD_WHITE),
@@ -313,6 +321,8 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             ("GLOBAL AYDINLATMA (GI)", Some(gi_val), HUD_WHITE),
             ("BULUTLAR (F5)", Some(cld_val), HUD_WHITE),
             ("FPS LIMITI", Some(fps_val), HUD_WHITE),
+            ("ALAN DERINLIGI (DOF)", Some(dof_val), HUD_WHITE),
+            ("KAMERA HISSI", Some(feel_val), HUD_WHITE),
             ("GORUNTU VARSAYILANI", None, HUD_GOLD),
         ];
         draw_menu_rows(canvas, &rows, st.hovered_idx);

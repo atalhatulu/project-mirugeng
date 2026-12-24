@@ -25,6 +25,7 @@ impl PostProcessResources {
         underwater: [f32; 4],
         sun_screen: [f32; 4],
         soft_voxels: bool,
+        dof_params: [f32; 4],
     ) {
         let b_ext = self.bloom_a.extent;
         let full_vp = vk::Viewport {
@@ -161,6 +162,7 @@ impl PostProcessResources {
                         texel_fxaa: [inv_full[0], inv_full[1], 0.0, 0.0],
                         underwater: [0.0; 4],
                         sun_screen: [0.0; 4],
+                        dof: [0.0; 4],
                     },
                 );
 
@@ -209,6 +211,7 @@ impl PostProcessResources {
                         texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
                         underwater: [0.0; 4],
                         sun_screen: [0.0; 4],
+                        dof: [0.0; 4],
                     },
                 );
 
@@ -253,6 +256,7 @@ impl PostProcessResources {
                         texel_fxaa: [inv_bloom[0], inv_bloom[1], 0.0, 0.0],
                         underwater: [0.0; 4],
                         sun_screen: [0.0; 4],
+                        dof: [0.0; 4],
                     },
                 );
 
@@ -304,6 +308,7 @@ impl PostProcessResources {
                     texel_fxaa: [inv_full[0], inv_full[1], fxaa_on, vig_str],
                     underwater,
                     sun_screen: final_sun_screen,
+                    dof: if wireframe { [0.0; 4] } else { dof_params },
                 },
             );
         }
