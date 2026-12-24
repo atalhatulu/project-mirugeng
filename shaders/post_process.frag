@@ -123,6 +123,9 @@ vec3 above_water_god_rays(vec2 uv) {
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 src_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
+    if (any(isnan(src_hdr)) || any(isinf(src_hdr))) {
+        src_hdr = vec3(0.0);
+    }
     if (pc.dof.x > 0.001 && pc.dof.y < 36.0) {
         float raw_z = texture(depth_tex, uv).r;
         float z_lin = pc.dof.z / max(1.0 - raw_z, 1e-6);
@@ -236,8 +239,8 @@ vec3 uw_motes(vec2 uv, float aspect, float t, float day_t, float depth_m, float 
                 ? mix(0.055, 0.115, (r1 - thresh) / (1.0 - thresh))
                 : mix(0.035, 0.085, (r1 - thresh) / (1.0 - thresh));
             float glow = is_bubble
-                ? (smoothstep(rad, rad * 0.62, d) - smoothstep(rad * 0.58, rad * 0.25, d) * 0.72 + smoothstep(rad * 0.38, 0.0, d) * 0.22)
-                : smoothstep(rad, rad * 0.15, d);
+                ? ((1.0 - smoothstep(rad * 0.62, rad, d)) - (1.0 - smoothstep(rad * 0.25, rad * 0.58, d)) * 0.72 + (1.0 - smoothstep(0.0, rad * 0.38, d)) * 0.22)
+                : (1.0 - smoothstep(rad * 0.15, rad, d));
             float pulse = 0.65 + 0.35 * sin(t * (1.8 + r2 * 2.4) + r3 * 40.0);
             float layer_w = (layer == 0) ? 0.24 : ((layer == 1) ? 0.14 : 0.34);
             acc += (is_bubble ? vec3(0.76, 0.97, 1.0) : mote_col) * glow * pulse * layer_w;
@@ -248,6 +251,9 @@ vec3 uw_motes(vec2 uv, float aspect, float t, float day_t, float depth_m, float 
 
 vec3 sample_ldr_uw(vec2 uv, vec3 bloom_val, float exposure, vec3 uw_tint, vec3 uw_add, float sub_t) {
     vec3 raw_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
+    if (any(isnan(raw_hdr)) || any(isinf(raw_hdr))) {
+        raw_hdr = vec3(0.0);
+    }
     if (sub_t > 0.001) {
         vec2 dv = uv - vec2(0.5);
         vec2 ca_off = dv * (0.0022 * sub_t);

@@ -696,7 +696,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            if h < LANDSCAPE_WATER_Y_M - 16.0 || h > 132.0 {
+            if h < LANDSCAPE_WATER_Y_M - 48.0 || h > 132.0 {
                 continue;
             }
             let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
@@ -1654,5 +1654,54 @@ mod tests {
         assert!(done, "arka plan flora uretimi zamaninda tamamlanmali");
         let static_total: usize = lists[..SPECIES_OBJ_BASE].iter().map(|v| v.len()).sum();
         assert!(static_total > 0, "async uretim sonrasi flora dolu olmali");
+    }
+
+    #[test]
+    fn test_underwater_kelp_spawns_across_shallow_mid_and_deep_buckets() {
+        let seed = DEFAULT_WORLD_SEED;
+        let mut kelp_shallow = 0usize;
+        let mut kelp_mid = 0usize;
+        let mut kelp_deep = 0usize;
+        let mut coral_shallow = 0usize;
+        let mut coral_mid = 0usize;
+        let mut coral_deep = 0usize;
+
+        // Scan ocean/trench cells in the infinite world
+        for cz in -24..=24i32 {
+            for cx in -24..=24i32 {
+                let wx = (cx as f32 + 0.5) * FLORA_CELL_SIZE_M;
+                let wz = (cz as f32 + 0.5) * FLORA_CELL_SIZE_M;
+                if sample_landscape_height_m(wx, wz, seed) >= LANDSCAPE_WATER_Y_M - 0.5 {
+                    continue;
+                }
+                let cell = generate_detail_cell(cx, cz, seed);
+                for (sp, inst) in cell.entries {
+                    let depth = LANDSCAPE_WATER_Y_M - (inst.pos_scale[1] + 0.0625);
+                    if sp == SPECIES_KELP {
+                        if depth < 6.0 {
+                            kelp_shallow += 1;
+                        } else if depth < 18.0 {
+                            kelp_mid += 1;
+                        } else {
+                            kelp_deep += 1;
+                        }
+                    } else if sp == SPECIES_CORAL {
+                        if depth < 6.0 {
+                            coral_shallow += 1;
+                        } else if depth < 18.0 {
+                            coral_mid += 1;
+                        } else {
+                            coral_deep += 1;
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "underwater_buckets: kelp=[shallow:{kelp_shallow}, mid:{kelp_mid}, deep:{kelp_deep}] coral=[shallow:{coral_shallow}, mid:{coral_mid}, deep:{coral_deep}]"
+        );
+        assert!(kelp_shallow > 0, "shallow (0.85..6m) kelp must spawn");
+        assert!(kelp_mid > 0, "mid (6..18m) kelp must spawn");
+        assert!(kelp_deep > 0, "deep (18..48m) kelp must spawn");
     }
 }

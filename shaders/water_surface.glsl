@@ -125,10 +125,10 @@
 
                 // Sakin, yönsüz (izotropik) su yüzeyi dalgacıkları (paralel sinüs çizgileri yok!)
                 float wave_amp = clamp(0.60 + wind_spd * 0.08, 0.60, 1.35);
-                float px_foot = max(length(fwidth(wp)), 0.01);
-                float aa_a = smoothstep(1.60, 0.25, px_foot);
-                float aa_b = smoothstep(0.45, 0.08, px_foot);
-                float aa_fx = smoothstep(0.55, 0.10, px_foot);
+                float px_foot = clamp(length(fwidth(wp)), 0.01, 20.0);
+                float aa_a = 1.0 - smoothstep(0.25, 1.60, px_foot);
+                float aa_b = 1.0 - smoothstep(0.08, 0.45, px_foot);
+                float aa_fx = 1.0 - smoothstep(0.10, 0.55, px_foot);
                 float view_graz_damp = mix(0.28, 1.0, smoothstep(0.03, 0.28, abs(view_dir.y)));
                 float dist_norm_damp = (1.0 - smoothstep(24.0, 160.0, dist) * 0.92) * view_graz_damp;
                 vec2 w_drift = wind_dir * (time * (0.28 + wind_spd * 0.10));
@@ -312,7 +312,7 @@
                 float h_v_len = length(h_v_raw);
                 vec3 half_v = (h_v_len > 1e-5) ? (h_v_raw / h_v_len) : wn;
                 float ndoth = max(dot(wn, half_v), 0.0);
-                float glint_aa = smoothstep(0.32, 0.05, px_foot) * (1.0 - smoothstep(14.0, 55.0, dist)) * smoothstep(0.06, 0.30, ndotv);
+                float glint_aa = (1.0 - smoothstep(0.05, 0.32, px_foot)) * (1.0 - smoothstep(14.0, 55.0, dist)) * smoothstep(0.06, 0.30, ndotv);
                 float glint_n = noise2(wp * 3.6 - w_drift * 0.85 + vec2(time * 0.45, -time * 0.35));
                 float spec_sparkle = pow(ndoth, 280.0) * (0.45 + 0.55 * smoothstep(0.45, 0.85, glint_n)) * glint_aa * active_int * shadow;
                 float spec_tight = pow(ndoth, 140.0) * mix(0.35, 1.0, smoothstep(0.04, 0.25, ndotv)) * active_int * shadow;

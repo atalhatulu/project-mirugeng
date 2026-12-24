@@ -847,8 +847,8 @@ void main() {
             if (caust_dist_fade > 0.005) {
                 vec2 cp = v_world_pos.xz + light_dir.xz * (depth_under / max(light_dir.y, 0.24));
                 vec2 c_pair = dual_voronoi_caustics(cp * 0.88, time);
-                float caust_px = max(length(fwidth(cp)), 0.01);
-                float caust_aa = smoothstep(1.35, 0.14, caust_px) * smoothstep(0.12, 0.48, n_lit.y);
+                float caust_px = clamp(length(fwidth(v_world_pos.xz)), 0.01, 20.0);
+                float caust_aa = (1.0 - smoothstep(0.14, 1.35, caust_px)) * smoothstep(0.12, 0.48, n_lit.y);
                 float caust_vis = cam_in_water
                     ? (mix(0.24, 1.0, shadow) * mix(0.50, 1.0, cloud_vis))
                     : shadow;
