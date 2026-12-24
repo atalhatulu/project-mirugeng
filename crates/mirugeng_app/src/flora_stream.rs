@@ -36,7 +36,7 @@ pub const MAX_DETAIL_CELLS_PER_FRAME: usize = 2;
 const TREE_STRIDE_M: f32 = 9.2;
 const PROP_STRIDE_M: f32 = 9.2;
 const DETAIL_STRIDE_M: f32 = 1.85;
-const MAX_FLORA_HEIGHT_M: f32 = 134.0;
+const MAX_FLORA_HEIGHT_M: f32 = 225.0;
 const SPAWN_CLEAR_RADIUS_M: f32 = 16.0;
 
 #[inline]
@@ -178,7 +178,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
             let slope = ((hx1 - hx0).abs() + (hz1 - hz0).abs()) / 5.0;
-            if slope > 0.54 {
+            if slope > 0.78 {
                 continue;
             }
 
@@ -388,7 +388,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                 continue;
                             }
                             let th = sample_landscape_height_m(wx, wz, seed);
-                            if th <= LANDSCAPE_WATER_Y_M + 2.0 || th > 126.0 {
+                            if th <= LANDSCAPE_WATER_Y_M + 2.0 || th > 210.0 {
                                 continue;
                             }
                             let variant_idx = match g_biome {
@@ -561,7 +561,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            if h < LANDSCAPE_WATER_Y_M + 1.8 || h > 126.0 {
+            if h < LANDSCAPE_WATER_Y_M + 1.8 || h > 210.0 {
                 continue;
             }
 
@@ -696,7 +696,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             }
 
             let h = sample_landscape_height_m(wx, wz, seed);
-            if h < LANDSCAPE_WATER_Y_M - 48.0 || h > 132.0 {
+            if h < LANDSCAPE_WATER_Y_M - 48.0 || h > 220.0 {
                 continue;
             }
             let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;

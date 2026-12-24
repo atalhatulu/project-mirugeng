@@ -142,8 +142,9 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         let rot_x = rw_x * 0.80 - rw_z * 0.60;
         let rot_z = rw_x * 0.60 + rw_z * 0.80;
 
-        let ridge_macro = ridged_fbm2(rw_x * 0.0030 + 2.3, rw_z * 0.0030 - 4.1, seed ^ 0xA1D9, 5);
-        let spine_sharp = ridge_macro.powf(1.45);
+        let broad_mass = fbm2(rw_x * 0.0018 - 1.4, rw_z * 0.0018 + 3.2, seed ^ 0xA1D5, 4);
+        let ridge_macro = ridged_fbm2(rw_x * 0.0019 + 2.3, rw_z * 0.0019 - 4.1, seed ^ 0xA1D9, 5);
+        let spine_sharp = ridge_macro.powf(1.20);
         let ridge_spur = ridged_fbm2(rot_x * 0.0068 - 6.1, rot_z * 0.0068 + 1.9, seed ^ 0xA1DA, 4);
         let buttress = ridge_spur.powf(1.55);
         let ridge_crag = ridged_fbm2(
@@ -154,7 +155,7 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         );
         let gully_n = ridged_fbm2(rot_x * 0.0115 + 11.2, rot_z * 0.0115 - 8.4, seed ^ 0xA1DF, 3);
         let gully_cut = smoothstep_f32(0.46, 0.08, gully_n).powf(1.5);
-        let rock_chisel = (fbm2(wx * 0.028 + 1.7, wz * 0.028 - 3.3, seed ^ 0xA1DB, 2) - 0.5) * 7.5;
+        let rock_chisel = (fbm2(wx * 0.028 + 1.7, wz * 0.028 - 3.3, seed ^ 0xA1DB, 2) - 0.5) * 3.2;
 
         let peak_curve = mtn_env.powf(1.28);
         let high_env = smoothstep_f32(0.20, 0.92, mtn_env);
@@ -162,18 +163,18 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
         let flank_mask = smoothstep_f32(0.14, 0.45, mtn_env)
             * (1.0 - smoothstep_f32(0.85, 1.18, mtn_env) * 0.55);
 
-        let spine = 0.24 + 0.76 * spine_sharp;
-        let main_mass = peak_curve * spine * 148.0;
-        let spurs = buttress * 36.0 * mtn_env.powf(0.95);
-        let crag_spires = ridge_crag.powf(1.6) * (16.0 * high_env + 24.0 * spire_env);
-        let gully_carve = gully_cut * 22.0 * flank_mask;
+        let spine = 0.30 + 0.32 * broad_mass + 0.38 * spine_sharp;
+        let main_mass = peak_curve * spine * 215.0;
+        let spurs = buttress * 42.0 * mtn_env.powf(0.95);
+        let crag_spires = ridge_crag.powf(1.6) * (6.0 * high_env + 9.0 * spire_env);
+        let gully_carve = gully_cut * 18.0 * flank_mask;
         let raw_lift = (main_mass + spurs + crag_spires - gully_carve).max(0.0);
 
         let ledge_warp = (fbm2(wx * 0.014 - 2.1, wz * 0.014 + 6.4, seed ^ 0xA1E0, 2) - 0.5) * 9.0;
         let ledge_base = (raw_lift + ledge_warp).max(0.0);
         let terraced_lift = smooth_terrace(ledge_base / 180.0, 11.0, 0.22) * 180.0;
         let ledge_mask = smoothstep_f32(0.24, 0.72, mtn_env) * (0.28 + 0.34 * ridge_crag);
-        let sculpted_lift = raw_lift + (terraced_lift - ledge_base) * ledge_mask * 0.38;
+        let sculpted_lift = raw_lift + (terraced_lift - ledge_base) * ledge_mask * 0.18;
 
         let chisel_mask = smoothstep_f32(0.18, 0.75, mtn_env);
         let mtn_lift = (sculpted_lift + rock_chisel * chisel_mask).max(0.0) * cfg.mountain_scale();

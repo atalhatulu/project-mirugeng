@@ -40,8 +40,8 @@ pub struct RenderDebugConfig {
 impl Default for RenderDebugConfig {
     fn default() -> Self {
         Self {
-            cloud_min_y: 335.0,
-            cloud_max_y: 520.0,
+            cloud_min_y: 410.0,
+            cloud_max_y: 580.0,
             cloud_coverage: 0.56,
             hiz_cull_enabled: true,
             cirrus_enabled: true,

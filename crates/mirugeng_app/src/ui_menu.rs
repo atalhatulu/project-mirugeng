@@ -643,7 +643,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     let above_gnd = (h.pos.y - h.ground_y).max(0.0);
     let l_pos = format!(
         "XYZ {:.1} {:.1} {:.1} | {} | YAW {:.0} PITCH {:.0}",
-        h.pos.x, h.pos.y, h.pos.z, dir_lbl, h.yaw_deg, h.pitch_deg
+        h.pos.x, h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M, h.pos.z, dir_lbl, h.yaw_deg, h.pitch_deg
     );
     let l_blk = format!(
         "BLOK {} {} {} | ZEMIN {:+.1}M | YERDEN {:.1}M",

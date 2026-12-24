@@ -40,7 +40,7 @@ fn organic_edge_noise(wx: f32, wz: f32, seed: u64) -> f32 {
 /// `STONE` içinde deterministik, seyrek 3B kömür ve demir cevheri damarları üretir.
 #[inline]
 fn maybe_ore_vein(wx: f32, wy: f32, wz: f32, depth: f32, slope: f32, seed: u64) -> Option<u8> {
-    if depth <= 1.2 && slope <= 0.72 {
+    if depth <= 4.5 {
         return None;
     }
     let s = ((seed & 0xFFFF) as f32) * 0.013;
@@ -315,9 +315,9 @@ pub fn generate_landscape_chunk_ex(
                         (0.0, 0.0)
                     };
                     (
-                        0.72 + organic_edge_noise(wx, wz, seed ^ 0x510E) * 0.15,
-                        134.0 + organic_edge_noise(wx, wz, seed ^ 0x510F) * 11.0,
-                        136.0 + snow_macro_n * 14.0 + slope * 12.0,
+                        0.92 + organic_edge_noise(wx, wz, seed ^ 0x510E) * 0.16,
+                        195.0 + organic_edge_noise(wx, wz, seed ^ 0x510F) * 16.0,
+                        215.0 + snow_macro_n * 18.0 + slope * 14.0,
                         snow_macro_n,
                         snow_ledge_n,
                         rock_var_n,
@@ -505,7 +505,7 @@ pub fn generate_landscape_chunk_ex(
                                 // - Yüksek, az eğimli sırt/çanaklarda kar örtüsü
                                 // - Dik ve sarp kaya yüzeylerinde raflara/çatlaklara tutunan organik serpme kar tozu
                                 // - Çok dik/kırık uçurumlarda koyu Alp bazaltı ve açık granit kontrastı
-                                let alt_t = ((surf_h - 128.0) / 85.0).clamp(0.0, 1.0);
+                                let alt_t = ((surf_h - 195.0) / 110.0).clamp(0.0, 1.0);
                                 let blanket_slope_max = 0.88
                                     + alt_t * 0.28
                                     + island_snow_macro_n * 0.14
