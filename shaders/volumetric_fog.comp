@@ -72,7 +72,7 @@ void main() {
     }
 
     vec3 sun_dir = normalize(scene.sun_dir_intensity.xyz);
-    if (sun_dir.y < 0.02 || scene.shadow_params.z < 0.5) {
+    if (sun_dir.y < 0.02 || scene.shadow_params.z < 0.5 || scene.planet_seed_params.w < -0.5) {
         return;
     }
 

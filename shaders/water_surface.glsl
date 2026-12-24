@@ -47,7 +47,7 @@
                 discard;
             }
             // Su altındayken deniz seviyesi altındaki dikey chunk/LOD su ek yüzlerini (şeffaf perde artefaktını) gizle.
-            if (cam_in_water && abs(n.y) < 0.45 && v_world_pos.y <= SEA_LEVEL_Y + 0.05) {
+            if (cam_in_water && abs(n.y) < 0.45 && v_world_pos.y <= SEA_LEVEL_Y + max(v_voxel_m * 1.25, 0.25)) {
                 discard;
             }
             bool is_waterfall = abs(n.y) < 0.45;
@@ -125,7 +125,12 @@
 
                 // Sakin, yönsüz (izotropik) su yüzeyi dalgacıkları (paralel sinüs çizgileri yok!)
                 float wave_amp = clamp(0.60 + wind_spd * 0.08, 0.60, 1.35);
-                float dist_norm_damp = 1.0 - smoothstep(40.0, 220.0, dist) * 0.84;
+                float px_foot = max(length(fwidth(wp)), 0.01);
+                float aa_a = smoothstep(1.60, 0.25, px_foot);
+                float aa_b = smoothstep(0.45, 0.08, px_foot);
+                float aa_fx = smoothstep(0.55, 0.10, px_foot);
+                float view_graz_damp = mix(0.28, 1.0, smoothstep(0.03, 0.28, abs(view_dir.y)));
+                float dist_norm_damp = (1.0 - smoothstep(24.0, 160.0, dist) * 0.92) * view_graz_damp;
                 vec2 w_drift = wind_dir * (time * (0.28 + wind_spd * 0.10));
                 vec2 wn_uv1 = wp * 0.55 - w_drift * 0.45;
                 vec2 wn_uv2 = wp * 1.85 + vec2(w_drift.y, -w_drift.x) * 0.35;
@@ -134,11 +139,11 @@
                 vec2 grad_a = vec2(
                     noise2(wn_uv1 + vec2(0.22, 0.0)) - n_a,
                     noise2(wn_uv1 + vec2(0.0, 0.22)) - n_a
-                ) * (0.042 * wave_amp);
+                ) * (0.042 * wave_amp * aa_a);
                 vec2 grad_b = vec2(
                     noise2(wn_uv2 + vec2(0.18, 0.0)) - n_b,
                     noise2(wn_uv2 + vec2(0.0, 0.18)) - n_b
-                ) * (0.032 * detail_near * wave_amp);
+                ) * (0.032 * detail_near * wave_amp * aa_b);
                 float w1 = (n_a - 0.5) * 0.025;
                 float w2 = (n_b - 0.5) * 0.015;
                 vec2 w6_grad = grad_a + grad_b;
@@ -173,7 +178,7 @@
                     }
                 }
 
-                vec2 w_grad = w6_grad * dist_norm_damp + river_grad + ripple_grad;
+                vec2 w_grad = w6_grad * dist_norm_damp + (river_grad + ripple_grad) * aa_fx;
                 vec3 wn = normalize(vec3(w_grad.x, 1.0, w_grad.y));
                 n = wn;
 
@@ -224,8 +229,9 @@
     #if WATER_PASS == 1
                 // 1) Düzlemsel Y = SEA_LEVEL_Y su yansıması (zoom ve aşağı bakışta bile ekran dışındaki tüm ağaç/dağları yansıtır!)
                 if (cam_pos.y > SEA_LEVEL_Y + 0.02 && planar_plane_w > 0.01) {
+                    float refl_perturb = 0.016 * dist_norm_damp / (1.0 + dist * 0.015);
                     vec2 p_uv = clamp(
-                        (gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0))) + wn.xz * (0.022 / (1.0 + dist * 0.012)),
+                        (gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0))) + wn.xz * refl_perturb,
                         vec2(0.002),
                         vec2(0.998)
                     );
@@ -304,9 +310,10 @@
                 float h_v_len = length(h_v_raw);
                 vec3 half_v = (h_v_len > 1e-5) ? (h_v_raw / h_v_len) : wn;
                 float ndoth = max(dot(wn, half_v), 0.0);
-                float glint_n = noise2(wp * 9.5 - w_drift * 1.45 + vec2(time * 0.9, -time * 0.7));
-                float spec_sparkle = pow(ndoth, 768.0) * (0.65 + 1.35 * smoothstep(0.48, 0.86, glint_n)) * active_int * shadow;
-                float spec_tight = pow(ndoth, 220.0) * active_int * shadow;
+                float glint_aa = smoothstep(0.32, 0.05, px_foot) * (1.0 - smoothstep(14.0, 55.0, dist)) * smoothstep(0.06, 0.30, ndotv);
+                float glint_n = noise2(wp * 3.6 - w_drift * 0.85 + vec2(time * 0.45, -time * 0.35));
+                float spec_sparkle = pow(ndoth, 280.0) * (0.45 + 0.55 * smoothstep(0.45, 0.85, glint_n)) * glint_aa * active_int * shadow;
+                float spec_tight = pow(ndoth, 140.0) * mix(0.35, 1.0, smoothstep(0.04, 0.25, ndotv)) * active_int * shadow;
                 float spec_broad = pow(ndoth, 32.0) * active_int * shadow * 0.16;
 
                 // Gerçek sahne derinliği (depth_tex) ve ekran-uzayı kırılma (scene_color_tex)
@@ -327,10 +334,10 @@
                 }
 
                 // Kırılmış UV ile su altı sahne rengini oku (sığ kıyıda 6.25 cm basamak titreşimini engelle!)
-                float refr_strength = 0.022 * smoothstep(0.35, 2.6, min(ray_depth, vert_depth * 1.4)) / (1.0 + dist * 0.035);
+                float refr_strength = 0.022 * dist_norm_damp * smoothstep(0.35, 2.6, min(ray_depth, vert_depth * 1.4)) / (1.0 + dist * 0.035);
                 vec2 refr_uv = clamp(screen_uv + wn.xz * refr_strength, vec2(0.002), vec2(0.998));
                 float raw_refr_z = texture(depth_tex, refr_uv).r;
-                vec2 valid_uv = (raw_refr_z > gl_FragCoord.z) ? refr_uv : screen_uv;
+                vec2 valid_uv = (raw_refr_z > gl_FragCoord.z + 1e-5) ? refr_uv : screen_uv;
                 underwater_bg = texture(scene_color_tex, valid_uv).rgb;
     #endif
 
@@ -405,7 +412,7 @@
                     high_swe_t
                 );
                 vec3 surf_lit = mix(refr_lit, refl_col, clamp(refl_curve * 0.90 * edge_fade, 0.0, 0.92));
-                surf_lit += light_col * (spec_sparkle * 1.8 + spec_tight * 1.25 + spec_broad * 0.85) * edge_fade;
+                surf_lit += light_col * (spec_sparkle * 0.90 + spec_tight * 0.95 + spec_broad * 0.85) * edge_fade;
                 surf_lit = mix(surf_lit, foam_col, foam_mask * 0.72);
 
                 float surf_alpha = 1.0;

@@ -424,7 +424,7 @@ void main() {
                     float in_near = (d_in > 0.0) ? (-b_c - sqrt(d_in)) : out_far;
                     t1_lo = min(max_dist, (in_near > 0.5) ? in_near : out_far);
                 }
-                hit_lo = (t1_lo > t0_lo + 0.5) && (t0_lo < t_scene);
+                hit_lo = (t1_lo > t0_lo + 0.5) && (t0_lo < t_scene) && !(cam_in_water_early && depth < 0.9999995);
             }
         }
     }
@@ -454,7 +454,7 @@ void main() {
                     float in_near = (d_in > 0.0) ? (-b_c - sqrt(d_in)) : out_far;
                     t1_mid = min(max_dist, (in_near > 0.5) ? in_near : out_far);
                 }
-                hit_mid = (t1_mid > t0_mid + 0.5) && (t0_mid < t_scene);
+                hit_mid = (t1_mid > t0_mid + 0.5) && (t0_mid < t_scene) && !(cam_in_water_early && depth < 0.9999995);
             }
         }
     }
@@ -604,12 +604,15 @@ void main() {
     // 3. Su Altı Hacimsel Işık Süzmeleri (berrak su içinde zarif ışık şeritleri!) veya Hava Işık Süzmeleri
     vec3 god_rays = vec3(0.0);
     bool cam_in_water = (scene.planet_seed_params.w < -0.5);
-    float sub_t = cam_in_water ? smoothstep(64.25, 63.35, cam_pos.y) : 0.0;
+    float sub_t = cam_in_water
+        ? ((cam_pos.y <= 64.5) ? smoothstep(64.25, 63.35, cam_pos.y) : 1.0)
+        : 0.0;
     if (sub_t > 0.001) {
-        // Su altındayken üstteki gökyüzü bulutlarını doğal su filtresinden geçir (yapay beyaz kalmasın!)
-        float snell_c = smoothstep(0.32, 0.72, rd.y);
-        cloud_alpha *= mix(1.0, snell_c * 0.32, sub_t);
-        accum_light *= mix(vec3(1.0), vec3(0.28, 0.56, 0.68), sub_t);
+        // Su altındayken üstteki gökyüzü bulutlarını doğal su filtresinden geçir (premultiplied alpha ile tutarlı!)
+        float snell_c = smoothstep(0.36, 0.76, rd.y);
+        float uw_cloud_scale = mix(1.0, snell_c * 0.24, sub_t);
+        cloud_alpha *= uw_cloud_scale;
+        accum_light *= mix(vec3(1.0), vec3(0.26, 0.54, 0.66), sub_t) * uw_cloud_scale;
 
         float t_surf = (rd.y > 1e-4) ? (64.0 - cam_pos.y) / rd.y : 75.0;
         float uw_end = min(min(t_scene, t_surf), 68.0);

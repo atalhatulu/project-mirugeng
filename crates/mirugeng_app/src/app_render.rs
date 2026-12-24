@@ -2342,7 +2342,7 @@ impl MirugengApp {
             props_enabled: self.props_enabled && !prof_has("noprops"),
             creatures_enabled: self.creatures_enabled && !prof_has("nocreatures"),
             water_enabled: self.water_enabled && !prof_has("nowater"),
-            suppress_weather_particles: overhead_cover || cam_depth > 2.2,
+            suppress_weather_particles: overhead_cover || cam_depth > 2.2 || cam_depth < -0.5,
             fsr_mode: if prof_has("fsr1") { 1 } else if prof_has("fsr2") { 2 } else if prof_has("fsr3") { 3 } else { self.fsr_mode },
             bloom_enabled: self.bloom_enabled && !prof_has("nobloom"),
             god_rays_enabled: self.god_rays_enabled && !prof_has("nogod"),
