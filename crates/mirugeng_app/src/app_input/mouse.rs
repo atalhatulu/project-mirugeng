@@ -446,7 +446,10 @@ impl MirugengApp {
                     && !self.mode_wheel.open
                 {
                     if self.tool_mode == crate::build_mode::ToolMode::Build {
-                        // Orta tık: bekleyen seçimi/kilidi iptal et; yoksa son inşa hamlesini geri al.
+                        // Orta tık: bakılan hayalet planı sil; yoksa bekleyen seçimi/kilidi iptal et; yoksa geri al.
+                        if self.try_remove_ghost_plan_under_crosshair() {
+                            return;
+                        }
                         if self.build.drag_start.is_some() || self.build.locked_preview.is_some() {
                             self.build.drag_start = None;
                             self.build.drag_start_normal = None;

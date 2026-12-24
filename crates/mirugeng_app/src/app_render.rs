@@ -665,15 +665,33 @@ impl MirugengApp {
                         state.pipeline.evict_chunks(&state.ctx, &evict_keys);
                     }
                 }
+                let has_drag_arrow = self.tool_mode == crate::build_mode::ToolMode::Build
+                    && self.build.drag_dir_lock.is_some();
                 if debris_dirty
                     || wildlife_dirty
                     || swe_visual_dirty
                     || doors_animating
+                    || has_drag_arrow
                     || !cluster_impacts.is_empty()
                     || !scrape_events.is_empty()
                 {
                     self.debris.write_flora_instances(&mut self.flora_lists);
                     Self::append_door_anim_instances_slice(&self.placed_doors, &mut self.flora_lists);
+                    if let Some(dir_idx) = self.build.drag_dir_lock {
+                        if self.tool_mode == crate::build_mode::ToolMode::Build {
+                            let anchor = self
+                                .build
+                                .drag_start
+                                .or_else(|| self.build.last_placed_box.map(|(a, b)| (a + b) * 0.5))
+                                .unwrap_or_else(|| self.player.eye_position_f64() + glam::DVec3::Y * 0.2);
+                            Self::append_drag_arrow_instances_slice(
+                                anchor,
+                                dir_idx,
+                                self.world_time,
+                                &mut self.flora_lists,
+                            );
+                        }
+                    }
                     // Aktif SWE suyunun gövdesi artık dinamik culled su mesh'iyle `water_pipeline` üzerinden çizilir;
                     // SPECIES_PARTICLE_CUBE içinde yalnızca köpük küpleri ve havadaki şelale damlaları kalır.
                     if let Some(grid) = self.swe_grid.as_ref() {
@@ -1556,15 +1574,7 @@ impl MirugengApp {
                     self.resolve_build_box(eye_f64, fwd_e, hit)
                         .map(|(emin, emax, _)| (emin, emax))
                 } else {
-                    let ghost_hit = self
-                        .raycast_ghost_plan(eye_f64, fwd_e.as_dvec3(), 18.0)
-                        .map(|(gi, _)| {
-                            let p = &self.build.ghost_plans[gi];
-                            (p.bmin, p.bmax)
-                        });
-                    ghost_hit.or_else(|| {
-                        frame_world_hit.map(|(hp, hn, _)| self.resolve_erase_box(hp, hn))
-                    })
+                    frame_world_hit.map(|(hp, hn, _)| self.resolve_erase_box(hp, hn))
                 };
                 if let Some((emin, emax)) = box_opt {
                     let center = (emin + emax) * 0.5;

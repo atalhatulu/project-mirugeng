@@ -520,6 +520,31 @@ impl MirugengApp {
                                             self.menu_dirty = true;
                                             self.audio.play(crate::audio::SoundId::UiClick);
                                         }
+                                    } else if self.build.drag_start.is_some()
+                                        || (self.build.shape != crate::build_mode::BuildShape::Ramp
+                                            && !self.is_discrete_station_selected())
+                                    {
+                                        if shift_held {
+                                            self.build.drag_dir_lock = None;
+                                            self.toasts.push(
+                                                "CEKME YONU: SERBEST (OTO)",
+                                                mirugeng_render::hud::HUD_CYAN,
+                                            );
+                                        } else {
+                                            let next = match self.build.drag_dir_lock {
+                                                None => 0,
+                                                Some(d) => (d + 1) % 4,
+                                            };
+                                            self.build.drag_dir_lock = Some(next);
+                                            self.build.drag_nudge = glam::DVec3::ZERO;
+                                            let lbl = crate::build_mode::BuildState::drag_dir_label(next);
+                                            self.toasts.push(
+                                                &format!("CEKME YONU: {lbl} (SHIFT+Q: OTO)"),
+                                                mirugeng_render::hud::HUD_GOLD,
+                                            );
+                                        }
+                                        self.menu_dirty = true;
+                                        self.audio.play(crate::audio::SoundId::UiClick);
                                     } else {
                                         if shift_held {
                                             self.build.ramp_inverted = !self.build.ramp_inverted;

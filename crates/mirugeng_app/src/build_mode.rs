@@ -364,6 +364,8 @@ pub struct BuildState {
     pub drag_start_normal: Option<Vec3>,
     pub drag_extra_y: i32,
     pub drag_nudge: DVec3,
+    /// `Q` ile yatay 4 yön kilidi (`0=+X`, `1=+Z`, `2=-X`, `3=-Z`).
+    pub drag_dir_lock: Option<u8>,
     /// Sol-tık basılı tutulduğunda akışkan fırça modu + yanlışlıkla çift koymayı önleyen gecikme.
     pub paint_held: bool,
     pub paint_cooldown: f32,
@@ -399,6 +401,7 @@ impl Default for BuildState {
             drag_start_normal: None,
             drag_extra_y: 0,
             drag_nudge: DVec3::ZERO,
+            drag_dir_lock: None,
             paint_held: false,
             paint_cooldown: 0.0,
             last_paint_pos: None,
@@ -480,6 +483,24 @@ impl BuildState {
         (center - half, center + half)
     }
 
+    pub fn drag_dir_vec(dir_idx: u8) -> DVec3 {
+        match dir_idx % 4 {
+            0 => DVec3::X,
+            1 => DVec3::Z,
+            2 => DVec3::NEG_X,
+            _ => DVec3::NEG_Z,
+        }
+    }
+
+    pub fn drag_dir_label(dir_idx: u8) -> &'static str {
+        match dir_idx % 4 {
+            0 => "+X",
+            1 => "+Z",
+            2 => "-X",
+            _ => "-Z",
+        }
+    }
+
     /// Planet dalındaki pürüzsüz düzlem izdüşümü: `OTO / XZ / DUVAR / X / Z` eksen kilidine göre
     /// boşluğa bakarken bile 2. köşeyi düzleme oturtur (+ `drag_extra_y` katman yüksekliği).
     pub fn project_drag_end(
@@ -528,6 +549,23 @@ impl BuildState {
         };
 
         let sz = self.size_m().as_dvec3();
+        if let Some(dir_idx) = self.drag_dir_lock {
+            let dir = Self::drag_dir_vec(dir_idx);
+            let axis = if dir_idx % 2 == 0 { 0usize } else { 2usize };
+            let other = if axis == 0 { 2usize } else { 0usize };
+            let w0 = start - eye;
+            let b = dir.dot(fd);
+            let d = dir.dot(w0);
+            let e = fd.dot(w0);
+            let denom = 1.0 - b * b;
+            let s = if denom > 1e-4 { (b * e - d) / denom } else { 0.0 };
+            let step = sz[axis].max(0.0625);
+            let s_snapped = (s.clamp(0.0, 16.0) / step).round() * step;
+            let mut end = start + dir * s_snapped + self.drag_nudge;
+            end[other] = start[other];
+            end.y = start.y + (self.drag_extra_y as f64) * step_y;
+            return end;
+        }
         let snap_axis = |p: &mut DVec3, axis: usize| {
             let step = sz[axis].max(0.0625);
             p[axis] = start[axis] + ((p[axis] - start[axis]) / step).round() * step;
@@ -1757,39 +1795,62 @@ impl MirugengApp {
 
     /// Silgi önizlemesi ve silme işlemi için hedeflenen yüzeyin içindeki hizalı blok kutusunu hesaplar.
     pub(crate) fn resolve_erase_box(&self, hit_pos: DVec3, hit_normal: Vec3) -> (DVec3, DVec3) {
-        let eye = self.player.eye_position_f64();
-        let (fwd, _, _) = self.player.basis();
-        if let Some((gi, _)) = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0) {
-            let p = &self.build.ghost_plans[gi];
-            return (p.bmin, p.bmax);
-        }
         let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
         let sz_v = self.build.size_m();
         let (sx, sy, sz) = (sz_v.x as f64, sz_v.y as f64, sz_v.z as f64);
-        let probe = hit_pos - hit_normal.as_dvec3() * (vox * 0.5);
-        // Mıknatıs hizalı son bloğun içindeyse aynı blok ızgarasına otur.
-        if let Some((lmin, lmax)) = self.build.last_placed_box {
-            if probe.x >= lmin.x - 0.02
-                && probe.x <= lmax.x + 0.02
-                && probe.y >= lmin.y - 0.02
-                && probe.y <= lmax.y + 0.02
-                && probe.z >= lmin.z - 0.02
-                && probe.z <= lmax.z + 0.02
-            {
-                let emin = DVec3::new(
-                    lmin.x + ((probe.x - lmin.x) / sx).floor() * sx,
-                    lmin.y + ((probe.y - lmin.y) / sy).floor() * sy,
-                    lmin.z + ((probe.z - lmin.z) / sz).floor() * sz,
-                );
-                return (emin, DVec3::new(emin.x + sx, emin.y + sy, emin.z + sz));
-            }
-        }
-        let emin = DVec3::new(
+        let n = hit_normal.as_dvec3();
+        let probe = hit_pos - n * (vox * 0.5);
+        let (ax_n, t1, t2) = if n.y.abs() >= n.x.abs() && n.y.abs() >= n.z.abs() {
+            (1usize, 0usize, 2usize)
+        } else if n.x.abs() >= n.z.abs() {
+            (0usize, 1usize, 2usize)
+        } else {
+            (2usize, 0usize, 1usize)
+        };
+        let mut emin = DVec3::new(
             (probe.x / sx).floor() * sx,
             (probe.y / sy).floor() * sy,
             (probe.z / sz).floor() * sz,
         );
-        let emax = DVec3::new(emin.x + sx, emin.y + sy, emin.z + sz);
+        let mut emax = DVec3::new(emin.x + sx, emin.y + sy, emin.z + sz);
+        // Normal ekseninde vurulan yüzeyin KESİNLİKLE İÇİNE hizala.
+        let len_n = [sx, sy, sz][ax_n];
+        let face = (hit_pos[ax_n] / vox).round() * vox;
+        if n[ax_n] >= 0.0 {
+            emax[ax_n] = face;
+            emin[ax_n] = face - len_n;
+        } else {
+            emin[ax_n] = face;
+            emax[ax_n] = face + len_n;
+        }
+        // Teğet eksenlerde son inşa kutusuna / mevcut kenarlara mıknatısla hizala.
+        if let Some((lmin, lmax)) = self.build.last_placed_box {
+            let l_center = (lmin + lmax) * 0.5;
+            let e_center = (emin + emax) * 0.5;
+            if (l_center - e_center).length_squared() <= 144.0 {
+                for axis in [t1, t2] {
+                    let len = [sx, sy, sz][axis];
+                    let snap_r = (len * 0.55).clamp(0.25, 0.85);
+                    let mut best_shift: Option<f64> = None;
+                    for delta in [
+                        lmin[axis] - emin[axis],
+                        lmax[axis] - emax[axis],
+                        lmin[axis] - emax[axis],
+                        lmax[axis] - emin[axis],
+                    ] {
+                        if delta.abs() <= snap_r
+                            && best_shift.map_or(true, |cur| delta.abs() < cur.abs())
+                        {
+                            best_shift = Some(delta);
+                        }
+                    }
+                    if let Some(shift) = best_shift {
+                        emin[axis] += shift;
+                        emax[axis] += shift;
+                    }
+                }
+            }
+        }
         (emin, emax)
     }
 
@@ -2206,11 +2267,37 @@ impl MirugengApp {
         }
     }
 
-    /// İnşa silgisi (`M` veya `Shift + Sol Tık`): bakılan inşa kutusunu veya hayalet planı temizce kırar ve malzemeyi iade eder.
-    pub(crate) fn perform_build_erase(&mut self) {
-        if self.try_remove_ghost_plan_under_crosshair() {
-            return;
+    /// `Q` çekme yönü kilidi aktifken hedef yöne bakan ufak sarı 3B yön oku çizer.
+    pub(crate) fn append_drag_arrow_instances_slice(
+        anchor: DVec3,
+        dir_idx: u8,
+        world_time: f32,
+        flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT],
+    ) {
+        let dir = BuildState::drag_dir_vec(dir_idx);
+        let side = DVec3::new(-dir.z, 0.0, dir.x);
+        let pulse = 0.72 + 0.28 * (world_time * 5.0).sin();
+        let col = [1.0 * pulse, 0.85 * pulse, 0.18 * pulse];
+        let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
+        for i in 0..5 {
+            let p = anchor + dir * (0.28 + i as f64 * 0.16);
+            dst.push(mirugeng_render::flora::FloraInstance {
+                pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.28],
+                rot_color: [0.0, col[0], col[1], col[2]],
+            });
         }
+        let tip = anchor + dir * 1.04;
+        for sgn in [-1.0_f64, 1.0_f64] {
+            let w = tip - dir * 0.18 + side * (0.16 * sgn);
+            dst.push(mirugeng_render::flora::FloraInstance {
+                pos_scale: [w.x as f32, w.y as f32, w.z as f32, 0.28],
+                rot_color: [0.0, col[0], col[1], col[2]],
+            });
+        }
+    }
+
+    /// İnşa silgisi (`F > SILGI` veya `Shift + Sol Tık`): yalnızca oyuncunun inşa ettiği gerçek blokları kırar ve iade eder.
+    pub(crate) fn perform_build_erase(&mut self) {
         let Some((hit_pos, hit_normal, _)) = self.raycast_break_target_with_reach(18.0) else {
             return;
         };
@@ -4175,14 +4262,6 @@ impl MirugengApp {
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         if self.build.eraser_mode {
-            self.build.ghost_plans.retain(|p| {
-                !(p.bmax.x > bmin.x
-                    && p.bmin.x < bmax.x
-                    && p.bmax.y > bmin.y
-                    && p.bmin.y < bmax.y
-                    && p.bmax.z > bmin.z
-                    && p.bmin.z < bmax.z)
-            });
             let (res, undo) = self
                 .world
                 .place_box_extents_f64_ex(bmin, bmax, material::AIR, None);
