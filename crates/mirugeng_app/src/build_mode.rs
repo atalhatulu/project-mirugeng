@@ -1469,11 +1469,16 @@ impl MirugengApp {
         if let Some(start_center) = self.build.drag_start {
             let half = self.build.size_m().as_dvec3() * 0.5;
             let mut snapped = false;
-            let fallback = hit.map(|(hp, hn)| {
-                let (bmin, bmax, sn) = self.snap_single_box(hp, hn);
-                snapped = sn;
-                (bmin + bmax) * 0.5
-            });
+        let fallback = hit.map(|(hp, hn)| {
+            let (bmin, bmax, sn) = if self.build.eraser_mode {
+                let (emin, emax) = self.resolve_erase_box(hp, hn);
+                (emin, emax, false)
+            } else {
+                self.snap_single_box(hp, hn)
+            };
+            snapped = sn;
+            (bmin + bmax) * 0.5
+        });
             let end_center = self.build.project_drag_end(
                 start_center,
                 self.build.drag_start_normal,
@@ -1535,15 +1540,24 @@ impl MirugengApp {
             self.audio.play(crate::audio::SoundId::UiClick);
             return false;
         }
-        let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
-        else {
+        let Some((hit_pos, hit_normal)) = (if self.build.ghost_mode {
+            self.raycast_build_target_with_ghosts(18.0)
+        } else {
+            self.raycast_break_target_with_reach(18.0).map(|(p, n, _)| (p, n))
+        }) else {
             self.build.drag_start = None;
-        self.build.drag_nudge = DVec3::ZERO;
+            self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             return false;
         };
-        let (bmin, bmax, _) = self.snap_single_box(hit_pos, hit_normal);
+        let (bmin, bmax, _) = if self.build.eraser_mode {
+            let (emin, emax) = self.resolve_erase_box(hit_pos, hit_normal);
+            (emin, emax, false)
+        } else {
+            self.snap_single_box(hit_pos, hit_normal)
+        };
         self.build.drag_start = Some((bmin + bmax) * 0.5);
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = Some(hit_normal);
         self.build.drag_extra_y = 0;
         self.build.paint_held = false;
@@ -2236,7 +2250,11 @@ impl MirugengApp {
         }
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
+        let hit = if self.build.ghost_mode {
+            self.raycast_build_target_with_ghosts(18.0)
+        } else {
+            self.raycast_break_target_with_reach(18.0).map(|(p, n, _)| (p, n))
+        };
         if let Some((bmin, bmax, _)) = self.resolve_build_box(eye, fwd, hit) {
             self.build.drag_start = None;
         self.build.drag_nudge = DVec3::ZERO;
@@ -2316,7 +2334,11 @@ impl MirugengApp {
     pub(crate) fn perform_build_copy_blueprint(&mut self) {
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
-        let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
+        let hit = if self.build.ghost_mode {
+            self.raycast_build_target_with_ghosts(18.0)
+        } else {
+            self.raycast_break_target_with_reach(18.0).map(|(p, n, _)| (p, n))
+        };
         let Some((bmin, bmax, _)) = self.resolve_build_box(eye, fwd, hit) else {
             return;
         };
@@ -2378,7 +2400,11 @@ impl MirugengApp {
             } else {
                 let eye = self.player.eye_position_f64();
                 let (fwd, _, _) = self.player.basis();
-                let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
+                let hit = if self.build.ghost_mode {
+            self.raycast_build_target_with_ghosts(18.0)
+        } else {
+            self.raycast_break_target_with_reach(18.0).map(|(p, n, _)| (p, n))
+        };
                 let Some((mn, mx, _)) = self.resolve_build_box(eye, fwd, hit) else {
                     return;
                 };
@@ -3128,8 +3154,11 @@ impl MirugengApp {
             self.build.paint_held = false;
             locked
         } else {
-            let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
-            else {
+            let Some((hit_pos, hit_normal)) = (if self.build.ghost_mode {
+                self.raycast_build_target_with_ghosts(18.0)
+            } else {
+                self.raycast_break_target_with_reach(18.0).map(|(p, n, _)| (p, n))
+            }) else {
                 return;
             };
             let (mn, mx, _) = self.resolve_single_build_box(hit_pos, hit_normal);
@@ -4112,7 +4141,11 @@ impl MirugengApp {
             self.audio.play(crate::audio::SoundId::UiClick);
             return;
         }
-        let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
+        let hit = if self.build.ghost_mode {
+            self.raycast_build_target_with_ghosts(18.0)
+        } else {
+            self.raycast_break_target_with_reach(18.0).map(|(p, n, _)| (p, n))
+        };
         let eye = self.player.eye_position_f64();
         let (fwd, _, _) = self.player.basis();
         let Some((bmin, bmax, _)) = self.resolve_build_box(eye, fwd, hit) else {
@@ -4141,6 +4174,38 @@ impl MirugengApp {
         self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
+        if self.build.eraser_mode {
+            self.build.ghost_plans.retain(|p| {
+                !(p.bmax.x > bmin.x
+                    && p.bmin.x < bmax.x
+                    && p.bmax.y > bmin.y
+                    && p.bmin.y < bmax.y
+                    && p.bmax.z > bmin.z
+                    && p.bmin.z < bmax.z)
+            });
+            let (res, undo) = self
+                .world
+                .place_box_extents_f64_ex(bmin, bmax, material::AIR, None);
+            if res.carved_voxels > 0 {
+                let mut rmat = material::STONE;
+                let mut removed = 0usize;
+                for &(_, _, _, old_mat) in &undo {
+                    if old_mat != material::AIR {
+                        rmat = old_mat;
+                        removed += 1;
+                    }
+                }
+                if self.game_mode == crate::chat::GameMode::Survival && removed > 0 {
+                    self.grant_break_drops(rmat, removed);
+                }
+                self.build.push_undo(undo, None, removed as u64, rmat);
+                self.apply_carve_result(res, center.as_vec3());
+                self.audio.play(crate::audio::SoundId::BlockBreak);
+                self.build.paint_cooldown = 0.20;
+                self.menu_dirty = true;
+            }
+            return;
+        }
         if self.build.ghost_mode {
             if self.build.ghost_plans.len() >= 64 {
                 self.build.ghost_plans.remove(0);

@@ -1551,15 +1551,21 @@ impl MirugengApp {
                 || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
             if self.build.eraser_mode || shift_held {
                 let (fwd_e, _, _) = self.player.basis();
-                let ghost_hit = self
-                    .raycast_ghost_plan(eye_f64, fwd_e.as_dvec3(), 18.0)
-                    .map(|(gi, _)| {
-                        let p = &self.build.ghost_plans[gi];
-                        (p.bmin, p.bmax)
-                    });
-                let box_opt = ghost_hit.or_else(|| {
-                    frame_world_hit.map(|(hp, hn, _)| self.resolve_erase_box(hp, hn))
-                });
+                let box_opt = if self.build.drag_start.is_some() {
+                    let hit = frame_world_hit.map(|(p, n, _)| (p, n));
+                    self.resolve_build_box(eye_f64, fwd_e, hit)
+                        .map(|(emin, emax, _)| (emin, emax))
+                } else {
+                    let ghost_hit = self
+                        .raycast_ghost_plan(eye_f64, fwd_e.as_dvec3(), 18.0)
+                        .map(|(gi, _)| {
+                            let p = &self.build.ghost_plans[gi];
+                            (p.bmin, p.bmax)
+                        });
+                    ghost_hit.or_else(|| {
+                        frame_world_hit.map(|(hp, hn, _)| self.resolve_erase_box(hp, hn))
+                    })
+                };
                 if let Some((emin, emax)) = box_opt {
                     let center = (emin + emax) * 0.5;
                     let half = ((emax - emin) * 0.5).as_vec3();
