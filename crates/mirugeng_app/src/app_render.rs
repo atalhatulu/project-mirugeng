@@ -2339,8 +2339,10 @@ impl MirugengApp {
         self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
             || self.tool_mode == crate::build_mode::ToolMode::Build;
         let target_focus = aim_focus_m;
-        let focus_alpha = 1.0 - (-dt * 5.5).exp();
-        self.dof_focus_dist += (target_focus - self.dof_focus_dist) * focus_alpha;
+        let focus_alpha = 1.0 - (-dt * 4.5).exp();
+        let max_focus_step = 18.0 * dt;
+        let focus_delta = ((target_focus - self.dof_focus_dist) * focus_alpha).clamp(-max_focus_step, max_focus_step);
+        self.dof_focus_dist = (self.dof_focus_dist + focus_delta).clamp(0.8, 36.0);
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
@@ -2361,8 +2363,8 @@ impl MirugengApp {
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
             dof_strength: match self.dof_mode {
-                1 => 0.45,
-                2 => 0.80,
+                1 => 0.28,
+                2 => 0.50,
                 _ => 0.0,
             },
             dof_focus_dist: self.dof_focus_dist,

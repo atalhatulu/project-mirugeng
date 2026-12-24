@@ -127,8 +127,9 @@ float dof_linear_z(float raw_z, float z_near) {
 }
 
 float dof_effective_focus(vec4 dof_p) {
-    if (dof_p.y < 20.0) {
-        return max(dof_p.y, 0.7);
+    float gpu_w = smoothstep(14.0, 22.0, dof_p.y) * 0.40;
+    if (gpu_w <= 0.001) {
+        return clamp(dof_p.y, 0.8, 36.0);
     }
     const vec2 TAP_O[5] = vec2[5](
         vec2( 0.0,    0.0),
@@ -147,11 +148,11 @@ float dof_effective_focus(vec4 dof_p) {
         }
     }
     float avg_d = (cnt > 0.0) ? (sum_d / cnt) : dof_p.y;
-    return clamp(mix(dof_p.y, avg_d, 0.45), 0.7, 36.0);
+    return clamp(mix(dof_p.y, avg_d, gpu_w), 0.8, 36.0);
 }
 
 float dof_bg_coc(float z_lin, float focus_d, float strength) {
-    return smoothstep(focus_d * 1.15 + 1.2, focus_d * 2.6 + 14.0, z_lin) * clamp(strength, 0.0, 1.0);
+    return smoothstep(focus_d * 1.65 + 4.0, focus_d * 3.8 + 26.0, z_lin) * clamp(strength, 0.0, 1.0);
 }
 
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
@@ -165,7 +166,7 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
         float bg_coc = dof_bg_coc(dof_linear_z(raw_z, pc.dof.z), focus_d, pc.dof.x);
         float z_grad = max(abs(dFdx(raw_z)), abs(dFdy(raw_z)));
         float edge_guard = 1.0 - smoothstep(0.0012, 0.0045, z_grad);
-        float blend_w = clamp(bg_coc * edge_guard * 0.95, 0.0, 0.92);
+        float blend_w = clamp(bg_coc * edge_guard * 0.90, 0.0, 0.65);
         if (blend_w > 0.015) {
             vec3 dof_col = max(texture(dof_tex, uv).rgb, vec3(0.0));
             if (!(any(isnan(dof_col)) || any(isinf(dof_col)))) {
@@ -307,7 +308,9 @@ void main() {
             out_color = vec4(c_hdr, 0.0);
             return;
         }
-        vec2 rad = bg_coc * 5.2 * ts;
+        float c_grad = max(abs(dFdx(c_z)), abs(dFdy(c_z)));
+        float c_edge = 1.0 - smoothstep(0.0012, 0.0045, c_grad);
+        vec2 rad = bg_coc * 3.0 * ts;
         vec3 acc = c_hdr;
         float w_sum = 1.0;
         const float GOLDEN_ANG = 2.39996323;
@@ -319,7 +322,7 @@ void main() {
             vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
             float tap_z = texture(depth_tex, suv).r;
             float tap_coc = dof_bg_coc(dof_linear_z(tap_z, pc.dof.z), focus_d, pc.dof.x);
-            float w_depth = step(c_z - 0.00020, tap_z) * smoothstep(0.01, 0.14, tap_coc);
+            float w_depth = step(c_z - 0.00020, tap_z) * smoothstep(0.01, 0.14, tap_coc) * c_edge;
             vec3 tap_col = max(texture(src_tex, suv).rgb, vec3(0.0));
             if (any(isnan(tap_col)) || any(isinf(tap_col))) {
                 continue;
