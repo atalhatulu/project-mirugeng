@@ -1892,7 +1892,7 @@ impl MirugengApp {
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
         // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (bataklık/orman daha puslu, çöl/kanyon sıcak tozlu, volkan dumanlı, tundra serin)
         let (biome_fog_tint, biome_fog_mult) = match self.weather.active_biome {
-            mirugeng_voxel::biome_gen::BiomeId::Plains => (Vec3::new(1.00, 1.02, 0.96), 0.96f32),
+            mirugeng_voxel::biome_gen::BiomeId::Plains => (Vec3::new(1.02, 1.03, 0.95), 0.90f32),
             mirugeng_voxel::biome_gen::BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
             mirugeng_voxel::biome_gen::BiomeId::Swamp => (Vec3::new(0.84, 0.94, 0.86), 1.24f32),
             mirugeng_voxel::biome_gen::BiomeId::TemperateForest => {

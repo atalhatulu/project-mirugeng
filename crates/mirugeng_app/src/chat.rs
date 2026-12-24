@@ -549,11 +549,11 @@ impl crate::MirugengApp {
                 let arg = rest.split_whitespace().next().unwrap_or("");
                 if let Some((target, label)) = parse_biome_arg(arg) {
                     let origin = self.player.feet_pos;
-                    let step = 32.0f32;
-                    let mut found = None;
-                    'search: for ring in 1..=80i32 {
+                    let step = 48.0f32;
+                    let mut found_center = None;
+                    let mut found_edge = None;
+                    'search: for ring in 1..=70i32 {
                         let r = ring as f32 * step;
-                        let samples = (ring * 2).max(2);
                         for i in -ring..=ring {
                             let d = i as f32 * step;
                             let candidates = [
@@ -562,19 +562,27 @@ impl crate::MirugengApp {
                                 (origin.x as f32 - r, origin.z as f32 + d),
                                 (origin.x as f32 + r, origin.z as f32 + d),
                             ];
-                            let _ = samples;
                             for (wx, wz) in candidates {
                                 if mirugeng_voxel::terrain_noise::sample_biome_at(wx, wz, self.seed) == target {
                                     let h = mirugeng_voxel::sample_landscape_height_m(wx, wz, self.seed);
                                     if h > mirugeng_voxel::LANDSCAPE_WATER_Y_M + 2.0 {
-                                        found = Some((wx, h, wz));
-                                        break 'search;
+                                        if found_edge.is_none() {
+                                            found_edge = Some((wx, h, wz));
+                                        }
+                                        let inner = mirugeng_voxel::terrain_noise::sample_biome_at(wx + step, wz, self.seed) == target
+                                            && mirugeng_voxel::terrain_noise::sample_biome_at(wx - step, wz, self.seed) == target
+                                            && mirugeng_voxel::terrain_noise::sample_biome_at(wx, wz + step, self.seed) == target
+                                            && mirugeng_voxel::terrain_noise::sample_biome_at(wx, wz - step, self.seed) == target;
+                                        if inner {
+                                            found_center = Some((wx, h, wz));
+                                            break 'search;
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                    if let Some((wx, h, wz)) = found {
+                    if let Some((wx, h, wz)) = found_center.or(found_edge) {
                         self.player.feet_pos = glam::DVec3::new(wx as f64, (h + 1.5) as f64, wz as f64);
                         self.player.vel_y = 0.0;
                         self.player.glide_vel = glam::Vec3::ZERO;
@@ -585,7 +593,7 @@ impl crate::MirugengApp {
                         );
                         self.menu_dirty = true;
                     } else {
-                        self.chat.push_line("BIYOM BULUNAMADI (2.5 KM ICINDE).", ChatLineKind::Error);
+                        self.chat.push_line("BIYOM BULUNAMADI (3.3 KM ICINDE).", ChatLineKind::Error);
                     }
                 } else {
                     self.chat.push_line(

@@ -56,23 +56,23 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
         WorldBiomeMode::Jungle => return BiomeId::Jungle,
         WorldBiomeMode::AllBiomes => {}
     }
-    if abs_lat > 0.955 || temp < 0.16 {
+    if abs_lat > 0.955 || temp < 0.24 {
         BiomeId::Tundra
-    } else if temp < 0.34 {
+    } else if temp < 0.44 {
         BiomeId::Taiga
-    } else if moisture < 0.165 && temp > 0.72 {
+    } else if moisture < 0.14 && temp > 0.76 {
         BiomeId::Volcanic
-    } else if (abs_lat > 0.44 || temp < 0.72) && moisture < 0.26 && temp > 0.56 {
-        BiomeId::Badlands
-    } else if moisture < 0.25 && temp > 0.56 {
+    } else if moisture < 0.42 && temp > 0.62 {
         BiomeId::Desert
-    } else if moisture < 0.36 && temp > 0.48 {
+    } else if (abs_lat > 0.44 || temp < 0.72) && moisture < 0.22 && temp > 0.54 {
+        BiomeId::Badlands
+    } else if moisture < 0.34 && temp > 0.50 {
         BiomeId::Savanna
-    } else if moisture > 0.56 && temp > 0.62 {
+    } else if moisture > 0.66 && temp > 0.66 {
         BiomeId::Jungle
-    } else if moisture > 0.64 {
+    } else if moisture > 0.74 {
         BiomeId::Swamp
-    } else if moisture < 0.48 {
+    } else if moisture < 0.52 {
         BiomeId::Plains
     } else {
         BiomeId::TemperateForest
