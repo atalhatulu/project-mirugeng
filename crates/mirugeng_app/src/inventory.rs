@@ -107,11 +107,10 @@ pub fn format_compact_count(n: u64) -> String {
     }
 }
 
-/// Slot rozet metni: bloklarda ham mikro-voksel (`12.2K`), aletlerde boş, yiyeceklerde düz adet.
-pub fn format_stack_badge(st: ItemStack, extra_voxels: u64) -> String {
+/// Slot rozet metni: bloklarda ve yiyeceklerde birleşik adet (`1`, `12`, `1.2K`), aletlerde boş.
+pub fn format_stack_badge(st: ItemStack, _extra_voxels: u64) -> String {
     if is_voxel_block_item(st.item) {
-        let vox = st.count as u64 * INV_VOXELS_PER_ITEM + extra_voxels;
-        format_compact_count(vox)
+        format_compact_count(st.count as u64)
     } else if max_stack_for(st.item) <= 1 {
         String::new()
     } else {
@@ -1198,17 +1197,17 @@ fn draw_backpack_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize) {
 pub fn draw_hotbar(canvas: &mut DebugHudCanvas, inv: &InventoryState, mode_label: &str) {
     canvas.fill_rect(0, 380, HUD_WIDTH, 100, 0);
 
-    // Üstte sade seçili eşya & mod etiketi (bloklarda ham voksel miktarı `12.2K VOX`)
+    // Üstte sade seçili eşya & mod etiketi (bloklarda Atölye ile aynı BLOK birimi)
     let banner = match inv.active_stack() {
         Some(st) => {
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
             if is_voxel_block_item(st.item) {
-                let total_v = inv.total_voxels_for_item(st.item);
+                let total_blocks = inv.count_item(st.item) as u64;
                 format!(
-                    "{} | {} ({} VOX)",
+                    "{} | {} ({} BLOK)",
                     mode_label,
                     entry.name,
-                    format_compact_count(total_v)
+                    format_compact_count(total_blocks)
                 )
             } else if max_stack_for(st.item) <= 1 {
                 format!("{} | {}", mode_label, entry.name)
@@ -1408,7 +1407,7 @@ fn draw_cursor_stack_icon(
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
             draw_item_icon(canvas, ux + 2, uy + 2, 24, entry);
             let cnt = if is_voxel_block_item(st.item) {
-                format_compact_count(st.count as u64 * INV_VOXELS_PER_ITEM)
+                format_compact_count(st.count as u64)
             } else if st.count > 1 {
                 format!("{}", st.count)
             } else {
@@ -1439,9 +1438,15 @@ fn quick_craft_recipe_ids() -> [usize; 5] {
     ]
 }
 
+const OFFHAND_SLOT_SENTINEL: usize = INV_TOTAL_SLOTS;
+
+fn offhand_slot_rect() -> (usize, usize, usize, usize) {
+    (29, 346, SLOT_SIZE, SLOT_SIZE)
+}
+
 fn quick_craft_slot_rect(idx: usize) -> (usize, usize, usize, usize) {
-    let x = 24 + idx * 93 + 4;
-    (x, 352, 85, 36)
+    let x = 88 + idx * 79;
+    (x, 352, 75, 36)
 }
 
 fn draw_inventory_tab(
@@ -1486,10 +1491,23 @@ fn draw_inventory_tab(
         );
     }
 
+    // Sol El slotu (Tab envanter içinden sürükle/bırak veya tıkla/değiştir)
+    let (ohx, ohy, _, _) = offhand_slot_rect();
+    canvas.draw_text_at(ohx + 5, ohy - 9, "SOL EL", HUD_CYAN, 1);
+    draw_slot(
+        canvas,
+        ohx,
+        ohy,
+        inv.offhand,
+        false,
+        inv.hover_slot == Some(OFFHAND_SLOT_SENTINEL),
+        None,
+    );
+
     // Minecraft / Hytale tarzı kompakt Hızlı Üretim şeridi
-    canvas.fill_rect(24, 344, 464, 50, HUD_INPUT_BG);
-    canvas.draw_rect_border(24, 344, 464, 50, 1, HUD_BORDER);
-    canvas.draw_text_at(30, 345, "HIZLI URETIM", HUD_GOLD, 1);
+    canvas.fill_rect(84, 344, 404, 50, HUD_INPUT_BG);
+    canvas.draw_rect_border(84, 344, 404, 50, 1, HUD_BORDER);
+    canvas.draw_text_at(90, 345, "HIZLI URETIM", HUD_GOLD, 1);
     let q_ids = quick_craft_recipe_ids();
     for (qi, &ri) in q_ids.iter().enumerate() {
         let (qx, qy, qw, qh) = quick_craft_slot_rect(qi);
@@ -1506,12 +1524,12 @@ fn draw_inventory_tab(
             if ready { HUD_GREEN } else { HUD_BORDER },
         );
         let out_entry = &CATALOG_ITEMS[recipe.output.min(CATALOG_ITEMS.len() - 1)];
-        draw_item_icon(canvas, qx + 4, qy + 7, 22, out_entry);
+        draw_item_icon(canvas, qx + 3, qy + 7, 20, out_entry);
         let short = out_entry.short;
-        let lbl: String = short.chars().take(7).collect();
-        canvas.draw_text_at(qx + 30, qy + 9, &lbl, if ready { HUD_WHITE } else { HUD_MUTED }, 1);
+        let lbl: String = short.chars().take(6).collect();
+        canvas.draw_text_at(qx + 26, qy + 9, &lbl, if ready { HUD_WHITE } else { HUD_MUTED }, 1);
         let st_txt = if ready { "URET" } else if needs_fire { "ATES" } else { "EKSIK" };
-        canvas.draw_text_at(qx + 30, qy + 20, st_txt, if ready { HUD_GREEN } else if needs_fire { HUD_RED } else { HUD_MUTED }, 1);
+        canvas.draw_text_at(qx + 26, qy + 20, st_txt, if ready { HUD_GREEN } else if needs_fire { HUD_RED } else { HUD_MUTED }, 1);
     }
 
     // Bilgi çubuğu
@@ -1519,13 +1537,25 @@ fn draw_inventory_tab(
     let info = if let Some(st) = inv.cursor_stack {
         let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
         let amt = if is_voxel_block_item(st.item) {
-            format!("{} VOX", format_compact_count(st.count as u64 * INV_VOXELS_PER_ITEM))
+            format!("{} BLOK", format_compact_count(st.count as u64))
         } else {
             format!("x{}", st.count)
         };
         format!("ELINDE: {} {} ({:.0} KG)", entry.name, amt, slot_mass_kg(st))
+    } else if inv.hover_slot == Some(OFFHAND_SLOT_SENTINEL) {
+        if let Some(st) = inv.offhand {
+            let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
+            let amt = if is_voxel_block_item(st.item) {
+                format!("{} BLOK", format_compact_count(st.count as u64))
+            } else {
+                format!("x{}", st.count)
+            };
+            format!("[SOL EL] {} {} - {} ({:.0} KG)", entry.name, amt, entry.subtitle, slot_mass_kg(st))
+        } else {
+            "SOL EL (BOS) - ESYA SURUKLE / TIKLA".to_string()
+        }
     } else if let Some(idx) = inv.hover_slot {
-        if let Some(st) = inv.slots[idx] {
+        if let Some(st) = inv.slots.get(idx).copied().flatten() {
             let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
             let cat = match entry.category {
                 CatalogCategory::Tools => "ALET",
@@ -1534,7 +1564,7 @@ fn draw_inventory_tab(
                 CatalogCategory::Consumables => "YEMEK",
             };
             let amt = if is_voxel_block_item(st.item) {
-                format!("{} VOX", format_compact_count(st.count as u64 * INV_VOXELS_PER_ITEM))
+                format!("{} BLOK", format_compact_count(st.count as u64))
             } else {
                 format!("x{}", st.count)
             };
@@ -2283,6 +2313,10 @@ pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<us
     let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
     let lx = px as i32 - ox;
     let ly = py as i32 - oy;
+    let (ohx, ohy, ohw, ohh) = offhand_slot_rect();
+    if lx >= ohx as i32 && lx < (ohx + ohw) as i32 && ly >= ohy as i32 && ly < (ohy + ohh) as i32 {
+        return Some(OFFHAND_SLOT_SENTINEL);
+    }
     let grid_w = (9 * SLOT_SIZE + 8 * SLOT_GAP) as i32;
     if lx < GRID_X as i32 || lx >= GRID_X as i32 + grid_w {
         return None;
@@ -2657,6 +2691,64 @@ impl crate::MirugengApp {
         let Some(slot) = slot else {
             return;
         };
+        if slot == OFFHAND_SLOT_SENTINEL {
+            self.audio.play(crate::audio::SoundId::UiClick);
+            if shift_held && !right_click {
+                if let Some(st) = self.inventory.offhand.take() {
+                    self.inventory.offhand = self.inventory.add_stack(st);
+                }
+            } else if right_click {
+                match (self.inventory.offhand, self.inventory.cursor_stack) {
+                    (Some(mut st), None) => {
+                        let take = st.count.div_ceil(2);
+                        let rem = st.count - take;
+                        self.inventory.cursor_stack = Some(ItemStack { count: take, ..st });
+                        st.count = rem;
+                        self.inventory.offhand = if rem > 0 { Some(st) } else { None };
+                    }
+                    (None, Some(mut cur)) => {
+                        self.inventory.offhand = Some(ItemStack { count: 1, ..cur });
+                        cur.count -= 1;
+                        self.inventory.cursor_stack = if cur.count > 0 { Some(cur) } else { None };
+                    }
+                    (Some(mut st), Some(mut cur))
+                        if st.item == cur.item && max_stack_for(st.item) > 1 && st.count < max_stack_for(st.item) =>
+                    {
+                        st.count += 1;
+                        cur.count -= 1;
+                        self.inventory.offhand = Some(st);
+                        self.inventory.cursor_stack = if cur.count > 0 { Some(cur) } else { None };
+                    }
+                    (a, b) => {
+                        self.inventory.offhand = b;
+                        self.inventory.cursor_stack = a;
+                    }
+                }
+            } else {
+                match (self.inventory.offhand, self.inventory.cursor_stack) {
+                    (Some(mut st), Some(mut cur)) if st.item == cur.item && max_stack_for(st.item) > 1 => {
+                        let space = max_stack_for(st.item).saturating_sub(st.count);
+                        let add = cur.count.min(space);
+                        if add > 0 {
+                            st.count += add;
+                            cur.count -= add;
+                            self.inventory.offhand = Some(st);
+                            self.inventory.cursor_stack = if cur.count > 0 { Some(cur) } else { None };
+                        } else {
+                            self.inventory.offhand = Some(cur);
+                            self.inventory.cursor_stack = Some(st);
+                        }
+                    }
+                    (a, b) => {
+                        self.inventory.offhand = b;
+                        self.inventory.cursor_stack = a;
+                    }
+                }
+            }
+            self.apply_active_hotbar_item();
+            self.menu_dirty = true;
+            return;
+        }
         if shift_held && right_click {
             match self.inventory.repair_tool_in_slot(slot) {
                 Ok((item_idx, _)) => {
@@ -2992,7 +3084,7 @@ mod tests {
 
         let st = ItemStack::new(1, 25_000);
         assert_eq!(st.count, 25_000);
-        assert_eq!(format_stack_badge(st, 0), "12.8M");
+        assert_eq!(format_stack_badge(st, 0), "25K");
         assert_eq!(format_stack_badge(ItemStack::new(0, 1), 0), "");
     }
 

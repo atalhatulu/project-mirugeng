@@ -1308,6 +1308,11 @@ impl MirugengApp {
         };
         let want_swing =
             !ui_blocking && !is_sword_active && (self.mining.held || self.mouse_left_held);
+        for p in &mut self.build.ghost_plans {
+            if p.error_flash_t > 0.0 {
+                p.error_flash_t = (p.error_flash_t - dt).max(0.0);
+            }
+        }
         if self.swing_anim_t > 0.0 {
             if self.vm_hitstop <= 0.0 {
                 self.swing_anim_t += dt / swing_dur;
@@ -2262,7 +2267,7 @@ impl MirugengApp {
                 let mut arr = [[0.0f32; 4]; 32];
                 for (i, p) in self.build.ghost_plans.iter().take(32).enumerate() {
                     let c = ((p.bmin + p.bmax) * 0.5 - eye_f64).as_vec3();
-                    arr[i] = [c.x, c.y, c.z, 0.0];
+                    arr[i] = [c.x, c.y, c.z, p.error_flash_t];
                 }
                 arr
             },

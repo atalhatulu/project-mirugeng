@@ -92,9 +92,11 @@ pub struct MenuViewState<'a> {
 
 #[derive(Clone)]
 pub struct BuildPanelView {
+    #[allow(dead_code)]
     pub title: String,
     pub extents: String,
     pub cost: String,
+    #[allow(dead_code)]
     pub status: String,
     pub invalid: bool,
     pub warning: bool,

@@ -139,6 +139,7 @@ pub struct GhostBuildPlan {
     pub mat: u8,
     pub ramp_yaw: u8,
     pub ramp_inverted: bool,
+    pub error_flash_t: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2038,11 +2039,33 @@ impl MirugengApp {
             let mat = item_idx
                 .map(crate::inventory::material_for_item)
                 .unwrap_or(plan.mat);
+            if let Some((ex_min, ex_max)) = exclude {
+                let overlaps_player = ex_min.x < plan.bmax.x
+                    && ex_max.x > plan.bmin.x
+                    && ex_min.y < plan.bmax.y
+                    && ex_max.y > plan.bmin.y
+                    && ex_min.z < plan.bmax.z
+                    && ex_max.z > plan.bmin.z;
+                if overlaps_player {
+                    if let Some(gp) = self.build.ghost_plans.get_mut(idx) {
+                        gp.error_flash_t = 0.55;
+                    }
+                    if !fill_all {
+                        self.toasts.push("ICINDEN CIK", mirugeng_render::hud::HUD_RED);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                        return true;
+                    }
+                    continue;
+                }
+            }
             if !is_creative {
                 let stock = item_idx
                     .map(|i| self.inventory.total_voxels_for_item(i))
                     .unwrap_or(0);
                 if (est_voxels as u64) > stock {
+                    if let Some(gp) = self.build.ghost_plans.get_mut(idx) {
+                        gp.error_flash_t = 0.55;
+                    }
                     if !fill_all {
                         let have = crate::inventory::item_amount_for_voxels(stock as usize);
                         let need = crate::inventory::item_amount_for_voxels(est_voxels);
@@ -2094,6 +2117,14 @@ impl MirugengApp {
                 } else if let Some(i) = item_idx {
                     if !self.inventory.consume_voxels_from_item(i, voxels) {
                         let _ = self.world.apply_undo_edits(&undo);
+                        if let Some(gp) = self.build.ghost_plans.get_mut(idx) {
+                            gp.error_flash_t = 0.55;
+                        }
+                        if !fill_all {
+                            self.toasts.push("YETERSIZ BLOK", mirugeng_render::hud::HUD_RED);
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                            return true;
+                        }
                         continue;
                     }
                     Some(i)
@@ -2105,6 +2136,8 @@ impl MirugengApp {
                 self.build.push_undo(undo, undo_item, voxels, mat);
                 let center = (plan.bmin + plan.bmax) * 0.5;
                 self.apply_carve_result(res, center.as_vec3());
+                self.spawn_box_particles(plan.bmin, plan.bmax, mat, 16);
+                self.swing_anim_t = 0.001;
                 filled += 1;
             }
         }
@@ -2120,52 +2153,31 @@ impl MirugengApp {
         false
     }
 
-    /// Hayalet inşa planlarını şeffaf, yanıp sönen yeşilimsi 3B wireframe küpler olarak çizer.
-    pub(crate) fn append_ghost_plan_wireframes_slice(
-        ghost_plans: &[GhostBuildPlan],
-        world_time: f32,
-        flora_lists: &mut [Vec<mirugeng_render::flora::FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT],
-    ) {
-        if ghost_plans.is_empty() {
-            return;
-        }
-        let pulse = 0.52 + 0.48 * (world_time * 3.6).sin();
-        let dst = &mut flora_lists[mirugeng_render::flora::SPECIES_PARTICLE_CUBE];
-        let mut push_edge = |a: DVec3, b: DVec3| {
-            let len = (b - a).length();
-            let steps = (len / 0.32).ceil().clamp(2.0, 12.0) as usize;
-            for i in 0..=steps {
-                let t = i as f64 / steps as f64;
-                let p = a.lerp(b, t);
-                dst.push(mirugeng_render::flora::FloraInstance {
-                    pos_scale: [p.x as f32, p.y as f32, p.z as f32, 0.14],
-                    rot_color: [0.0, 0.16 * pulse, 0.96 * pulse, 0.46 * pulse],
-                });
-            }
+    /// Kutu hacmi boyunca 1..=4 örnek noktadan kırılma/yerleştirme parçacıkları üretir.
+    fn spawn_box_particles(&mut self, bmin: DVec3, bmax: DVec3, mat: u8, total_count: usize) {
+        let ext = (bmax - bmin).abs();
+        let max_axis = ext.x.max(ext.y).max(ext.z);
+        let samples = (max_axis / 1.5).ceil().clamp(1.0, 4.0) as usize;
+        let per_pt = (total_count / samples).max(4);
+        let (fwd, _, _) = self.player.basis();
+        let fwd_xz = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+        let center = (bmin + bmax) * 0.5;
+        let axis = if ext.x >= ext.y && ext.x >= ext.z {
+            DVec3::X
+        } else if ext.y >= ext.z {
+            DVec3::Y
+        } else {
+            DVec3::Z
         };
-        for plan in ghost_plans {
-            let (x0, y0, z0) = (plan.bmin.x, plan.bmin.y, plan.bmin.z);
-            let (x1, y1, z1) = (plan.bmax.x, plan.bmax.y, plan.bmax.z);
-            let c000 = DVec3::new(x0, y0, z0);
-            let c100 = DVec3::new(x1, y0, z0);
-            let c010 = DVec3::new(x0, y1, z0);
-            let c110 = DVec3::new(x1, y1, z0);
-            let c001 = DVec3::new(x0, y0, z1);
-            let c101 = DVec3::new(x1, y0, z1);
-            let c011 = DVec3::new(x0, y1, z1);
-            let c111 = DVec3::new(x1, y1, z1);
-            push_edge(c000, c100);
-            push_edge(c010, c110);
-            push_edge(c001, c101);
-            push_edge(c011, c111);
-            push_edge(c000, c010);
-            push_edge(c100, c110);
-            push_edge(c001, c011);
-            push_edge(c101, c111);
-            push_edge(c000, c001);
-            push_edge(c100, c101);
-            push_edge(c010, c011);
-            push_edge(c110, c111);
+        let half_len = max_axis * 0.35;
+        for i in 0..samples {
+            let t = if samples == 1 {
+                0.0
+            } else {
+                (i as f64 / (samples - 1) as f64) * 2.0 - 1.0
+            };
+            let pt = center + axis * (t * half_len);
+            self.debris.spawn_mining_burst(pt.as_vec3(), mat, per_pt, fwd_xz);
         }
     }
 
@@ -2376,6 +2388,8 @@ impl MirugengApp {
             }
             self.build.push_undo(undo, None, removed_count as u64, mat);
             self.apply_carve_result(res, center.as_vec3());
+            self.spawn_box_particles(emin, emax, mat, 18);
+            self.swing_anim_t = 0.001;
             self.audio.play(crate::audio::SoundId::BlockBreak);
             self.build.paint_cooldown = 0.20;
             self.menu_dirty = true;
@@ -3329,6 +3343,7 @@ impl MirugengApp {
                 mat,
                 ramp_yaw: self.build.ramp_yaw,
                 ramp_inverted: self.build.ramp_inverted,
+                error_flash_t: 0.0,
             });
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.paint_cooldown = 0.22;
@@ -4335,6 +4350,8 @@ impl MirugengApp {
                 }
                 self.build.push_undo(undo, None, removed as u64, rmat);
                 self.apply_carve_result(res, center.as_vec3());
+                self.spawn_box_particles(bmin, bmax, rmat, 24);
+                self.swing_anim_t = 0.001;
                 self.audio.play(crate::audio::SoundId::BlockBreak);
                 self.build.paint_cooldown = 0.20;
                 self.menu_dirty = true;
@@ -4352,6 +4369,7 @@ impl MirugengApp {
                 mat,
                 ramp_yaw: self.build.ramp_yaw,
                 ramp_inverted: self.build.ramp_inverted,
+                error_flash_t: 0.0,
             });
             self.build.last_placed_box = Some((bmin, bmax));
             self.build.paint_cooldown = 0.22;

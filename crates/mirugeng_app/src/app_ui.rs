@@ -532,21 +532,15 @@ impl MirugengApp {
                 title: format!("{shape_lbl}"),
                 extents: format!("{:.2} X {:.2} X {:.2} M", ext.x, ext.y, ext.z),
                 cost: if self.game_mode == crate::chat::GameMode::Creative {
-                    let cost_vox = self.build_preview_cost_units as u64
-                        * crate::inventory::INV_VOXELS_PER_ITEM;
                     format!(
-                        "{} VOX",
-                        crate::inventory::format_compact_count(cost_vox)
+                        "{} BLOK",
+                        crate::inventory::format_compact_count(self.build_preview_cost_units as u64)
                     )
                 } else {
-                    let cost_vox = self.build_preview_cost_units as u64
-                        * crate::inventory::INV_VOXELS_PER_ITEM;
-                    let stock_vox = self.build_preview_stock_units as u64
-                        * crate::inventory::INV_VOXELS_PER_ITEM;
                     format!(
-                        "{} / {} VOX",
-                        crate::inventory::format_compact_count(cost_vox),
-                        crate::inventory::format_compact_count(stock_vox)
+                        "{} / {} BLOK",
+                        crate::inventory::format_compact_count(self.build_preview_cost_units as u64),
+                        crate::inventory::format_compact_count(self.build_preview_stock_units as u64)
                     )
                 },
                 status,

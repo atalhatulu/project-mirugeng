@@ -2573,10 +2573,12 @@ void main() {
             float wb = (1.0 - smoothstep(edge_w * 0.4, edge_w, b_e1)) * 0.35;
             float wire = max(wf, wb);
             float pulse = 0.65 + 0.35 * sin(scene.cam_pos_time.w * 3.2);
-            vec3 fill_c = vec3(1.00, 0.54, 0.12);
-            vec3 edge_c = vec3(1.00, 0.80, 0.36);
+            float err_t = scene.ghost_box_centers[best_i].w;
+            float err = clamp(sin(clamp(err_t / 0.55, 0.0, 1.0) * 3.14159265), 0.0, 1.0);
+            vec3 fill_c = mix(vec3(1.00, 0.54, 0.12), vec3(0.98, 0.16, 0.12), err);
+            vec3 edge_c = mix(vec3(1.00, 0.80, 0.36), vec3(1.00, 0.36, 0.30), err);
             vec3 col = mix(fill_c, edge_c, wire);
-            float alpha = mix(0.20 * pulse, 0.88 * pulse, wire);
+            float alpha = clamp(mix(0.20 * pulse, 0.88 * pulse, wire) + err * 0.25, 0.0, 0.95);
             out_color = vec4(col, alpha);
             return;
         }
