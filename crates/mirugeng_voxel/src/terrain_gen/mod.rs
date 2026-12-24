@@ -352,10 +352,10 @@ pub fn generate_landscape_chunk_ex(
                         {
                             material::PACKED_ICE
                         } else if biome_c == BiomeId::Tundra
-                            && slope >= 1.25
+                            && slope >= if voxel_m >= 0.5 { 1.65 } else { 1.45 }
                             && depth < surf_thick.max(2.6)
                         {
-                            material::BASALT
+                            material::STONE
                         } else if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
                             || abs_lat_c > 0.955)
                             && slope < 1.85

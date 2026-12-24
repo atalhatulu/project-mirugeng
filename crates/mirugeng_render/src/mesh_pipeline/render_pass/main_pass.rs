@@ -253,35 +253,57 @@ impl VoxelMeshPipeline {
 
         // Atomik GPU-Ready LOD geçişi (0 Z-fighting!):
         // Herhangi bir ebeveynin (`covered_parents`) altındaki bir dinamik çocuk henüz Arena'ya kopyalanmadıysa
-        // (`gpu_ready == false`), o ebeveyn bu karede kesinlikle çıkarılmaz ve eksik çocuklar gizli tutulur!
+        // (`gpu_ready == false`), o ebeveyn ve tüm üst ataları bu karede çıkarılmaz; görünür bir üst ata varken
+        // hiçbir ince çocuk çizilmez!
+        const MAX_LOD_COUNT: u8 = 8;
         let mut not_ready_parents: HashSet<(u8, i32, i32, i32)> = HashSet::new();
         for dch in self.dynamic_chunks.values() {
             // Fiziksel gövde alt-chunk'ları (-900_000-) arazi LOD ebeveyn-çocuk örtüşmesine katılmaz
             if !dch.gpu_ready && dch.key.1 > -900_000 {
-                let p_key = (
-                    dch.key.0 + 1,
-                    dch.key.1.div_euclid(2),
-                    dch.key.2.div_euclid(2),
-                    dch.key.3.div_euclid(2),
-                );
-                let parent_exists = self.dynamic_chunks.contains_key(&p_key)
-                    || self.chunks.iter().any(|c| !c.disabled && c.key == p_key);
-                if parent_exists {
-                    not_ready_parents.insert(p_key);
+                let (mut lod, mut cx, mut cy, mut cz) = dch.key;
+                while lod + 1 < MAX_LOD_COUNT {
+                    lod += 1;
+                    cx = cx.div_euclid(2);
+                    cy = cy.div_euclid(2);
+                    cz = cz.div_euclid(2);
+                    not_ready_parents.insert((lod, cx, cy, cz));
+                }
+            }
+        }
+        let mut visible_ancestors: HashSet<(u8, i32, i32, i32)> = HashSet::new();
+        for c in &self.chunks {
+            if !c.disabled && c.key.0 >= 1 && c.key.1 > -900_000 {
+                if !(covered_parents.contains(&c.key) && !not_ready_parents.contains(&c.key)) {
+                    visible_ancestors.insert(c.key);
+                }
+            }
+        }
+        for dch in self.dynamic_chunks.values() {
+            if dch.gpu_ready && dch.key.0 >= 1 && dch.key.1 > -900_000 {
+                if !(covered_parents.contains(&dch.key) && !not_ready_parents.contains(&dch.key)) {
+                    visible_ancestors.insert(dch.key);
                 }
             }
         }
         let is_covered = |key: (u8, i32, i32, i32)| -> bool {
+            if key.1 <= -900_000 {
+                return false;
+            }
             if covered_parents.contains(&key) && !not_ready_parents.contains(&key) {
                 return true;
             }
-            let p_key = (
-                key.0 + 1,
-                key.1.div_euclid(2),
-                key.2.div_euclid(2),
-                key.3.div_euclid(2),
-            );
-            not_ready_parents.contains(&p_key)
+            let (mut lod, mut cx, mut cy, mut cz) = key;
+            while lod + 1 < MAX_LOD_COUNT {
+                lod += 1;
+                cx = cx.div_euclid(2);
+                cy = cy.div_euclid(2);
+                cz = cz.div_euclid(2);
+                let anc = (lod, cx, cy, cz);
+                if visible_ancestors.contains(&anc) {
+                    return true;
+                }
+            }
+            false
         };
 
         // Dalgalı Bayer 4x4 LOD Cross-Fade: yeni örtülen ebeveynler ~0.45 sn boyunca erirken çocuklar tamamlayıcı biçimde belirir.
