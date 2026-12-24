@@ -20,11 +20,14 @@ pub enum SkyIslandTheme {
 
 #[derive(Clone, Copy, Debug)]
 pub struct SkyIslandSample {
+    pub has_solid: bool,
     pub bottom_y: f32,
     pub top_y: f32,
     pub center_dist01: f32,
     pub is_core: bool,
     pub theme: SkyIslandTheme,
+    pub water_y: Option<f32>,
+    pub waterfall_y_range: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +41,7 @@ struct SkyBody {
     is_main: bool,
     theme: SkyIslandTheme,
     seed_salt: u64,
+    wf_dir: (f32, f32),
 }
 
 #[inline]
@@ -117,6 +121,9 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         ^ ((cell_x as i64 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
         ^ ((cell_z as i64 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9));
 
+    let wf_ang = cell_hash(cell_x, cell_z, main_salt ^ 0x333) * std::f32::consts::TAU;
+    let wf_dir = (wf_ang.cos(), wf_ang.sin());
+
     out.push(SkyBody {
         cx: main_cx,
         cz: main_cz,
@@ -127,6 +134,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         is_main: true,
         theme,
         seed_salt: main_salt,
+        wf_dir,
     });
 
     for si in 0..sat_count {
@@ -156,6 +164,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             is_main: false,
             theme,
             seed_salt: s_salt,
+            wf_dir,
         });
     }
 }
@@ -164,10 +173,37 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
 fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     let dx = wx - body.cx;
     let dz = wz - body.cz;
+
+    // Gölet + tahliye kanalı + kenar şelalesi (ana adalar, karlı zirveler hariç)
+    let has_water_feature = body.is_main && body.theme != SkyIslandTheme::AlpineSnow;
+    let mut waterfall_y_range: Option<(f32, f32)> = None;
+    let pond_y = body.base_y + body.top_dome * 0.68;
+    let pond_cx = body.cx + body.wf_dir.0 * (body.radius * 0.18);
+    let pond_cz = body.cz + body.wf_dir.1 * (body.radius * 0.18);
+    let pond_r = (body.radius * 0.26).clamp(8.0, 16.0);
+    if has_water_feature {
+        let wf_x = body.cx + body.wf_dir.0 * (body.radius * 0.96);
+        let wf_z = body.cz + body.wf_dir.1 * (body.radius * 0.96);
+        let wf_d2 = (wx - wf_x) * (wx - wf_x) + (wz - wf_z) * (wz - wf_z);
+        if wf_d2 <= 2.1 * 2.1 {
+            let fall_bot = (body.base_y - body.depth - 75.0).max(LANDSCAPE_WATER_Y_M + 2.0);
+            waterfall_y_range = Some((fall_bot, pond_y));
+        }
+    }
+
     let warp_margin = body.radius * 0.28 + 8.0;
     let max_r = body.radius + warp_margin;
     if dx * dx + dz * dz > max_r * max_r {
-        return None;
+        return waterfall_y_range.map(|wf| SkyIslandSample {
+            has_solid: false,
+            bottom_y: wf.0,
+            top_y: wf.1,
+            center_dist01: 1.0,
+            is_core: false,
+            theme: body.theme,
+            water_y: None,
+            waterfall_y_range: Some(wf),
+        });
     }
 
     let warp_x = (fbm2_simple(wx * 0.022 + 3.1, wz * 0.022 - 5.7, body.seed_salt ^ 0x201) - 0.5)
@@ -177,29 +213,76 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     let eff_d = ((dx + warp_x).powi(2) + (dz + warp_z).powi(2)).sqrt();
     let r01 = eff_d / body.radius.max(1.0);
     if r01 >= 1.0 {
-        return None;
+        return waterfall_y_range.map(|wf| SkyIslandSample {
+            has_solid: false,
+            bottom_y: wf.0,
+            top_y: wf.1,
+            center_dist01: r01,
+            is_core: false,
+            theme: body.theme,
+            water_y: None,
+            waterfall_y_range: Some(wf),
+        });
     }
 
     let edge_t = (1.0 - r01).clamp(0.0, 1.0);
     let hill_n = fbm2_simple(wx * 0.035 - 2.3, wz * 0.035 + 6.9, body.seed_salt ^ 0x203) - 0.5;
     let stal_n = fbm2_simple(wx * 0.055 + 9.2, wz * 0.055 - 4.8, body.seed_salt ^ 0x204);
 
-    let top_y = body.base_y + (1.0 - r01 * r01) * body.top_dome + hill_n * 6.0 * edge_t.sqrt();
+    let mut top_y = body.base_y + (1.0 - r01 * r01) * body.top_dome + hill_n * 6.0 * edge_t.sqrt();
     let bottom_y = body.base_y
         - edge_t.powf(0.72) * body.depth
         - stal_n * 8.0 * edge_t;
 
+    let mut water_y: Option<f32> = None;
+    if has_water_feature {
+        let dp = ((wx - pond_cx).powi(2) + (wz - pond_cz).powi(2)).sqrt();
+        if dp < pond_r {
+            let t = 1.0 - (dp / pond_r) * (dp / pond_r);
+            let carved = pond_y - 2.8 * t;
+            if carved < top_y {
+                top_y = carved;
+            }
+            water_y = Some(pond_y);
+        } else {
+            let px = wx - pond_cx;
+            let pz = wz - pond_cz;
+            let along = px * body.wf_dir.0 + pz * body.wf_dir.1;
+            let perp = (px * -body.wf_dir.1 + pz * body.wf_dir.0).abs();
+            let ch_len = body.radius * 0.78;
+            if along >= 0.0 && along <= ch_len && perp < 2.2 {
+                let carved = pond_y - 1.1;
+                if carved < top_y {
+                    top_y = carved;
+                }
+                water_y = Some(pond_y);
+            }
+        }
+    }
+
     if bottom_y >= top_y - 0.5 {
-        return None;
+        return waterfall_y_range.map(|wf| SkyIslandSample {
+            has_solid: false,
+            bottom_y: wf.0,
+            top_y: wf.1,
+            center_dist01: r01,
+            is_core: false,
+            theme: body.theme,
+            water_y: None,
+            waterfall_y_range: Some(wf),
+        });
     }
 
     let is_core = body.is_main && r01 < 0.22;
     Some(SkyIslandSample {
+        has_solid: true,
         bottom_y,
         top_y,
         center_dist01: r01,
         is_core,
         theme: body.theme,
+        water_y,
+        waterfall_y_range,
     })
 }
 
@@ -218,17 +301,43 @@ pub fn sample_sky_island_at(wx: f32, wz: f32, seed: u64) -> Option<SkyIslandSamp
         if let Some(s) = eval_body(b, wx, wz) {
             best = match best {
                 None => Some(s),
-                Some(prev) => Some(SkyIslandSample {
-                    bottom_y: prev.bottom_y.min(s.bottom_y),
-                    top_y: prev.top_y.max(s.top_y),
-                    center_dist01: prev.center_dist01.min(s.center_dist01),
-                    is_core: prev.is_core || s.is_core,
-                    theme: if s.top_y >= prev.top_y {
-                        s.theme
+                Some(prev) => {
+                    let has_solid = prev.has_solid || s.has_solid;
+                    let (bottom_y, top_y, center_dist01, theme) = if prev.has_solid && !s.has_solid {
+                        (prev.bottom_y, prev.top_y, prev.center_dist01, prev.theme)
+                    } else if s.has_solid && !prev.has_solid {
+                        (s.bottom_y, s.top_y, s.center_dist01, s.theme)
                     } else {
-                        prev.theme
-                    },
-                }),
+                        (
+                            prev.bottom_y.min(s.bottom_y),
+                            prev.top_y.max(s.top_y),
+                            prev.center_dist01.min(s.center_dist01),
+                            if s.top_y >= prev.top_y {
+                                s.theme
+                            } else {
+                                prev.theme
+                            },
+                        )
+                    };
+                    let water_y = match (prev.water_y, s.water_y) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    };
+                    let waterfall_y_range = match (prev.waterfall_y_range, s.waterfall_y_range) {
+                        (Some((a0, a1)), Some((b0, b1))) => Some((a0.min(b0), a1.max(b1))),
+                        (a, b) => a.or(b),
+                    };
+                    Some(SkyIslandSample {
+                        has_solid,
+                        bottom_y,
+                        top_y,
+                        center_dist01,
+                        is_core: prev.is_core || s.is_core,
+                        theme,
+                        water_y,
+                        waterfall_y_range,
+                    })
+                }
             };
         }
     }
@@ -270,6 +379,26 @@ pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> O
                         out_max = b_max;
                     }
                     hit = true;
+                }
+                if b.is_main && b.theme != SkyIslandTheme::AlpineSnow {
+                    let wf_x = b.cx + b.wf_dir.0 * (b.radius * 0.96);
+                    let wf_z = b.cz + b.wf_dir.1 * (b.radius * 0.96);
+                    if wx1 >= wf_x - 4.0
+                        && wx0 <= wf_x + 4.0
+                        && wz1 >= wf_z - 4.0
+                        && wz0 <= wf_z + 4.0
+                    {
+                        let fall_bot =
+                            (b.base_y - b.depth - 75.0).max(LANDSCAPE_WATER_Y_M + 2.0) - 2.0;
+                        let pond_y = b.base_y + b.top_dome * 0.68 + 1.0;
+                        if fall_bot < out_min {
+                            out_min = fall_bot;
+                        }
+                        if pond_y > out_max {
+                            out_max = pond_y;
+                        }
+                        hit = true;
+                    }
                 }
             }
         }
@@ -339,5 +468,38 @@ mod tests {
         crate::terrain_noise::set_active_world_gen_config(prev);
         assert!(saw_low, "Bulut altı ada bandı üretilmeli");
         assert!(saw_high, "Bulut üstü ada bandı üretilmeli");
+    }
+
+    #[test]
+    fn test_spawn_sky_island_has_pond_and_waterfall_water_mesh() {
+        let seed = 42_1337u64;
+        let mut bodies = Vec::new();
+        push_cell_bodies(0, 0, seed, &mut bodies);
+        let main = bodies.iter().find(|b| b.is_main).expect("Ana ada bulunmalı");
+
+        let pond_x = main.cx + main.wf_dir.0 * (main.radius * 0.18);
+        let pond_z = main.cz + main.wf_dir.1 * (main.radius * 0.18);
+        let pond = sample_sky_island_at(pond_x, pond_z, seed).expect("Gölet noktası bulunmalı");
+        assert!(pond.water_y.is_some(), "Ana adada gölet suyu olmalı");
+
+        let wf_x = main.cx + main.wf_dir.0 * (main.radius * 0.96);
+        let wf_z = main.cz + main.wf_dir.1 * (main.radius * 0.96);
+        let wf = sample_sky_island_at(wf_x, wf_z, seed).expect("Şelale noktası bulunmalı");
+        let (fbot, ftop) = wf
+            .waterfall_y_range
+            .expect("Ana ada kenarında şelale sütunu olmalı");
+        assert!(fbot < ftop);
+
+        let vox_m = 0.5f32;
+        let span = 32.0 * vox_m;
+        let cx = (wf_x / span).floor() as i32;
+        let cy = (((fbot + ftop) * 0.5) / span).floor() as i32;
+        let cz = (wf_z / span).floor() as i32;
+        let chunk = generate_landscape_chunk_ex(cx, cy, cz, vox_m, seed, false, false, false);
+        let mesh = greedy_mesh_chunk(&chunk, cy as f32 * span, vox_m);
+        assert!(
+            !mesh.water_indices.is_empty(),
+            "Şelale chunk'ı boş olmayan su mesh'i üretmeli"
+        );
     }
 }

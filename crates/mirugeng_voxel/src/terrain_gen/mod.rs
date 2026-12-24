@@ -661,7 +661,7 @@ pub fn generate_landscape_chunk_ex(
         }
     }
 
-    // 3. Katman 1: Uçan Adalar (Zelda/Terraria tarzı çift yüzey + kristal çekirdek ankrajı)
+    // 3. Katman 1: Uçan Adalar (Zelda/Terraria tarzı çift yüzey + kristal çekirdek + gölet/şelale)
     if in_sky_band {
         let surf_thick = if voxel_m >= 16.0 {
             voxel_m * 0.7
@@ -675,44 +675,87 @@ pub fn generate_landscape_chunk_ex(
                 let Some(sky) = crate::sky_islands::sample_sky_island_at(wx, wz, seed) else {
                     continue;
                 };
-                if base_y + chunk_m + voxel_m < sky.bottom_y || base_y - voxel_m > sky.top_y {
-                    continue;
-                }
-                let ly_min = (((sky.bottom_y - base_y) / voxel_m + 0.5).floor() as isize)
-                    .clamp(0, PADDED_SIZE as isize - 1) as usize;
-                let ly_max = (((sky.top_y - base_y) / voxel_m + 0.5).ceil() as isize)
-                    .clamp(0, PADDED_SIZE as isize - 1) as usize;
-                let vein = vnoise2(wx * 0.065 + 4.1, wz * 0.065 - 7.3, seed ^ 0x51A7);
-                for ly in ly_min..=ly_max {
-                    let wy = base_y + (ly as f32 - 0.5) * voxel_m;
-                    if wy < sky.bottom_y || wy > sky.top_y {
-                        continue;
-                    }
-                    let depth_top = sky.top_y - wy;
-                    let mat = if sky.is_core
-                        && wy < sky.top_y - 4.0
-                        && wy > sky.bottom_y + 3.0
-                    {
-                        material::CRYSTAL
-                    } else if depth_top < surf_thick {
-                        match sky.theme {
-                            crate::sky_islands::SkyIslandTheme::EmeraldMeadow => material::GRASS,
-                            crate::sky_islands::SkyIslandTheme::AlpineSnow => material::SNOW,
-                            crate::sky_islands::SkyIslandTheme::AncientMoss => material::MOSS_TURF,
+                if sky.has_solid
+                    && base_y + chunk_m + voxel_m >= sky.bottom_y
+                    && base_y - voxel_m <= sky.top_y
+                {
+                    let ly_min = (((sky.bottom_y - base_y) / voxel_m + 0.5).floor() as isize)
+                        .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                    let ly_max = (((sky.top_y - base_y) / voxel_m + 0.5).ceil() as isize)
+                        .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                    let vein = vnoise2(wx * 0.065 + 4.1, wz * 0.065 - 7.3, seed ^ 0x51A7);
+                    let is_pond_bed = sky.water_y.is_some_and(|wy_s| sky.top_y < wy_s);
+                    for ly in ly_min..=ly_max {
+                        let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                        if wy < sky.bottom_y || wy > sky.top_y {
+                            continue;
                         }
-                    } else if depth_top < 2.8 {
-                        match sky.theme {
-                            crate::sky_islands::SkyIslandTheme::AlpineSnow => {
-                                material::TUNDRA_GROUND
+                        let depth_top = sky.top_y - wy;
+                        let mat = if sky.is_core
+                            && wy < sky.top_y - 4.0
+                            && wy > sky.bottom_y + 3.0
+                        {
+                            material::CRYSTAL
+                        } else if is_pond_bed && depth_top < 1.8 {
+                            if vein > 0.52 {
+                                material::SAND
+                            } else {
+                                material::WET_GRAVEL
                             }
-                            _ => material::DIRT,
+                        } else if depth_top < surf_thick {
+                            match sky.theme {
+                                crate::sky_islands::SkyIslandTheme::EmeraldMeadow => {
+                                    material::GRASS
+                                }
+                                crate::sky_islands::SkyIslandTheme::AlpineSnow => material::SNOW,
+                                crate::sky_islands::SkyIslandTheme::AncientMoss => {
+                                    material::MOSS_TURF
+                                }
+                            }
+                        } else if depth_top < 2.8 {
+                            match sky.theme {
+                                crate::sky_islands::SkyIslandTheme::AlpineSnow => {
+                                    material::TUNDRA_GROUND
+                                }
+                                _ => material::DIRT,
+                            }
+                        } else if vein > 0.62 {
+                            material::MOSS_STONE
+                        } else {
+                            material::STONE
+                        };
+                        chunk.set(lx, ly, lz, mat);
+                    }
+                }
+                if let Some(wy_surf) = sky.water_y {
+                    let w_bot = sky.top_y;
+                    if base_y + chunk_m + voxel_m >= w_bot && base_y - voxel_m <= wy_surf {
+                        let ly_min = (((w_bot - base_y) / voxel_m + 0.5).floor() as isize)
+                            .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                        let ly_max = (((wy_surf - base_y) / voxel_m + 0.5).ceil() as isize)
+                            .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                        for ly in ly_min..=ly_max {
+                            let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                            if wy > w_bot && wy <= wy_surf && chunk.get(lx, ly, lz) == material::AIR
+                            {
+                                chunk.set(lx, ly, lz, material::WATER);
+                            }
                         }
-                    } else if vein > 0.62 {
-                        material::MOSS_STONE
-                    } else {
-                        material::STONE
-                    };
-                    chunk.set(lx, ly, lz, mat);
+                    }
+                }
+                if let Some((fbot, ftop)) = sky.waterfall_y_range {
+                    if base_y + chunk_m + voxel_m >= fbot && base_y - voxel_m <= ftop {
+                        let ly_min = (((fbot - base_y) / voxel_m + 0.5).floor() as isize)
+                            .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                        let ly_max = (((ftop - base_y) / voxel_m + 0.5).ceil() as isize)
+                            .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                        for ly in ly_min..=ly_max {
+                            let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                            if wy >= fbot && wy <= ftop && chunk.get(lx, ly, lz) == material::AIR {
+                                chunk.set(lx, ly, lz, material::WATER);
+                            }
+                        }
+                    }
                 }
             }
         }

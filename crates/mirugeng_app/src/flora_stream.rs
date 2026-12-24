@@ -669,6 +669,127 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
         }
     }
 
+    // 6. Katman 1: Uçan ada makro florası (ağaçlar, çalılar ve yosunlu kayalar)
+    if mirugeng_voxel::sky_islands::sky_island_column_y_bounds(x0, z0, FLORA_CELL_SIZE_M, seed)
+        .is_some()
+    {
+        use mirugeng_voxel::sky_islands::{sample_sky_island_at, SkyIslandTheme};
+        const SKY_TREE_STRIDE: f32 = 7.6;
+        let sgx0 = (x0 / SKY_TREE_STRIDE).floor() as i32;
+        let sgx1 = (x1 / SKY_TREE_STRIDE).ceil() as i32;
+        let sgz0 = (z0 / SKY_TREE_STRIDE).floor() as i32;
+        let sgz1 = (z1 / SKY_TREE_STRIDE).ceil() as i32;
+        for gz in sgz0..=sgz1 {
+            for gx in sgx0..=sgx1 {
+                let h0 = hash2_u64(gx, gz, seed ^ 0x51A7_7AEE);
+                let jx = ((h0 & 0xFFFF) as f32 / 65535.0 - 0.5) * (SKY_TREE_STRIDE * 0.78);
+                let jz = (((h0 >> 16) & 0xFFFF) as f32 / 65535.0 - 0.5) * (SKY_TREE_STRIDE * 0.78);
+                let wx = (gx as f32 + 0.5) * SKY_TREE_STRIDE + jx;
+                let wz = (gz as f32 + 0.5) * SKY_TREE_STRIDE + jz;
+                if wx < x0 || wx >= x1 || wz < z0 || wz >= z1 {
+                    continue;
+                }
+                let Some(sky) = sample_sky_island_at(wx, wz, seed) else {
+                    continue;
+                };
+                if !sky.has_solid || sky.water_y.is_some() || sky.center_dist01 >= 0.84 {
+                    continue;
+                }
+                let r_sel = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
+                if r_sel > 0.62 {
+                    continue;
+                }
+                let sx = sample_sky_island_at(wx + 2.0, wz, seed)
+                    .filter(|s| s.has_solid)
+                    .map(|s| s.top_y)
+                    .unwrap_or(sky.top_y);
+                let sz = sample_sky_island_at(wx, wz + 2.0, seed)
+                    .filter(|s| s.has_solid)
+                    .map(|s| s.top_y)
+                    .unwrap_or(sky.top_y);
+                if ((sx - sky.top_y).abs() + (sz - sky.top_y).abs()) / 2.0 > 0.72 {
+                    continue;
+                }
+                let yaw = (((h0 >> 48) & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
+                let scale = 0.78 + (((h0 >> 56) & 0xFF) as f32 / 255.0) * 0.36;
+                let (variant_idx, tint) = match sky.theme {
+                    SkyIslandTheme::EmeraldMeadow => (((h0 >> 40) as usize) % 3, [0.90, 1.06, 0.90]),
+                    SkyIslandTheme::AlpineSnow => (
+                        3 + (((h0 >> 40) as usize) % 3),
+                        [1.04, 1.08, 1.24],
+                    ),
+                    SkyIslandTheme::AncientMoss => {
+                        let v = if ((h0 >> 40) & 1) == 0 {
+                            ((h0 >> 41) as usize) % 3
+                        } else {
+                            8 + (((h0 >> 41) as usize) % 2)
+                        };
+                        (v, [0.80, 0.96, 0.84])
+                    }
+                };
+                let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
+                let inst = FloraInstance {
+                    pos_scale: [wx, sky.top_y - 0.0625, wz, scale],
+                    rot_color: [yaw, tint[0], tint[1], tint[2]],
+                };
+                for lod in 0..TREE_LOD_COUNT {
+                    out.entries.push((kind_base + lod, inst));
+                }
+                out.tree_count += 1;
+            }
+        }
+
+        // Kuru ada yüzeyinde çalı ve yosunlu kaya
+        const SKY_PROP_STRIDE: f32 = 8.5;
+        let pgx0 = (x0 / SKY_PROP_STRIDE).floor() as i32;
+        let pgx1 = (x1 / SKY_PROP_STRIDE).ceil() as i32;
+        let pgz0 = (z0 / SKY_PROP_STRIDE).floor() as i32;
+        let pgz1 = (z1 / SKY_PROP_STRIDE).ceil() as i32;
+        for gz in pgz0..=pgz1 {
+            for gx in pgx0..=pgx1 {
+                let h0 = hash2_u64(gx, gz, seed ^ 0x51A7_9A09);
+                let jx = ((h0 & 0xFFFF) as f32 / 65535.0 - 0.5) * (SKY_PROP_STRIDE * 0.72);
+                let jz = (((h0 >> 16) & 0xFFFF) as f32 / 65535.0 - 0.5) * (SKY_PROP_STRIDE * 0.72);
+                let wx = (gx as f32 + 0.5) * SKY_PROP_STRIDE + jx;
+                let wz = (gz as f32 + 0.5) * SKY_PROP_STRIDE + jz;
+                if wx < x0 || wx >= x1 || wz < z0 || wz >= z1 {
+                    continue;
+                }
+                let Some(sky) = sample_sky_island_at(wx, wz, seed) else {
+                    continue;
+                };
+                if !sky.has_solid || sky.water_y.is_some() || sky.center_dist01 >= 0.86 {
+                    continue;
+                }
+                let r = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
+                let yaw = (((h0 >> 48) & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
+                if r < 0.24 {
+                    let tint = if sky.theme == SkyIslandTheme::AlpineSnow {
+                        [1.08, 1.12, 1.28]
+                    } else {
+                        [0.86, 0.98, 0.86]
+                    };
+                    out.entries.push((
+                        SPECIES_BUSH,
+                        FloraInstance {
+                            pos_scale: [wx, sky.top_y - 0.0625, wz, 1.0],
+                            rot_color: [yaw, tint[0], tint[1], tint[2]],
+                        },
+                    ));
+                } else if r < 0.36 {
+                    let vi = ((h0 >> 40) as usize) % PROP_ROCK_VARIANTS;
+                    out.entries.push((
+                        SPECIES_PROP_ROCK_BASE + vi,
+                        FloraInstance {
+                            pos_scale: [wx, sky.top_y - 0.125, wz, 1.0],
+                            rot_color: [yaw, 0.80, 0.84, 0.86],
+                        },
+                    ));
+                }
+            }
+        }
+    }
+
     out
 }
 
@@ -1102,6 +1223,78 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                         rot_color: [yaw, gr, gg, gb],
                     },
                 ));
+            }
+        }
+    }
+
+    // Katman 1: Uçan ada detay florası (çimen, kır çiçeği, lale kümesi ve gölet nilüferi)
+    if mirugeng_voxel::sky_islands::sky_island_column_y_bounds(x0, z0, FLORA_CELL_SIZE_M, seed)
+        .is_some()
+    {
+        use mirugeng_voxel::sky_islands::{sample_sky_island_at, SkyIslandTheme};
+        const SKY_DETAIL_STRIDE: f32 = 2.1;
+        let dgx0 = (x0 / SKY_DETAIL_STRIDE).floor() as i32;
+        let dgx1 = (x1 / SKY_DETAIL_STRIDE).ceil() as i32;
+        let dgz0 = (z0 / SKY_DETAIL_STRIDE).floor() as i32;
+        let dgz1 = (z1 / SKY_DETAIL_STRIDE).ceil() as i32;
+        for gz in dgz0..=dgz1 {
+            for gx in dgx0..=dgx1 {
+                let h0 = hash2_u64(gx, gz, seed ^ 0x51A7_DE7A);
+                let jx = ((h0 & 0xFFFF) as f32 / 65535.0 - 0.5) * (SKY_DETAIL_STRIDE * 0.82);
+                let jz = (((h0 >> 16) & 0xFFFF) as f32 / 65535.0 - 0.5) * (SKY_DETAIL_STRIDE * 0.82);
+                let wx = (gx as f32 + 0.5) * SKY_DETAIL_STRIDE + jx;
+                let wz = (gz as f32 + 0.5) * SKY_DETAIL_STRIDE + jz;
+                if wx < x0 || wx >= x1 || wz < z0 || wz >= z1 {
+                    continue;
+                }
+                let Some(sky) = sample_sky_island_at(wx, wz, seed) else {
+                    continue;
+                };
+                let r = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
+                let yaw = (((h0 >> 48) & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
+                if let Some(wy_s) = sky.water_y {
+                    if sky.has_solid && r < 0.06 {
+                        out.entries.push((
+                            SPECIES_LILYPAD,
+                            FloraInstance {
+                                pos_scale: [wx, wy_s + 0.02, wz, 0.9 + r * 3.0],
+                                rot_color: [yaw, 0.88, 1.0, 0.88],
+                            },
+                        ));
+                    }
+                    continue;
+                }
+                if !sky.has_solid
+                    || sky.center_dist01 >= 0.88
+                    || sky.theme == SkyIslandTheme::AlpineSnow
+                {
+                    continue;
+                }
+                if r < 0.42 {
+                    out.entries.push((
+                        SPECIES_GRASS,
+                        FloraInstance {
+                            pos_scale: [wx, sky.top_y - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 0.90, 1.04, 0.84],
+                        },
+                    ));
+                } else if r < 0.50 {
+                    out.entries.push((
+                        SPECIES_FLOWER,
+                        FloraInstance {
+                            pos_scale: [wx, sky.top_y - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 1.0, 0.96, 0.88],
+                        },
+                    ));
+                } else if r < 0.53 {
+                    out.entries.push((
+                        SPECIES_TULIP_CLUSTER,
+                        FloraInstance {
+                            pos_scale: [wx, sky.top_y - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 1.0, 0.88, 0.92],
+                        },
+                    ));
+                }
             }
         }
     }
@@ -1703,5 +1896,26 @@ mod tests {
         assert!(kelp_shallow > 0, "shallow (0.85..6m) kelp must spawn");
         assert!(kelp_mid > 0, "mid (6..18m) kelp must spawn");
         assert!(kelp_deep > 0, "deep (18..48m) kelp must spawn");
+    }
+
+    #[test]
+    fn test_sky_island_flora_spawns_trees_and_details_above_240m() {
+        let seed = 42_1337u64;
+        let spawn = Vec3::new(0.0, 70.0, 0.0);
+        let cell = world_to_cell(Vec3::new(150.0, 270.0, 120.0));
+        let macro_f = generate_macro_cell(cell.0, cell.1, seed, spawn);
+        let detail_f = generate_detail_cell(cell.0, cell.1, seed);
+        let sky_trees = macro_f
+            .entries
+            .iter()
+            .filter(|(sp, inst)| *sp >= SPECIES_TREE_BASE && *sp < SPECIES_TREE_BASE + 10 * TREE_LOD_COUNT && inst.pos_scale[1] > 240.0)
+            .count();
+        let sky_details = detail_f
+            .entries
+            .iter()
+            .filter(|(_, inst)| inst.pos_scale[1] > 240.0)
+            .count();
+        assert!(sky_trees > 0, "Uçan ada üzerinde ağaç üretilmeli");
+        assert!(sky_details > 0, "Uçan ada üzerinde detay flora üretilmeli");
     }
 }
