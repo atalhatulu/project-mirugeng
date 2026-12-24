@@ -1282,18 +1282,18 @@ void main() {
         }
     }
 
-    // 3c. Crosshair altında kompakt İnşa ölçü + maliyet hapı (hud_data satır 200..236, x=0..280)
+    // 3c. Crosshair altında tek satır kompakt İnşa ölçü + maliyet hapı (hud_data satır 792..816, x=188..428 — chat ile çakışmaz!)
     {
-        ivec2 b_orig = ivec2(img_size.x / 2 - 140, img_size.y / 2 + 22);
+        ivec2 b_orig = ivec2(img_size.x / 2 - 120, img_size.y / 2 + 18);
         ivec2 bp = pixel - b_orig;
-        if (bp.x >= 0 && bp.x < 280 && bp.y >= 0 && bp.y < 36) {
-            uint idx = uint((200 + bp.y) * 512 + bp.x);
+        if (bp.x >= 0 && bp.x < 240 && bp.y >= 0 && bp.y < 24) {
+            uint idx = uint((792 + bp.y) * 512 + (188 + bp.x));
             uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
             if (code == 1u) {
-                out_color = vec4(0.06, 0.085, 0.12, 0.72);
+                out_color = vec4(0.05, 0.075, 0.11, 0.64);
                 return;
             } else if (code == 2u) {
-                out_color = vec4(0.01, 0.02, 0.04, 0.90);
+                out_color = vec4(0.01, 0.02, 0.04, 0.85);
                 return;
             } else if (code == 3u) {
                 out_color = vec4(0.95, 0.97, 1.00, 1.0);
@@ -1305,7 +1305,7 @@ void main() {
                 out_color = vec4(0.38, 0.93, 0.56, 1.0);
                 return;
             } else if (code == 8u) {
-                out_color = vec4(0.56, 0.68, 0.80, 0.46);
+                out_color = vec4(0.56, 0.68, 0.80, 0.42);
                 return;
             } else if (code == 9u) {
                 out_color = vec4(0.98, 0.34, 0.32, 1.0);
@@ -1888,14 +1888,14 @@ void main() {
         vec3 mat_col = build_mat_color(mat_code);
         vec3 fill_c = is_invalid_build
             ? vec3(0.98, 0.22, 0.16)
-            : (is_ghost_state ? vec3(0.20, 0.90, 0.46) : mat_col);
-        vec3 edge_c = is_invalid_build
-            ? vec3(1.0, 0.60, 0.42)
             : (is_ghost_state
-                ? vec3(0.55, 1.0, 0.72)
-                : (is_highlight_state
-                    ? mix(mat_col, vec3(1.0, 0.92, 0.52), 0.75)
-                    : mix(mat_col, vec3(0.90, 0.98, 1.0), 0.55)));
+                ? vec3(1.00, 0.54, 0.12)
+                : vec3(0.18, 0.90, 0.46));
+        vec3 edge_c = is_invalid_build
+            ? vec3(1.00, 0.58, 0.44)
+            : (is_ghost_state
+                ? vec3(1.00, 0.80, 0.36)
+                : vec3(0.55, 1.00, 0.72));
 
         // 1) KÜRE (shape_id == 1) — birebir 6.25 cm mikro-voksel küplerden oluşur (pürüzsüz yok!)
         if (shape_id == 1u) {
@@ -2573,8 +2573,8 @@ void main() {
             float wb = (1.0 - smoothstep(edge_w * 0.4, edge_w, b_e1)) * 0.35;
             float wire = max(wf, wb);
             float pulse = 0.65 + 0.35 * sin(scene.cam_pos_time.w * 3.2);
-            vec3 fill_c = vec3(0.18, 0.90, 0.48);
-            vec3 edge_c = vec3(0.58, 1.00, 0.74);
+            vec3 fill_c = vec3(1.00, 0.54, 0.12);
+            vec3 edge_c = vec3(1.00, 0.80, 0.36);
             vec3 col = mix(fill_c, edge_c, wire);
             float alpha = mix(0.20 * pulse, 0.88 * pulse, wire);
             out_color = vec4(col, alpha);

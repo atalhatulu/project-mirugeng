@@ -729,39 +729,31 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     canvas.draw_hud_bar_left_small(66, context_hint, HUD_MUTED);
 
-    // İnşa modu: Crosshair altında kompakt ölçü/maliyet hapı + sağ altta şekil ve tuş kısayolları
-    canvas.fill_rect(0, 200, 280, 36, mirugeng_render::hud::HUD_TRANSPARENT);
+    // İnşa modu: Crosshair altında tek satır minimal ölçü/maliyet (chat bölgesiyle çakışmayan y=792..816, x=188..428)
+    canvas.fill_rect(188, 792, 240, 24, mirugeng_render::hud::HUD_TRANSPARENT);
     if let Some(bp) = &h.build_panel {
-        let border = if bp.invalid {
+        let accent = if bp.invalid {
             HUD_RED
         } else if bp.warning {
             HUD_GOLD
         } else {
-            HUD_CYAN
+            HUD_GREEN
         };
-        let pill_w = 220usize;
-        let pill_x = (280 - pill_w) / 2;
-        canvas.fill_rect(pill_x, 202, pill_w, 30, HUD_BG);
-        canvas.draw_rect_border(pill_x, 202, pill_w, 30, 1, border);
-        let ext_w = bp.extents.chars().count() * 6;
-        let ext_x = pill_x + pill_w.saturating_sub(ext_w) / 2;
-        canvas.draw_text_at(ext_x, 206, &bp.extents, if bp.invalid { HUD_RED } else { HUD_WHITE }, 1);
-        let cost_w = bp.cost.chars().count() * 6;
-        let cost_x = pill_x + pill_w.saturating_sub(cost_w) / 2;
-        canvas.draw_text_at(cost_x, 218, &bp.cost, if bp.invalid { HUD_RED } else { HUD_CYAN }, 1);
+        let line = format!("{} | {}", bp.extents, bp.cost);
+        let lw = line.chars().count() * 6 + 10;
+        let lx = 188 + 240usize.saturating_sub(lw) / 2;
+        canvas.fill_rect(lx, 795, lw, 16, HUD_BG);
+        canvas.draw_text_at(lx + 5, 799, &line, accent, 1);
 
-        // Sağ alt kompakt şekil & tuş kartı (HUD_SURVIVAL_Y = 720..792, x = 260..512)
-        let bx = 264usize;
-        let by = mirugeng_render::hud::HUD_SURVIVAL_Y + 2;
-        canvas.fill_rect(bx, by, 244, 68, HUD_BG);
-        canvas.draw_rect_border(bx, by, 244, 68, 1, HUD_BORDER);
-        draw_build_shape_icon(canvas, bx + 6, by + 6, 38, bp.shape, border);
-        canvas.draw_text_at(bx + 8, by + 50, bp.shape.label(), HUD_CYAN, 1);
-        canvas.fill_rect(bx + 52, by + 6, 1, 56, HUD_BORDER);
-        canvas.draw_text_at(bx + 58, by + 8, "B:SEKIL  | F:ALT MOD", HUD_WHITE, 1);
-        canvas.draw_text_at(bx + 58, by + 22, "SAG: BASLAT / BITIR", HUD_GREEN, 1);
-        canvas.draw_text_at(bx + 58, by + 36, "ORTA: IPTAL / GERI AL", HUD_GOLD, 1);
-        canvas.draw_text_at(bx + 58, by + 50, "OK: KAYDIR | TEKER: Y", HUD_MUTED, 1);
+        // Sağ alt kompakt şekil & tuş özeti (HUD_SURVIVAL_Y = 720..792)
+        let bx = 324usize;
+        let by = mirugeng_render::hud::HUD_SURVIVAL_Y + 24;
+        canvas.fill_rect(bx, by, 184, 44, HUD_BG);
+        canvas.draw_rect_border(bx, by, 184, 44, 1, HUD_BORDER);
+        draw_build_shape_icon(canvas, bx + 6, by + 6, 26, bp.shape, accent);
+        canvas.draw_text_at(bx + 6, by + 34, bp.shape.label(), HUD_WHITE, 1);
+        canvas.draw_text_at(bx + 42, by + 10, "F:MOD  B:SEKIL", HUD_WHITE, 1);
+        canvas.draw_text_at(bx + 42, by + 25, "SAG:CEK  ORTA:GERI", HUD_MUTED, 1);
     }
 
     // Tanı katmanı paneli (V: LOD renkleri / F10: chunk + düzenlenmiş chunk çerçevesi)

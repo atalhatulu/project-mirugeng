@@ -1733,10 +1733,33 @@ impl MirugengApp {
 
     /// Silgi önizlemesi ve silme işlemi için hedeflenen yüzeyin içindeki hizalı blok kutusunu hesaplar.
     pub(crate) fn resolve_erase_box(&self, hit_pos: DVec3, hit_normal: Vec3) -> (DVec3, DVec3) {
+        let eye = self.player.eye_position_f64();
+        let (fwd, _, _) = self.player.basis();
+        if let Some((gi, _)) = self.raycast_ghost_plan(eye, fwd.as_dvec3(), 18.0) {
+            let p = &self.build.ghost_plans[gi];
+            return (p.bmin, p.bmax);
+        }
         let vox = mirugeng_voxel::MICRO_VOXEL_M as f64;
         let sz_v = self.build.size_m();
         let (sx, sy, sz) = (sz_v.x as f64, sz_v.y as f64, sz_v.z as f64);
         let probe = hit_pos - hit_normal.as_dvec3() * (vox * 0.5);
+        // Mıknatıs hizalı son bloğun içindeyse aynı blok ızgarasına otur.
+        if let Some((lmin, lmax)) = self.build.last_placed_box {
+            if probe.x >= lmin.x - 0.02
+                && probe.x <= lmax.x + 0.02
+                && probe.y >= lmin.y - 0.02
+                && probe.y <= lmax.y + 0.02
+                && probe.z >= lmin.z - 0.02
+                && probe.z <= lmax.z + 0.02
+            {
+                let emin = DVec3::new(
+                    lmin.x + ((probe.x - lmin.x) / sx).floor() * sx,
+                    lmin.y + ((probe.y - lmin.y) / sy).floor() * sy,
+                    lmin.z + ((probe.z - lmin.z) / sz).floor() * sz,
+                );
+                return (emin, DVec3::new(emin.x + sx, emin.y + sy, emin.z + sz));
+            }
+        }
         let emin = DVec3::new(
             (probe.x / sx).floor() * sx,
             (probe.y / sy).floor() * sy,
