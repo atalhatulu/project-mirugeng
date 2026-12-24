@@ -169,6 +169,11 @@ impl PostProcessResources {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(3)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl = unsafe {
             ctx.device
@@ -181,7 +186,7 @@ impl PostProcessResources {
 
         let pool_size = vk::DescriptorPoolSize::default()
             .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-            .descriptor_count(24);
+            .descriptor_count(32);
         let pool = unsafe {
             ctx.device
                 .create_descriptor_pool(
@@ -404,6 +409,10 @@ impl PostProcessResources {
                 .sampler(depth_sampler)
                 .image_view(depth_view)
                 .image_layout(vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+            let info3 = vk::DescriptorImageInfo::default()
+                .sampler(self.linear_sampler)
+                .image_view(self.cloud_target.view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(self.sets[idx])
@@ -420,6 +429,11 @@ impl PostProcessResources {
                     .dst_binding(2)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&info2)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(self.sets[idx])
+                    .dst_binding(3)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&info3)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);

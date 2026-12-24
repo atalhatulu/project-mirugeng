@@ -1562,6 +1562,10 @@ impl MirugengApp {
         } else {
             None
         };
+        let aim_focus_m = frame_world_hit
+            .map(|(hp, _, _)| (hp - eye_f64).length() as f32)
+            .unwrap_or(24.0)
+            .clamp(0.8, 36.0);
         if self.cursor_locked
             && !self.menu_open
             && !self.worlds_panel_open
@@ -2334,8 +2338,8 @@ impl MirugengApp {
         self.player.camera_feel_enabled = self.camera_feel_enabled;
         self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
             || self.tool_mode == crate::build_mode::ToolMode::Build;
-        let target_focus = 42.0f32;
-        let focus_alpha = 1.0 - (-dt * 6.5).exp();
+        let target_focus = aim_focus_m;
+        let focus_alpha = 1.0 - (-dt * 5.5).exp();
         self.dof_focus_dist += (target_focus - self.dof_focus_dist) * focus_alpha;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
@@ -2357,8 +2361,8 @@ impl MirugengApp {
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
             dof_strength: match self.dof_mode {
-                1 => 0.35,
-                2 => 0.68,
+                1 => 0.45,
+                2 => 0.80,
                 _ => 0.0,
             },
             dof_focus_dist: self.dof_focus_dist,

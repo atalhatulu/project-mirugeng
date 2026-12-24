@@ -291,8 +291,77 @@ impl PostProcessResources {
                 );
             }
 
-            // Mod 3: ACES Tonemap + Gamma 2.2 + Stylized Grade + Bloom + FXAA -> LDR post_target
             let final_sun_screen = if wireframe { [0.0; 4] } else { sun_screen };
+            // Mod 11 (2-Pass Vogel-Disk Bokeh DoF): cloud_target'ı yarım çözünürlük DoF ara tamponu olarak yeniden kullan
+            let dof_active = !wireframe && dof_params[0] > 0.001 && underwater[3] < 0.5;
+            if dof_active {
+                let c_ext = self.cloud_target.extent;
+                let c_vp = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: c_ext.width as f32,
+                    height: c_ext.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let c_sc = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: c_ext,
+                };
+                let bd_in = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(
+                        vk::PipelineStageFlags2::FRAGMENT_SHADER
+                            | vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
+                    )
+                    .src_access_mask(vk::AccessFlags2::empty())
+                    .dst_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .dst_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .old_layout(vk::ImageLayout::UNDEFINED)
+                    .new_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .image(self.cloud_target.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(std::slice::from_ref(&bd_in)),
+                );
+                self.draw_fullscreen_pass(
+                    ctx,
+                    cmd,
+                    self.cloud_target.view,
+                    c_ext,
+                    c_vp,
+                    c_sc,
+                    self.bloom_pipeline,
+                    self.sets[0],
+                    &PostPushConstants {
+                        params: [11.0, exposure, 0.0, 0.0],
+                        texel_fxaa: [
+                            1.0 / c_ext.width.max(1) as f32,
+                            1.0 / c_ext.height.max(1) as f32,
+                            0.0,
+                            0.0,
+                        ],
+                        underwater,
+                        sun_screen: final_sun_screen,
+                        dof: dof_params,
+                    },
+                );
+                let bd_out = vk::ImageMemoryBarrier2::default()
+                    .src_stage_mask(vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT)
+                    .src_access_mask(vk::AccessFlags2::COLOR_ATTACHMENT_WRITE)
+                    .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+                    .dst_access_mask(vk::AccessFlags2::SHADER_SAMPLED_READ)
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                    .image(self.cloud_target.image)
+                    .subresource_range(color_sub);
+                ctx.device.cmd_pipeline_barrier2(
+                    cmd,
+                    &vk::DependencyInfo::default().image_memory_barriers(std::slice::from_ref(&bd_out)),
+                );
+            }
+
+            // Mod 3: ACES Tonemap + Gamma 2.2 + Stylized Grade + Bloom + FXAA -> LDR post_target
             self.draw_fullscreen_pass(
                 ctx,
                 cmd,
@@ -308,7 +377,7 @@ impl PostProcessResources {
                     texel_fxaa: [inv_full[0], inv_full[1], fxaa_on, vig_str],
                     underwater,
                     sun_screen: final_sun_screen,
-                    dof: if wireframe { [0.0; 4] } else { dof_params },
+                    dof: if dof_active { dof_params } else { [0.0; 4] },
                 },
             );
         }

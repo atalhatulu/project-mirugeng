@@ -5,6 +5,7 @@ layout(location = 0) in vec2 v_uv;
 layout(set = 0, binding = 0) uniform sampler2D src_tex;
 layout(set = 0, binding = 1) uniform sampler2D aux_tex;
 layout(set = 0, binding = 2) uniform sampler2D depth_tex;
+layout(set = 0, binding = 3) uniform sampler2D dof_tex;
 
 layout(push_constant) uniform PostPush {
     vec4 params;     // x: mode (0=down, 1=blurH, 2=blurV, 3=final), y: exposure, z: bloom_str, w: threshold
@@ -121,32 +122,55 @@ vec3 above_water_god_rays(vec2 uv) {
     return (shafts * (0.125 * radial) + warm_sun * tight_corona) * pc.sun_screen.z * pc.sun_screen.w;
 }
 
+float dof_linear_z(float raw_z, float z_near) {
+    return z_near / max(1.0 - raw_z, 1e-6);
+}
+
+float dof_effective_focus(vec4 dof_p) {
+    if (dof_p.y < 20.0) {
+        return max(dof_p.y, 0.7);
+    }
+    const vec2 TAP_O[5] = vec2[5](
+        vec2( 0.0,    0.0),
+        vec2( 0.014,  0.0),
+        vec2(-0.014,  0.0),
+        vec2( 0.0,    0.014),
+        vec2( 0.0,   -0.014)
+    );
+    float sum_d = 0.0;
+    float cnt = 0.0;
+    for (int i = 0; i < 5; ++i) {
+        float dz = texture(depth_tex, vec2(0.5) + TAP_O[i]).r;
+        if (dz < 0.999999) {
+            sum_d += dof_linear_z(dz, dof_p.z);
+            cnt += 1.0;
+        }
+    }
+    float avg_d = (cnt > 0.0) ? (sum_d / cnt) : dof_p.y;
+    return clamp(mix(dof_p.y, avg_d, 0.45), 0.7, 36.0);
+}
+
+float dof_bg_coc(float z_lin, float focus_d, float strength) {
+    return smoothstep(focus_d * 1.15 + 1.2, focus_d * 2.6 + 14.0, z_lin) * clamp(strength, 0.0, 1.0);
+}
+
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 src_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
     if (any(isnan(src_hdr)) || any(isinf(src_hdr))) {
         src_hdr = vec3(0.0);
     }
-    if (pc.dof.x > 0.001 && pc.dof.y < 36.0) {
+    if (pc.dof.x > 0.001 && pc.underwater.w < 0.5) {
         float raw_z = texture(depth_tex, uv).r;
-        float z_lin = pc.dof.z / max(1.0 - raw_z, 1e-6);
-        float focus_d = max(pc.dof.y, 0.6);
-        float bg_coc = smoothstep(focus_d * 1.18 + 1.4, focus_d * 2.8 + 14.0, z_lin) * clamp(pc.dof.x, 0.0, 1.0);
-        if (bg_coc > 0.015) {
-            const vec2 POISSON8[8] = vec2[8](
-                vec2(-0.707, -0.707), vec2( 0.000, -1.000), vec2( 0.707, -0.707), vec2(-1.000,  0.000),
-                vec2( 1.000,  0.000), vec2(-0.707,  0.707), vec2( 0.000,  1.000), vec2( 0.707,  0.707)
-            );
-            vec2 rad = bg_coc * 3.2 * pc.texel_fxaa.xy;
-            vec3 acc = src_hdr;
-            float w_sum = 1.0;
-            for (int i = 0; i < 8; ++i) {
-                vec2 suv = clamp(uv + POISSON8[i] * rad, vec2(0.001), vec2(0.999));
-                float tap_z = texture(depth_tex, suv).r;
-                float w_d = step(raw_z - 0.00025, tap_z);
-                acc += max(texture(src_tex, suv).rgb, vec3(0.0)) * w_d;
-                w_sum += w_d;
+        float focus_d = dof_effective_focus(pc.dof);
+        float bg_coc = dof_bg_coc(dof_linear_z(raw_z, pc.dof.z), focus_d, pc.dof.x);
+        float z_grad = max(abs(dFdx(raw_z)), abs(dFdy(raw_z)));
+        float edge_guard = 1.0 - smoothstep(0.0012, 0.0045, z_grad);
+        float blend_w = clamp(bg_coc * edge_guard * 0.95, 0.0, 0.92);
+        if (blend_w > 0.015) {
+            vec3 dof_col = max(texture(dof_tex, uv).rgb, vec3(0.0));
+            if (!(any(isnan(dof_col)) || any(isinf(dof_col)))) {
+                src_hdr = mix(src_hdr, dof_col, blend_w);
             }
-            src_hdr = acc / max(w_sum, 1.0);
         }
     }
     vec3 hdr = src_hdr * exposure + bloom_and_rays;
@@ -269,6 +293,45 @@ vec3 sample_ldr_uw(vec2 uv, vec3 bloom_val, float exposure, vec3 uw_tint, vec3 u
 void main() {
     int mode = int(pc.params.x + 0.5);
     vec2 ts = pc.texel_fxaa.xy;
+
+    if (mode == 11) {
+        // Yarım çözünürlüklü 16-tap Golden-Angle Vogel-Disk Bokeh DoF ara geçişi
+        vec3 c_hdr = max(texture(src_tex, v_uv).rgb, vec3(0.0));
+        if (any(isnan(c_hdr)) || any(isinf(c_hdr))) {
+            c_hdr = vec3(0.0);
+        }
+        float c_z = texture(depth_tex, v_uv).r;
+        float focus_d = dof_effective_focus(pc.dof);
+        float bg_coc = dof_bg_coc(dof_linear_z(c_z, pc.dof.z), focus_d, pc.dof.x);
+        if (bg_coc < 0.01) {
+            out_color = vec4(c_hdr, 0.0);
+            return;
+        }
+        vec2 rad = bg_coc * 5.2 * ts;
+        vec3 acc = c_hdr;
+        float w_sum = 1.0;
+        const float GOLDEN_ANG = 2.39996323;
+        for (int i = 0; i < 16; ++i) {
+            float fi = float(i) + 0.5;
+            float r = sqrt(fi / 16.0);
+            float ang = fi * GOLDEN_ANG;
+            vec2 off = vec2(cos(ang), sin(ang)) * (r * rad);
+            vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
+            float tap_z = texture(depth_tex, suv).r;
+            float tap_coc = dof_bg_coc(dof_linear_z(tap_z, pc.dof.z), focus_d, pc.dof.x);
+            float w_depth = step(c_z - 0.00020, tap_z) * smoothstep(0.01, 0.14, tap_coc);
+            vec3 tap_col = max(texture(src_tex, suv).rgb, vec3(0.0));
+            if (any(isnan(tap_col)) || any(isinf(tap_col))) {
+                continue;
+            }
+            float w_bokeh = 1.0 + clamp(dot(tap_col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 3.0) * 0.25;
+            float w = w_depth * w_bokeh;
+            acc += tap_col * w;
+            w_sum += w;
+        }
+        out_color = vec4(acc / max(w_sum, 1e-4), bg_coc);
+        return;
+    }
 
     if (mode == 8) {
         // Yarım çözünürlüklü 28-adımlı derinlik + bulut maskeli Alp güneş huzmeleri (God Rays -> gtao_raw)
