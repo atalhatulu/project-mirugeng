@@ -483,7 +483,7 @@ impl MirugengApp {
             shadows_enabled: true,
             cloud_mode: 2, // Her şey tek MAX profilde (F5 ile Açık/Kapalı)
             cloud_min_y: 410.0,
-            cloud_max_y: 580.0,
+            cloud_max_y: 760.0,
             cloud_coverage: 0.46,
             hiz_cull_enabled: true,
             cirrus_enabled: false,

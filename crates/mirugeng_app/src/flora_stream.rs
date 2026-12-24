@@ -342,11 +342,22 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 SPECIES_DISTANT_TREE
             };
             let bb_h = if bb_sp == SPECIES_DISTANT_PINE { 14.5 } else { 11.5 };
+            let bb_base = match biome {
+                BiomeId::Tundra => [0.42f32, 0.49, 0.54],
+                BiomeId::Taiga => [0.13, 0.25, 0.14],
+                BiomeId::Swamp => [0.16, 0.27, 0.14],
+                BiomeId::Savanna => [0.28, 0.34, 0.14],
+                _ if bb_sp == SPECIES_DISTANT_PINE => [0.13, 0.25, 0.14],
+                _ => [0.18, 0.33, 0.13],
+            };
+            let bb_r = (bb_base[0] * tint_r).clamp(0.06, 0.72);
+            let bb_g = (bb_base[1] * tint_g).clamp(0.06, 0.72);
+            let bb_b = (bb_base[2] * tint_b).clamp(0.06, 0.72);
             out.entries.push((
                 bb_sp,
                 FloraInstance {
                     pos_scale: [wx, h - 0.0625, wz, scale * bb_h],
-                    rot_color: [yaw, tint_r * 0.92, tint_g * 0.96, tint_b * 0.90],
+                    rot_color: [yaw, bb_r, bb_g, bb_b],
                 },
             ));
             out.tree_count += 1;
@@ -756,11 +767,19 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                     SPECIES_DISTANT_TREE
                 };
                 let bb_h = if bb_sp == SPECIES_DISTANT_PINE { 14.5 } else { 11.5 };
+                let bb_base = match sky.theme {
+                    SkyIslandTheme::EmeraldMeadow => [0.19f32, 0.35, 0.14],
+                    SkyIslandTheme::AlpineSnow => [0.38, 0.46, 0.50],
+                    SkyIslandTheme::AncientMoss => [0.14, 0.28, 0.16],
+                };
+                let bb_r = (bb_base[0] * tint[0]).clamp(0.06, 0.72);
+                let bb_g = (bb_base[1] * tint[1]).clamp(0.06, 0.72);
+                let bb_b = (bb_base[2] * tint[2]).clamp(0.06, 0.72);
                 out.entries.push((
                     bb_sp,
                     FloraInstance {
                         pos_scale: [wx, sky.top_y - 0.0625, wz, scale * bb_h],
-                        rot_color: [yaw, tint[0] * 0.92, tint[1] * 0.96, tint[2] * 0.90],
+                        rot_color: [yaw, bb_r, bb_g, bb_b],
                     },
                 ));
                 out.tree_count += 1;

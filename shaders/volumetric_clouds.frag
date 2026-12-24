@@ -116,7 +116,7 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
     float thick_rnd = noise2(pw.xz * 0.00110 - vec2(12.5, 31.4));
     float local_min_y = mix(min_y + span_y * 0.02, min_y + span_y * 0.28, alt_rnd) * (1.0 - overcast * 0.08);
     float storm_boost = mix(1.0, 1.24, overcast * smoothstep(0.45, 0.90, island));
-    float local_thick = mix(span_y * 0.45, span_y * 0.92, thick_rnd * (0.35 + 0.65 * island)) * storm_boost;
+    float local_thick = mix(span_y * 0.52, span_y * 0.98, thick_rnd * (0.30 + 0.70 * island)) * storm_boost;
     float local_max_y = min(local_min_y + local_thick, max_y);
 
     float h = (pos.y - local_min_y) / max(local_max_y - local_min_y, 1.0);
@@ -124,9 +124,9 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         return 0.0;
     }
     // Yumuşak taban + yukarıda sıkı kubbeli karnabahar kümülüs + fırtına örsü
-    float top_h = mix(0.62, 1.0, island);
+    float top_h = mix(0.68, 1.0, island);
     float bottom_soft = smoothstep(0.0, 0.20, h);
-    float dome_top = 1.0 - smoothstep(top_h * 0.42, top_h, h);
+    float dome_top = 1.0 - smoothstep(top_h * 0.50, top_h, h);
     float anvil_band = smoothstep(0.62, 0.86, h) * (1.0 - smoothstep(0.90, 1.0, h));
     float anvil_strength = (overcast * 0.42 + smoothstep(0.68, 0.95, island) * 0.20) * anvil_band;
     float vertical_mask = clamp(bottom_soft * dome_top + anvil_strength, 0.0, 1.0);
@@ -146,10 +146,10 @@ float sample_cloud_density(vec3 pos, float min_y, float max_y, float time, float
         b2 = 1.0 - abs(p2 * 2.0 - 1.0);
     }
     float billow_fbm = b0 * 0.58 + b1 * 0.28 + b2 * 0.14;
-    float height_erode = mix(0.38, 0.54, smoothstep(0.35, 0.85, h));
+    float height_erode = mix(0.32, 0.50, smoothstep(0.30, 0.88, h));
     float base_shape = vertical_mask * mix(island, max(island, 0.58), anvil_strength);
     float eroded = base_shape - (1.0 - billow_fbm) * height_erode;
-    return smoothstep(0.04, 0.52, eroded);
+    return smoothstep(0.03, 0.46, eroded);
 }
 
 // Hızlı öz-gölge örneği (hafif 2-oktav 2B makro + isteğe bağlı 1x noise3)
@@ -274,7 +274,7 @@ void main() {
     float dither = interleaved_gradient_noise(gl_FragCoord.xy);
 
     float min_y = pc.params.y;
-    float max_y = pc.params.z;
+    float max_y = max(pc.params.z, min_y + 340.0);
     float coverage = pc.params.w;
 
     // 1. Derinlik tamponundan kamera-merkezli (RTE) ışın yönü ve arazi mesafesini çöz.

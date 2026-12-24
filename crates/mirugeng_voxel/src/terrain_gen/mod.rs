@@ -173,6 +173,9 @@ pub fn generate_landscape_chunk_with_seabed_cull(
         && max_h < seabed_cull_y
         && base_y + chunk_m < LANDSCAPE_WATER_Y_M - voxel_m
     {
+        if base_y + chunk_m <= seabed_cull_y - voxel_m {
+            return PaddedChunk::new_filled(material::STONE);
+        }
         return chunk;
     }
     // Alttaki chunk atlandıysa (veya taban dışıysa), bu chunk'ın en alt yüzeyini (-Y) kapat ki
@@ -234,7 +237,9 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                         .clamp(0, PADDED_SIZE as isize - 1) as usize;
                     for ly in 0..=max_ly_w {
                         let wy = base_y + (ly as f32 - 0.5) * voxel_m;
-                        if wy <= local_water_y {
+                        if wy <= seabed_cull_y {
+                            chunk.set(lx, ly, lz, material::STONE);
+                        } else if wy <= local_water_y {
                             chunk.set(lx, ly, lz, material::WATER);
                         }
                     }

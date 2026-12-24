@@ -188,27 +188,34 @@ void main() {
     if (v_uv_kind.z >= 9.5) {
         vec2 uv = v_uv_kind.xy;
         float cx = abs(uv.x - 0.5);
-        float trunk = step(cx, 0.065) * step(uv.y, 0.34);
+        float edge_n = (noise2(uv * 14.0 + v_world_pos.xz * 0.17) - 0.5) * 0.09;
+        float trunk = step(cx, 0.062) * step(uv.y, 0.34);
         float canopy = 0.0;
         if (v_uv_kind.z > 10.5) {
             // İğne yapraklı çam / ladin katmanlı üçgen silüet
             float y0 = clamp((uv.y - 0.18) / 0.80, 0.0, 1.0);
             float tier = fract(y0 * 3.0);
-            float w = (1.0 - y0 * 0.72) * (0.28 + 0.20 * (1.0 - tier));
-            canopy = step(0.18, uv.y) * step(uv.y, 0.98) * step(cx, w);
+            float w = (1.0 - y0 * 0.72) * (0.28 + 0.20 * (1.0 - tier)) + edge_n;
+            canopy = step(0.18, uv.y) * step(uv.y, 0.98) * step(cx, max(w, 0.0));
         } else {
             // Geniş yapraklı meşe / huş organik taç silüeti
             float d0 = length(vec2((uv.x - 0.5) * 1.15, (uv.y - 0.62) * 1.25));
             float d1 = length(vec2((uv.x - 0.30) * 1.45, (uv.y - 0.52) * 1.55));
             float d2 = length(vec2((uv.x - 0.70) * 1.45, (uv.y - 0.52) * 1.55));
             float d3 = length(vec2((uv.x - 0.50) * 1.30, (uv.y - 0.78) * 1.55));
-            canopy = step(min(min(d0, d1), min(d2, d3)), 0.38);
+            canopy = step(min(min(d0, d1), min(d2, d3)), 0.38 + edge_n);
         }
         if (trunk < 0.5 && canopy < 0.5) {
             discard;
         }
         if (trunk > 0.5 && canopy < 0.5) {
-            base_col = vec3(0.24, 0.16, 0.10);
+            float bark_ao = mix(0.72, 1.0, clamp(uv.y / 0.34, 0.0, 1.0));
+            base_col = vec3(0.20, 0.13, 0.08) * bark_ao;
+        } else {
+            float v_ao = mix(0.56, 1.12, smoothstep(0.18, 0.94, uv.y));
+            float h_shade = mix(0.76, 1.14, clamp(uv.x, 0.0, 1.0));
+            float clump = 0.84 + 0.32 * noise2(uv * 11.0 + v_world_pos.xz * 0.23);
+            base_col *= v_ao * h_shade * clump;
         }
     }
     if (is_item_drop_f) {
@@ -571,32 +578,6 @@ void main() {
     }
     // Fresnel kenar ışığı (rim light) + soğuk kırağılı çimen ve yaprak uçlarında serin Alp güneş parıltısı
     float ndotv_f = max(dot(n, -rd), 0.0);
-    if (v_uv_kind.z >= 9.5) {
-        vec2 uv = v_uv_kind.xy;
-        float cx = abs(uv.x - 0.5);
-        float trunk = step(cx, 0.065) * step(uv.y, 0.34);
-        float canopy = 0.0;
-        if (v_uv_kind.z > 10.5) {
-            // İğne yapraklı çam / ladin katmanlı üçgen silüet
-            float y0 = clamp((uv.y - 0.18) / 0.80, 0.0, 1.0);
-            float tier = fract(y0 * 3.0);
-            float w = (1.0 - y0 * 0.72) * (0.28 + 0.20 * (1.0 - tier));
-            canopy = step(0.18, uv.y) * step(uv.y, 0.98) * step(cx, w);
-        } else {
-            // Geniş yapraklı meşe / huş organik taç silüeti
-            float d0 = length(vec2((uv.x - 0.5) * 1.15, (uv.y - 0.62) * 1.25));
-            float d1 = length(vec2((uv.x - 0.30) * 1.45, (uv.y - 0.52) * 1.55));
-            float d2 = length(vec2((uv.x - 0.70) * 1.45, (uv.y - 0.52) * 1.55));
-            float d3 = length(vec2((uv.x - 0.50) * 1.30, (uv.y - 0.78) * 1.55));
-            canopy = step(min(min(d0, d1), min(d2, d3)), 0.38);
-        }
-        if (trunk < 0.5 && canopy < 0.5) {
-            discard;
-        }
-        if (trunk > 0.5 && canopy < 0.5) {
-            base_col = vec3(0.24, 0.16, 0.10);
-        }
-    }
     if (is_item_drop_f) {
         // Yere düşen toplanabilir eşya: çevreden ayrışması için zarif vitrin kenar parıltısı
         float drop_rim = pow(1.0 - ndotv_f, 2.2);

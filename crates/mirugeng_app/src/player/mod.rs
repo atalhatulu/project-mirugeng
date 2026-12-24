@@ -638,9 +638,16 @@ impl PlayerController {
                 let speed = (base_speed * self.fly_speed_mult * self.fly_ramp).min(180.0);
                 self.last_fly_speed_mps = speed;
                 self.feet_pos += m.normalize().as_dvec3() * (speed as f64 * dt as f64);
-                self.feet_pos.x = self.feet_pos.x.clamp(-2200.0, 2200.0);
-                self.feet_pos.z = self.feet_pos.z.clamp(-2200.0, 2200.0);
-                self.feet_pos.y = self.feet_pos.y.clamp(8.0, 900.0);
+                let is_island = mirugeng_voxel::active_world_gen_config().is_island_mode();
+                if is_island {
+                    self.feet_pos.x = self.feet_pos.x.clamp(-2200.0, 2200.0);
+                    self.feet_pos.z = self.feet_pos.z.clamp(-2200.0, 2200.0);
+                    self.feet_pos.y = self.feet_pos.y.clamp(-64.0, 1400.0);
+                } else {
+                    self.feet_pos.x = self.feet_pos.x.clamp(-2_500_000.0, 2_500_000.0);
+                    self.feet_pos.z = self.feet_pos.z.clamp(-2_500_000.0, 2_500_000.0);
+                    self.feet_pos.y = self.feet_pos.y.clamp(-950.0, 2500.0);
+                }
             } else {
                 self.fly_ramp = 1.0;
                 self.last_fly_speed_mps = (base_speed * self.fly_speed_mult).min(180.0);

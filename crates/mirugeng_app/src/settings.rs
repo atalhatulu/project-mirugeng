@@ -68,7 +68,7 @@ impl Default for AppSettings {
             chunk_drain_per_frame: 12,
             forward_shift_ratio: 0.35,
             cloud_min_y: 410.0,
-            cloud_max_y: 580.0,
+            cloud_max_y: 760.0,
             cloud_coverage: 0.56,
             water_enabled: true,
             hiz_cull_enabled: true,

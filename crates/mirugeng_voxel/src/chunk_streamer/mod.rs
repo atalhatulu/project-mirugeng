@@ -1440,11 +1440,9 @@ impl InfiniteChunkStreamer {
                 } else if lod <= 1 {
                     f32::NEG_INFINITY
                 } else if lod == 2 {
-                    LANDSCAPE_WATER_Y_M - 10.0
-                } else if lod == 3 {
-                    LANDSCAPE_WATER_Y_M - 5.0
+                    LANDSCAPE_WATER_Y_M - 8.0
                 } else {
-                    LANDSCAPE_WATER_Y_M - 2.0
+                    LANDSCAPE_WATER_Y_M - 6.0
                 }
             };
             let new_jobs: Vec<StreamJob> = candidate_jobs
