@@ -178,6 +178,7 @@ impl ToolMode {
 #[derive(Debug, Clone, Copy)]
 pub struct ModeWheelState {
     pub open: bool,
+    pub in_build_menu: bool,
     pub selected: usize,
     pub accum_x: f32,
     pub accum_y: f32,
@@ -187,6 +188,7 @@ impl Default for ModeWheelState {
     fn default() -> Self {
         Self {
             open: false,
+            in_build_menu: false,
             selected: 0,
             accum_x: 0.0,
             accum_y: 0.0,
@@ -825,7 +827,18 @@ impl MirugengApp {
             return;
         }
         self.mode_wheel.open = true;
-        self.mode_wheel.selected = self.tool_mode.index();
+        self.mode_wheel.in_build_menu = self.tool_mode == ToolMode::Build;
+        self.mode_wheel.selected = if self.mode_wheel.in_build_menu {
+            if self.build.eraser_mode {
+                3
+            } else if self.build.ghost_mode {
+                2
+            } else {
+                1
+            }
+        } else {
+            self.tool_mode.index()
+        };
         self.mode_wheel.accum_x = 0.0;
         self.mode_wheel.accum_y = 0.0;
         self.stop_hold_mining();
@@ -840,7 +853,11 @@ impl MirugengApp {
 
     /// Çark açıkken fare hareketiyle en yakın mod dilimini seçer.
     pub(crate) fn update_mode_wheel_selection(&mut self) {
-        let n = ToolMode::ALL.len();
+        let n = if self.mode_wheel.in_build_menu {
+            4usize
+        } else {
+            ToolMode::ALL.len()
+        };
         if n == 0 {
             return;
         }
@@ -854,7 +871,7 @@ impl MirugengApp {
         let dy = self.mode_wheel.accum_y / dir_len;
         let mut best = self.mode_wheel.selected;
         let mut best_dot = f32::NEG_INFINITY;
-        for (i, _) in ToolMode::ALL.iter().enumerate() {
+        for i in 0..n {
             let ang = std::f32::consts::PI
                 + (i as f32) * std::f32::consts::TAU / (n as f32);
             // Ekran koordinatı: +x sağ, +y aşağı.
@@ -876,12 +893,52 @@ impl MirugengApp {
         if !self.mode_wheel.open {
             return;
         }
-        let selected = self.mode_wheel.selected.min(ToolMode::ALL.len() - 1);
+        let in_build = self.mode_wheel.in_build_menu;
+        let max_idx = if in_build { 3 } else { ToolMode::ALL.len() - 1 };
+        let selected = self.mode_wheel.selected.min(max_idx);
         self.mode_wheel.open = false;
         self.menu_dirty = true;
         if apply {
-            let mode = ToolMode::ALL[selected];
-            self.set_tool_mode(mode);
+            if in_build {
+                match selected {
+                    0 => {
+                        self.build.eraser_mode = false;
+                        self.build.ghost_mode = false;
+                        self.set_tool_mode(ToolMode::DestroyPhysics);
+                    }
+                    1 => {
+                        self.build.eraser_mode = false;
+                        self.build.ghost_mode = false;
+                        self.toasts.push("INSA: BLOK MODU", mirugeng_render::hud::HUD_GREEN);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    }
+                    2 => {
+                        self.build.eraser_mode = false;
+                        self.build.ghost_mode = true;
+                        self.toasts.push(
+                            "INSA: HAYALET PLAN (E: DOLDUR)",
+                            mirugeng_render::hud::HUD_CYAN,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    }
+                    _ => {
+                        self.build.ghost_mode = false;
+                        self.build.eraser_mode = true;
+                        self.toasts.push(
+                            "INSA: SILGI MODU (SOL TIK: SIL)",
+                            mirugeng_render::hud::HUD_RED,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    }
+                }
+            } else {
+                let mode = ToolMode::ALL[selected];
+                if mode == ToolMode::Build {
+                    self.build.eraser_mode = false;
+                    self.build.ghost_mode = false;
+                }
+                self.set_tool_mode(mode);
+            }
         } else {
             self.audio.play(crate::audio::SoundId::UiClick);
         }

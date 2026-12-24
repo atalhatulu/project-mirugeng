@@ -918,12 +918,98 @@ pub fn draw_mode_wheel(
     canvas: &mut DebugHudCanvas,
     current: crate::build_mode::ToolMode,
     selected: usize,
+    in_build_menu: bool,
+    eraser_mode: bool,
+    ghost_mode: bool,
 ) {
     canvas.clear();
     // hud.frag center_overlay_open durumunda 512x480 dış gölge çizer; kopuk dış koyu
     // çerçeve oluşmaması için tüm 512x480 tuvali temiz koyu arka planla doldur.
     canvas.fill_rect(0, 0, HUD_WIDTH, HUD_HEIGHT, HUD_SHADOW);
     canvas.draw_rect_border(0, 0, HUD_WIDTH, HUD_HEIGHT, 1, HUD_BORDER);
+
+    if in_build_menu {
+        let px = 36usize;
+        let py = 76usize;
+        let pw = 440usize;
+        let ph = 328usize;
+        let cx = (px + pw / 2) as i32;
+        let cy = (py + 172) as i32;
+
+        canvas.fill_rect(px, py, pw, ph, HUD_BG);
+        canvas.draw_rect_border(px, py, pw, ph, 1, HUD_BORDER);
+        let arm = 8usize;
+        canvas.fill_rect(px, py, arm, 1, HUD_GOLD);
+        canvas.fill_rect(px, py, 1, arm, HUD_GOLD);
+        canvas.fill_rect(px + pw - arm, py, arm, 1, HUD_GOLD);
+        canvas.fill_rect(px + pw - 1, py, 1, arm, HUD_GOLD);
+        canvas.fill_rect(px, py + ph - 1, arm, 1, HUD_GOLD);
+        canvas.fill_rect(px, py + ph - arm, 1, arm, HUD_GOLD);
+        canvas.fill_rect(px + pw - arm, py + ph - 1, arm, 1, HUD_GOLD);
+        canvas.fill_rect(px + pw - 1, py + ph - arm, 1, arm, HUD_GOLD);
+
+        canvas.draw_text_at(px + 12, py + 10, "INSA ALT MODLARI [F]", HUD_WHITE, 1);
+        let active_lbl = if eraser_mode {
+            "AKTIF: SILGI"
+        } else if ghost_mode {
+            "AKTIF: HAYALET"
+        } else {
+            "AKTIF: BLOK INSA"
+        };
+        let cur_w = active_lbl.chars().count() * 6 + 10;
+        let cb_x = px + pw - cur_w - 10;
+        canvas.fill_rect(cb_x, py + 7, cur_w, 13, HUD_SHADOW);
+        canvas.draw_rect_border(cb_x, py + 7, cur_w, 13, 1, HUD_GREEN);
+        canvas.draw_text_at(cb_x + 5, py + 10, active_lbl, HUD_GREEN, 1);
+        canvas.fill_rect(px + 10, py + 25, pw - 20, 1, HUD_BORDER);
+
+        for step in 0..24 {
+            let ang = (step as f32) * std::f32::consts::TAU / 24.0;
+            let rx = (cx as f32 + ang.cos() * 20.0).round() as usize;
+            let ry = (cy as f32 + ang.sin() * 20.0).round() as usize;
+            canvas.set_pixel(rx, ry, HUD_BORDER);
+        }
+        canvas.fill_rect((cx - 1) as usize, (cy - 1) as usize, 3, 3, HUD_CYAN);
+
+        let sel_ang = std::f32::consts::PI + (selected.min(3) as f32) * std::f32::consts::TAU / 4.0;
+        let dir_x = sel_ang.cos();
+        let dir_y = sel_ang.sin();
+        for t in 10..=26 {
+            let ax = (cx as f32 + dir_x * t as f32).round() as usize;
+            let ay = (cy as f32 + dir_y * t as f32).round() as usize;
+            canvas.set_pixel(ax, ay, HUD_CYAN);
+        }
+
+        let items: [(&str, &str, u8, bool); 4] = [
+            ("NORMAL MOD", "INSADAN CIK", HUD_WHITE, false),
+            ("BLOK INSA", "KATMAN YERLESTIR", HUD_GREEN, !eraser_mode && !ghost_mode),
+            ("HAYALET PLAN", "WIREFRAME / E:DOLDUR", HUD_CYAN, ghost_mode && !eraser_mode),
+            ("SILGI MODU", "BLOK & PLAN SIL", HUD_RED, eraser_mode),
+        ];
+        let card_w = 140usize;
+        let card_h = 54usize;
+        for (i, &(title, sub, accent, is_cur)) in items.iter().enumerate() {
+            let ang = std::f32::consts::PI + (i as f32) * std::f32::consts::TAU / 4.0;
+            let card_cx = (cx as f32 + ang.cos() * 136.0).round() as i32;
+            let card_cy = (cy as f32 + ang.sin() * 88.0).round() as i32;
+            let x = (card_cx - card_w as i32 / 2).clamp(px as i32 + 10, (px + pw - card_w - 10) as i32) as usize;
+            let y = (card_cy - card_h as i32 / 2).clamp(py as i32 + 34, (py + ph - card_h - 14) as i32) as usize;
+            let is_sel = i == selected;
+            let border_col = if is_sel {
+                accent
+            } else if is_cur {
+                HUD_GREEN
+            } else {
+                HUD_BORDER
+            };
+            canvas.fill_rect(x, y, card_w, card_h, if is_sel { HUD_BTN_HOVER } else { HUD_BTN });
+            canvas.draw_rect_border(x, y, card_w, card_h, 1, border_col);
+            canvas.fill_rect(x, y, 3, card_h, if is_sel || is_cur { accent } else { HUD_BORDER });
+            canvas.draw_text_at(x + 10, y + 14, title, if is_sel { HUD_WHITE } else { accent }, 1);
+            canvas.draw_text_at(x + 10, y + 32, sub, HUD_MUTED, 1);
+        }
+        return;
+    }
 
     let px = 56usize;
     let py = 148usize;

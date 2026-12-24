@@ -441,6 +441,9 @@ impl MirugengApp {
                 &mut self.hud_canvas,
                 self.tool_mode,
                 self.mode_wheel.selected,
+                self.mode_wheel.in_build_menu,
+                self.build.eraser_mode,
+                self.build.ghost_mode,
             );
             if let Some(state) = self.render.as_mut() {
                 state.pipeline.update_hud(self.hud_canvas.as_bytes());
