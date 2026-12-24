@@ -363,6 +363,7 @@ pub struct BuildState {
     pub drag_start: Option<DVec3>,
     pub drag_start_normal: Option<Vec3>,
     pub drag_extra_y: i32,
+    pub drag_nudge: DVec3,
     /// Sol-tık basılı tutulduğunda akışkan fırça modu + yanlışlıkla çift koymayı önleyen gecikme.
     pub paint_held: bool,
     pub paint_cooldown: f32,
@@ -397,6 +398,7 @@ impl Default for BuildState {
             drag_start: None,
             drag_start_normal: None,
             drag_extra_y: 0,
+            drag_nudge: DVec3::ZERO,
             paint_held: false,
             paint_cooldown: 0.0,
             last_paint_pos: None,
@@ -533,7 +535,7 @@ impl BuildState {
         let mut end = match self.axis_mode {
             BuildAxisMode::Auto => {
                 // İlk sağ tıktaki yüzey normaline göre düzlem kilidi: hedef, başlangıç yüzeyinin
-                // X/Y/Z düzleminde aranır ve teğet eksenler seçili blok boyuna mıknatısla yuvarlanır.
+                // X/Y/Z düzleminde aranır; sığ açıda (fd[an] ≈ 0) kaçışı önlemek için yumuşak mesafe kullanılır.
                 let mut locked = None;
                 if let Some(n) = start_normal {
                     let an = if n.y.abs() >= n.x.abs() && n.y.abs() >= n.z.abs() {
@@ -543,19 +545,28 @@ impl BuildState {
                     } else {
                         2usize
                     };
-                    if fd[an].abs() > 1e-3 {
+                    let mut p = if fd[an].abs() > 0.08 {
                         let t = (start[an] - eye[an]) / fd[an];
                         if t > 0.35 && t < max_reach {
-                            let mut p = eye + fd * t;
-                            p[an] = start[an];
-                            for ax in 0..3 {
-                                if ax != an {
-                                    snap_axis(&mut p, ax);
-                                }
-                            }
-                            locked = Some(p);
+                            eye + fd * t
+                        } else {
+                            let d = (start - eye).length().clamp(3.0, 14.0);
+                            eye + fd * d
+                        }
+                    } else {
+                        let d = (start - eye).length().clamp(3.0, 14.0);
+                        eye + fd * d
+                    };
+                    p[an] = start[an];
+                    p += self.drag_nudge;
+                    p[an] = start[an];
+                    for ax in 0..3 {
+                        if ax != an {
+                            p[ax] = start[ax] + (p[ax] - start[ax]).clamp(-16.0, 16.0);
+                            snap_axis(&mut p, ax);
                         }
                     }
+                    locked = Some(p);
                 }
                 locked.unwrap_or_else(|| fallback_hit.unwrap_or_else(intersect_horiz))
             }
@@ -785,6 +796,7 @@ impl MirugengApp {
         self.build.paint_held = false;
         self.build.last_paint_pos = None;
         self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         self.build.locked_preview = None;
@@ -845,6 +857,7 @@ impl MirugengApp {
         self.build.paint_held = false;
         self.build.last_paint_pos = None;
         self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         self.audio.play(crate::audio::SoundId::UiOpen);
@@ -1506,6 +1519,7 @@ impl MirugengApp {
     pub(crate) fn begin_build_selection(&mut self) -> bool {
         if self.is_discrete_station_selected() {
             self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
             self.audio.play(crate::audio::SoundId::UiClick);
@@ -1514,6 +1528,7 @@ impl MirugengApp {
         let Some((hit_pos, hit_normal)) = self.raycast_break_target().map(|(p, n, _)| (p, n))
         else {
             self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             return false;
         };
@@ -2202,12 +2217,39 @@ impl MirugengApp {
         let hit = self.raycast_break_target().map(|(p, n, _)| (p, n));
         if let Some((bmin, bmax, _)) = self.resolve_build_box(eye, fwd, hit) {
             self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
             self.build.locked_preview = Some((bmin, bmax));
             self.menu_dirty = true;
             self.audio.play(crate::audio::SoundId::UiClick);
         }
+    }
+
+    /// Sürükleme sırasında ok tuşlarıyla bitiş köşesini kamera yönüne göre ±1 blok kaydırır.
+    pub(crate) fn nudge_active_drag(&mut self, fwd_sign: i32, right_sign: i32) {
+        if self.build.drag_start.is_none() {
+            return;
+        }
+        let (fwd, right, _) = self.player.basis();
+        let dominant_cardinal = |v: Vec3| -> DVec3 {
+            if v.x.abs() >= v.z.abs() {
+                DVec3::new(v.x.signum() as f64, 0.0, 0.0)
+            } else {
+                DVec3::new(0.0, 0.0, v.z.signum() as f64)
+            }
+        };
+        let sz = self.build.size_m().as_dvec3();
+        if fwd_sign != 0 {
+            let dir = dominant_cardinal(fwd);
+            self.build.drag_nudge += DVec3::new(dir.x * sz.x * fwd_sign as f64, 0.0, dir.z * sz.z * fwd_sign as f64);
+        }
+        if right_sign != 0 {
+            let dir = dominant_cardinal(right);
+            self.build.drag_nudge += DVec3::new(dir.x * sz.x * right_sign as f64, 0.0, dir.z * sz.z * right_sign as f64);
+        }
+        self.menu_dirty = true;
+        self.audio.play(crate::audio::SoundId::UiClick);
     }
 
     /// Kilitli önizlemeyi kamera bakışına göre en yakın XZ ana ekseninde veya dikeyde kaydırır.
@@ -2272,6 +2314,7 @@ impl MirugengApp {
         });
         self.build.blueprint_active = true;
         self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         self.build.locked_preview = None;
@@ -2286,6 +2329,7 @@ impl MirugengApp {
         }
         self.build.blueprint_active = !self.build.blueprint_active;
         self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         if self.build.blueprint_active {
@@ -2298,6 +2342,7 @@ impl MirugengApp {
     /// Sol tık tekli yerleştirme (ve basılı tutarak boyama fırçası adımı; kilitli hologram varsa onu onaylayıp inşa eder).
     pub(crate) fn perform_build_single_place(&mut self) {
         self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         if self.build.blueprint_active {
@@ -4038,6 +4083,7 @@ impl MirugengApp {
         }
         if self.is_discrete_station_selected() {
             self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
             self.audio.play(crate::audio::SoundId::UiClick);
@@ -4048,6 +4094,7 @@ impl MirugengApp {
         let (fwd, _, _) = self.player.basis();
         let Some((bmin, bmax, _)) = self.resolve_build_box(eye, fwd, hit) else {
             self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
             return;
@@ -4059,6 +4106,7 @@ impl MirugengApp {
             .min(mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS + 1);
         if est_voxels > mirugeng_voxel::EditableMicroWorld::MAX_BUILD_VOXELS {
             self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
             self.build.drag_start_normal = None;
             self.build.drag_extra_y = 0;
             self.audio.play(crate::audio::SoundId::UiClick);
@@ -4067,6 +4115,7 @@ impl MirugengApp {
         let center = (bmin + bmax) * 0.5;
         let mat = self.build.material();
         self.build.drag_start = None;
+        self.build.drag_nudge = DVec3::ZERO;
         self.build.drag_start_normal = None;
         self.build.drag_extra_y = 0;
         if self.build.ghost_mode {

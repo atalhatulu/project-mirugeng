@@ -529,24 +529,13 @@ impl MirugengApp {
                 self.build.shape.label().to_string()
             };
             BuildPanelView {
-                title: format!(
-                    "INSA | {shape_lbl} | {} | EKSEN {}",
-                    mirugeng_voxel::material::tr_label(self.build.material()),
-                    self.build.axis_mode.label()
-                ),
-                extents: if self.build.drag_start.is_some() {
-                    format!(
-                        "OLCU {:.2} X {:.2} X {:.2} M | TEKER:Y",
-                        ext.x, ext.y, ext.z
-                    )
-                } else {
-                    format!("OLCU {:.2} X {:.2} X {:.2} M", ext.x, ext.y, ext.z)
-                },
+                title: format!("{shape_lbl}"),
+                extents: format!("{:.2} X {:.2} X {:.2} M", ext.x, ext.y, ext.z),
                 cost: if self.game_mode == crate::chat::GameMode::Creative {
                     let cost_vox = self.build_preview_cost_units as u64
                         * crate::inventory::INV_VOXELS_PER_ITEM;
                     format!(
-                        "MALIYET {} VOX | STOK SINIRSIZ",
+                        "{} VOX",
                         crate::inventory::format_compact_count(cost_vox)
                     )
                 } else {
@@ -555,7 +544,7 @@ impl MirugengApp {
                     let stock_vox = self.build_preview_stock_units as u64
                         * crate::inventory::INV_VOXELS_PER_ITEM;
                     format!(
-                        "MALIYET {} VOX | STOK {} VOX",
+                        "{} / {} VOX",
                         crate::inventory::format_compact_count(cost_vox),
                         crate::inventory::format_compact_count(stock_vox)
                     )
@@ -676,7 +665,9 @@ impl MirugengApp {
             &self.inventory,
             self.leather_vest_equipped,
         );
-        self.toasts.draw(&mut self.hud_canvas);
+        if self.tool_mode != crate::build_mode::ToolMode::Build {
+            self.toasts.draw(&mut self.hud_canvas);
+        }
         if self.water_debug_heatmap {
             let dbg_line = if self.swe_grid.is_some() {
                 "SU DEBUG (F9): SWE ISI HARITASI".to_string()

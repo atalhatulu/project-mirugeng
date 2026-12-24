@@ -1266,6 +1266,44 @@ void main() {
         }
     }
 
+    // 3c. Crosshair altında kompakt İnşa ölçü + maliyet hapı (hud_data satır 200..236, x=0..280)
+    {
+        ivec2 b_orig = ivec2(img_size.x / 2 - 140, img_size.y / 2 + 22);
+        ivec2 bp = pixel - b_orig;
+        if (bp.x >= 0 && bp.x < 280 && bp.y >= 0 && bp.y < 36) {
+            uint idx = uint((200 + bp.y) * 512 + bp.x);
+            uint code = (hud_data[idx >> 2u] >> ((idx & 3u) * 8u)) & 0xFFu;
+            if (code == 1u) {
+                out_color = vec4(0.06, 0.085, 0.12, 0.72);
+                return;
+            } else if (code == 2u) {
+                out_color = vec4(0.01, 0.02, 0.04, 0.90);
+                return;
+            } else if (code == 3u) {
+                out_color = vec4(0.95, 0.97, 1.00, 1.0);
+                return;
+            } else if (code == 4u) {
+                out_color = vec4(1.00, 0.84, 0.34, 1.0);
+                return;
+            } else if (code == 5u) {
+                out_color = vec4(0.38, 0.93, 0.56, 1.0);
+                return;
+            } else if (code == 8u) {
+                out_color = vec4(0.56, 0.68, 0.80, 0.46);
+                return;
+            } else if (code == 9u) {
+                out_color = vec4(0.98, 0.34, 0.32, 1.0);
+                return;
+            } else if (code == 11u) {
+                out_color = vec4(0.30, 0.86, 0.98, 1.0);
+                return;
+            } else if (code == 12u) {
+                out_color = vec4(0.68, 0.75, 0.86, 1.0);
+                return;
+            }
+        }
+    }
+
     // 4. Sol Üst (y=0..176) & Sağ Üst (y=480..656) Temiz İki Sütunlu Debug HUD (Voxelia / F3 tarzı)
     if (scene.screen_hud_params.z > 0.5 && pixel.y < 176) {
         uint code = 0u;

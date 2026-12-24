@@ -680,6 +680,10 @@ impl MirugengApp {
                             KeyCode::Tab => {}
                             KeyCode::ArrowUp => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.drag_start.is_some()
+                                {
+                                    self.nudge_active_drag(1, 0);
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build
                                     && self.build.locked_preview.is_some()
                                 {
                                     self.nudge_locked_preview(1, 0, 0, shift_held);
@@ -687,6 +691,10 @@ impl MirugengApp {
                             }
                             KeyCode::ArrowDown => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.drag_start.is_some()
+                                {
+                                    self.nudge_active_drag(-1, 0);
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build
                                     && self.build.locked_preview.is_some()
                                 {
                                     self.nudge_locked_preview(-1, 0, 0, shift_held);
@@ -694,6 +702,10 @@ impl MirugengApp {
                             }
                             KeyCode::ArrowRight => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.drag_start.is_some()
+                                {
+                                    self.nudge_active_drag(0, 1);
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build
                                     && self.build.locked_preview.is_some()
                                 {
                                     self.nudge_locked_preview(0, 1, 0, shift_held);
@@ -701,6 +713,10 @@ impl MirugengApp {
                             }
                             KeyCode::ArrowLeft => {
                                 if self.tool_mode == crate::build_mode::ToolMode::Build
+                                    && self.build.drag_start.is_some()
+                                {
+                                    self.nudge_active_drag(0, -1);
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build
                                     && self.build.locked_preview.is_some()
                                 {
                                     self.nudge_locked_preview(0, -1, 0, shift_held);
