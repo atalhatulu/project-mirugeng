@@ -380,21 +380,6 @@
                 // (Yüzeyde yapay Voronoi benek/kostik katmanı yok: gerçekçi sakin Alp suyu)
                 vec3 refr_lit = underwater_bg * beer_t + water_body * (1.0 - beer_t);
 
-                // İki bantlı doğal kıyı köpüğü: kıyıya vuran sakin dalga çizgisi + yumuşak çekilen köpük şeridi
-                float shore_edge = (1.0 - smoothstep(0.03, 0.42, vert_depth + (coast_n - 0.5) * 0.12))
-                    * smoothstep(0.015, 0.08, vert_depth);
-                float shore_zone = (1.0 - smoothstep(0.08, 0.90, vert_depth + (coast_n - 0.5) * 0.16))
-                    * smoothstep(0.04, 0.16, vert_depth);
-                float lap_phase = noise2(wp * 0.35) * 3.2;
-                float lap_wave = sin(vert_depth * 5.2 - time * 1.15 + coast_n * 3.6 + lap_phase);
-                float foam_lace = noise2(wp * 2.0 - w_drift * 0.25) * 0.62 + noise2(wp * 4.8 + w_drift * 0.16) * 0.38;
-                float surf_line = shore_edge * smoothstep(0.38, 0.88, foam_lace + 0.12 * lap_wave) * 0.36;
-                float receding_lace = shore_zone
-                    * smoothstep(0.42, 0.92, lap_wave * 0.5 + 0.5)
-                    * smoothstep(0.54, 0.86, foam_lace)
-                    * 0.24;
-                float shore_foam = (surf_line + receding_lace) * (1.0 - smoothstep(55.0, 140.0, dist));
-
                 float wind_gust = smoothstep(6.5, 11.5, wind_spd);
                 float crest = smoothstep(
                     0.78,
@@ -402,7 +387,7 @@
                     noise2(wp * 0.85 - w_drift * 0.75) * 0.6 + noise2(wp * 2.4 - w_drift * 1.1) * 0.4
                 );
                 float whitecap = crest * wind_gust * (1.0 - smoothstep(100.0, 260.0, dist)) * 0.24;
-                float foam_mask = clamp(shore_foam + ripple_foam * 0.35 + whitecap, 0.0, 1.0);
+                float foam_mask = clamp(ripple_foam * 0.35 + whitecap, 0.0, 1.0);
                 // Yüksekteki sığ (0.0625 m) suda sütlü kıyı köpüğü yıkamasını bastır; deniz kıyısı değişmez.
                 foam_mask *= mix(1.0, smoothstep(0.18, 0.45, vert_depth), high_swe_t);
                 vec3 foam_col = mix(vec3(0.20, 0.27, 0.36), vec3(0.92, 0.96, 0.99), day_t) * (0.64 + 0.36 * shadow);
