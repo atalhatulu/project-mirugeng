@@ -2343,6 +2343,24 @@ impl MirugengApp {
         let max_focus_step = 18.0 * dt;
         let focus_delta = ((target_focus - self.dof_focus_dist) * focus_alpha).clamp(-max_focus_step, max_focus_step);
         self.dof_focus_dist = (self.dof_focus_dist + focus_delta).clamp(0.8, 36.0);
+        let dof_strength = match self.dof_mode {
+            1 => 0.38,
+            2 => 0.72,
+            _ => 0.0,
+        };
+        {
+            use std::sync::atomic::{AtomicU8, Ordering};
+            static LAST_DOF_MODE: AtomicU8 = AtomicU8::new(u8::MAX);
+            static DOF_DEBUG_LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *DOF_DEBUG_LOG.get_or_init(|| std::env::var_os("MIRUGENG_DOF_DEBUG").is_some())
+                && LAST_DOF_MODE.swap(self.dof_mode, Ordering::Relaxed) != self.dof_mode
+            {
+                eprintln!(
+                    "[DOF] mode={} strength={:.2} focus={:.2}m",
+                    self.dof_mode, dof_strength, self.dof_focus_dist
+                );
+            }
+        }
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
@@ -2362,11 +2380,7 @@ impl MirugengApp {
             mirror_bounces: self.mirror_bounces,
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
-            dof_strength: match self.dof_mode {
-                1 => 0.28,
-                2 => 0.50,
-                _ => 0.0,
-            },
+            dof_strength,
             dof_focus_dist: self.dof_focus_dist,
         });
         let center_overlay_open = self.menu_open

@@ -433,3 +433,44 @@ impl PostProcessResources {
     }
 
 }
+
+#[cfg(test)]
+mod tests {
+    fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn dof_bg_factor(z_lin: f32, focus_d: f32) -> f32 {
+        smoothstep(focus_d * 1.35 + 2.5, focus_d * 2.9 + 18.0, z_lin)
+    }
+
+    #[test]
+    fn test_dof_modes_separate_radius_and_blend_without_quadratic_collapse() {
+        let focus_d = 12.0f32;
+        assert_eq!(dof_bg_factor(focus_d, focus_d), 0.0);
+
+        let bg_f = dof_bg_factor(90.0, focus_d);
+        assert!(bg_f > 0.99);
+
+        let eval = |strength: f32| -> (bool, f32, f32) {
+            let active = strength > 0.001;
+            let rad_px = if active {
+                bg_f * (2.2 + (4.6 - 2.2) * strength.clamp(0.0, 1.0))
+            } else {
+                0.0
+            };
+            let blend_w = (bg_f * strength.clamp(0.0, 1.0)).clamp(0.0, 0.78);
+            (active, rad_px, blend_w)
+        };
+
+        let (off_a, off_r, off_w) = eval(0.0);
+        let (low_a, low_r, low_w) = eval(0.38);
+        let (mid_a, mid_r, mid_w) = eval(0.72);
+
+        assert!(!off_a && off_r == 0.0 && off_w == 0.0);
+        assert!(low_a && mid_a);
+        assert!(low_r > 2.5 && mid_r > low_r + 0.5);
+        assert!(low_w > 0.3 && mid_w > low_w + 0.25);
+    }
+}

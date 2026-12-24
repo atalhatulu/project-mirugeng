@@ -964,6 +964,13 @@ impl VoxelMeshPipeline {
             if !self.debug_cfg.god_rays_enabled {
                 sun_screen_post[2] = 0.0;
             }
+            let dof_debug_vis = {
+                static DOF_VIS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                *DOF_VIS.get_or_init(|| {
+                    std::env::var_os("MIRUGENG_DOF_DEBUG").as_deref()
+                        == Some(std::ffi::OsStr::new("vis"))
+                })
+            };
             self.post_process.record_post_passes(
                 ctx,
                 cmd,
@@ -982,7 +989,7 @@ impl VoxelMeshPipeline {
                     if wireframe { 0.0 } else { self.debug_cfg.dof_strength },
                     self.debug_cfg.dof_focus_dist,
                     0.06,
-                    0.0,
+                    if dof_debug_vis { 1.0 } else { 0.0 },
                 ],
             );
 
