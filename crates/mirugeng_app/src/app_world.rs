@@ -1194,12 +1194,16 @@ impl MirugengApp {
                 return true;
             }
             if let Some((cl, sfx, _)) = self.extract_flora_as_cluster(kind, idx, true, false) {
-                if matches!(kind, crate::flora_physics::FloraHitKind::Plant(_)) {
+                if matches!(
+                    kind,
+                    crate::flora_physics::FloraHitKind::Plant(_)
+                        | crate::flora_physics::FloraHitKind::Prop(_)
+                ) {
                     let origin = Vec3::from_array(cl.origin);
                     let samples: Vec<([f32; 3], u8)> = cl
                         .voxels
                         .iter()
-                        .take(16)
+                        .take(24)
                         .map(|(v, m)| {
                             let wp = origin
                                 + Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32)
@@ -1207,8 +1211,13 @@ impl MirugengApp {
                             (wp.to_array(), *m)
                         })
                         .collect();
+                    let dom_mat = cl
+                        .voxels
+                        .first()
+                        .map(|&(_, m)| m)
+                        .unwrap_or(mirugeng_voxel::material::LEAVES);
                     self.debris.spawn_carve_debris(&samples, hit_pos.as_vec3());
-                    self.mining.last_mat = mirugeng_voxel::material::LEAVES;
+                    self.mining.last_mat = dom_mat;
                     self.mining.chip_count = self.mining.chip_count.wrapping_add(1);
                     self.audio.play(sfx);
                     return true;
@@ -1336,6 +1345,13 @@ impl MirugengApp {
                         crate::chat::ChatLineKind::Info,
                     );
                     self.chat.show_timer = self.chat.show_timer.max(2.0);
+                    return;
+                }
+                if matches!(
+                    kind,
+                    crate::flora_physics::FloraHitKind::Prop(_)
+                        | crate::flora_physics::FloraHitKind::Plant(_)
+                ) {
                     return;
                 }
                 if let Some((cl, sfx, _)) = self.extract_flora_as_cluster(kind, idx, true, false) {

@@ -796,6 +796,12 @@ pub(crate) fn prop_drop_items(sp: usize, world_pos: Vec3) -> Vec<(usize, u32)> {
         // Orman böğürtlen çalısı
         out.push((DROP_ITEM_BERRY, 1 + (r0 % 2)));
         out.push((DROP_ITEM_STICK, 1));
+    } else if sp == SPECIES_PROP_CACTUS_BASE || sp == SPECIES_PROP_CACTUS_BASE + 1 {
+        out.push((DROP_ITEM_FIBER, 1));
+    } else if sp == SPECIES_PROP_CACTUS_BASE + 3 {
+        out.push((1, 1)); // 1 TAS
+    } else if (SPECIES_PROP_ROCK_BASE..SPECIES_PROP_MUSHROOM_BASE).contains(&sp) {
+        out.push((1, 2)); // 2 TAS
     } else if (SPECIES_PROP_MUSHROOM_BASE..SPECIES_PROP_LOG_BASE).contains(&sp) {
         out.push((DROP_ITEM_BERRY, 1));
     } else if sp == SPECIES_PROP_LOG_BASE || sp == SPECIES_PROP_LOG_BASE + 1 {

@@ -469,10 +469,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);
             let rock_prob = if matches!(biome, BiomeId::Volcanic) {
                 0.44
-            } else if matches!(biome, BiomeId::Tundra) {
-                0.34
-            } else if matches!(biome, BiomeId::Desert) {
-                0.26
+            } else if matches!(biome, BiomeId::Tundra | BiomeId::Desert) {
+                0.0
             } else if h > 118.0 || h < LANDSCAPE_WATER_Y_M + 3.0 {
                 0.40
             } else if h > 96.0 {
@@ -508,18 +506,9 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Kar: kırağı kaplı devrik kütükler (w >= 1.38) ve seyrek kırağı çalıları
+            // Kar: yalnızca seyrek kırağı çalıları (gereksiz devrik kütük ve kaya yok)
             if matches!(biome, BiomeId::Tundra) {
-                if slope < 0.34 && r1 > 0.78 {
-                    let vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
-                    out.entries.push((
-                        SPECIES_PROP_LOG_BASE + vi,
-                        FloraInstance {
-                            pos_scale: [wx, h - 0.0625, wz, 1.0],
-                            rot_color: [yaw, 1.06, 1.10, 1.40 + r1 * 0.08],
-                        },
-                    ));
-                } else if slope < 0.48 && r1 > 0.58 && r1 <= 0.78 {
+                if slope < 0.48 && r1 > 0.64 && r1 <= 0.84 {
                     out.entries.push((
                         SPECIES_BUSH,
                         FloraInstance {
@@ -531,7 +520,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Çöl: doğal kümelenmiş 6.25 cm kaktüsler (SPECIES_PROP_CACTUS_BASE + 0..1) ve sıcak kum çakılları (+3).
+            // Çöl: doğal kümelenmiş 6.25 cm kaktüsler (gereksiz çakıl/kaya yığını yok).
             if matches!(biome, BiomeId::Desert | BiomeId::Badlands) {
                 let cactus_grove =
                     smooth_noise2(wx * 0.018 + 7.4, wz * 0.018 - 13.2, seed ^ 0xCAC7);
@@ -547,14 +536,6 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                         FloraInstance {
                             pos_scale: [wx, h - 0.0625, wz, 1.0],
                             rot_color: [yaw, 0.88 + r1 * 0.18, 0.92 + r0 * 0.16, 0.84 + r1 * 0.14],
-                        },
-                    ));
-                } else if slope < 0.65 && r1 > 0.58 && r1 <= 0.72 {
-                    out.entries.push((
-                        SPECIES_PROP_CACTUS_BASE + 3,
-                        FloraInstance {
-                            pos_scale: [wx, h - 0.0625, wz, 1.0],
-                            rot_color: [yaw, 0.90 + r0 * 0.10, 0.76 + r0 * 0.12, 0.58 + r1 * 0.12],
                         },
                     ));
                 }
