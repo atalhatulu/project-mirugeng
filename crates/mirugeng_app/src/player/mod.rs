@@ -526,15 +526,34 @@ impl PlayerController {
         let speed_fov_bonus = if self.glide_mode {
             ((self.glide_vel.length() - 22.0).max(0.0) * 0.24).clamp(0.0, 18.0)
         } else if self.camera_feel_enabled {
-            let sprinting = !self.fly_mode && self.grounded && !self.crouching && !self.sprint_exhausted
-                && keys.contains(&KeyCode::KeyW) && keys.contains(&KeyCode::ControlLeft);
-            let sprint_bonus = if sprinting { 4.2 } else { 0.0 };
-            let fall_bonus = if !self.fly_mode {
-                ((-self.vel_y - 8.0).max(0.0) * 0.25).clamp(0.0, 3.5)
+            if self.fly_mode {
+                let flying_active = keys.contains(&KeyCode::KeyW)
+                    || keys.contains(&KeyCode::KeyA)
+                    || keys.contains(&KeyCode::KeyS)
+                    || keys.contains(&KeyCode::KeyD)
+                    || keys.contains(&KeyCode::Space)
+                    || keys.contains(&KeyCode::ControlLeft)
+                    || keys.contains(&KeyCode::ControlRight);
+                if flying_active {
+                    let fly_speed = self.last_fly_speed_mps * self.fly_ramp;
+                    ((fly_speed - 8.0).max(0.0) * 0.16).clamp(0.0, 14.0)
+                } else {
+                    0.0
+                }
+            } else if self.was_in_water {
+                ((self.water_vel.length() - 1.8).max(0.0) * 1.15).clamp(0.0, 6.0)
             } else {
-                0.0
-            };
-            sprint_bonus + fall_bonus
+                let moving_horiz = keys.contains(&KeyCode::KeyW)
+                    || keys.contains(&KeyCode::KeyA)
+                    || keys.contains(&KeyCode::KeyD);
+                let sprinting = !self.crouching
+                    && !self.sprint_exhausted
+                    && moving_horiz
+                    && (keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight));
+                let sprint_bonus = if sprinting { 7.5 } else { 0.0 };
+                let fall_bonus = ((-self.vel_y - 6.5).max(0.0) * 0.42).clamp(0.0, 9.0);
+                (sprint_bonus + fall_bonus).min(14.0)
+            }
         } else {
             0.0
         };
@@ -543,7 +562,8 @@ impl PlayerController {
         } else {
             (BASE_FOV_DEG + speed_fov_bonus).to_radians()
         };
-        self.fov_y_radians += (target_fov - self.fov_y_radians) * (dt * 10.0).min(1.0);
+        let fov_rate = if target_fov > self.fov_y_radians { 8.5 } else { 6.5 };
+        self.fov_y_radians += (target_fov - self.fov_y_radians) * (1.0 - (-dt * fov_rate).exp());
 
         self.landing_dip += (0.0 - self.landing_dip) * (dt * 12.0).min(1.0);
         self.hit_recoil *= (-dt * 24.0).exp();
@@ -1213,6 +1233,59 @@ mod combat_tests {
             (p2.feet_pos.y - 70.0).abs() < 1e-6,
             "must not leap through thin ceiling while resolving foot overlap, y={}",
             p2.feet_pos.y
+        );
+    }
+
+    #[test]
+    fn test_dynamic_fov_sprint_swim_fall_and_fly() {
+        let base_fov = BASE_FOV_DEG.to_radians();
+        let no_solid = |_: DVec3| false;
+        let no_water = |_: Vec3| false;
+        let flat_h = |_: f32, _: f32| 64.0;
+
+        // 1. Sprint: KeyW + ShiftLeft
+        let mut p = PlayerController::new(Vec3::new(0.0, 70.0, 0.0), Vec3::new(10.0, 70.0, 0.0));
+        let mut keys = HashSet::new();
+        keys.insert(KeyCode::KeyW);
+        keys.insert(KeyCode::ShiftLeft);
+        for _ in 0..10 {
+            p.update_with_terrain_queries_f64(0.05, &keys, no_solid, no_water, flat_h);
+        }
+        assert!(p.fov_y_radians > base_fov + 0.05, "sprint FOV should widen");
+
+        // 2. Swim: was_in_water + water_vel
+        let mut p_swim = PlayerController::new(Vec3::new(0.0, 60.0, 0.0), Vec3::new(10.0, 60.0, 0.0));
+        let all_water = |_: Vec3| true;
+        p_swim.was_in_water = true;
+        p_swim.water_vel = Vec3::new(5.5, 0.0, 0.0);
+        let empty = HashSet::new();
+        for _ in 0..10 {
+            p_swim.update_with_terrain_queries_f64(0.05, &keys, no_solid, all_water, flat_h);
+        }
+        assert!(p_swim.fov_y_radians > base_fov + 0.03, "swim FOV should widen");
+
+        // 3. Fall: vel_y = -20.0
+        let mut p_fall = PlayerController::new(Vec3::new(0.0, 120.0, 0.0), Vec3::new(10.0, 120.0, 0.0));
+        p_fall.vel_y = -20.0;
+        p_fall.update_with_terrain_queries_f64(0.05, &empty, no_solid, no_water, flat_h);
+        assert!(p_fall.fov_y_radians > base_fov + 0.02, "fall FOV should widen");
+
+        // 4. Fly: fly_mode + KeyW + ShiftLeft
+        let mut p_fly = PlayerController::new(Vec3::new(0.0, 120.0, 0.0), Vec3::new(10.0, 120.0, 0.0));
+        p_fly.fly_mode = true;
+        for _ in 0..15 {
+            p_fly.update_with_terrain_queries_f64(0.05, &keys, no_solid, no_water, flat_h);
+        }
+        assert!(p_fly.fov_y_radians > base_fov + 0.05, "fly FOV should widen");
+
+        // 5. Camera feel off -> returns to base FOV
+        p_fly.camera_feel_enabled = false;
+        for _ in 0..20 {
+            p_fly.update_with_terrain_queries_f64(0.05, &keys, no_solid, no_water, flat_h);
+        }
+        assert!(
+            (p_fly.fov_y_radians - base_fov).abs() < 0.01,
+            "FOV should return to base when camera feel is disabled"
         );
     }
 }
