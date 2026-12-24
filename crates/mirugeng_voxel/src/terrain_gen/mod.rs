@@ -332,7 +332,14 @@ pub fn generate_landscape_chunk_ex(
                     let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                     if wy <= surf_h {
                         let depth = surf_h - wy;
-                        let mat = if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
+                        let mat = if biome_c == BiomeId::Tundra
+                            && surf_h >= local_water_y - 1.5
+                            && surf_h <= local_water_y + 1.25
+                            && slope < 0.78
+                            && depth < 1.5
+                        {
+                            material::PACKED_ICE
+                        } else if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
                             || abs_lat_c > 0.955)
                             && slope < 1.85
                             && depth < 3.5
@@ -340,10 +347,16 @@ pub fn generate_landscape_chunk_ex(
                             material::SNOW
                         } else if (biome_c == BiomeId::Tundra
                             || (temp_c < 0.16 && biome_c != BiomeId::Volcanic))
-                            && slope < 1.35
-                            && depth < surf_thick.max(1.5)
+                            && slope < 1.45
+                            && depth < surf_thick.max(2.0)
                         {
-                            if temp_c < 0.14 && rock_moss_patch > 0.15 {
+                            if biome_c == BiomeId::Tundra {
+                                if rock_moss_patch < -0.38 || slope > 1.10 {
+                                    material::TUNDRA_GROUND
+                                } else {
+                                    material::SNOW
+                                }
+                            } else if temp_c < 0.14 && rock_moss_patch > 0.15 {
                                 material::SNOW
                             } else {
                                 material::TUNDRA_GROUND

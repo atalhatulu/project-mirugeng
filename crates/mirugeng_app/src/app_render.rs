@@ -1902,7 +1902,7 @@ impl MirugengApp {
             mirugeng_voxel::biome_gen::BiomeId::Desert => (Vec3::new(1.12, 0.98, 0.80), 0.96f32),
             mirugeng_voxel::biome_gen::BiomeId::Badlands => (Vec3::new(1.14, 0.92, 0.78), 1.00f32),
             mirugeng_voxel::biome_gen::BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
-            mirugeng_voxel::biome_gen::BiomeId::Tundra => (Vec3::new(0.92, 0.98, 1.08), 1.02f32),
+            mirugeng_voxel::biome_gen::BiomeId::Tundra => (Vec3::new(0.90, 0.96, 1.08), 1.08f32),
             mirugeng_voxel::biome_gen::BiomeId::Volcanic => (Vec3::new(0.92, 0.76, 0.70), 1.22f32),
         };
         let fog_day = Vec3::new(0.60, 0.72, 0.88) * biome_fog_tint;

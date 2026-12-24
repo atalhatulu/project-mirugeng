@@ -118,9 +118,9 @@ impl WeatherSystem {
                 let cycle = (raw_c * 0.5 + 0.5).clamp(0.0, 1.0);
                 match biome {
                     BiomeId::Tundra => {
-                        let s = ((cycle - 0.36) * 1.48).clamp(0.0, 0.92);
-                        let w = if s > 0.1 {
-                            Vec2::new(3.6, 1.8)
+                        let s = (0.28 + cycle * 0.68).clamp(0.28, 0.95);
+                        let w = if s > 0.55 {
+                            Vec2::new(3.8, 1.9)
                         } else {
                             Vec2::new(2.2, 1.0)
                         };

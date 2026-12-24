@@ -200,7 +200,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 BiomeId::Swamp => 0.46,
                 BiomeId::Jungle => 0.28,
                 BiomeId::Savanna => 0.72,
-                BiomeId::Tundra => 0.74,
+                BiomeId::Tundra => 0.52,
                 BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic => 1.0,
             };
             let min_density = if h < LANDSCAPE_WATER_Y_M + 3.0 {
@@ -255,12 +255,14 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 (0.42 + r_fine * 0.12, 0.41 + r_fine * 0.12, 0.44 + r_fine * 0.12)
             } else if matches!(biome, BiomeId::Savanna) {
                 (tint_r * 1.05, tint_g * 0.98, tint_b * 0.82)
+            } else if matches!(biome, BiomeId::Tundra) {
+                (1.18 + r_fine * 0.14, 1.26 + r_fine * 0.14, 1.36 + r_fine * 0.14)
             } else {
                 (tint_r, tint_g, tint_b)
             };
 
             let scale = if matches!(biome, BiomeId::Tundra) {
-                0.55 + r_fine * 0.30
+                0.72 + r_fine * 0.52
             } else {
                 pick_size_class_scale(r_class, r_fine)
             };
@@ -446,6 +448,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);
             let rock_prob = if matches!(biome, BiomeId::Volcanic) {
                 0.44
+            } else if matches!(biome, BiomeId::Tundra) {
+                0.30
             } else if h > 118.0 || h < LANDSCAPE_WATER_Y_M + 3.0 {
                 0.40
             } else if h > 96.0 {
@@ -460,7 +464,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                     BiomeId::Desert | BiomeId::Badlands => {
                         (0.86 + r1 * 0.12, 0.72 + r0 * 0.12, 0.54 + r1 * 0.10)
                     }
-                    BiomeId::Tundra => (0.68 + r1 * 0.10, 0.72 + r1 * 0.10, 0.78 + r0 * 0.10),
+                    BiomeId::Tundra => (0.78 + r1 * 0.14, 0.86 + r1 * 0.12, 0.96 + r0 * 0.10),
                     BiomeId::Taiga => (0.68 + r1 * 0.12, 0.80 + r0 * 0.14, 0.74 + r1 * 0.12),
                     _ if h < 115.0 && forest_d > 0.48 => {
                         (0.72 + r1 * 0.12, 0.82 + r0 * 0.14, 0.78 + r1 * 0.12)
@@ -711,7 +715,8 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 BiomeId::Plains | BiomeId::Jungle => 0.58,
                 BiomeId::TemperateForest | BiomeId::Swamp => 0.66,
                 BiomeId::Taiga => 0.82,
-                BiomeId::Tundra | BiomeId::Savanna => 0.94,
+                BiomeId::Tundra => 2.0,
+                BiomeId::Savanna => 0.94,
                 _ => 0.72,
             };
             let in_flower_bed = flower_bed > 0.54;
@@ -755,11 +760,16 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             // Orman altı ve gölge eğrelti öbekleri
             let fern_n = smooth_noise2(wx * 0.038 + 14.2, wz * 0.038 - 6.1, seed ^ 0xFE41);
             if forest_d > 0.34 && slope < 0.48 && fern_n > 0.54 && r1 > 0.74 && r1 <= 0.88 {
+                let (br, bg, bb) = if matches!(biome, BiomeId::Tundra) {
+                    (0.76 + r1 * 0.12, 0.84 + r0 * 0.12, 0.94 + r1 * 0.10)
+                } else {
+                    (0.82 + r1 * 0.22, 0.88 + r0 * 0.18, 0.80 + r1 * 0.16)
+                };
                 out.entries.push((
                     SPECIES_BUSH,
                     FloraInstance {
                         pos_scale: [wx, h - 0.0625, wz, 1.0],
-                        rot_color: [yaw, 0.82 + r1 * 0.22, 0.88 + r0 * 0.18, 0.80 + r1 * 0.16],
+                        rot_color: [yaw, br, bg, bb],
                     },
                 ));
                 continue;
@@ -780,7 +790,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
 
             // Gür 3 boy çayır otu halısı (doğal açıklık patikaları hariç geniş yeşil örtü)
             let grass_prob = match biome {
-                BiomeId::Tundra => 0.32,
+                BiomeId::Tundra => 0.16,
                 BiomeId::Plains | BiomeId::Jungle => 0.84,
                 BiomeId::TemperateForest | BiomeId::Swamp => 0.78,
                 _ => 0.70,
@@ -796,6 +806,7 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 };
                 let (gr, gg, gb) = match biome {
                     BiomeId::Savanna => (1.04 + r1 * 0.16, 0.94 + r0 * 0.14, 0.56 + r1 * 0.12),
+                    BiomeId::Tundra => (0.76 + r1 * 0.14, 0.84 + r0 * 0.12, 0.94 + r1 * 0.10),
                     BiomeId::Taiga => (0.78 + r1 * 0.16, 0.90 + r0 * 0.16, 0.84 + r1 * 0.14),
                     _ => (0.86 + r1 * 0.24, 0.94 + r0 * 0.18, 0.80 + r1 * 0.18),
                 };
