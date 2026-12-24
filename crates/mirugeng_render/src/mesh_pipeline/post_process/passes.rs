@@ -450,6 +450,14 @@ mod tests {
         smoothstep(focus_d * 1.35 + 2.0, focus_d * 3.4 + 20.0, z_lin)
     }
 
+    fn dof_fg_factor(z_lin: f32, focus_d: f32) -> f32 {
+        let far_focus = smoothstep(14.0, 28.0, focus_d);
+        let vm_guard = smoothstep(0.62, 0.90, z_lin);
+        let near_end = (focus_d * 0.42).min(9.5);
+        let near_curve = 1.0 - smoothstep(1.8, near_end.max(3.2), z_lin);
+        far_focus * vm_guard * near_curve
+    }
+
     #[test]
     fn test_dof_modes_separate_radius_and_blend_without_quadratic_collapse() {
         let focus_d = 6.0f32;
@@ -478,12 +486,15 @@ mod tests {
         assert!(low_r > 1.9 && mid_r > low_r + 0.2);
         assert!(low_w > 0.30 && mid_w > low_w + 0.15 && mid_w <= 0.60);
 
-        // Açık manzarada (yakın odak yok) hiperfokal geçit DoF'u tamamen kapatır
-        for open_focus in [35.0f32, 120.0f32] {
-            let open_bg = dof_bg_factor(200.0, open_focus) * dof_near_gate(open_focus);
-            assert_eq!(open_bg, 0.0);
-            assert_eq!(eval(0.36, open_bg).2, 0.0);
-            assert_eq!(eval(0.56, open_bg).2, 0.0);
-        }
+        // Açık manzarada (uzak odak): ufuk %100 keskin, yakın ön-plan (2.5 m) bulanık, viewmodel (0.4 m) korunur
+        let far_focus = 80.0f32;
+        let open_bg = dof_bg_factor(200.0, far_focus) * dof_near_gate(far_focus);
+        assert_eq!(open_bg, 0.0);
+        assert_eq!(dof_fg_factor(200.0, far_focus), 0.0);
+        assert_eq!(dof_fg_factor(0.4, far_focus), 0.0);
+        let fg_tree = dof_fg_factor(2.5, far_focus) * 0.85;
+        assert!(fg_tree > 0.7);
+        assert!(eval(0.36, fg_tree).2 > 0.2);
+        assert!(eval(0.56, fg_tree).2 > eval(0.36, fg_tree).2);
     }
 }

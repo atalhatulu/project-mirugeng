@@ -156,6 +156,15 @@ float dof_bg_factor(float z_lin, float focus_d) {
     return smoothstep(focus_d * 1.35 + 2.0, focus_d * 3.4 + 20.0, z_lin);
 }
 
+float dof_fg_factor(float z_lin, float focus_d) {
+    float far_focus = smoothstep(14.0, 28.0, focus_d);
+    // Eldeki alet / viewmodel (< 0.65 m) korunur; 0.9..9.5 m arası yakın ön-plan yumuşakça bulanıklaşır
+    float vm_guard = smoothstep(0.62, 0.90, z_lin);
+    float near_end = min(focus_d * 0.42, 9.5);
+    float near_curve = 1.0 - smoothstep(1.8, max(near_end, 3.2), z_lin);
+    return far_focus * vm_guard * near_curve;
+}
+
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 src_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
     if (any(isnan(src_hdr)) || any(isinf(src_hdr))) {
@@ -163,12 +172,16 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     }
     if (pc.dof.x > 0.001 && pc.underwater.w < 0.5) {
         float raw_z = texture(depth_tex, uv).r;
+        float raw_lin = dof_linear_z(raw_z, pc.dof.z);
         float focus_d = dof_effective_focus(pc.dof);
         float near_gate = dof_near_gate(focus_d);
-        float bg_f = dof_bg_factor(dof_linear_z(raw_z, pc.dof.z), focus_d) * near_gate;
+        float bg_f = dof_bg_factor(raw_lin, focus_d) * near_gate;
+        float fg_f = dof_fg_factor(raw_lin, focus_d) * 0.85;
+        float coc_f = max(bg_f, fg_f);
         float z_grad = max(abs(dFdx(raw_z)), abs(dFdy(raw_z)));
         float edge_guard = 1.0 - smoothstep(0.0008, 0.0032, z_grad);
-        float blend_w = clamp(bg_f * clamp(pc.dof.x, 0.0, 1.0) * edge_guard, 0.0, 0.60);
+        float eff_edge = mix(edge_guard, 1.0, smoothstep(0.05, 0.35, fg_f) * 0.55);
+        float blend_w = clamp(coc_f * clamp(pc.dof.x, 0.0, 1.0) * eff_edge, 0.0, 0.60);
         if (pc.dof.w > 0.5) {
             return mix(vec3(0.05, 0.08, 0.14), vec3(1.0, 0.35, 0.10), blend_w);
         }
@@ -311,11 +324,14 @@ void main() {
         float focus_d = dof_effective_focus(pc.dof);
         float near_gate = dof_near_gate(focus_d);
         float bg_f = dof_bg_factor(c_lin, focus_d) * near_gate;
-        if (bg_f < 0.01 || pc.dof.x <= 0.001) {
+        float fg_f = dof_fg_factor(c_lin, focus_d);
+        float coc_f = max(bg_f, fg_f);
+        if (coc_f < 0.01 || pc.dof.x <= 0.001) {
             out_color = vec4(c_hdr, 0.0);
             return;
         }
-        vec2 rad = bg_f * mix(1.6, 2.8, clamp(pc.dof.x, 0.0, 1.0)) * ts;
+        bool is_fg = fg_f > bg_f;
+        vec2 rad = coc_f * mix(1.6, 2.8, clamp(pc.dof.x, 0.0, 1.0)) * ts;
         vec3 acc = c_hdr * 1.35;
         float w_sum = 1.35;
         const float GOLDEN_ANG = 2.39996323;
@@ -327,9 +343,12 @@ void main() {
             vec2 suv = clamp(v_uv + off, vec2(0.001), vec2(0.999));
             float tap_z = texture(depth_tex, suv).r;
             float tap_lin = dof_linear_z(tap_z, pc.dof.z);
-            float tap_f = dof_bg_factor(tap_lin, focus_d);
+            float tap_bg = dof_bg_factor(tap_lin, focus_d);
+            float tap_fg = dof_fg_factor(tap_lin, focus_d);
             float w_rad = exp(-r * r * 1.45);
-            float w_depth = smoothstep(c_lin * 0.92 - 0.5, c_lin * 0.99, tap_lin) * smoothstep(0.06, 0.24, tap_f);
+            float w_depth = is_fg
+                ? (smoothstep(0.04, 0.22, tap_fg) * (1.0 - smoothstep(c_lin * 1.35 + 1.5, c_lin * 2.2 + 4.0, tap_lin)))
+                : (smoothstep(c_lin * 0.92 - 0.5, c_lin * 0.99, tap_lin) * smoothstep(0.06, 0.24, tap_bg));
             vec3 tap_col = max(texture(src_tex, suv).rgb, vec3(0.0));
             if (any(isnan(tap_col)) || any(isinf(tap_col))) {
                 continue;
@@ -338,7 +357,7 @@ void main() {
             acc += tap_col * w;
             w_sum += w;
         }
-        out_color = vec4(acc / max(w_sum, 1e-4), bg_f);
+        out_color = vec4(acc / max(w_sum, 1e-4), coc_f);
         return;
     }
 
