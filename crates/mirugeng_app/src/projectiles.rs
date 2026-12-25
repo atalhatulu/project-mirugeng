@@ -259,6 +259,7 @@ impl ProjectileSystem {
 
     /// Collects up to `max_take` stuck arrows within `pickup_radius` of `player_pos`
     /// (after brief grace age). If `max_take == 0`, no arrows are removed.
+    #[cfg(test)]
     pub fn collect_near_with_limit(
         &mut self,
         player_pos: Vec3,
@@ -286,10 +287,39 @@ impl ProjectileSystem {
         collected
     }
 
+    /// Collects stuck arrows within `pickup_radius` of `player_pos` (after brief grace age),
+    /// returning `(normal, fire, crystal)` counts so each arrow returns as its exact item type.
+    pub fn try_collect_near_by_kind(&mut self, player_pos: Vec3, pickup_radius: f32) -> (u32, u32, u32) {
+        let r2 = pickup_radius * pickup_radius;
+        let mut normal = 0u32;
+        let mut fire = 0u32;
+        let mut crystal = 0u32;
+        let mut i = 0usize;
+        while i < self.arrows.len() {
+            let a = &self.arrows[i];
+            if a.stuck
+                && a.age >= ARROW_PICKUP_MIN_AGE_SECS
+                && (a.pos - player_pos).length_squared() <= r2
+            {
+                match a.kind {
+                    ArrowKind::Normal => normal += 1,
+                    ArrowKind::Fire => fire += 1,
+                    ArrowKind::Crystal => crystal += 1,
+                }
+                self.arrows.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        (normal, fire, crystal)
+    }
+
     /// Collects stuck arrows within `pickup_radius` of `player_pos` (after brief grace age).
-    /// Returns the number of arrows recovered for `ITEM_ARROW`.
+    /// Returns the total number of arrows recovered.
+    #[cfg(test)]
     pub fn try_collect_near(&mut self, player_pos: Vec3, pickup_radius: f32) -> u32 {
-        self.collect_near_with_limit(player_pos, pickup_radius, u32::MAX)
+        let (n, f, c) = self.try_collect_near_by_kind(player_pos, pickup_radius);
+        n + f + c
     }
 
     /// Appends GPU instances for all live/stuck arrows into `SPECIES_PROJECTILE_ARROW`.
@@ -544,5 +574,20 @@ mod tests {
         let lights = fire_proj.fire_arrow_light_positions();
         assert_eq!(lights.len(), 4, "fire_arrow_light_positions should cap at 4");
         assert!(fire_proj.arrows.iter().all(|a| a.stuck));
+    }
+
+    #[test]
+    fn test_try_collect_near_by_kind_preserves_arrow_types() {
+        let mut proj = ProjectileSystem::new();
+        proj.spawn_arrow_kind(Vec3::new(0.0, 1.0, 0.0), Vec3::Z, 0.5, ArrowKind::Normal);
+        proj.spawn_arrow_kind(Vec3::new(0.2, 1.0, 0.0), Vec3::Z, 0.5, ArrowKind::Fire);
+        proj.spawn_arrow_kind(Vec3::new(0.4, 1.0, 0.0), Vec3::Z, 0.5, ArrowKind::Crystal);
+        for a in &mut proj.arrows {
+            a.stuck = true;
+            a.age = ARROW_PICKUP_MIN_AGE_SECS + 0.1;
+        }
+        let got = proj.try_collect_near_by_kind(Vec3::new(0.2, 1.0, 0.0), 1.5);
+        assert_eq!(got, (1, 1, 1));
+        assert!(proj.arrows.is_empty());
     }
 }

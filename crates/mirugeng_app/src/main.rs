@@ -750,6 +750,21 @@ impl MirugengApp {
         app.hiz_cull_enabled = cfg_apply.hiz_cull_enabled;
         app.show_chunk_borders = cfg_apply.show_chunk_borders;
         app.fps_limit = cfg_apply.fps_limit;
+        if let Ok(raw) = std::env::var("MIRUGENG_HOLD_ITEM") {
+            if let Ok(id) = raw.trim().parse::<usize>() {
+                if id < catalog::CATALOG_ITEMS.len() {
+                    app.inventory.slots[0] = Some(inventory::ItemStack::new(id, 1));
+                    app.inventory.active_slot = 0;
+                    app.menu_dirty = true;
+                }
+            }
+        }
+        if let Ok(raw) = std::env::var("MIRUGENG_BOW_DRAW") {
+            if let Ok(v) = raw.trim().parse::<f32>() {
+                app.bow_drawing = v > 0.0;
+                app.bow_draw_secs = (v.clamp(0.0, 1.0)) * projectiles::BOW_MAX_DRAW_SECS;
+            }
+        }
         app
     }
 

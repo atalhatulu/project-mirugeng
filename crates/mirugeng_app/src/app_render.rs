@@ -1359,14 +1359,22 @@ impl MirugengApp {
                 self.audio.play(crate::audio::SoundId::ItemPickup);
                 self.menu_dirty = true;
             }
-            let picked_arrows = self
+            let (picked_norm, picked_fire, picked_crys) = self
                 .projectiles
-                .try_collect_near(self.player.feet_position_f32(), 1.6);
-            if picked_arrows > 0 {
-                let left = self.inventory.add_item(crate::catalog::ITEM_ARROW, picked_arrows);
-                let added = picked_arrows.saturating_sub(left);
+                .try_collect_near_by_kind(self.player.feet_position_f32(), 1.6);
+            for (item_id, count, label) in [
+                (crate::catalog::ITEM_ARROW, picked_norm, "OK"),
+                (crate::catalog::ITEM_FIRE_ARROW, picked_fire, "ATES OKU"),
+                (crate::catalog::ITEM_CRYSTAL_ARROW, picked_crys, "KRISTAL OK"),
+            ] {
+                if count == 0 {
+                    continue;
+                }
+                let left = self.inventory.add_item(item_id, count);
+                let added = count.saturating_sub(left);
                 if added > 0 {
-                    self.toasts.push(format!("+{added} OK"), mirugeng_render::hud::HUD_CYAN);
+                    self.toasts
+                        .push(format!("+{added} {label}"), mirugeng_render::hud::HUD_CYAN);
                     self.audio.play(crate::audio::SoundId::ItemPickup);
                     self.menu_dirty = true;
                 }
@@ -1374,7 +1382,7 @@ impl MirugengApp {
                     self.debris.spawn_item_drop(
                         self.player.feet_position_f32() + Vec3::Y * 0.4,
                         mirugeng_voxel::material::WOOD,
-                        crate::catalog::ITEM_ARROW,
+                        item_id,
                         left,
                     );
                 }

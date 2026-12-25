@@ -579,10 +579,74 @@ vec4 sample_held_sword_voxel(ivec3 p, int tier) {
     return vec4(0.0);
 }
 
-// Yüksek çözünürlüklü (16x24x16) elde tutulan eşya seçici (Meşale, Balta, Kazma, Kürek, Kılıç)
+// Yüksek çözünürlüklü (16x24x16) oyulmuş ahşap yay (recurve yay gövdesi, deri kabza, pirinç bilezikler, kiriş ve hazır ok)
+vec4 sample_held_bow_voxel(ivec3 p, float t, float bow_pull) {
+    if (any(lessThan(p, ivec3(0))) || any(greaterThanEqual(p, ivec3(16, 24, 16)))) {
+        return vec4(0.0);
+    }
+    float n = hash3_vox(p);
+    // Yay gövdesi + recurve uçlar (p.z = 7..8)
+    if (p.z >= 7 && p.z <= 8 && p.y >= 1 && p.y <= 22) {
+        float dy = abs(float(p.y) - 11.5);
+        float c_curve = pow(dy / 10.5, 1.75) * 6.2;
+        float recurve = smoothstep(7.5, 10.5, dy) * 1.35;
+        float bow_xf = 4.6 + c_curve - recurve;
+        int bx = int(round(bow_xf));
+        bool in_limb = (p.x == bx) || (dy < 8.0 && p.x == bx + 1);
+        if (in_limb) {
+            // Boynuz/kemik yay uçları (y = 1, 22)
+            if (p.y == 1 || p.y == 22) {
+                return vec4(mix(vec3(0.84, 0.78, 0.66), vec3(0.68, 0.62, 0.50), n * 0.6), 1.0);
+            }
+            // Pirinç bilezikler (kabza üst/alt)
+            if (p.y == 8 || p.y == 15) {
+                return vec4(mix(vec3(0.82, 0.64, 0.28), vec3(0.64, 0.46, 0.18), n * 0.5), 3.0);
+            }
+            // Dikişli koyu deri kabza (y = 9..14)
+            if (p.y >= 9 && p.y <= 14) {
+                bool stitch = ((p.y + p.z) & 1) == 0 && p.x == bx;
+                vec3 leather = stitch ? vec3(0.46, 0.28, 0.15) : vec3(0.28, 0.16, 0.08);
+                return vec4(mix(leather, leather * 0.78, n * 0.6), 1.0);
+            }
+            // Açık/koyu katmanlı yay ahşabı
+            vec3 wood_a = vec3(0.62, 0.41, 0.21);
+            vec3 wood_b = vec3(0.42, 0.26, 0.12);
+            return vec4(mix(wood_a, wood_b, n * 0.55 + (p.x == bx + 1 ? 0.25 : 0.0)), 1.0);
+        }
+    }
+    // Gerilebilir yay kirişi (z = 7, y = 2..21)
+    if (p.z == 7 && p.y >= 2 && p.y <= 21) {
+        float dy = abs(float(p.y) - 11.5);
+        float pull_curve = max(0.0, 1.0 - dy / 10.0);
+        int str_x = clamp(int(round(10.0 + bow_pull * 4.2 * pull_curve)), 10, 15);
+        if (p.x == str_x) {
+            return vec4(vec3(0.90, 0.87, 0.80), 1.0);
+        }
+    }
+    // Yaya oturtulmuş 3B ok (kabza yanındaki ok yatağında: p.z = 8..9, gerildikçe +X geri çekilir)
+    float _t_unused = t;
+    int draw_shift = int(round(bow_pull * 3.8));
+    int tip_x = 1 + draw_shift;
+    int tail_x = min(10 + draw_shift, 15);
+    if (p.y == 12 && p.z == 9 && p.x >= tip_x + 1 && p.x <= tail_x - 1) {
+        return vec4(mix(vec3(0.62, 0.42, 0.22), vec3(0.46, 0.30, 0.14), n * 0.5), 1.0);
+    }
+    // Parlak çelik ok ucu (broadhead)
+    if (p.z == 9 && ((p.x == tip_x && p.y == 12) || (p.x == tip_x + 1 && (p.y == 11 || p.y == 13)))) {
+        return vec4(vec3(0.84, 0.88, 0.94), 3.0);
+    }
+    // Kuyruk tüyleri (sıcak kırmızı-krem ok tüyü)
+    if (p.z >= 8 && p.z <= 10 && p.x >= tail_x - 2 && p.x <= tail_x && (p.y == 11 || p.y == 13)) {
+        return vec4(mix(vec3(0.92, 0.34, 0.26), vec3(0.94, 0.86, 0.74), float(p.z - 8) * 0.5), 1.0);
+    }
+    return vec4(0.0);
+}
+
+// Yüksek çözünürlüklü (16x24x16) elde tutulan eşya seçici (Meşale, Balta, Kazma, Kürek, Kılıç, Yay)
 // tier: 0 = Ahşap, 1 = Taş, 2 = Demir/Çelik, 3 = Bakır, 4 = Altın, 5 = Kristal
-vec4 sample_held_hires_voxel(ivec3 p, uint item_id, float t) {
+vec4 sample_held_hires_voxel(ivec3 p, uint item_id, float t, float bow_pull) {
     if (item_id == 10u) return sample_held_torch_voxel(p, t);
+    if (item_id == 42u) return sample_held_bow_voxel(p, t, bow_pull);
     if (item_id == 13u || item_id == 16u || item_id == 26u || item_id == 51u || item_id == 57u || item_id == 62u) {
         int tier = (item_id == 16u) ? 0 : ((item_id == 26u) ? 2 : ((item_id == 51u) ? 3 : ((item_id == 57u) ? 4 : ((item_id == 62u) ? 5 : 1))));
         return sample_held_axe_voxel(p, tier);
@@ -1580,7 +1644,7 @@ void main() {
                     bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u || item_id == 54u || item_id == 60u || item_id == 65u);
                     bool is_food = (item_id == 15u || item_id == 30u || item_id == 32u);
                     bool is_bow = (item_id == 42u);
-                    bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
+                    bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword || is_bow;
 
                     // Yiyecek yeme animasyonu: ağza doğru yumuşak yükselme + ritmik çiğneme salınımı
                     float eat_lift = 0.0;
@@ -1618,9 +1682,9 @@ void main() {
                                             : (is_hires ? (swing_strike * 0.54 - swing_windup * 0.18 - swing_recoil * 0.12 - hit_flash * 0.05)
                                                         : (swing_strike * 0.34 - swing_windup * 0.10));
                     z_arc += throw_arc * 0.48;
-                    float base_x = is_hires ? -0.82 : -0.96;
-                    float base_y = is_hires ? 0.62 : 0.66;
-                    float base_z = is_hires ? 3.80 : 4.20;
+                    float base_x = is_bow ? -0.78 : (is_hires ? -0.76 : -0.96);
+                    float base_y = is_bow ? 0.42 : (is_hires ? 0.50 : 0.66);
+                    float base_z = is_bow ? 3.55 : (is_hires ? 3.55 : 4.20);
                     float eat_x = eat_lift * 0.74 + eat_wobble * 0.03;
                     float eat_y = eat_lift * 0.48 - eat_chew * 0.16;
                     float eat_z = eat_lift * 1.12 + eat_chew * 0.08;
@@ -1634,18 +1698,20 @@ void main() {
                     // Eşya türüne göre doğal birinci şahıs tutuş açısı:
                     // Aletlerin -X bıçak/uç ekseni pozitif yaw ile ileri (-Z) ve hafif sola (-X) bakar.
                     float yaw_a = (is_torch ? 0.36
+                                : (is_bow ? (0.98 - bow_pull * 0.08)
                                 : (is_axe ? 1.15
                                 : (is_pick ? 1.05
                                 : (is_shovel ? 0.92
                                 : (is_sword ? 1.18
-                                : ((item_id == 0u) ? 0.85 : 0.72)))))) + sway_x * 0.09 + eat_lift * 0.28 + eat_wobble * 0.06;
+                                : ((item_id == 0u) ? 0.85 : 0.72))))))) + sway_x * 0.09 + eat_lift * 0.28 + eat_wobble * 0.06;
                     float pitch_a = (is_torch ? -0.14
+                                  : (is_bow ? (-0.06 - bow_pull * 0.06)
                                   : (is_shovel ? -0.22
                                   : (is_axe ? -0.16
                                   : (is_sword ? -0.18
                                   : (is_hires ? -0.14
-                                  : ((item_id == 0u) ? -0.18 : 0.38)))))) + equip_drop * 0.45 + sway_y * 0.08 - throw_arc * 0.38 - eat_lift * 0.46 + eat_chew * 0.22 - bow_pull * 0.16;
-                    float roll_a = (is_axe ? 0.08 : (is_sword ? 0.12 : (is_pick ? 0.06 : (is_shovel ? 0.04 : 0.0)))) + sway_x * 0.07 + eat_wobble * 0.08;
+                                  : ((item_id == 0u) ? -0.18 : 0.38))))))) + equip_drop * 0.45 + sway_y * 0.08 - throw_arc * 0.38 - eat_lift * 0.46 + eat_chew * 0.22;
+                    float roll_a = (is_bow ? (-0.16 + bow_pull * 0.14) : (is_axe ? 0.08 : (is_sword ? 0.12 : (is_pick ? 0.06 : (is_shovel ? 0.04 : 0.0))))) + sway_x * 0.07 + eat_wobble * 0.08;
                     if (is_axe) {
                         // Balta: sağ-alttan nişangaha geniş çapraz kesme
                         yaw_a += swing_strike * 0.76 - swing_windup * 0.30 - tension * 0.45;
@@ -1709,7 +1775,7 @@ void main() {
                                 break;
                             }
                             vec4 vox = is_hires
-                                ? sample_held_hires_voxel(cell, item_id, t_now)
+                                ? sample_held_hires_voxel(cell, item_id, t_now, bow_pull)
                                 : sample_held_voxel(cell, item_id, t_now, bow_pull);
                             if (vox.a > 0.5) {
                                 // Gerçek 3B dünya ışıklandırması (güneş yönü + gece/gündüz + meşale alevi)
@@ -1730,10 +1796,10 @@ void main() {
                                     ivec3 front = cell + n_i;
                                     float occ = 0.0;
                                     if (is_hires) {
-                                        occ += (sample_held_hires_voxel(front + t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
-                                        occ += (sample_held_hires_voxel(front - t1, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
-                                        occ += (sample_held_hires_voxel(front + t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
-                                        occ += (sample_held_hires_voxel(front - t2, item_id, t_now).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front + t1, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front - t1, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front + t2, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
+                                        occ += (sample_held_hires_voxel(front - t2, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
                                     } else {
                                         occ += (sample_held_voxel(front + t1, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
                                         occ += (sample_held_voxel(front - t1, item_id, t_now, bow_pull).a > 0.5) ? 1.0 : 0.0;
@@ -1745,14 +1811,16 @@ void main() {
                                     vec3 sun_col = mix(vec3(0.62, 0.70, 0.88), mix(vec3(1.06, 0.96, 0.84), vec3(1.12, 0.70, 0.42), sunset_t), day_t);
                                     vec3 sky_fill = mix(vec3(0.14, 0.20, 0.34), vec3(0.28, 0.36, 0.48), day_t);
                                     vec3 lit = col * (sky_fill + sun_col * (amb * 0.45 + diff)) * side_shade * vox_ao;
-                                    // Hafif 3B kenar vurgusu (micro-bevel / rim highlight)
+                                    // Hafif 3B kenar vurgusu (micro-bevel / Fresnel rim highlight)
+                                    float rim = pow(clamp(1.0 - abs(dot(face_n, -rd)), 0.0, 1.0), 2.4);
                                     if (!is_hires) {
                                         float edge_x = (cell.x == 2 || cell.x == 9) ? 1.0 : 0.0;
                                         float edge_y = (cell.y == 2 || cell.y == 9) ? 1.0 : 0.0;
                                         float edge_z = (cell.z == 2 || cell.z == 9) ? 1.0 : 0.0;
                                         float is_bevel = step(1.5, edge_x + edge_y + edge_z);
-                                        float rim = pow(clamp(1.0 - abs(dot(face_n, -rd)), 0.0, 1.0), 2.2);
                                         lit += col * (is_bevel * 0.10 + rim * 0.08) * mix(0.45, 1.0, day_t);
+                                    } else {
+                                        lit += col * (rim * 0.14) * mix(0.45, 1.0, day_t);
                                     }
                                     // Meşale ahşap sapının üstüne kendi ateşinden sıcak ışık vur
                                     if (item_id == 10u) {
@@ -1824,7 +1892,7 @@ void main() {
                     bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u || item_id == 52u || item_id == 58u || item_id == 63u);
                     bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u || item_id == 53u || item_id == 59u || item_id == 64u);
                     bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u || item_id == 54u || item_id == 60u || item_id == 65u);
-                    bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
+                    bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword || (item_id == 42u);
 
                     vec3 ro = vec3(
                         (is_hires ? -0.96 : -1.08) - bob_x,
@@ -1867,7 +1935,7 @@ void main() {
                                 break;
                             }
                             vec4 vox = is_hires
-                                ? sample_held_hires_voxel(cell, item_id, t_now)
+                                ? sample_held_hires_voxel(cell, item_id, t_now, 0.0)
                                 : sample_held_voxel(cell, item_id, t_now, 0.0);
                             if (vox.a > 0.5) {
                                 vec3 col = vox.rgb;

@@ -69,6 +69,21 @@ pub(crate) fn pick_arrow_kind(
     }
 }
 
+fn has_any_arrow(inv: &crate::inventory::InventoryState) -> bool {
+    let offhand_arrow = inv.offhand_stack().is_some_and(|s| {
+        matches!(
+            s.item,
+            crate::catalog::ITEM_ARROW
+                | crate::catalog::ITEM_FIRE_ARROW
+                | crate::catalog::ITEM_CRYSTAL_ARROW
+        )
+    });
+    offhand_arrow
+        || inv.count_item(crate::catalog::ITEM_CRYSTAL_ARROW) > 0
+        || inv.count_item(crate::catalog::ITEM_FIRE_ARROW) > 0
+        || inv.count_item(crate::catalog::ITEM_ARROW) > 0
+}
+
 impl MirugengApp {
     pub(super) fn handle_mouse_input(
         &mut self,
@@ -218,11 +233,7 @@ impl MirugengApp {
                                     })
                                 {
                                     let is_creative = self.game_mode == crate::chat::GameMode::Creative;
-                                    if is_creative
-                                        || self.inventory.count_item(crate::catalog::ITEM_CRYSTAL_ARROW) > 0
-                                        || self.inventory.count_item(crate::catalog::ITEM_FIRE_ARROW) > 0
-                                        || self.inventory.count_item(crate::catalog::ITEM_ARROW) > 0
-                                    {
+                                    if is_creative || has_any_arrow(&self.inventory) {
                                         if !self.bow_drawing {
                                             self.audio.play(crate::audio::SoundId::BowDraw);
                                         }
@@ -637,5 +648,16 @@ mod tests {
         assert_eq!(pick_arrow_kind(&mut inv, false), Some(ArrowKind::Normal));
         assert_eq!(inv.count_item(ITEM_ARROW), 0);
         assert_eq!(pick_arrow_kind(&mut inv, false), None);
+    }
+
+    #[test]
+    fn test_has_any_arrow_checks_offhand_and_inventory() {
+        let mut inv = InventoryState::default();
+        assert!(!super::has_any_arrow(&inv));
+        inv.offhand = Some(ItemStack::new(ITEM_FIRE_ARROW, 1));
+        assert!(super::has_any_arrow(&inv));
+        inv.offhand = None;
+        inv.slots[3] = Some(ItemStack::new(ITEM_ARROW, 1));
+        assert!(super::has_any_arrow(&inv));
     }
 }
