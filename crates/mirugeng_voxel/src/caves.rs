@@ -116,7 +116,58 @@ pub fn underground_rock_material(wx: f32, wy: f32, wz: f32, seed: u64) -> u8 {
     }
 }
 
-/// Deniz seviyesine (`LANDSCAPE_WATER_Y_M = 64.0 m`) sabitlenmiş 3B cevher damarı örneklemesi.
+/// `0.50 m` makro cevher bloğu boyutu (`8×8×8 = 512` mikro-voksel ≈ 1 envanter eşyası).
+pub const ORE_BLOCK_M: f32 = 0.50;
+
+/// Deterministik hücre-bazlı `0.50 m` makro cevher kümesi testi (organik 2–8 blok + hafif köşe pahı).
+#[inline]
+fn in_macro_ore_cluster(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    cell_blocks: i32,
+    spawn_prob: f32,
+    lobe_r: f32,
+    seed_salt: u64,
+) -> bool {
+    let bx = (wx / ORE_BLOCK_M).floor() as i32;
+    let by = (wy / ORE_BLOCK_M).floor() as i32;
+    let bz = (wz / ORE_BLOCK_M).floor() as i32;
+    let cx = bx.div_euclid(cell_blocks);
+    let cy = by.div_euclid(cell_blocks);
+    let cz = bz.div_euclid(cell_blocks);
+    let r0 = hash3_seed(cx, cy, cz, seed_salt) * 0.5 + 0.5;
+    if r0 > spawn_prob {
+        return false;
+    }
+    let span = (cell_blocks - 4).max(1) as f32;
+    let ax = 2.0 + (hash3_seed(cx, cy, cz, seed_salt ^ 0x11) * 0.5 + 0.5) * span;
+    let ay = 2.0 + (hash3_seed(cx, cy, cz, seed_salt ^ 0x22) * 0.5 + 0.5) * span;
+    let az = 2.0 + (hash3_seed(cx, cy, cz, seed_salt ^ 0x33) * 0.5 + 0.5) * span;
+    let axis_r = hash3_seed(cx, cy, cz, seed_salt ^ 0x44);
+    let (ox, oy, oz) = if axis_r < -0.33 {
+        (if axis_r < -0.66 { -1.0 } else { 1.0 }, 0.0, 0.0)
+    } else if axis_r < 0.33 {
+        (0.0, if axis_r < 0.0 { -1.0 } else { 1.0 }, 0.0)
+    } else {
+        (0.0, 0.0, if axis_r < 0.66 { -1.0 } else { 1.0 })
+    };
+    let lx = bx.rem_euclid(cell_blocks) as f32;
+    let ly = by.rem_euclid(cell_blocks) as f32;
+    let lz = bz.rem_euclid(cell_blocks) as f32;
+    let d1_sq = (lx - ax).powi(2) + (ly - ay).powi(2) + (lz - az).powi(2);
+    let d2_sq = (lx - (ax + ox)).powi(2) + (ly - (ay + oy)).powi(2) + (lz - (az + oz)).powi(2);
+    if d1_sq > lobe_r * lobe_r && d2_sq > (lobe_r * 0.85).powi(2) {
+        return false;
+    }
+    // 0.50 m bloğun yalnızca en uç 6.25 cm köşelerini yumuşatarak kaya duvarına doğal gömülme sağlar.
+    let fx = (wx / ORE_BLOCK_M - bx as f32 - 0.5).abs();
+    let fy = (wy / ORE_BLOCK_M - by as f32 - 0.5).abs();
+    let fz = (wz / ORE_BLOCK_M - bz as f32 - 0.5).abs();
+    fx + fy + fz <= 1.32
+}
+
+/// Deniz seviyesine (`LANDSCAPE_WATER_Y_M = 64.0 m`) sabitlenmiş `0.50 m` makro-küme cevher sorgusu.
 #[inline]
 pub fn sample_ore_vein(
     wx: f32,
@@ -130,40 +181,43 @@ pub fn sample_ore_vein(
         return None;
     }
     const SEA_Y: f32 = crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
-    // 1. Derin Kristal: yalnızca derin kayrak / manto üstü (-124 .. -30 m)
-    if wy <= SEA_Y - 94.0 && wy >= -124.0 && depth > 8.0 {
-        let n = vnoise3(wx * 0.16, wy * 0.16, wz * 0.16, seed ^ 0xC115_7A10);
-        if n > 0.69 {
-            return Some(material::CRYSTAL_ORE);
-        }
+    // 1. Derin Kristal: yalnızca derin kayrak / manto üstü (-124 .. -30 m), 2-4 blokluk nadir küme
+    if wy <= SEA_Y - 94.0
+        && wy >= -124.0
+        && depth > 8.0
+        && in_macro_ore_cluster(wx, wy, wz, 8, 0.34, 1.05, seed ^ 0xC115_7A10)
+    {
+        return Some(material::CRYSTAL_ORE);
     }
-    // 2. Altın: derin metal damarları (-115 .. 0 m)
-    if wy <= SEA_Y - 64.0 && wy >= -115.0 && depth > 6.0 {
-        let n = vnoise3(wx * 0.15, wy * 0.15, wz * 0.15, seed ^ 0x601D_0E01);
-        if n > 0.66 {
-            return Some(material::GOLD_ORE);
-        }
+    // 2. Altın: derin metal damarları (-115 .. 0 m), 3-5 blokluk küme
+    if wy <= SEA_Y - 64.0
+        && wy >= -115.0
+        && depth > 6.0
+        && in_macro_ore_cluster(wx, wy, wz, 8, 0.38, 1.15, seed ^ 0x601D_0E01)
+    {
+        return Some(material::GOLD_ORE);
     }
-    // 3. Demir: orta derinlik (-90 .. +104 m)
-    if wy <= SEA_Y + 40.0 && wy >= -90.0 && (depth > 3.5 || slope > 0.95) {
-        let n = vnoise3(wx * 0.14, wy * 0.14, wz * 0.14, seed ^ 0x1A04_0E02);
-        if n > 0.62 {
-            return Some(material::IRON_ORE);
-        }
+    // 3. Demir: orta derinlik (-90 .. +104 m), 4-6 blokluk küme
+    if wy <= SEA_Y + 40.0
+        && wy >= -90.0
+        && (depth > 3.5 || slope > 0.95)
+        && in_macro_ore_cluster(wx, wy, wz, 8, 0.44, 1.25, seed ^ 0x1A04_0E02)
+    {
+        return Some(material::IRON_ORE);
     }
-    // 4. Bakır: bol üst-orta maden (-45 .. +129 m)
-    if wy <= SEA_Y + 65.0 && wy >= -45.0 {
-        let n = vnoise3(wx * 0.13, wy * 0.13, wz * 0.13, seed ^ 0xC099_0E03);
-        if n > 0.58 {
-            return Some(material::COPPER_ORE);
-        }
+    // 4. Bakır: bol üst-orta maden (-45 .. +129 m), 4-7 blokluk küme
+    if wy <= SEA_Y + 65.0
+        && wy >= -45.0
+        && in_macro_ore_cluster(wx, wy, wz, 8, 0.46, 1.30, seed ^ 0xC099_0E03)
+    {
+        return Some(material::COPPER_ORE);
     }
-    // 5. Kömür: yaygın yakıt cevheri (-60 .. +244 m)
-    if wy <= SEA_Y + 180.0 && wy >= -60.0 {
-        let n = vnoise3(wx * 0.11, wy * 0.11, wz * 0.11, seed ^ 0xC0A1_0E04);
-        if n > 0.56 {
-            return Some(material::COAL_ORE);
-        }
+    // 5. Kömür: yaygın yakıt cevheri (-60 .. +244 m), 5-8 blokluk küme
+    if wy <= SEA_Y + 180.0
+        && wy >= -60.0
+        && in_macro_ore_cluster(wx, wy, wz, 8, 0.50, 1.40, seed ^ 0xC0A1_0E04)
+    {
+        return Some(material::COAL_ORE);
     }
     None
 }
@@ -683,5 +737,47 @@ mod tests {
             }
         }
         assert!(tested_solid > 0, "at least one solid chunk should be skipped");
+    }
+
+    #[test]
+    fn test_ore_clusters_are_compact_macro_groups() {
+        let seed = 421_337u64;
+        let mut found_block = None;
+        'scan: for iz in 0..48 {
+            for iy in -24..-8 {
+                for ix in 0..48 {
+                    let wx = ix as f32 * ORE_BLOCK_M + 0.25;
+                    let wy = iy as f32 * ORE_BLOCK_M + 0.25;
+                    let wz = iz as f32 * ORE_BLOCK_M + 0.25;
+                    if let Some(mat) = sample_ore_vein(wx, wy, wz, 35.0, 0.3, seed) {
+                        found_block = Some((ix, iy, iz, mat));
+                        break 'scan;
+                    }
+                }
+            }
+        }
+        let (bx, by, bz, mat) = found_block.expect("must find at least one macro ore block");
+        let base_x = bx as f32 * ORE_BLOCK_M;
+        let base_y = by as f32 * ORE_BLOCK_M;
+        let base_z = bz as f32 * ORE_BLOCK_M;
+        // Inner core of the 0.50m ore block must consistently return the same ore material.
+        for &(ox, oy, oz) in &[
+            (0.15f32, 0.15f32, 0.15f32),
+            (0.25, 0.25, 0.25),
+            (0.35, 0.35, 0.25),
+            (0.25, 0.35, 0.35),
+        ] {
+            assert_eq!(
+                sample_ore_vein(base_x + ox, base_y + oy, base_z + oz, 35.0, 0.3, seed),
+                Some(mat),
+                "inner voxels of 0.50m ore block must share ore material"
+            );
+        }
+        // Extreme 6.25cm corner voxel is chamfered off.
+        assert_eq!(
+            sample_ore_vein(base_x + 0.01, base_y + 0.01, base_z + 0.01, 35.0, 0.3, seed),
+            None,
+            "extreme outer corner of 0.50m ore block should be chamfered"
+        );
     }
 }

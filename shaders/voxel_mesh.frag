@@ -823,9 +823,11 @@ void main() {
         lit = prism_col;
         out_alpha = 1.0;
     } else if (is_emissive) {
-        // Sıcak Lumen Işık Küresi (CAMPFIRE_EMBER=24) vs soğuk buz çekirdeği (ICE_CORE=31) vs ayna/kristal (CRYSTAL=8)
-        bool is_warm_light = (mat_id == 24u) || (mat_id != 8u && mat_id != 31u && v_color.r > v_color.b * 1.35);
+        // Sıcak Lumen Işık Küresi (CAMPFIRE_EMBER=24) vs soğuk buz çekirdeği (ICE_CORE=31) vs kristal cevher (56) vs parlayan mantar (58) vs ayna/kristal (CRYSTAL=8)
+        bool is_warm_light = (mat_id == 24u) || (mat_id != 8u && mat_id != 31u && mat_id != 56u && mat_id != 58u && v_color.r > v_color.b * 1.35);
         bool is_cold_ice = (mat_id == 31u);
+        bool is_crystal_ore = (mat_id == 56u);
+        bool is_glow_shroom = (mat_id == 58u);
         float fres_e = pow(1.0 - max(dot(n, view_dir), 0.0), 2.0);
         if (is_warm_light) {
             // Gerçek doygun ateş rengi (AgX tonemap'te beyaza patlamadan zengin turuncu-altın kor)
@@ -839,6 +841,18 @@ void main() {
             vec3 core_col = mix(ember_dark, fire_orange, smoothstep(0.10, 0.70, top_hot + heat_n * 0.25));
             core_col = mix(core_col, fire_yellow, smoothstep(0.55, 1.0, top_hot + (1.0 - fres_e) * 0.30));
             lit = core_col * (1.38 + 0.36 * top_hot) * flick;
+        } else if (is_crystal_ore) {
+            float vox_h = fract(sin(dot(floor(v_world_pos * 16.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+            float facet = 0.55 + 0.45 * abs(n.y) + 0.25 * abs(n.x);
+            float pulse_c = 0.92 + 0.08 * sin(time * 2.4 + v_world_pos.x * 0.8 + v_world_pos.z * 0.7);
+            vec3 core_c = mix(vec3(0.08, 0.38, 0.58), vec3(0.32, 0.86, 1.00), clamp(0.35 + vox_h * 0.65, 0.0, 1.0));
+            vec3 edge_c = vec3(0.75, 0.96, 1.00) * (fres_e * 0.65);
+            lit = (core_c * facet + edge_c) * (0.65 + 0.35 * ao_lin) * pulse_c * 1.25;
+        } else if (is_glow_shroom) {
+            float top_g = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+            float pulse_g = 0.90 + 0.10 * sin(time * 1.8 + v_world_pos.x * 1.2 - v_world_pos.z * 0.9);
+            vec3 shroom_col = mix(vec3(0.10, 0.48, 0.34), vec3(0.38, 0.96, 0.72), top_g);
+            lit = (shroom_col + vec3(0.55, 1.00, 0.82) * (fres_e * 0.35)) * (0.65 + 0.35 * ao_lin) * pulse_g * 1.18;
         } else if (is_cold_ice) {
             vec3 refl_dir = normalize(reflect(-view_dir, n));
             vec3 fallback_r = sky_gradient(refl_dir, light_dir) * mix(0.08, 1.0, gi_sky_vis) + gi_bounce * 0.65;

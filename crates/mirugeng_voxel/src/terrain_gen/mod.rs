@@ -831,6 +831,24 @@ fn generate_landscape_chunk_impl(
                         } else {
                             mat
                         };
+                        let mat = if caves_allowed
+                            && depth > 6.0
+                            && wy < -12.0
+                            && wy > -92.0
+                            && (mat == material::STONE || mat == material::DEEPSLATE)
+                            && crate::caves::sample_cave_biome(wx, wy, wz, seed)
+                                == crate::caves::CaveBiome::LushGlow
+                            && crate::caves::vnoise3(
+                                wx * 0.12,
+                                wy * 0.12,
+                                wz * 0.12,
+                                seed ^ 0x1054_9055,
+                            ) > 0.35
+                        {
+                            material::MOSS_STONE
+                        } else {
+                            mat
+                        };
                         chunk.set(lx, ly, lz, mat);
                     } else if wy <= local_water_y {
                         if is_polar_ice_c && wy > local_water_y - 1.2 {
