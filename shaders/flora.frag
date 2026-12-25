@@ -39,6 +39,8 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 chop_params;          // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
     vec4 chop_hit;             // xyz: son vurus dunya konumu, w: ayrilmis
     vec4 tree_zoom_flash;      // x: tree_zoom_scale, y: tree_zoom_flash, z: flora_stream_flash, w: reserved
+    vec4 swe_debug_origin_size;
+    vec4 ghost_box_meta;       // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), zw: reserved
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -374,22 +376,26 @@ void main() {
         : 1.0;
     float vis = csm * mix(0.32, 1.0, cld);
 
+    float style_t = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
     vec3 golden_sun = vec3(1.08, 0.89, 0.58);
     vec3 sun_col = mix(vec3(1.06, 0.96, 0.80), vec3(1.12, 0.58, 0.26), sunset_t);
     sun_col = mix(sun_col, golden_sun, golden_t * 0.34);
+    sun_col = mix(sun_col, vec3(1.42, 1.18, 0.44), style_t * (0.76 + 0.20 * golden_t));
     vec3 moon_col = vec3(0.36, 0.56, 0.94);
     float active_int = is_day
-        ? scene.sun_dir_intensity.w * 1.18 * smoothstep(0.0, 0.14, sun_dir.y)
+        ? scene.sun_dir_intensity.w * mix(1.18, 1.38, style_t) * smoothstep(0.0, 0.14, sun_dir.y)
         : 0.28 * smoothstep(0.0, 0.18, -sun_dir.y);
     vec3 direct_col = (is_day ? sun_col : moon_col) * active_int;
 
     float overcast_f = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    // Soğuk, dengeli Kuzey/Alp ortam ışığı (voxel_mesh.frag ile %100 senkron; alacakaranlık/gece okunaklı)
+    // Soğuk, dengeli Kuzey/Alp ortam ışığı (MASALSI modda safir-mor fantastik gölge tonu)
     vec3 sky_day_f = mix(vec3(0.30, 0.48, 0.78), vec3(0.52, 0.42, 0.56), sunset_t * 0.58);
     vec3 ground_day_f = mix(vec3(0.16, 0.21, 0.25), vec3(0.24, 0.20, 0.22), sunset_t * 0.48) * 0.96;
     // Altın saatte sıcak güneş vs serin kuzey arduvaz-mavi gölge ayrımı (gece tabanına dokunulmaz).
     sky_day_f = mix(sky_day_f, vec3(0.28, 0.43, 0.68), golden_t * 0.30);
     ground_day_f = mix(ground_day_f, vec3(0.14, 0.19, 0.26), golden_t * 0.24);
+    sky_day_f = mix(sky_day_f, vec3(0.30, 0.46, 0.98), style_t * 0.68);
+    ground_day_f = mix(ground_day_f, vec3(0.15, 0.17, 0.34), style_t * 0.62);
     vec3 sky_amb = mix(vec3(0.052, 0.082, 0.155), sky_day_f, day_t) + vec3(0.24, 0.17, 0.26) * (sunset_t * (1.0 - day_t * 0.7));
     vec3 ground_amb = mix(vec3(0.022, 0.032, 0.056), ground_day_f, day_t) + vec3(0.09, 0.07, 0.10) * (sunset_t * (1.0 - day_t * 0.7));
     vec3 overcast_sky_f = mix(vec3(0.048, 0.068, 0.115), vec3(0.36, 0.42, 0.50), day_t);
@@ -554,6 +560,13 @@ void main() {
         root_ao = mix(root_ao, max(root_ao, soft_ao_floor), fol_soft_mask * 0.35);
     }
 
+    // MASALSI modda yaprak ve bitki paleti: ağaç başına renk seçimi flora.vert'te yapılır (burada yalnızca canlılık korunur)
+    if (style_t > 0.001 && snow_mask < 0.25 && is_ground_foliage) {
+        float fl_lum = dot(grounded_col, vec3(0.299, 0.587, 0.114));
+        vec3 vivid_fl = max(mix(vec3(fl_lum), grounded_col, 1.32), vec3(0.0));
+        grounded_col = mix(grounded_col, vivid_fl, style_t * 0.65);
+    }
+
     // Lineer albedo dönüşümü + Gece Purkinje tonlaması (voxel_mesh.frag ile %100 uyumlu!)
     vec3 albedo_lin = pow(clamp(grounded_col, 0.0, 1.5), vec3(2.15));
     float luma = dot(albedo_lin, vec3(0.2126, 0.7152, 0.0722));
@@ -564,39 +577,54 @@ void main() {
         root_ao *= mix(1.0, 0.94, trunk_bevel * (1.0 - vis * 0.55));
     }
 
+    float cave_dark = smoothstep(6.0, 26.0, scene.planet_seed_params.w);
+    float cave_sun_vis = mix(1.0, 0.03, cave_dark);
+    vec3 eff_hemi_amb = hemi_amb * mix(1.0, 0.10, cave_dark);
+    vec3 eff_direct_col = direct_col * cave_sun_vis;
+
     float lightning = scene.wind_params.w * smoothstep(0.35, 0.75, v_ao);
-    vec3 back_col = mix(direct_col, vec3(0.86, 0.96, 1.04) * active_int, 0.42);
-    vec3 lit = eff_col * (hemi_amb * root_ao + direct_col * (ndotl * 0.95) * vis + back_col * back_lit * max(vis, 0.25) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
+    vec3 back_col = mix(eff_direct_col, vec3(0.86, 0.96, 1.04) * active_int * cave_sun_vis, 0.42);
+    vec3 lit = eff_col * (eff_hemi_amb * root_ao + eff_direct_col * (ndotl * 0.95) * vis + back_col * back_lit * max(vis, 0.25) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
     if (trunk_bevel > 0.005) {
-        lit += eff_col * direct_col * (trunk_bevel * vis * 0.14 * max(n_lit.y, 0.25));
+        lit += eff_col * eff_direct_col * (trunk_bevel * vis * 0.14 * max(n_lit.y, 0.25));
     }
-    if (fol_soft_mask > 0.001) {
-        // Thin-foliage SSS: ışık ters yönden gelirse üst/uç kısımlara yumuşak sarı-yeşil katkı
-        vec3 fol_sss = mix(eff_col, vec3(0.78, 0.86, 0.38), 0.60)
-            * direct_col * (fol_soft_mask * fol_trans * back_lit * fol_tip_mask * max(vis, 0.25) * 0.28);
-        lit += fol_sss;
-    }
-    // Fresnel kenar ışığı (rim light) + soğuk kırağılı çimen ve yaprak uçlarında serin Alp güneş parıltısı
-    float ndotv_f = max(dot(n, -rd), 0.0);
-    if (is_item_drop_f) {
-        // Yere düşen toplanabilir eşya: çevreden ayrışması için zarif vitrin kenar parıltısı
-        float drop_rim = pow(1.0 - ndotv_f, 2.2);
-        lit += eff_col * vec3(1.15, 1.10, 0.95) * (0.14 + 0.32 * drop_rim);
-    }
-    float rim = pow(1.0 - ndotv_f, mix(3.0, 2.15, fol_soft_mask)) * smoothstep(-0.2, 0.65, n.y) * root_ao;
-    vec3 rim_col = mix(sky_amb * 0.88, mix(sun_col, vec3(0.88, 0.96, 1.06), 0.50) * 0.72, smoothstep(-0.15, 0.75, dot(rd, light_dir)) * max(vis, 0.30));
-    lit += eff_col * rim_col * rim * (is_day ? mix(0.48, 0.12, fol_soft_mask) : 0.18);
-    if (is_day && !in_underwater_flora) {
-        float sun_grazing = 0.45 + 0.55 * smoothstep(-0.15, 0.85, dot(rd, light_dir));
-        vec3 alpine_tip_col = mix(vec3(0.92, 0.97, 0.88), vec3(1.04, 0.76, 0.54), sunset_t);
-        alpine_tip_col = mix(alpine_tip_col, vec3(1.05, 0.86, 0.58), golden_t * 0.28);
-        if (is_ground_foliage) {
-            float tip_h = smoothstep(0.45, 1.0, clamp(v_uv_kind.y, 0.0, 1.0));
-            float tip_lift = tip_h * (0.24 + 0.76 * vis) * sun_grazing * (1.0 - overcast_f * 0.55);
-            lit += eff_col * alpine_tip_col * active_int * (tip_lift * mix(0.14, 0.045, fol_soft_mask));
-        } else if (is_atomic_tree_f && v_translucency > 0.20) {
-            float canopy_tip = pow(1.0 - ndotv_f, 2.4) * smoothstep(0.10, 0.75, n.y) * vis * sun_grazing * (1.0 - overcast_f * 0.55);
-            lit += eff_col * alpine_tip_col * active_int * (canopy_tip * mix(0.18, 0.06, fol_soft_mask));
+    bool fast_far_tree = (is_atomic_tree_f && dist > 140.0);
+    if (!fast_far_tree) {
+        if (fol_soft_mask > 0.001) {
+            // Thin-foliage SSS: ışık ters yönden gelirse üst/uç kısımlara yumuşak sarı-yeşil katkı
+            vec3 fol_sss = mix(eff_col, vec3(0.78, 0.86, 0.38), 0.60)
+                * eff_direct_col * (fol_soft_mask * fol_trans * back_lit * fol_tip_mask * max(vis, 0.25) * 0.28);
+            lit += fol_sss;
+        }
+        // Fresnel kenar ışığı (rim light) + soğuk kırağılı çimen ve yaprak uçlarında serin Alp güneş parıltısı
+        float ndotv_f = max(dot(n, -rd), 0.0);
+        if (is_item_drop_f) {
+            // Yere düşen toplanabilir eşya: çevreden ayrışması için zarif vitrin kenar parıltısı
+            float drop_rim = pow(1.0 - ndotv_f, 2.2);
+            lit += eff_col * vec3(1.15, 1.10, 0.95) * (0.14 + 0.32 * drop_rim);
+        }
+        float rim = pow(1.0 - ndotv_f, mix(3.0, 2.15, fol_soft_mask)) * smoothstep(-0.2, 0.65, n.y) * root_ao * cave_sun_vis;
+        vec3 rim_col = mix(sky_amb * 0.88, mix(sun_col, vec3(0.88, 0.96, 1.06), 0.50) * 0.72, smoothstep(-0.15, 0.75, dot(rd, light_dir)) * max(vis, 0.30));
+        lit += eff_col * rim_col * rim * (is_day ? mix(0.48, 0.12, fol_soft_mask) : 0.18);
+        if (is_day && !in_underwater_flora) {
+            float sun_grazing = 0.45 + 0.55 * smoothstep(-0.15, 0.85, dot(rd, light_dir));
+            vec3 alpine_tip_col = mix(vec3(0.92, 0.97, 0.88), vec3(1.04, 0.76, 0.54), sunset_t);
+            alpine_tip_col = mix(alpine_tip_col, vec3(1.05, 0.86, 0.58), golden_t * 0.28) * cave_sun_vis;
+            if (is_ground_foliage) {
+                float tip_h = smoothstep(0.45, 1.0, clamp(v_uv_kind.y, 0.0, 1.0));
+                float tip_lift = tip_h * (0.24 + 0.76 * vis) * sun_grazing * (1.0 - overcast_f * 0.55);
+                lit += eff_col * alpine_tip_col * active_int * (tip_lift * mix(0.14, 0.045, fol_soft_mask));
+            } else if (is_atomic_tree_f && v_translucency > 0.20) {
+                float canopy_tip = pow(1.0 - ndotv_f, 2.4) * smoothstep(0.10, 0.75, n.y) * vis * sun_grazing * (1.0 - overcast_f * 0.55);
+                lit += eff_col * alpine_tip_col * active_int * (canopy_tip * mix(0.18, 0.06, fol_soft_mask));
+            }
+        }
+        if (dyn_wet > 0.01) {
+            vec3 h_w_raw = light_dir - rd;
+            float h_w_len = length(h_w_raw);
+            vec3 half_w = (h_w_len > 1e-5) ? (h_w_raw / h_w_len) : n;
+            float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;
+            lit += direct_col * w_sp * 0.35;
         }
     }
     if (v_uv_kind.z < -0.5) {
@@ -606,13 +634,6 @@ void main() {
         float vm_spec = pow(max(dot(n, half_vm), 0.0), 28.0) * (0.18 + 0.22 * vis);
         lit += direct_col * vm_spec * 0.14;
     }
-    if (dyn_wet > 0.01) {
-        vec3 h_w_raw = light_dir - rd;
-        float h_w_len = length(h_w_raw);
-        vec3 half_w = (h_w_len > 1e-5) ? (h_w_raw / h_w_len) : n;
-        float w_sp = pow(max(dot(n, half_w), 0.0), 48.0) * dyn_wet * vis;
-        lit += direct_col * w_sp * 0.35;
-    }
     if (snow_mask > 0.15) {
         // Karlı dağ ladin dallarında temiz beyaz gölge dolgusu (voxel_mesh.frag kar bloğuyla uyumlu)
         float shadow_m = 1.0 - clamp(ndotl * vis, 0.0, 1.0);
@@ -621,7 +642,7 @@ void main() {
     }
     // Dinamik nokta ışıklar (ağaçlar, bitkiler ve yerleştirilen bloklar da aydınlansın!)
     int pl_count = min(int(scene.point_light_meta.x + 0.5), 32);
-    if (pl_count > 0) {
+    if (pl_count > 0 && dist < 90.0) {
         vec3 pl_acc = vec3(0.0);
         for (int li = 0; li < pl_count; ++li) {
             vec4 pr = scene.point_lights_pos_rad[li];
@@ -762,10 +783,22 @@ void main() {
     const float g_mie = 0.76;
     float hg_mie = (1.0 - g_mie * g_mie) / (4.0 * 3.14159265 * pow(max(1.0 + g_mie * g_mie - 2.0 * g_mie * sdot_raw, 0.01), 1.5));
     float sun_scatter = clamp(pow(max(dot(rd, light_dir), 0.0), 3.0) * 0.62 + hg_mie * 0.22, 0.0, 1.0) * mix(0.42, 1.0, vis);
-    vec3 alpine_far_f = mix(vec3(0.008, 0.016, 0.040), vec3(0.44, 0.58, 0.76), day_t);
-    vec3 cool_haze_day_f = mix(vec3(0.54, 0.65, 0.78), vec3(0.78, 0.82, 0.90), (0.28 + 0.45 * twilight_mist) * smoothstep(-0.30, 0.85, sdot_raw));
+    vec3 alpine_far_f = mix(
+        mix(vec3(0.008, 0.016, 0.040), vec3(0.44, 0.58, 0.76), day_t),
+        mix(vec3(0.014, 0.020, 0.058), vec3(0.42, 0.50, 0.86), day_t),
+        style_t
+    );
+    vec3 cool_haze_day_f = mix(
+        mix(vec3(0.54, 0.65, 0.78), vec3(0.78, 0.82, 0.90), (0.28 + 0.45 * twilight_mist) * smoothstep(-0.30, 0.85, sdot_raw)),
+        mix(vec3(0.44, 0.56, 0.92), vec3(0.98, 0.76, 0.54), smoothstep(-0.15, 0.82, sdot_raw)),
+        style_t
+    );
     vec3 cool_haze_col_f = mix(vec3(0.010, 0.018, 0.042), cool_haze_day_f, day_t);
-    vec3 mist_sun_tint = mix(vec3(0.66, 0.76, 0.88), vec3(0.88, 0.86, 0.90), (0.32 + 0.52 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_raw));
+    vec3 mist_sun_tint = mix(
+        mix(vec3(0.66, 0.76, 0.88), vec3(0.88, 0.86, 0.90), (0.32 + 0.52 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_raw)),
+        mix(vec3(0.56, 0.66, 0.96), vec3(1.06, 0.80, 0.50), smoothstep(-0.10, 0.80, sdot_raw)),
+        style_t
+    );
     vec3 valley_mist_col = mix(vec3(0.010, 0.020, 0.046), mist_sun_tint, day_t);
     vec3 far_base_f = mix(scene.fog_color_density.xyz, alpine_far_f, 0.50);
     vec3 fog_base = mix(far_base_f, cool_haze_col_f, mid_ratio_f * 0.68);
@@ -776,9 +809,10 @@ void main() {
     }
     vec3 scatter_day_f = mix(vec3(1.06, 0.90, 0.66), vec3(1.08, 0.58, 0.28), sunset_t);
     scatter_day_f = mix(scatter_day_f, vec3(1.06, 0.80, 0.52), golden_t * 0.28);
+    scatter_day_f = mix(scatter_day_f, vec3(1.44, 1.12, 0.42), style_t * 0.78);
     vec3 scatter_col = is_day ? scatter_day_f : vec3(0.14, 0.22, 0.44);
-    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? 0.58 : 0.14) * (1.0 - overcast_f * 0.45));
-    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f), 0.0, 0.72));
+    vec3 fog_col = mix(fog_base, scatter_col, sun_scatter * (is_day ? mix(0.58, 0.82, style_t) : 0.14) * (1.0 - overcast_f * 0.45));
+    vec3 col = mix(lit, fog_col, clamp(fog_f * (1.0 - uw_sub_f) * mix(1.0, 1.18, style_t), 0.0, 0.78));
 
     // Kırılacak gerçek ağaç voksellerinin yüzeyi üzerinde İŞARET-İÇİ ŞEFFAF, yalnızca ince kenar çizgisi!
     if (is_atomic_tree_f && scene.brush_sphere.w > 2.75 && scene.brush_sphere.w < 4.5) {
@@ -823,12 +857,6 @@ void main() {
                 }
             }
         }
-    }
-
-    // Z tuşuyla LOD yükselen veya yeni yüklenen ağaçların kısa süre pembe parlayıp gerçek dokusuna dönmesi
-    if (v_tree_flash > 0.005) {
-        float pf = smoothstep(0.0, 1.0, v_tree_flash);
-        col = mix(col, vec3(1.0, 0.18, 0.68) * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.85);
     }
 
     // Bakılan flora / ağaç / bitki / nesne için voxel_mesh.frag ile aynı out_alpha = 30.0 beyaz 3B dış silüet outline

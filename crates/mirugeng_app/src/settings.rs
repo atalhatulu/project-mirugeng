@@ -11,6 +11,7 @@ pub struct AppSettings {
     pub window_res_idx: usize,
     pub fps_limit: u32,
     pub lod_quality: u8,
+    pub render_chunks: u16,
     pub fsr_mode: u8,
     pub shadows_enabled: bool,
     pub gi_quality: u8,
@@ -20,6 +21,7 @@ pub struct AppSettings {
     pub auto_exposure_enabled: bool,
     pub dof_mode: u8,
     pub camera_feel_enabled: bool,
+    pub visual_style: u8,
     pub cirrus_enabled: bool,
     pub mirror_bounces: u32,
     // Ses
@@ -48,6 +50,7 @@ impl Default for AppSettings {
             window_res_idx: 0,
             fps_limit: 0,
             lod_quality: 2,
+            render_chunks: 256,
             fsr_mode: 0,
             shadows_enabled: true,
             gi_quality: 2,
@@ -57,6 +60,7 @@ impl Default for AppSettings {
             auto_exposure_enabled: true,
             dof_mode: 1,
             camera_feel_enabled: true,
+            visual_style: 0,
             cirrus_enabled: true,
             mirror_bounces: 2,
             master_volume: 0.80,
@@ -66,7 +70,7 @@ impl Default for AppSettings {
             fog_density_mult: 1.0,
             forest_mist_mult: 1.0,
             chunk_drain_per_frame: 12,
-            forward_shift_ratio: 0.35,
+            forward_shift_ratio: 0.0,
             cloud_min_y: 410.0,
             cloud_max_y: 760.0,
             cloud_coverage: 0.56,
@@ -148,6 +152,11 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
                     s.lod_quality = n.min(3);
                 }
             }
+            "render_chunks" => {
+                if let Ok(n) = val.parse::<u16>() {
+                    s.render_chunks = n.clamp(4, 256);
+                }
+            }
             "fsr_mode" => {
                 if let Ok(n) = val.parse::<u8>() {
                     s.fsr_mode = n.min(3);
@@ -191,6 +200,11 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
             "camera_feel_enabled" => {
                 if let Some(b) = parse_bool(val) {
                     s.camera_feel_enabled = b;
+                }
+            }
+            "visual_style" => {
+                if let Ok(n) = val.parse::<u8>() {
+                    s.visual_style = n.min(1);
                 }
             }
             "cirrus_enabled" => {
@@ -306,6 +320,7 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
          window_res_idx={}\n\
          fps_limit={}\n\
          lod_quality={}\n\
+         render_chunks={}\n\
          fsr_mode={}\n\
          shadows_enabled={}\n\
          gi_quality={}\n\
@@ -315,6 +330,7 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
          auto_exposure_enabled={}\n\
          dof_mode={}\n\
          camera_feel_enabled={}\n\
+         visual_style={}\n\
          cirrus_enabled={}\n\
          mirror_bounces={}\n\
          master_volume={:.3}\n\
@@ -336,6 +352,7 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
         s.window_res_idx,
         s.fps_limit,
         s.lod_quality,
+        s.render_chunks.clamp(4, 256),
         s.fsr_mode,
         s.shadows_enabled,
         s.gi_quality,
@@ -345,6 +362,7 @@ pub fn save_settings_to(path: &Path, s: &AppSettings) -> Result<(), String> {
         s.auto_exposure_enabled,
         s.dof_mode,
         s.camera_feel_enabled,
+        s.visual_style.min(1),
         s.cirrus_enabled,
         s.mirror_bounces,
         s.master_volume.clamp(0.0, 1.0),
@@ -391,6 +409,7 @@ mod tests {
             window_res_idx: 1,
             fps_limit: 60,
             lod_quality: 3,
+            render_chunks: 64,
             fsr_mode: 2,
             shadows_enabled: false,
             gi_quality: 1,
@@ -400,6 +419,7 @@ mod tests {
             auto_exposure_enabled: false,
             dof_mode: 2,
             camera_feel_enabled: false,
+            visual_style: 1,
             cirrus_enabled: false,
             mirror_bounces: 4,
             master_volume: 0.42,

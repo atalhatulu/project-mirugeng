@@ -7,6 +7,68 @@ use winit::keyboard::KeyCode;
 use crate::ui_menu::menu_hit_test;
 use crate::MirugengApp;
 
+pub(crate) fn pick_arrow_kind(
+    inv: &mut crate::inventory::InventoryState,
+    is_creative: bool,
+) -> Option<crate::projectiles::ArrowKind> {
+    let offhand_item = inv.offhand_stack().map(|s| s.item);
+    let offhand_choice = match offhand_item {
+        Some(crate::catalog::ITEM_CRYSTAL_ARROW) => Some((
+            crate::catalog::ITEM_CRYSTAL_ARROW,
+            crate::projectiles::ArrowKind::Crystal,
+        )),
+        Some(crate::catalog::ITEM_FIRE_ARROW) => Some((
+            crate::catalog::ITEM_FIRE_ARROW,
+            crate::projectiles::ArrowKind::Fire,
+        )),
+        Some(crate::catalog::ITEM_ARROW) => Some((
+            crate::catalog::ITEM_ARROW,
+            crate::projectiles::ArrowKind::Normal,
+        )),
+        _ => None,
+    };
+    if let Some((_, kind)) = offhand_choice {
+        if !is_creative {
+            if let Some(s) = inv.offhand.as_mut() {
+                if s.count <= 1 {
+                    inv.offhand = None;
+                } else {
+                    s.count -= 1;
+                }
+            }
+        }
+        return Some(kind);
+    }
+
+    let order = [
+        (
+            crate::catalog::ITEM_CRYSTAL_ARROW,
+            crate::projectiles::ArrowKind::Crystal,
+        ),
+        (
+            crate::catalog::ITEM_FIRE_ARROW,
+            crate::projectiles::ArrowKind::Fire,
+        ),
+        (
+            crate::catalog::ITEM_ARROW,
+            crate::projectiles::ArrowKind::Normal,
+        ),
+    ];
+    for (item, kind) in order {
+        if inv.count_item(item) > 0 {
+            if is_creative || inv.remove_item(item, 1) {
+                return Some(kind);
+            }
+        }
+    }
+
+    if is_creative {
+        Some(crate::projectiles::ArrowKind::Normal)
+    } else {
+        None
+    }
+}
+
 impl MirugengApp {
     pub(super) fn handle_mouse_input(
         &mut self,
@@ -34,12 +96,12 @@ impl MirugengApp {
                             || self.mode_wheel.open;
                         if !ui_blocking && charge > 0.1 {
                             let is_creative = self.game_mode == crate::chat::GameMode::Creative;
-                            let has_arrow = is_creative
-                                || self.inventory.remove_item(crate::catalog::ITEM_ARROW, 1);
-                            if has_arrow {
+                            let chosen_arrow = pick_arrow_kind(&mut self.inventory, is_creative);
+                            if let Some(kind) = chosen_arrow {
                                 let (fwd, _, _) = self.player.basis();
                                 let origin = self.player.eye_position() + fwd * 0.45;
-                                self.projectiles.spawn_arrow(origin, fwd, charge);
+                                self.projectiles.spawn_arrow_kind(origin, fwd, charge, kind);
+                                self.wear_active_tool_in_survival();
                                 self.vm_throw_t = 0.65;
                                 self.audio.play(crate::audio::SoundId::BowRelease);
                                 self.menu_dirty = true;
@@ -116,6 +178,7 @@ impl MirugengApp {
                 }
                 if state == ElementState::Released && self.shield_blocking {
                     self.shield_blocking = false;
+                    self.shield_block_age_s = 0.0;
                     self.menu_dirty = true;
                 }
                 if !self.cursor_locked {
@@ -155,7 +218,11 @@ impl MirugengApp {
                                     })
                                 {
                                     let is_creative = self.game_mode == crate::chat::GameMode::Creative;
-                                    if is_creative || self.inventory.count_item(crate::catalog::ITEM_ARROW) > 0 {
+                                    if is_creative
+                                        || self.inventory.count_item(crate::catalog::ITEM_CRYSTAL_ARROW) > 0
+                                        || self.inventory.count_item(crate::catalog::ITEM_FIRE_ARROW) > 0
+                                        || self.inventory.count_item(crate::catalog::ITEM_ARROW) > 0
+                                    {
                                         if !self.bow_drawing {
                                             self.audio.play(crate::audio::SoundId::BowDraw);
                                         }
@@ -208,6 +275,9 @@ impl MirugengApp {
                                     }
                                     if let Some(off) = self.inventory.offhand_stack() {
                                         if off.item == crate::catalog::ITEM_SHIELD {
+                                            if !self.shield_blocking {
+                                                self.shield_block_age_s = 0.0;
+                                            }
                                             self.shield_blocking = true;
                                             self.menu_dirty = true;
                                             self.audio.play(crate::audio::SoundId::UiClick);
@@ -287,6 +357,19 @@ impl MirugengApp {
                     if state == ElementState::Pressed {
                         if let Some(st) = self.render.as_ref() {
                             let ext = st.ctx.swapchain.extent;
+                            if self.menu_tab == 4 && self.debug_menu_enabled && self.debug_subtab % 4 == 1 {
+                                if let Some(val) = crate::ui_menu::chunk_dist_from_bar_hit(
+                                    self.cursor_pos.0,
+                                    self.cursor_pos.1,
+                                    ext.width,
+                                    ext.height,
+                                    false,
+                                ) {
+                                    self.dragging_chunk_dist = true;
+                                    self.set_render_chunks_live(val, false);
+                                    return;
+                                }
+                            }
                             if let Some(idx) = menu_hit_test(
                                 self.cursor_pos.0,
                                 self.cursor_pos.1,
@@ -302,12 +385,16 @@ impl MirugengApp {
                                 }
                             }
                         }
+                    } else if self.dragging_chunk_dist {
+                        self.dragging_chunk_dist = false;
+                        self.persist_settings(false);
                     }
                     return;
                 }
                 if state == ElementState::Pressed {
                     if state == ElementState::Released && self.shield_blocking {
                     self.shield_blocking = false;
+                    self.shield_block_age_s = 0.0;
                     self.menu_dirty = true;
                 }
                 if !self.cursor_locked {
@@ -509,5 +596,46 @@ impl MirugengApp {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_arrow_kind;
+    use crate::catalog::{ITEM_ARROW, ITEM_CRYSTAL_ARROW, ITEM_FIRE_ARROW};
+    use crate::inventory::{InventoryState, ItemStack};
+    use crate::projectiles::ArrowKind;
+
+    #[test]
+    fn test_pick_arrow_kind_creative_survival_and_offhand() {
+        // Empty inventory: Creative -> Normal, Survival -> None
+        let mut inv = InventoryState::default();
+        assert_eq!(pick_arrow_kind(&mut inv, true), Some(ArrowKind::Normal));
+        assert_eq!(pick_arrow_kind(&mut inv, false), None);
+
+        // Offhand priority in Creative (non-consuming) and Survival (consuming)
+        inv.offhand = Some(ItemStack::new(ITEM_FIRE_ARROW, 1));
+        inv.slots[0] = Some(ItemStack::new(ITEM_CRYSTAL_ARROW, 2));
+        assert_eq!(pick_arrow_kind(&mut inv, true), Some(ArrowKind::Fire));
+        assert_eq!(inv.offhand.map(|s| s.count), Some(1));
+        assert_eq!(pick_arrow_kind(&mut inv, false), Some(ArrowKind::Fire));
+        assert_eq!(inv.offhand, None);
+
+        // Inventory fallback order: Crystal -> Fire -> Normal
+        inv.slots[1] = Some(ItemStack::new(ITEM_ARROW, 1));
+        inv.slots[2] = Some(ItemStack::new(ITEM_FIRE_ARROW, 1));
+        // Creative does not consume
+        assert_eq!(pick_arrow_kind(&mut inv, true), Some(ArrowKind::Crystal));
+        assert_eq!(inv.count_item(ITEM_CRYSTAL_ARROW), 2);
+        // Survival consumes in priority order
+        assert_eq!(pick_arrow_kind(&mut inv, false), Some(ArrowKind::Crystal));
+        assert_eq!(inv.count_item(ITEM_CRYSTAL_ARROW), 1);
+        assert_eq!(pick_arrow_kind(&mut inv, false), Some(ArrowKind::Crystal));
+        assert_eq!(inv.count_item(ITEM_CRYSTAL_ARROW), 0);
+        assert_eq!(pick_arrow_kind(&mut inv, false), Some(ArrowKind::Fire));
+        assert_eq!(inv.count_item(ITEM_FIRE_ARROW), 0);
+        assert_eq!(pick_arrow_kind(&mut inv, false), Some(ArrowKind::Normal));
+        assert_eq!(inv.count_item(ITEM_ARROW), 0);
+        assert_eq!(pick_arrow_kind(&mut inv, false), None);
     }
 }

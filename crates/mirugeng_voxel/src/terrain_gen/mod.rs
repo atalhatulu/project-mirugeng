@@ -274,6 +274,10 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                 };
                 let biome_c =
                     crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
+                let btw = crate::biome_gen::biome_transition_weights(abs_lat_c, temp_c, moist_c);
+                let eco_n =
+                    organic_edge_noise(wx * 1.15 + 17.3, wz * 1.15 - 23.1, seed ^ 0xEC07) * 0.5
+                        + 0.5;
                 let river_f = river_factors[lx + lz * PADDED_SIZE];
                 let is_polar_ice_c = abs_lat_c > 0.955 || (abs_lat_c > 0.88 && temp_c < 0.14);
                 let shore_edge_n = if is_island_mode && surf_h <= local_water_y + 4.0 && surf_h >= local_water_y - 4.5 {
@@ -378,6 +382,19 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                             && voxel_m <= 0.55
                             && crate::caves::is_cave_air(wx, wy, wz, surf_h, local_water_y, seed)
                         {
+                            if voxel_m <= 0.26 {
+                                let deco = crate::caves::sample_cave_interior_voxel(
+                                    wx,
+                                    wy,
+                                    wz,
+                                    surf_h,
+                                    local_water_y,
+                                    seed,
+                                );
+                                if deco != material::AIR {
+                                    chunk.set(lx, ly, lz, deco);
+                                }
+                            }
                             continue;
                         }
                         let depth = surf_h - wy;
@@ -411,19 +428,20 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                             && depth < 3.5
                         {
                             material::SNOW
-                        } else if (biome_c == BiomeId::Tundra
-                            || (temp_c < 0.16 && biome_c != BiomeId::Volcanic))
-                            && slope < 1.45
-                            && depth < surf_thick.max(2.0)
+                        } else if btw.snow_t > 0.03
+                            && biome_c != BiomeId::Volcanic
+                            && slope < 1.55
+                            && depth < surf_thick.max(2.2)
+                            && (eco_n + rock_moss_patch * 0.12 < btw.snow_t * 0.92
+                                || (eco_n + rock_moss_patch * 0.12 < (btw.snow_t * 1.35).min(0.95)
+                                    && temp_c < 0.30))
                         {
-                            if biome_c == BiomeId::Tundra {
-                                if (slope > 0.75 && rock_moss_patch < -0.25) || slope > 1.05 {
+                            if eco_n + rock_moss_patch * 0.12 < btw.snow_t * 0.92 {
+                                if (slope > 0.85 && rock_moss_patch < -0.25) || slope > 1.15 {
                                     material::TUNDRA_GROUND
                                 } else {
                                     material::SNOW
                                 }
-                            } else if temp_c < 0.14 && rock_moss_patch > 0.15 {
-                                material::SNOW
                             } else {
                                 material::TUNDRA_GROUND
                             }
@@ -625,11 +643,33 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                                     material::STONE
                                 }
                             }
+                        } else if !is_island_mode
+                            && btw.arid_t > 0.18
+                            && btw.arid_t < 0.86
+                            && !matches!(biome_c, BiomeId::Volcanic | BiomeId::Badlands)
+                            && slope < 1.15
+                            && depth < surf_thick
+                        {
+                            if eco_n < btw.arid_t - 0.16 {
+                                material::SAND
+                            } else if eco_n < btw.arid_t + 0.14 {
+                                material::SAVANNA_GRASS
+                            } else if eco_n < btw.arid_t + 0.24 {
+                                material::DIRT
+                            } else if temp_c < 0.46 {
+                                material::TAIGA_GRASS
+                            } else {
+                                material::GRASS
+                            }
                         } else if depth < surf_thick {
                             match biome_c {
                                 BiomeId::Plains => {
                                     if slope > 0.88 && rock_moss_patch < -0.35 {
                                         material::DIRT
+                                    } else if btw.arid_t > 0.10 && eco_n < btw.arid_t * 1.15 {
+                                        material::SAVANNA_GRASS
+                                    } else if temp_c < 0.50 && eco_n < (0.50 - temp_c) * 6.0 {
+                                        material::TAIGA_GRASS
                                     } else {
                                         material::GRASS
                                     }
@@ -637,6 +677,10 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                                 BiomeId::TemperateForest => {
                                     if slope > 0.62 && rock_moss_patch < -0.08 {
                                         material::DIRT
+                                    } else if btw.arid_t > 0.12 && eco_n < btw.arid_t * 1.0 {
+                                        material::SAVANNA_GRASS
+                                    } else if temp_c < 0.50 && eco_n < (0.50 - temp_c) * 5.5 {
+                                        material::TAIGA_GRASS
                                     } else {
                                         material::GRASS
                                     }
@@ -650,6 +694,8 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                                         material::DIRT
                                     } else if rock_moss_patch > 0.36 {
                                         material::MOSS_STONE
+                                    } else if temp_c > 0.38 && eco_n > (0.52 - temp_c) * 6.5 {
+                                        material::GRASS
                                     } else {
                                         material::TAIGA_GRASS
                                     }
@@ -668,7 +714,13 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                                         material::JUNGLE_GRASS
                                     }
                                 }
-                                BiomeId::Savanna => material::SAVANNA_GRASS,
+                                BiomeId::Savanna => {
+                                    if btw.arid_t < 0.42 && eco_n > btw.arid_t * 1.9 {
+                                        material::GRASS
+                                    } else {
+                                        material::SAVANNA_GRASS
+                                    }
+                                }
                                 BiomeId::Desert => material::SAND,
                                 BiomeId::Badlands => material::RED_SANDSTONE,
                                 BiomeId::Tundra => material::TUNDRA_GROUND,
@@ -746,6 +798,17 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                             || (wy < sky.bottom_y + 4.5 && vein > 0.78 && sky.center_dist01 < 0.72)
                         {
                             material::CRYSTAL
+                        } else if sky.is_core
+                            && !is_pond_bed
+                            && sky.center_dist01 < 0.08
+                            && depth_top < 2.2
+                        {
+                            // Ana adanın merkez ödül sunağı: parlayan kristal ve altın damar kümesi
+                            if depth_top < 0.9 || vein > 0.45 {
+                                material::CRYSTAL_ORE
+                            } else {
+                                material::GOLD_ORE
+                            }
                         } else if is_pond_bed && depth_top < 1.8 {
                             if vein > 0.52 {
                                 material::SAND

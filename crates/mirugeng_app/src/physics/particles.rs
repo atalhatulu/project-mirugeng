@@ -145,6 +145,7 @@ pub fn drop_species_for_item(item: usize, mat: u8) -> usize {
             | material::CRYSTAL_ORE
             | material::MOSS_STONE
             | material::WET_GRAVEL
+            | material::DRIPSTONE
     ) {
         return SPECIES_DROP_STONE;
     }
@@ -999,6 +1000,8 @@ fn material_debris_color(mat: u8) -> [f32; 3] {
         material::CRYSTAL_ORE => [0.36, 0.84, 0.92],
         material::DEEPSLATE => [0.20, 0.22, 0.26],
         material::MANTLE_CRUST => [0.14, 0.10, 0.12],
+        material::DRIPSTONE => [0.50, 0.45, 0.38],
+        material::GLOW_MUSHROOM => [0.27, 0.88, 0.66],
         material::MOSS_STONE => [0.36, 0.43, 0.35],
         material::BASALT => [0.24, 0.26, 0.29],
         material::SAND => [0.68, 0.64, 0.54],

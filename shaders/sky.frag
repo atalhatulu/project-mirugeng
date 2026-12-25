@@ -464,15 +464,17 @@ void main() {
 
             // Ufka doğru atmosferik sisle parlak ufuk gökyüzüne pürüzsüz erime (ground_fog kararması yok!)
             float base_sigma = max(scene.fog_color_density.w, 0.00018);
-            float fog_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * base_sigma * 0.82);
-            float hor_blend = smoothstep(-0.048, -0.0005, rd.y);
+            float alt_t = smoothstep(140.0, 480.0, cam_y);
+            float fog_t = 1.0 - exp(-max(t_sea - 95.0, 0.0) * base_sigma * mix(0.82, 1.12, alt_t));
+            float hor_band = mix(-0.048, -0.135, alt_t);
+            float hor_blend = smoothstep(hor_band, -0.0005, rd.y);
             vec3 sea_final = mix(sea_col, col, clamp(max(fog_t, hor_blend), 0.0, 1.0));
             col = sea_final;
         }
 
         float cave_sky_t = smoothstep(4.0, 20.0, scene.planet_seed_params.w);
         if (cave_sky_t > 0.001) {
-            col = mix(col, vec3(0.014, 0.017, 0.024), cave_sky_t);
+            col = mix(col, vec3(0.004, 0.005, 0.009), cave_sky_t);
         }
 
         // Lineer HDR çıkış: tonemap ve gamma 2.2 yalnızca post_process.frag içinde uygulanır!

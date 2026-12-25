@@ -18,6 +18,14 @@ pub const ARROW_MAX_COUNT: usize = 64;
 pub const ARROW_MAX_AGE_SECS: f32 = 60.0;
 pub const ARROW_PICKUP_MIN_AGE_SECS: f32 = 0.35;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ArrowKind {
+    #[default]
+    Normal,
+    Fire,
+    Crystal,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ArrowProjectile {
     pub pos: Vec3,
@@ -25,6 +33,7 @@ pub struct ArrowProjectile {
     pub yaw: f32,
     pub pitch: f32,
     pub damage: u8,
+    pub kind: ArrowKind,
     pub stuck: bool,
     pub age: f32,
 }
@@ -85,8 +94,20 @@ impl ProjectileSystem {
         vel.y.atan2(horiz.max(1e-5))
     }
 
-    /// Spawns a new arrow projectile from `origin` along `dir` scaled by draw charge (`0.0..=1.0`).
+    /// Spawns a new normal arrow projectile from `origin` along `dir` scaled by draw charge (`0.0..=1.0`).
+    #[cfg(test)]
     pub fn spawn_arrow(&mut self, origin: Vec3, dir: Vec3, charge_01: f32) -> &ArrowProjectile {
+        self.spawn_arrow_kind(origin, dir, charge_01, ArrowKind::Normal)
+    }
+
+    /// Spawns a new arrow projectile of the given `kind` from `origin` along `dir` scaled by draw charge (`0.0..=1.0`).
+    pub fn spawn_arrow_kind(
+        &mut self,
+        origin: Vec3,
+        dir: Vec3,
+        charge_01: f32,
+        kind: ArrowKind,
+    ) -> &ArrowProjectile {
         let c = charge_01.clamp(0.0, 1.0);
         let fwd = dir.normalize_or_zero();
         let fwd = if fwd.length_squared() < 0.5 {
@@ -115,10 +136,21 @@ impl ProjectileSystem {
             yaw,
             pitch,
             damage,
+            kind,
             stuck: false,
             age: 0.0,
         });
         self.arrows.last().expect("just pushed arrow")
+    }
+
+    /// Returns positions of up to 4 active/stuck `ArrowKind::Fire` arrows for dynamic lighting.
+    pub fn fire_arrow_light_positions(&self) -> Vec<Vec3> {
+        self.arrows
+            .iter()
+            .filter(|a| a.kind == ArrowKind::Fire)
+            .take(4)
+            .map(|a| a.pos)
+            .collect()
     }
 
     /// Steps all active arrows with gravity, linear drag, sub-stepped wildlife hits,
@@ -179,8 +211,20 @@ impl ProjectileSystem {
                 // 1. Check wildlife hit first along [p0, p1].
                 if let Some((ent_idx, _t)) = wildlife.segment_hit(p0, p1) {
                     hit_count += 1;
+                    let eff_dmg = if wildlife
+                        .entity_kind(ent_idx)
+                        .is_some_and(crate::wildlife::WildlifeKind::is_crystal_armored)
+                    {
+                        if arrow.kind == ArrowKind::Crystal {
+                            arrow.damage.max(5)
+                        } else {
+                            1
+                        }
+                    } else {
+                        arrow.damage
+                    };
                     if let Some((drop_pos, drops)) =
-                        wildlife.damage_entity(ent_idx, arrow.damage, origin_pos)
+                        wildlife.damage_entity(ent_idx, eff_dmg, origin_pos)
                     {
                         on_kill(drop_pos, drops);
                     }
@@ -254,9 +298,19 @@ impl ProjectileSystem {
             return;
         };
         for a in &self.arrows {
+            let color = match a.kind {
+                ArrowKind::Normal => [1.0, 1.0, 1.0],
+                ArrowKind::Fire => [1.8, 0.85, 0.25],
+                ArrowKind::Crystal => [0.35, 1.45, 1.85],
+            };
             list.push(FloraInstance {
                 pos_scale: [a.pos.x, a.pos.y, a.pos.z, 1.0],
-                rot_color: [Self::pack_arrow_euler(a.yaw, a.pitch), 1.0, 1.0, 1.0],
+                rot_color: [
+                    Self::pack_arrow_euler(a.yaw, a.pitch),
+                    color[0],
+                    color[1],
+                    color[2],
+                ],
             });
         }
     }
@@ -306,6 +360,8 @@ mod tests {
             hitstop_t: 0.0,
             hop_y: 0.0,
             hop_vy: 0.0,
+            windup_t: 0.0,
+            stun_t: 0.0,
         });
 
         proj.spawn_arrow(Vec3::new(0.0, 10.56, 0.0), Vec3::Z, 1.0);
@@ -398,5 +454,95 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_arrow_deals_only_one_damage_to_crystal_golem() {
+        let mut wl = WildlifeSystem::new();
+        wl.entities.push(WildlifeEntity {
+            kind: WildlifeKind::CrystalGolem,
+            pos: Vec3::new(0.0, 10.0, 6.0),
+            yaw: 0.0,
+            hp: 20,
+            fleeing: false,
+            grazing: false,
+            timer: 2.0,
+            bob_phase: 0.0,
+            tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
+            hitstop_t: 0.0,
+            hop_y: 0.0,
+            hop_vy: 0.0,
+            windup_t: 0.0,
+            stun_t: 0.0,
+        });
+        let mut proj = ProjectileSystem::new();
+        proj.spawn_arrow(Vec3::new(0.0, 10.56, 0.0), Vec3::Z, 1.0);
+        let mut hits = 0;
+        for _ in 0..20 {
+            hits += proj.update(0.016, &mut wl, |_| false, |_, _| {});
+            if hits > 0 {
+                break;
+            }
+        }
+        assert_eq!(hits, 1, "arrow should hit CrystalGolem");
+        assert_eq!(wl.entities[0].hp, 19, "arrow should deal only 1 damage to CrystalGolem");
+    }
+
+    #[test]
+    fn test_crystal_arrow_pierces_golem_and_fire_arrow_light_positions() {
+        let mut wl = WildlifeSystem::new();
+        wl.entities.push(WildlifeEntity {
+            kind: WildlifeKind::CrystalGolem,
+            pos: Vec3::new(0.0, 10.0, 6.0),
+            yaw: 0.0,
+            hp: 20,
+            fleeing: false,
+            grazing: false,
+            timer: 2.0,
+            bob_phase: 0.0,
+            tint: [1.0, 1.0, 1.0],
+            hit_flash_t: 0.0,
+            attack_cd_t: 0.0,
+            kb_vel: Vec3::ZERO,
+            hitstop_t: 0.0,
+            hop_y: 0.0,
+            hop_vy: 0.0,
+            windup_t: 0.0,
+            stun_t: 0.0,
+        });
+        let mut proj = ProjectileSystem::new();
+        proj.spawn_arrow_kind(Vec3::new(0.0, 10.56, 0.0), Vec3::Z, 1.0, ArrowKind::Crystal);
+        let mut hits = 0;
+        for _ in 0..20 {
+            hits += proj.update(0.016, &mut wl, |_| false, |_, _| {});
+            if hits > 0 {
+                break;
+            }
+        }
+        assert_eq!(hits, 1, "crystal arrow should hit CrystalGolem");
+        assert!(
+            wl.entities[0].hp <= 15,
+            "crystal arrow should deal >= 5 damage to CrystalGolem, hp={}",
+            wl.entities[0].hp
+        );
+
+        let mut fire_proj = ProjectileSystem::new();
+        for i in 0..5 {
+            fire_proj.spawn_arrow_kind(
+                Vec3::new(i as f32, 5.0, 0.0),
+                Vec3::new(0.0, -0.5, 1.0),
+                0.5,
+                ArrowKind::Fire,
+            );
+        }
+        for _ in 0..20 {
+            fire_proj.update(0.05, &mut wl, |p| p.y <= 3.0, |_, _| {});
+        }
+        let lights = fire_proj.fire_arrow_light_positions();
+        assert_eq!(lights.len(), 4, "fire_arrow_light_positions should cap at 4");
+        assert!(fire_proj.arrows.iter().all(|a| a.stuck));
     }
 }

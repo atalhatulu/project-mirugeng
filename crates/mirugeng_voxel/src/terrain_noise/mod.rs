@@ -55,7 +55,7 @@ fn simplex_grad2(ix: i32, iz: i32, seed: u64, dx: f32, dz: f32) -> f32 {
     gx * dx + gz * dz
 }
 
-pub(crate) fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
+pub fn vnoise2(x: f32, z: f32, seed: u64) -> f32 {
     const F2: f32 = 0.366_025_4;
     const G2: f32 = 0.211_324_87;
 

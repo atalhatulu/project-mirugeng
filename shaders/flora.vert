@@ -35,6 +35,8 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 chop_params;       // xyz: kesilen agacin kok dunya konumu, w: kesim ilerlemesi 0..1
     vec4 chop_hit;          // xyz: son vurus dunya konumu, w: son vurustan gecen sure (sn)
     vec4 tree_zoom_flash;   // x: tree_zoom_scale, y: tree_zoom_flash, z: flora_stream_flash, w: reserved
+    vec4 swe_debug_origin_size;
+    vec4 ghost_box_meta;    // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), zw: reserved
 } scene;
 
 layout(push_constant) uniform FloraPush {
@@ -167,8 +169,8 @@ void main() {
         float cone_t = smoothstep(0.76, 0.88, view_dot);
         float eff_zoom_l0 = mix(1.0, z_scale_l0, cone_t);
         float eff_zoom_l1 = mix(1.0, z_scale_l1, cone_t);
-        float l0_lim = 8.5 * eff_zoom_l0;
-        float l1_lim = 40.0 * eff_zoom_l1;
+        float l0_lim = 7.5 * eff_zoom_l0;
+        float l1_lim = 30.0 * eff_zoom_l1;
         if (t_lod == 1u && dist >= l0_lim) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
@@ -181,18 +183,10 @@ void main() {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        bool upgraded_by_zoom = ((eff_zoom_l0 > 1.15 && t_lod == 1u && dist >= 8.5)
-            || (eff_zoom_l1 > 1.15 && t_lod == 2u && dist >= 40.0));
-        if (upgraded_by_zoom) {
-            v_tree_flash = max(v_tree_flash, scene.tree_zoom_flash.y);
-        }
-        if (scene.tree_zoom_flash.z > 0.005 && dist > 480.0) {
-            v_tree_flash = max(v_tree_flash, scene.tree_zoom_flash.z * smoothstep(480.0, 560.0, dist));
-        }
-        // Yalnızca en uzak ufuk kenarında yumuşak geçiş
-        float tree_fade_start = max_d * 0.88;
-        if (dist > tree_fade_start) {
-            float tf = 1.0 - smoothstep(tree_fade_start, max_d, dist);
+        // 0..220 m tam orman yoğunluğu, 220..580 m kademeli deterministik seyreltme
+        if (dist > 220.0) {
+            float tf = mix(1.0, 0.28, smoothstep(220.0, max_d * 0.84, dist))
+                * (1.0 - smoothstep(max_d * 0.84, max_d, dist));
             if (hash_inst(uint(gl_InstanceIndex)) > tf) {
                 gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                 return;
@@ -481,6 +475,79 @@ void main() {
         base_tint_rgb = vec3(0.92, 0.86, 0.78);
     }
     v_color = base_tint_rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
+    float style_t_v = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
+    if (style_t_v > 0.001 && is_atomic_tree && !is_placed_obj && !is_item_drop && in_color_tint.a > 0.25 && inst_rot_color.w <= 1.12) {
+        // Ağaç kökü dünya koordinatından deterministik, LOD-kararlı, biyom ve tür bazlı MASALSI paleti
+        vec3 root_w = scene.cam_pos_time.xyz + base_rel;
+        float tr = inst_rot_color.y;
+        float tg = inst_rot_color.z;
+        float tb = inst_rot_color.w;
+        bool is_dead_tree = (tr > 0.65 && tr < 0.91 && tb < 0.85 && abs(tr - tb) < 0.09 && abs(tr - tg) < 0.06);
+        bool is_swamp_dark = (tg < 0.56 && tr < 0.56 && tb < 0.58);
+        bool is_sky_island = (root_w.y >= 235.0);
+        if (!is_dead_tree && (is_sky_island || root_w.y < 126.0)) {
+            float t_h1 = fract(sin(dot(floor(root_w.xz * 0.5), vec2(127.1, 311.7))) * 43758.5453);
+            float t_h2 = fract(sin(dot(floor(root_w.xz * 0.5), vec2(269.5, 183.3))) * 43758.5453);
+            float lum_v = dot(v_color, vec3(0.299, 0.587, 0.114));
+            vec3 emerald_v = max(mix(vec3(lum_v), v_color, 1.32), vec3(0.0)) * vec3(0.92, 1.10, 0.94);
+            vec3 chosen = emerald_v;
+            if (is_sky_island) {
+                // Katman +1 Uçan Adalar: fantastik zümrüt, altın, mistik lavanta ve mercan-gül
+                if (t_h1 > 0.82) {
+                    chosen = vec3(0.90, 0.44, 0.62) * (0.66 + lum_v * 0.92); // Mercan-gül kiraz
+                } else if (t_h1 > 0.60) {
+                    chosen = mix(vec3(0.56, 0.42, 0.88), vec3(0.72, 0.46, 0.92), t_h2) * (0.64 + lum_v * 0.92); // Mistik lavanta
+                } else if (t_h1 > 0.35) {
+                    chosen = vec3(0.96, 0.78, 0.18) * (0.62 + lum_v * 0.92); // Gökyüzü altını
+                }
+            } else if (is_swamp_dark) {
+                // Koyu bataklık ağaçları: derin yosunlu turkuaz-zümrüt
+                chosen = mix(vec3(0.14, 0.48, 0.42), vec3(0.22, 0.58, 0.40), t_h2) * (0.65 + lum_v * 0.85);
+            } else {
+                bool is_taiga = (tg > tr * 1.05 && tb > tr * 1.01);
+                bool is_savanna = (tr > tb * 1.16 && tr >= tg * 0.99);
+                bool is_plains = (tg > tb * 1.18 && tg > tr * 1.02);
+                if (is_taiga) {
+                    // Soğuk orman: ağırlıklı koyu zümrüt çam + nadir altın karaçam / bakır
+                    if (t_h1 > 0.92) {
+                        chosen = vec3(0.78, 0.40, 0.14) * (0.58 + lum_v * 0.88);
+                    } else if (t_h1 > 0.78) {
+                        chosen = vec3(0.92, 0.74, 0.18) * (0.58 + lum_v * 0.88);
+                    } else {
+                        chosen = vec3(0.16, 0.48, 0.34) * (0.62 + lum_v * 0.98);
+                    }
+                } else if (is_savanna) {
+                    // Savan: sıcak altın, yanık turuncu ve zeytin
+                    if (t_h1 > 0.66) {
+                        chosen = vec3(0.92, 0.46, 0.10) * (0.60 + lum_v * 0.92);
+                    } else if (t_h1 > 0.24) {
+                        chosen = vec3(0.96, 0.78, 0.16) * (0.62 + lum_v * 0.90);
+                    } else {
+                        chosen = vec3(0.56, 0.64, 0.20) * (0.62 + lum_v * 0.88);
+                    }
+                } else if (is_plains) {
+                    // Çayır: canlı zümrüt + belirgin sonbahar altın/turuncu/kızıl vurguları
+                    if (t_h1 > 0.86) {
+                        chosen = vec3(0.90, 0.20, 0.10) * (0.62 + lum_v * 0.95);
+                    } else if (t_h1 > 0.66) {
+                        chosen = mix(vec3(0.94, 0.44, 0.08), vec3(0.98, 0.60, 0.12), t_h2) * (0.60 + lum_v * 0.95);
+                    } else if (t_h1 > 0.44) {
+                        chosen = vec3(0.96, 0.78, 0.16) * (0.60 + lum_v * 0.92);
+                    }
+                } else {
+                    // Ilıman orman / cengel: dengeli zümrüt, kehribar, turuncu ve kızıl
+                    if (t_h1 > 0.88) {
+                        chosen = vec3(0.88, 0.20, 0.09) * (0.62 + lum_v * 0.95);
+                    } else if (t_h1 > 0.70) {
+                        chosen = mix(vec3(0.92, 0.42, 0.08), vec3(0.96, 0.58, 0.12), t_h2) * (0.60 + lum_v * 0.95);
+                    } else if (t_h1 > 0.52) {
+                        chosen = vec3(0.95, 0.76, 0.16) * (0.60 + lum_v * 0.92);
+                    }
+                }
+            }
+            v_color = mix(v_color, chosen, style_t_v * clamp(in_color_tint.a, 0.0, 1.0) * 0.88);
+        }
+    }
     if (!is_placed_obj && !is_item_drop && inst_rot_color.w > 1.15 && in_color_tint.a > 0.1) {
         float frost = clamp((inst_rot_color.w - 1.15) * 2.2, 0.0, 0.88);
         vec3 snow_tint = vec3(0.84, 0.90, 0.96) * (0.92 + 0.14 * inst_rnd);

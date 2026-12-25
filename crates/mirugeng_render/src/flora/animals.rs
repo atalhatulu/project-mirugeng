@@ -440,3 +440,119 @@ pub(super) fn build_stone_golem_mesh() -> (Vec<FloraVertex>, Vec<u32>) {
 
     (verts, idxs)
 }
+
+/// Underground Cave Crawler (~0.625 m tall, ~1.0 m long, ~1.125 m leg span).
+/// Chitinous obsidian-violet arachnid with 6 splayed legs, forward mandibles, and glowing violet-magenta eyes.
+/// All vertex coordinates sit strictly on the `0.0625 m` voxel grid.
+pub(super) fn build_cave_crawler_mesh() -> (Vec<FloraVertex>, Vec<u32>) {
+    let mut verts = Vec::with_capacity(640);
+    let mut idxs = Vec::with_capacity(960);
+    let base_v = 0u32;
+
+    let chitin_dark = [0.14, 0.12, 0.19];
+    let chitin_mid = [0.22, 0.18, 0.28];
+    let chitin_ridge = [0.30, 0.24, 0.37];
+    let mandible = [0.42, 0.34, 0.44];
+    let eye_glow = [1.0, 0.32, 0.88];
+
+    // Segmented low-slung abdomen (rear)
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 3, -8, 4, 8, -2, 0.78, 0.94, chitin_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 8, -7, 3, 10, -3, 0.86, 0.98, chitin_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 9, -6, 1, 10, -4, 0.92, 1.0, chitin_ridge, 1.0);
+
+    // Thorax / mid carapace
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 3, -2, 3, 8, 4, 0.82, 0.96, chitin_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 7, -1, 2, 9, 3, 0.88, 1.0, chitin_ridge, 1.0);
+
+    // Low head & forward mandibles
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 2, 4, 3, 7, 7, 0.84, 0.96, chitin_dark, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 2, 7, -1, 4, 9, 0.90, 1.0, mandible, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 1, 2, 7, 3, 4, 9, 0.90, 1.0, mandible, 1.0);
+
+    // 4 glowing violet-magenta eyes (untinted so they pierce cave darkness)
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 5, 7, -2, 6, 8, 1.0, 1.0, eye_glow, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 5, 7, 0, 6, 8, 1.0, 1.0, eye_glow, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 0, 5, 7, 1, 6, 8, 1.0, 1.0, eye_glow, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 2, 5, 7, 3, 6, 8, 1.0, 1.0, eye_glow, 0.0);
+
+    // 6 splayed segmented legs anchored at y = 0
+    for z_q in [-5i32, 0, 4] {
+        // Left side (-X)
+        add_grid_box(&mut verts, &mut idxs, base_v, -6, 5, z_q - 1, -3, 7, z_q + 1, 0.80, 0.92, chitin_mid, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, -9, 3, z_q - 1, -6, 6, z_q + 1, 0.76, 0.88, chitin_ridge, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, -9, 0, z_q - 1, -7, 4, z_q + 1, 0.70, 0.82, chitin_dark, 1.0);
+        // Right side (+X)
+        add_grid_box(&mut verts, &mut idxs, base_v, 3, 5, z_q - 1, 6, 7, z_q + 1, 0.80, 0.92, chitin_mid, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, 6, 3, z_q - 1, 9, 6, z_q + 1, 0.76, 0.88, chitin_ridge, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, 7, 0, z_q - 1, 9, 4, z_q + 1, 0.70, 0.82, chitin_dark, 1.0);
+    }
+
+    (verts, idxs)
+}
+
+/// Deep Crystal Golem (~2.375 m tall, ~1.875 m wide shoulders).
+/// Dark deepslate/basalt colossus bristling with glowing cyan-teal crystal clusters.
+/// All vertex coordinates sit strictly on the `0.0625 m` voxel grid.
+pub(super) fn build_crystal_golem_mesh() -> (Vec<FloraVertex>, Vec<u32>) {
+    let mut verts = Vec::with_capacity(896);
+    let mut idxs = Vec::with_capacity(1344);
+    let base_v = 0u32;
+
+    let slate_dark = [0.16, 0.18, 0.22];
+    let slate_mid = [0.26, 0.29, 0.34];
+    let slate_hi = [0.35, 0.39, 0.45];
+    let crys_main = [0.18, 0.92, 1.0];
+    let crys_bright = [0.42, 0.98, 1.0];
+
+    // Heavy pillar legs & deepslate feet (anchored at y = 0)
+    for (fx0, fx1, lx0, lx1) in [(-7, -2, -6, -2), (2, 7, 2, 6)] {
+        add_grid_box(&mut verts, &mut idxs, base_v, fx0, 0, -4, fx1, 2, 4, 0.70, 0.82, slate_dark, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, lx0, 2, -3, lx1, 10, 3, 0.76, 0.90, slate_mid, 1.0);
+    }
+    // Small shin crystal accents
+    add_grid_box(&mut verts, &mut idxs, base_v, -6, 4, 3, -4, 7, 4, 1.0, 1.0, crys_main, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 4, 5, 3, 6, 8, 4, 1.0, 1.0, crys_main, 0.0);
+
+    // Pelvis slab
+    add_grid_box(&mut verts, &mut idxs, base_v, -7, 10, -4, 7, 14, 4, 0.76, 0.88, slate_dark, 1.0);
+
+    // Towering carved deepslate torso
+    add_grid_box(&mut verts, &mut idxs, base_v, -10, 14, -6, 10, 28, 6, 0.82, 0.98, slate_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -8, 16, 6, 8, 26, 7, 0.88, 1.0, slate_hi, 1.0);
+    // Glowing cyan crystal heart core
+    add_grid_box(&mut verts, &mut idxs, base_v, -3, 18, 7, 3, 24, 8, 1.0, 1.0, crys_main, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -1, 19, 8, 1, 23, 9, 1.0, 1.0, crys_bright, 0.0);
+
+    // Broad armored shoulders
+    add_grid_box(&mut verts, &mut idxs, base_v, -12, 22, -6, -7, 30, 6, 0.86, 1.0, slate_hi, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 7, 22, -6, 12, 30, 6, 0.86, 1.0, slate_hi, 1.0);
+    // Protruding shoulder crystal clusters
+    add_grid_box(&mut verts, &mut idxs, base_v, -12, 30, -2, -9, 36, 2, 1.0, 1.0, crys_main, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -15, 28, -1, -12, 33, 2, 1.0, 1.0, crys_bright, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 9, 30, -2, 12, 37, 2, 1.0, 1.0, crys_main, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 12, 28, -1, 15, 33, 2, 1.0, 1.0, crys_bright, 0.0);
+
+    // Back dorsal crystal spines
+    add_grid_box(&mut verts, &mut idxs, base_v, -5, 21, -10, -2, 29, -6, 1.0, 1.0, crys_main, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 1, 23, -11, 4, 33, -6, 1.0, 1.0, crys_bright, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 17, -9, 1, 23, -6, 1.0, 1.0, crys_main, 0.0);
+
+    // Massive arms & crystal-studded fists
+    for (ax0, ax1, fx0, fx1) in [(-14, -10, -15, -10), (10, 14, 10, 15)] {
+        add_grid_box(&mut verts, &mut idxs, base_v, ax0, 14, -3, ax1, 26, 3, 0.80, 0.94, slate_mid, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, fx0, 4, -4, fx1, 14, 4, 0.76, 0.90, slate_dark, 1.0);
+        add_grid_box(&mut verts, &mut idxs, base_v, fx0, 6, 4, fx1, 10, 5, 1.0, 1.0, crys_main, 0.0);
+    }
+
+    // Deepslate head & crystal crown
+    add_grid_box(&mut verts, &mut idxs, base_v, -5, 27, -2, 5, 35, 7, 0.86, 1.0, slate_mid, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -5, 32, 5, 5, 35, 8, 0.92, 1.0, slate_hi, 1.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -2, 35, -1, 2, 38, 3, 1.0, 1.0, crys_bright, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 34, 0, -2, 37, 2, 1.0, 1.0, crys_main, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 2, 34, 0, 4, 37, 2, 1.0, 1.0, crys_main, 0.0);
+    // Glowing cyan eyes
+    add_grid_box(&mut verts, &mut idxs, base_v, -4, 30, 7, -1, 32, 8, 1.0, 1.0, crys_bright, 0.0);
+    add_grid_box(&mut verts, &mut idxs, base_v, 1, 30, 7, 4, 32, 8, 1.0, 1.0, crys_bright, 0.0);
+
+    (verts, idxs)
+}

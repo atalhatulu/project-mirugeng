@@ -194,6 +194,10 @@ impl MirugengApp {
                                 }
                             } else if self.menu_open {
                                 self.menu_open = false;
+                                if self.dragging_chunk_dist {
+                                    self.dragging_chunk_dist = false;
+                                    self.persist_settings(false);
+                                }
                             } else {
                                 self.menu_open = true;
                                 self.hovered_menu_idx = None;
@@ -222,6 +226,7 @@ impl MirugengApp {
             self.bow_drawing = false;
             self.bow_draw_secs = 0.0;
             self.shield_blocking = false;
+            self.shield_block_age_s = 0.0;
             self.open_mode_wheel();
             return;
         }
@@ -259,6 +264,7 @@ impl MirugengApp {
             && !self.mode_wheel.open
         {
             self.shield_blocking = false;
+            self.shield_block_age_s = 0.0;
             if self.inventory.swap_offhand() {
                 self.apply_active_hotbar_item();
                 self.audio.play(crate::audio::SoundId::UiClick);
@@ -380,6 +386,17 @@ impl MirugengApp {
                                         }
                                     } else {
                                         self.last_space_press = Some(now);
+                                    }
+                                } else if !self.player.grounded && !self.player.fly_mode {
+                                    if self.player.glide_mode {
+                                        self.player.toggle_glide();
+                                        self.menu_dirty = true;
+                                    } else if self.player.vel_y < -1.5
+                                        && self.inventory.equipped_glider_tier().is_some()
+                                    {
+                                        self.player.toggle_glide();
+                                        self.audio.play(crate::audio::SoundId::BowRelease);
+                                        self.menu_dirty = true;
                                     }
                                 }
                             }

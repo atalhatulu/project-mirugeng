@@ -38,8 +38,15 @@ pub const MAX_DETAIL_CELLS_PER_FRAME: usize = 2;
 const TREE_STRIDE_M: f32 = 9.2;
 const PROP_STRIDE_M: f32 = 9.2;
 const DETAIL_STRIDE_M: f32 = 1.85;
-const MAX_FLORA_HEIGHT_M: f32 = 225.0;
+const MAX_FLORA_HEIGHT_M: f32 = 265.0;
 const SPAWN_CLEAR_RADIUS_M: f32 = 16.0;
+
+#[inline]
+fn sample_biome_soft_for_flora(wx: f32, wz: f32, h_salt: u64, seed: u64) -> BiomeId {
+    let jx = (((h_salt & 0xFFFF) as f32 / 65535.0) - 0.5) * 64.0;
+    let jz = ((((h_salt >> 16) & 0xFFFF) as f32 / 65535.0) - 0.5) * 64.0;
+    sample_biome_at(wx + jx, wz + jz, seed)
+}
 
 #[inline]
 fn hash2_u64(x: i32, z: i32, seed: u64) -> u64 {
@@ -184,7 +191,12 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            let biome = sample_biome_at(wx, wz, seed);
+            let true_biome = sample_biome_at(wx, wz, seed);
+            let biome = if matches!(true_biome, BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic) {
+                true_biome
+            } else {
+                sample_biome_soft_for_flora(wx, wz, h0, seed)
+            };
             if matches!(
                 biome,
                 BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
@@ -352,7 +364,15 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let dx_sp = gcx - spawn_pos.x;
             let dz_sp = gcz - spawn_pos.z;
             if dx_sp * dx_sp + dz_sp * dz_sp >= clear_r2 {
-                let g_biome = sample_biome_at(gcx, gcz, seed);
+                let true_g_biome = sample_biome_at(gcx, gcz, seed);
+                let g_biome = if matches!(
+                    true_g_biome,
+                    BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
+                ) {
+                    true_g_biome
+                } else {
+                    sample_biome_soft_for_flora(gcx, gcz, hg, seed)
+                };
                 let ch = sample_landscape_height_m(gcx, gcz, seed);
                 let forest_d = fbm2(gcx * 0.0068 - 4.1, gcz * 0.0068 + 6.3, seed ^ 0xF0AE);
                 if !matches!(
@@ -431,6 +451,16 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                 * std::f32::consts::TAU;
                             let (gr, gg, gb) = if matches!(g_biome, BiomeId::Tundra) {
                                 (1.10, 1.16, 1.42 + (((ht >> 40) & 0xFF) as f32 / 255.0) * 0.08)
+                            } else if variant_idx == 7 {
+                                (0.80, 0.78, 0.76)
+                            } else if variant_idx == 9 {
+                                (0.46, 0.45, 0.48)
+                            } else if matches!(g_biome, BiomeId::Savanna) {
+                                (1.02, 0.95, 0.80)
+                            } else if matches!(g_biome, BiomeId::Plains) {
+                                (1.02, 1.09, 0.84)
+                            } else if matches!(g_biome, BiomeId::Taiga) {
+                                (0.82, 0.94, 0.92)
                             } else {
                                 (0.94, 0.97, 0.92)
                             };
@@ -484,7 +514,57 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let r1 = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
             let yaw = r0 * std::f32::consts::TAU;
             let forest_d = fbm2(wx * 0.0068 - 4.1, wz * 0.0068 + 6.3, seed ^ 0xF0AE);
-            let biome = sample_biome_at(wx, wz, seed);
+            let true_p_biome = sample_biome_at(wx, wz, seed);
+            let biome = if matches!(true_p_biome, BiomeId::Desert | BiomeId::Volcanic) {
+                true_p_biome
+            } else {
+                sample_biome_soft_for_flora(wx, wz, h0, seed)
+            };
+
+            // Mağara girişi çevre işaretleri (yosunlu kaya + devrik kütük).
+            // Koşul `crates/mirugeng_voxel/src/caves.rs` içindeki giriş maskesiyle birebir eşleşir.
+            if h > LANDSCAPE_WATER_Y_M + 4.5 && slope < 0.65 && r1 < 0.14 {
+                let cave_n = mirugeng_voxel::terrain_noise::vnoise2(
+                    wx * 0.0085,
+                    wz * 0.0085,
+                    seed ^ 0xCA7E_0001,
+                );
+                if cave_n > 0.725 && cave_n < 0.765 {
+                    let rock_vi = ((h0 >> 20) as usize) % PROP_ROCK_VARIANTS;
+                    let rock_scale = 1.15 + r0 * 0.25;
+                    out.entries.push((
+                        SPECIES_PROP_ROCK_BASE + rock_vi,
+                        FloraInstance {
+                            pos_scale: [wx, h - 0.125, wz, rock_scale],
+                            rot_color: [
+                                yaw,
+                                0.58 + r1 * 0.10,
+                                0.74 + r0 * 0.12,
+                                0.60 + r1 * 0.08,
+                            ],
+                        },
+                    ));
+                    let log_vi = ((h0 >> 24) as usize) % PROP_LOG_VARIANTS;
+                    let lx = wx + yaw.cos() * 1.85;
+                    let lz = wz + yaw.sin() * 1.85;
+                    let lh = sample_landscape_height_m(lx, lz, seed);
+                    if lh > LANDSCAPE_WATER_Y_M + 4.0 {
+                        out.entries.push((
+                            SPECIES_PROP_LOG_BASE + log_vi,
+                            FloraInstance {
+                                pos_scale: [lx, lh - 0.0625, lz, 1.0],
+                                rot_color: [
+                                    yaw + 0.85,
+                                    0.66 + r1 * 0.10,
+                                    0.72 + r0 * 0.10,
+                                    0.62 + r1 * 0.08,
+                                ],
+                            },
+                        ));
+                    }
+                    continue;
+                }
+            }
 
             // Kayalar
             let rock_patch = smooth_noise2(wx * 0.024 - 6.2, wz * 0.024 + 11.8, seed ^ 0x80C7);
@@ -825,7 +905,12 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
             let r0 = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
             let r1 = (((h0 >> 48) & 0xFFFF) as f32) / 65535.0;
             let yaw = r0 * std::f32::consts::TAU;
-            let biome = sample_biome_at(wx, wz, seed);
+            let true_f_biome = sample_biome_at(wx, wz, seed);
+            let biome = if matches!(true_f_biome, BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic) {
+                true_f_biome
+            } else {
+                sample_biome_soft_for_flora(wx, wz, h0, seed)
+            };
             if matches!(
                 biome,
                 BiomeId::Badlands | BiomeId::Volcanic
@@ -1690,6 +1775,18 @@ impl FloraCellStreamer {
         self.removed_keys.insert(flora_remove_key(world_pos));
     }
 
+    /// Kaldırılmış flora anahtarlarını deterministik sıralı liste olarak dışa aktarır.
+    pub fn export_removed_keys(&self) -> Vec<(i32, i32)> {
+        let mut keys: Vec<(i32, i32)> = self.removed_keys.iter().copied().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Kaydedilmiş kaldırılmış flora anahtarlarını geri yükler.
+    pub fn import_removed_keys(&mut self, keys: &[(i32, i32)]) {
+        self.removed_keys.extend(keys.iter().copied());
+    }
+
     fn rebuild_static_lists(
         &self,
         flora_lists: &mut [Vec<FloraInstance>; FLORA_SPECIES_COUNT],
@@ -1717,7 +1814,7 @@ impl FloraCellStreamer {
                     let max_cd = match lod_i {
                         0 => 1,
                         1 => 2,
-                        _ => 4,
+                        _ => 9,
                     };
                     if cdist > max_cd {
                         continue;
@@ -1939,5 +2036,22 @@ mod tests {
             .count();
         assert!(sky_trees > 0, "Uçan ada üzerinde ağaç üretilmeli");
         assert!(sky_details > 0, "Uçan ada üzerinde detay flora üretilmeli");
+    }
+
+    #[test]
+    fn test_macro_cell_deterministic_and_no_nans() {
+        let seed = DEFAULT_WORLD_SEED;
+        let spawn = Vec3::new(0.0, 70.0, 0.0);
+        let a = generate_macro_cell(2, -3, seed, spawn);
+        let b = generate_macro_cell(2, -3, seed, spawn);
+        assert_eq!(a.entries.len(), b.entries.len(), "makro hücre üretimi deterministik olmalı");
+        assert_eq!(a.tree_count, b.tree_count);
+        for ((sp_a, inst_a), (sp_b, inst_b)) in a.entries.iter().zip(b.entries.iter()) {
+            assert_eq!(sp_a, sp_b);
+            assert_eq!(inst_a.pos_scale, inst_b.pos_scale);
+            assert_eq!(inst_a.rot_color, inst_b.rot_color);
+            assert!(inst_a.pos_scale.iter().all(|v| v.is_finite()));
+            assert!(inst_a.rot_color.iter().all(|v| v.is_finite()));
+        }
     }
 }

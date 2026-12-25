@@ -282,7 +282,8 @@ impl VoxelMeshPipeline {
                     } else if is_prop {
                         135.0
                     } else if is_tree {
-                        460.0
+                        let lod_i = (sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT;
+                        if lod_i == 2 { 580.0 } else { 320.0 }
                     } else {
                         BASE_FADE[sp]
                     };
@@ -1000,7 +1001,8 @@ impl VoxelMeshPipeline {
                     if wireframe { 0.0 } else { self.debug_cfg.dof_strength },
                     self.debug_cfg.dof_focus_dist,
                     0.06,
-                    if dof_debug_vis { 1.0 } else { 0.0 },
+                    (if dof_debug_vis { 1.0 } else { 0.0 })
+                        + (if self.debug_cfg.visual_style == 1 { 2.0 } else { 0.0 }),
                 ],
             );
 

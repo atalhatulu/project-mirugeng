@@ -803,26 +803,29 @@ impl VoxelMeshPipeline {
                         let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
                         let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 9.5 * zs0 + 2.5,
-                            1 => d_far >= 7.5 && d_near < 42.0 * zs1 + 4.0,
-                            _ => d_far >= 38.0 && d_near < 480.0,
+                            0 => d_near < 8.5 * zs0 + 2.5,
+                            1 => d_far >= 6.5 && d_near < 32.0 * zs1 + 4.0,
+                            _ => d_far >= 28.0 && d_near < 600.0,
                         };
                         if !keep_lod {
                             continue;
                         }
                     } else {
+                        if cam_pos.y > 64.5 && cmax[1] + (cam_pos.y as f32) < 63.2 && d_near > 28.0 {
+                            continue;
+                        }
                         // Yer örtüsü ve doğa propları için sıkı CPU mesafe ön-elemesi (uzak çimen/kaya GPU'yu yormaz!)
                         let sp_max_d = match sp {
                             crate::flora::SPECIES_GRASS
                             | crate::flora::SPECIES_PINE
-                            | crate::flora::SPECIES_BOULDER => 42.0,
+                            | crate::flora::SPECIES_BOULDER => 34.0,
                             crate::flora::SPECIES_DISTANT_TREE
                             | crate::flora::SPECIES_DISTANT_PINE => 1650.0,
                             crate::flora::SPECIES_FLOWER
-                            | crate::flora::SPECIES_TULIP_CLUSTER => 52.0,
+                            | crate::flora::SPECIES_TULIP_CLUSTER => 40.0,
                             crate::flora::SPECIES_BUSH
                             | crate::flora::SPECIES_OAK
-                            | crate::flora::SPECIES_LILYPAD => 68.0,
+                            | crate::flora::SPECIES_LILYPAD => 54.0,
                             s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                 ..crate::flora::SPECIES_PROP_LOG_BASE)
                                 .contains(&s) =>
@@ -1228,7 +1231,10 @@ impl VoxelMeshPipeline {
                 .map(|v| v.split(',').any(|x| x == k))
                 .unwrap_or(false)
         };
-        if !prof_skip("noplanar") {
+        if !prof_skip("noplanar")
+            && (is_custom_mirror
+                || (!water_cmds.is_empty() && cam_pos.y > 62.5 && cam_pos.y < 240.0))
+        {
         self.record_planar_reflection_pass(
             ctx,
             cmd,

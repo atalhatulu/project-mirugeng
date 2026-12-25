@@ -1,18 +1,18 @@
 //! Katman -1: Yeraltı kaya katmanları, manto kabuğu ve 3B mağara ağları.
 //!
-//! Derinlik bantları deniz seviyesine (`LANDSCAPE_WATER_Y_M = 0.0`) göre sabitlenir;
+//! Derinlik bantları deniz seviyesine (`LANDSCAPE_WATER_Y_M = 64.0 m`) göre sabitlenir;
 //! yüzey mağara ağızları ise yerel `surf_h` değerine göre göreceli açılır. Böylece
 //! ileride yapılacak biyom/arazi geçişi güncellemeleri yeraltı katmanını bozmaz.
 
 use crate::material;
 use crate::terrain_noise::vnoise2;
 
-/// Gezegen manto kabuğu tavan yüksekliği (metre, deniz seviyesi = 0.0 m).
+/// Gezegen manto kabuğu tavan yüksekliği (metre, deniz seviyesi = 64.0 m, yani `SEA_Y - 192.0`).
 pub const MANTLE_CRUST_TOP_Y_M: f32 = -128.0;
-/// Üst taştan derin kayrağa (`DEEPSLATE`) geçiş derinliği (metre).
-pub const DEEPSLATE_START_Y_M: f32 = -42.0;
-/// Kazı ve inşa işlemlerinin inebileceği en alt `12.5 cm` voksel Y indeksi (`-128.0 / 0.125`).
-pub const MIN_EDITABLE_VOX_Y: i32 = -1024;
+/// Üst taştan derin kayrağa (`DEEPSLATE`) geçiş derinliği (metre, deniz seviyesinin 76 m altı = -12.0 m).
+pub const DEEPSLATE_START_Y_M: f32 = crate::greedy_mesher::LANDSCAPE_WATER_Y_M - 76.0;
+/// Kazı ve inşa işlemlerinin inebileceği en alt `6.25 cm` mikro-voksel Y indeksi (`-128.0 / 0.0625`).
+pub const MIN_EDITABLE_VOX_Y: i32 = -2048;
 
 #[inline]
 fn hash3_seed(ix: i32, iy: i32, iz: i32, seed: u64) -> f32 {
@@ -93,7 +93,7 @@ pub fn underground_rock_material(wx: f32, wy: f32, wz: f32, seed: u64) -> u8 {
     }
 }
 
-/// Deniz seviyesine (`wy = 0.0 m`) sabitlenmiş 3B cevher damarı örneklemesi.
+/// Deniz seviyesine (`LANDSCAPE_WATER_Y_M = 64.0 m`) sabitlenmiş 3B cevher damarı örneklemesi.
 #[inline]
 pub fn sample_ore_vein(
     wx: f32,
@@ -106,36 +106,37 @@ pub fn sample_ore_vein(
     if wy <= MANTLE_CRUST_TOP_Y_M + 2.5 || (depth <= 3.5 && slope <= 0.95) {
         return None;
     }
-    // 1. Derin Kristal: yalnızca derin kayrak / manto üstü (-124 .. -60 m)
-    if wy <= -60.0 && wy >= -124.0 && depth > 8.0 {
+    const SEA_Y: f32 = crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
+    // 1. Derin Kristal: yalnızca derin kayrak / manto üstü (-124 .. -30 m)
+    if wy <= SEA_Y - 94.0 && wy >= -124.0 && depth > 8.0 {
         let n = vnoise3(wx * 0.16, wy * 0.16, wz * 0.16, seed ^ 0xC115_7A10);
         if n > 0.69 {
             return Some(material::CRYSTAL_ORE);
         }
     }
-    // 2. Altın: derin metal damarları (-115 .. -24 m)
-    if wy <= -24.0 && wy >= -115.0 && depth > 6.0 {
+    // 2. Altın: derin metal damarları (-115 .. 0 m)
+    if wy <= SEA_Y - 64.0 && wy >= -115.0 && depth > 6.0 {
         let n = vnoise3(wx * 0.15, wy * 0.15, wz * 0.15, seed ^ 0x601D_0E01);
         if n > 0.66 {
             return Some(material::GOLD_ORE);
         }
     }
-    // 3. Demir: orta derinlik (-90 .. +40 m)
-    if wy <= 40.0 && wy >= -90.0 && (depth > 3.5 || slope > 0.95) {
+    // 3. Demir: orta derinlik (-90 .. +104 m)
+    if wy <= SEA_Y + 40.0 && wy >= -90.0 && (depth > 3.5 || slope > 0.95) {
         let n = vnoise3(wx * 0.14, wy * 0.14, wz * 0.14, seed ^ 0x1A04_0E02);
         if n > 0.62 {
             return Some(material::IRON_ORE);
         }
     }
-    // 4. Bakır: bol üst-orta maden (-45 .. +65 m)
-    if wy <= 65.0 && wy >= -45.0 {
+    // 4. Bakır: bol üst-orta maden (-45 .. +129 m)
+    if wy <= SEA_Y + 65.0 && wy >= -45.0 {
         let n = vnoise3(wx * 0.13, wy * 0.13, wz * 0.13, seed ^ 0xC099_0E03);
         if n > 0.58 {
             return Some(material::COPPER_ORE);
         }
     }
-    // 5. Kömür: yaygın yakıt cevheri (-60 .. +180 m)
-    if wy <= 180.0 && wy >= -60.0 {
+    // 5. Kömür: yaygın yakıt cevheri (-60 .. +244 m)
+    if wy <= SEA_Y + 180.0 && wy >= -60.0 {
         let n = vnoise3(wx * 0.11, wy * 0.11, wz * 0.11, seed ^ 0xC0A1_0E04);
         if n > 0.56 {
             return Some(material::COAL_ORE);
@@ -212,12 +213,147 @@ pub fn is_cave_air(
     false
 }
 
+/// Yeraltı mağara biyom türleri.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaveBiome {
+    Dripstone,
+    LushGlow,
+    CrystalGrotto,
+}
+
+/// Derinliğe ve yatay gürültüye göre deterministik mağara biyomunu döndürür.
+#[inline]
+pub fn sample_cave_biome(wx: f32, wy: f32, wz: f32, seed: u64) -> CaveBiome {
+    if wy < -55.0 && vnoise2(wx * 0.006, wz * 0.006, seed ^ 0xC115_B10E) > 0.56 {
+        CaveBiome::CrystalGrotto
+    } else if wy < -12.0
+        && wy > -92.0
+        && vnoise2(wx * 0.007 + 19.3, wz * 0.007 - 11.7, seed ^ 0x1054_B10E) > 0.54
+    {
+        CaveBiome::LushGlow
+    } else {
+        CaveBiome::Dripstone
+    }
+}
+
+#[inline]
+fn hash2_unit(ix: i32, iz: i32, seed: u64) -> f32 {
+    (hash3_seed(ix, 0, iz, seed) * 0.5 + 0.5).clamp(0.0, 1.0)
+}
+
+/// Mağara boşluğu (`is_cave_air == true`) içindeki yeraltı süslemelerini üretir:
+/// sarkıt-dikit (`DRIPSTONE` / `CRYSTAL_ORE`), yeraltı gölü (`WATER`) ve parlayan mantar (`GLOW_MUSHROOM`).
+/// Sabit dünya metre adımları kullandığı için chunk sınırlarında tamamen su geçirmezdir.
+pub fn sample_cave_interior_voxel(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    surf_h: f32,
+    local_water_y: f32,
+    seed: u64,
+) -> u8 {
+    // Yüzey mağara girişlerini açık tut.
+    if surf_h - wy < 8.0 {
+        return material::AIR;
+    }
+
+    // A. Derin yeraltı su birikintileri / gölleri (-56 .. -46 m)
+    if wy <= -46.0
+        && wy >= -56.0
+        && vnoise2(wx * 0.009, wz * 0.009, seed ^ 0xA001_F001) > 0.58
+    {
+        return material::WATER;
+    }
+
+    let biome = sample_cave_biome(wx, wy, wz, seed);
+
+    // B. Sarkıt ve dikitler (`Dripstone` & `CrystalGrotto`)
+    if matches!(biome, CaveBiome::Dripstone | CaveBiome::CrystalGrotto) {
+        let gx = (wx * 0.5).floor() as i32;
+        let gz = (wz * 0.5).floor() as i32;
+        let h_col = hash2_unit(gx, gz, seed ^ 0x5A1A_C717);
+        if h_col > 0.68 {
+            let jx = (hash2_unit(gx, gz, seed ^ 0x1111_2222) - 0.5) * 0.9;
+            let jz = (hash2_unit(gx, gz, seed ^ 0x3333_4444) - 0.5) * 0.9;
+            let cx = (gx as f32 + 0.5) * 2.0 + jx;
+            let cz = (gz as f32 + 0.5) * 2.0 + jz;
+            let dist_xz = ((wx - cx) * (wx - cx) + (wz - cz) * (wz - cz)).sqrt();
+            if dist_xz <= 0.45 {
+                // Tavandan sarkan sarkıt
+                let max_len_top = 1.4 + (h_col - 0.68) * 5.0;
+                for step in 1..=6 {
+                    let d_ceil = step as f32 * 0.5;
+                    if d_ceil > max_len_top {
+                        break;
+                    }
+                    if !is_cave_air(wx, wy + d_ceil, wz, surf_h, local_water_y, seed) {
+                        let t = 1.0 - (d_ceil / max_len_top);
+                        let rad = 0.08 + 0.34 * t * t;
+                        if dist_xz <= rad {
+                            return if biome == CaveBiome::CrystalGrotto && t < 0.45 {
+                                material::CRYSTAL_ORE
+                            } else {
+                                material::DRIPSTONE
+                            };
+                        }
+                        break;
+                    }
+                }
+                // Tabandan yükselen dikit
+                let max_len_bot = 1.1 + (h_col - 0.68) * 4.2;
+                for step in 1..=5 {
+                    let d_floor = step as f32 * 0.5;
+                    if d_floor > max_len_bot {
+                        break;
+                    }
+                    if !is_cave_air(wx, wy - d_floor, wz, surf_h, local_water_y, seed) {
+                        let t = 1.0 - (d_floor / max_len_bot);
+                        let rad = 0.09 + 0.36 * t * t;
+                        if dist_xz <= rad {
+                            return if biome == CaveBiome::CrystalGrotto && t < 0.40 {
+                                material::CRYSTAL_ORE
+                            } else {
+                                material::DRIPSTONE
+                            };
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // C. Biyolüminesans mağara mantarı ve sarkık yosun (`LushGlow`)
+    if biome == CaveBiome::LushGlow {
+        if !is_cave_air(wx, wy - 0.45, wz, surf_h, local_water_y, seed)
+            && vnoise2(wx * 0.55, wz * 0.55, seed ^ 0x6100_4054) > 0.78
+        {
+            return material::GLOW_MUSHROOM;
+        }
+        if !is_cave_air(wx, wy + 0.45, wz, surf_h, local_water_y, seed)
+            && vnoise2(wx * 0.45 + 11.1, wz * 0.45 - 7.3, seed ^ 0x6100_CE11) > 0.76
+        {
+            return if vnoise2(wx * 1.1, wz * 1.1, seed ^ 0x6100_9900) > 0.65 {
+                material::GLOW_MUSHROOM
+            } else {
+                material::MOSS_TURF
+            };
+        }
+    }
+
+    material::AIR
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_mantle_crust_floor_is_solid_and_never_carved() {
+        assert_eq!(MIN_EDITABLE_VOX_Y, -2048);
+        assert!(
+            MIN_EDITABLE_VOX_Y as f32 * crate::greedy_mesher::MICRO_VOXEL_M <= MANTLE_CRUST_TOP_Y_M
+        );
         let seed = 421_337u64;
         for i in -4..=4 {
             let wx = i as f32 * 17.5;
@@ -236,6 +372,7 @@ mod tests {
     #[test]
     fn test_ore_veins_respect_sea_level_depth_bands() {
         let seed = 421_337u64;
+        let sea_y = crate::greedy_mesher::LANDSCAPE_WATER_Y_M;
         let mut seen_crystal = false;
         let mut seen_gold = false;
         let mut seen_iron = false;
@@ -245,11 +382,11 @@ mod tests {
             for ix in 0..24 {
                 let wx = ix as f32 * 4.3;
                 let wz = iz as f32 * 4.7;
-                // Yüzeyde (y = 0) derin cevherler (kristal / altın) asla çıkmamalı.
-                let shallow = sample_ore_vein(wx, 0.0, wz, 15.0, 0.2, seed);
+                // Deniz seviyesinde (y = SEA_Y) derin cevherler (kristal / altın) asla çıkmamalı.
+                let shallow = sample_ore_vein(wx, sea_y, wz, 15.0, 0.2, seed);
                 assert_ne!(shallow, Some(material::CRYSTAL_ORE));
                 assert_ne!(shallow, Some(material::GOLD_ORE));
-                let high = sample_ore_vein(wx, 10.0, wz, 15.0, 0.2, seed);
+                let high = sample_ore_vein(wx, sea_y + 10.0, wz, 15.0, 0.2, seed);
                 assert_ne!(high, Some(material::GOLD_ORE));
                 assert_ne!(high, Some(material::CRYSTAL_ORE));
                 for wy in [-95.0f32, -80.0, -50.0, -30.0, -10.0, 20.0] {
@@ -274,11 +411,11 @@ mod tests {
             let wx = i as f32 * 23.0;
             let wz = i as f32 * -19.0;
             assert_eq!(
-                underground_rock_material(wx, -55.0, wz, seed),
+                underground_rock_material(wx, -25.0, wz, seed),
                 material::DEEPSLATE
             );
             assert_eq!(
-                underground_rock_material(wx, -25.0, wz, seed),
+                underground_rock_material(wx, 5.0, wz, seed),
                 material::STONE
             );
         }
@@ -314,5 +451,74 @@ mod tests {
         }
         assert!(tunnel_hits > 0, "Yeraltinda tunel magarasi olusmali");
         assert!(chamber_hits > 0, "Derinde magara salonu olusmali");
+    }
+
+    #[test]
+    fn test_cave_biomes_cover_all_variants() {
+        let seed = 421_337u64;
+        let mut saw_drip = false;
+        let mut saw_lush = false;
+        let mut saw_crystal = false;
+        for iz in 0..32 {
+            for ix in 0..32 {
+                let wx = ix as f32 * 24.0;
+                let wz = iz as f32 * 24.0;
+                match sample_cave_biome(wx, -75.0, wz, seed) {
+                    CaveBiome::Dripstone => saw_drip = true,
+                    CaveBiome::LushGlow => saw_lush = true,
+                    CaveBiome::CrystalGrotto => saw_crystal = true,
+                }
+            }
+        }
+        assert!(saw_drip && saw_lush && saw_crystal);
+    }
+
+    #[test]
+    fn test_cave_interior_generates_dripstone_mushrooms_and_pools() {
+        let seed = 421_337u64;
+        let mut saw_drip = false;
+        let mut saw_mushroom = false;
+        let mut saw_pool = false;
+        for iz in 0..48 {
+            for ix in 0..48 {
+                let wx = ix as f32 * 2.0 + 0.5;
+                let wz = iz as f32 * 2.0 + 0.5;
+                for iy in -96..-16 {
+                    let wy = iy as f32 * 0.5;
+                    if wy < -56.0 && saw_drip && saw_mushroom && saw_pool {
+                        break;
+                    }
+                    if !is_cave_air(wx, wy, wz, 35.0, 0.0, seed) {
+                        continue;
+                    }
+                    match sample_cave_interior_voxel(wx, wy, wz, 35.0, 0.0, seed) {
+                        material::DRIPSTONE => saw_drip = true,
+                        material::GLOW_MUSHROOM => saw_mushroom = true,
+                        material::WATER => saw_pool = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // Pool check in broader horizontal range since pool noise has low frequency (0.009)
+        if !saw_pool {
+            'pool_scan: for iz in 0..64 {
+                for ix in 0..64 {
+                    let wx = ix as f32 * 12.0;
+                    let wz = iz as f32 * 12.0;
+                    for wy in [-54.0f32, -51.0, -48.0] {
+                        if is_cave_air(wx, wy, wz, 35.0, 0.0, seed)
+                            && sample_cave_interior_voxel(wx, wy, wz, 35.0, 0.0, seed)
+                                == material::WATER
+                        {
+                            saw_pool = true;
+                            break 'pool_scan;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(saw_drip || saw_mushroom, "Sarkit veya parlayan mantar olusmali");
+        assert!(saw_pool, "Derin magarada yeralti su havuzu olusmali");
     }
 }

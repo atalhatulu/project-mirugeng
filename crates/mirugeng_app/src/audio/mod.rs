@@ -404,6 +404,42 @@ impl AudioSystem {
         m.ambience.underwater_target = if underwater { 1.0 } else { 0.0 };
     }
 
+    pub fn set_cave_depth(&self, depth_m: f32) {
+        let mut m = self.mixer.lock();
+        m.ambience.cave_target = if depth_m.is_finite() {
+            ((depth_m - 4.0) / 14.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    pub fn set_outdoor_factor(&self, factor: f32) {
+        let mut m = self.mixer.lock();
+        m.ambience.outdoor_target = if factor.is_finite() {
+            factor.clamp(0.28, 1.0)
+        } else {
+            1.0
+        };
+    }
+
+    pub fn set_glide_wind(&self, factor: f32) {
+        let mut m = self.mixer.lock();
+        m.ambience.glide_wind_target = if factor.is_finite() {
+            factor.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
+    pub fn set_forest_birds(&self, factor: f32) {
+        let mut m = self.mixer.lock();
+        m.ambience.forest_bird_target = if factor.is_finite() {
+            factor.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+
     pub fn adjust_master(&mut self, delta: f32) {
         self.master_volume = ((self.master_volume + delta) * 20.0).round() / 20.0;
         self.master_volume = self.master_volume.clamp(0.0, 1.0);

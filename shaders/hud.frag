@@ -124,7 +124,7 @@ vec3 shade_buried(vec3 col, float t_front, float scene_dist, float t_anim) {
     return mix(col, warn_red, occ * 0.90);
 }
 
-// `BUILD_MATERIALS` (`0..=11`) ile birebir eşleşen gerçekçi blok önizleme rengi
+// `BUILD_MATERIALS` (`0..=19`) ile birebir eşleşen gerçekçi blok önizleme rengi
 vec3 build_mat_color(uint mat_code) {
     if (mat_code == 0u) return vec3(0.56, 0.56, 0.55); // STONE
     if (mat_code == 1u) return vec3(0.50, 0.36, 0.24); // WOOD
@@ -138,6 +138,14 @@ vec3 build_mat_color(uint mat_code) {
     if (mat_code == 9u) return vec3(1.00, 0.52, 0.16); // CAMPFIRE_EMBER
     if (mat_code == 10u) return vec3(0.88, 0.94, 1.00); // CRYSTAL / MIRROR
     if (mat_code == 11u) return vec3(0.52, 0.90, 0.96); // PRISM
+    if (mat_code == 12u) return vec3(0.22, 0.23, 0.26); // COAL_ORE
+    if (mat_code == 13u) return vec3(0.68, 0.50, 0.38); // IRON_ORE
+    if (mat_code == 14u) return vec3(0.84, 0.46, 0.24); // COPPER_ORE
+    if (mat_code == 15u) return vec3(0.94, 0.76, 0.22); // GOLD_ORE
+    if (mat_code == 16u) return vec3(0.24, 0.88, 0.98); // CRYSTAL_ORE
+    if (mat_code == 17u) return vec3(0.26, 0.27, 0.32); // DEEPSLATE
+    if (mat_code == 18u) return vec3(0.52, 0.47, 0.39); // DRIPSTONE
+    if (mat_code == 19u) return vec3(0.27, 0.92, 0.72); // GLOW_MUSHROOM
     return vec3(0.24, 0.84, 0.96);
 }
 
@@ -169,11 +177,14 @@ vec4 sample_held_axe_voxel(ivec3 p, int tier) {
     float n = hash3_vox(p);
     bool is_wood = (tier == 0);
     bool is_iron = (tier == 2);
+    bool is_copper = (tier == 3);
+    bool is_gold = (tier == 4);
+    bool is_crystal = (tier == 5);
 
     // 1) Ana balta bıçağı (sol / -X tarafı: x = 2..7, y = 14..22)
-    vec3 blade_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.45, 0.48, 0.52));
-    vec3 blade_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.44, 0.28, 0.14) : vec3(0.34, 0.37, 0.41));
-    vec3 blade_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.74, 0.78, 0.82));
+    vec3 blade_mid  = is_crystal ? vec3(0.24, 0.92, 1.00) : (is_gold ? vec3(0.98, 0.80, 0.22) : (is_copper ? vec3(0.84, 0.46, 0.24) : (is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.45, 0.48, 0.52)))));
+    vec3 blade_dark = is_crystal ? vec3(0.10, 0.56, 0.72) : (is_gold ? vec3(0.76, 0.54, 0.10) : (is_copper ? vec3(0.58, 0.28, 0.13) : (is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.44, 0.28, 0.14) : vec3(0.34, 0.37, 0.41)))));
+    vec3 blade_edge = is_crystal ? vec3(0.72, 0.98, 1.00) : (is_gold ? vec3(1.00, 0.94, 0.56) : (is_copper ? vec3(0.96, 0.66, 0.42) : (is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.74, 0.78, 0.82)))));
     if (p.x >= 2 && p.x <= 7 && p.y >= 14 && p.y <= 22 && p.z >= 7 && p.z <= 9) {
         bool in_blade = false;
         bool is_edge = false;
@@ -374,9 +385,12 @@ vec4 sample_held_pickaxe_voxel(ivec3 p, int tier) {
     float n = hash3_vox(p);
     bool is_wood = (tier == 0);
     bool is_iron = (tier == 2);
-    vec3 head_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.47, 0.50, 0.55));
-    vec3 head_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.27, 0.14) : vec3(0.34, 0.37, 0.42));
-    vec3 head_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.78, 0.82, 0.86));
+    bool is_copper = (tier == 3);
+    bool is_gold = (tier == 4);
+    bool is_crystal = (tier == 5);
+    vec3 head_mid  = is_crystal ? vec3(0.24, 0.92, 1.00) : (is_gold ? vec3(0.98, 0.80, 0.22) : (is_copper ? vec3(0.84, 0.46, 0.24) : (is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.47, 0.50, 0.55)))));
+    vec3 head_dark = is_crystal ? vec3(0.10, 0.56, 0.72) : (is_gold ? vec3(0.76, 0.54, 0.10) : (is_copper ? vec3(0.58, 0.28, 0.13) : (is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.27, 0.14) : vec3(0.34, 0.37, 0.42)))));
+    vec3 head_edge = is_crystal ? vec3(0.72, 0.98, 1.00) : (is_gold ? vec3(1.00, 0.94, 0.56) : (is_copper ? vec3(0.96, 0.66, 0.42) : (is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.78, 0.82, 0.86)))));
     vec3 rope_c    = vec3(0.84, 0.72, 0.46);
 
     // 1) Kavisli çift uçlu kazma başı (x = 1..14, y = 15..20)
@@ -439,9 +453,12 @@ vec4 sample_held_shovel_voxel(ivec3 p, int tier) {
     float n = hash3_vox(p);
     bool is_wood = (tier == 0);
     bool is_iron = (tier == 2);
-    vec3 head_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.48, 0.51, 0.56));
-    vec3 head_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.27, 0.14) : vec3(0.34, 0.37, 0.42));
-    vec3 head_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.78, 0.82, 0.86));
+    bool is_copper = (tier == 3);
+    bool is_gold = (tier == 4);
+    bool is_crystal = (tier == 5);
+    vec3 head_mid  = is_crystal ? vec3(0.24, 0.92, 1.00) : (is_gold ? vec3(0.98, 0.80, 0.22) : (is_copper ? vec3(0.84, 0.46, 0.24) : (is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.48, 0.51, 0.56)))));
+    vec3 head_dark = is_crystal ? vec3(0.10, 0.56, 0.72) : (is_gold ? vec3(0.76, 0.54, 0.10) : (is_copper ? vec3(0.58, 0.28, 0.13) : (is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.27, 0.14) : vec3(0.34, 0.37, 0.42)))));
+    vec3 head_edge = is_crystal ? vec3(0.72, 0.98, 1.00) : (is_gold ? vec3(1.00, 0.94, 0.56) : (is_copper ? vec3(0.96, 0.66, 0.42) : (is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.78, 0.82, 0.86)))));
     vec3 rope_c    = vec3(0.84, 0.72, 0.46);
 
     // 1) Geniş sivri kürek kepçesi (x = 4..11, y = 14..22, z = 7..9)
@@ -495,9 +512,12 @@ vec4 sample_held_sword_voxel(ivec3 p, int tier) {
     float n = hash3_vox(p);
     bool is_wood = (tier == 0);
     bool is_iron = (tier == 2);
-    vec3 blade_mid  = is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.50, 0.53, 0.58));
-    vec3 blade_dark = is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.26, 0.13) : vec3(0.34, 0.37, 0.42));
-    vec3 blade_edge = is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.80, 0.84, 0.88));
+    bool is_copper = (tier == 3);
+    bool is_gold = (tier == 4);
+    bool is_crystal = (tier == 5);
+    vec3 blade_mid  = is_crystal ? vec3(0.24, 0.92, 1.00) : (is_gold ? vec3(0.98, 0.80, 0.22) : (is_copper ? vec3(0.84, 0.46, 0.24) : (is_iron ? vec3(0.54, 0.58, 0.64) : (is_wood ? vec3(0.58, 0.39, 0.21) : vec3(0.50, 0.53, 0.58)))));
+    vec3 blade_dark = is_crystal ? vec3(0.10, 0.56, 0.72) : (is_gold ? vec3(0.76, 0.54, 0.10) : (is_copper ? vec3(0.58, 0.28, 0.13) : (is_iron ? vec3(0.36, 0.40, 0.46) : (is_wood ? vec3(0.42, 0.26, 0.13) : vec3(0.34, 0.37, 0.42)))));
+    vec3 blade_edge = is_crystal ? vec3(0.72, 0.98, 1.00) : (is_gold ? vec3(1.00, 0.94, 0.56) : (is_copper ? vec3(0.96, 0.66, 0.42) : (is_iron ? vec3(0.76, 0.80, 0.86) : (is_wood ? vec3(0.76, 0.56, 0.32) : vec3(0.80, 0.84, 0.88)))));
     vec3 rope_c     = vec3(0.84, 0.72, 0.46);
 
     // 1) Uzun taş/ahşap namlu (y = 9..22, x = 6..9, z = 7..8; dış kenarlar ince ve parlak keskin ağız)
@@ -560,13 +580,25 @@ vec4 sample_held_sword_voxel(ivec3 p, int tier) {
 }
 
 // Yüksek çözünürlüklü (16x24x16) elde tutulan eşya seçici (Meşale, Balta, Kazma, Kürek, Kılıç)
-// tier: 0 = Ahşap, 1 = Taş, 2 = Demir/Çelik (26=Demir Balta, 27=Demir Kazma, 28=Demir Kürek, 29=Demir Kılıç)
+// tier: 0 = Ahşap, 1 = Taş, 2 = Demir/Çelik, 3 = Bakır, 4 = Altın, 5 = Kristal
 vec4 sample_held_hires_voxel(ivec3 p, uint item_id, float t) {
     if (item_id == 10u) return sample_held_torch_voxel(p, t);
-    if (item_id == 13u || item_id == 16u || item_id == 26u) return sample_held_axe_voxel(p, item_id == 16u ? 0 : (item_id == 26u ? 2 : 1));
-    if (item_id == 14u || item_id == 17u || item_id == 27u) return sample_held_pickaxe_voxel(p, item_id == 17u ? 0 : (item_id == 27u ? 2 : 1));
-    if (item_id == 18u || item_id == 19u || item_id == 28u) return sample_held_shovel_voxel(p, item_id == 18u ? 0 : (item_id == 28u ? 2 : 1));
-    if (item_id == 20u || item_id == 21u || item_id == 29u) return sample_held_sword_voxel(p, item_id == 21u ? 0 : (item_id == 29u ? 2 : 1));
+    if (item_id == 13u || item_id == 16u || item_id == 26u || item_id == 51u || item_id == 57u || item_id == 62u) {
+        int tier = (item_id == 16u) ? 0 : ((item_id == 26u) ? 2 : ((item_id == 51u) ? 3 : ((item_id == 57u) ? 4 : ((item_id == 62u) ? 5 : 1))));
+        return sample_held_axe_voxel(p, tier);
+    }
+    if (item_id == 14u || item_id == 17u || item_id == 27u || item_id == 52u || item_id == 58u || item_id == 63u) {
+        int tier = (item_id == 17u) ? 0 : ((item_id == 27u) ? 2 : ((item_id == 52u) ? 3 : ((item_id == 58u) ? 4 : ((item_id == 63u) ? 5 : 1))));
+        return sample_held_pickaxe_voxel(p, tier);
+    }
+    if (item_id == 18u || item_id == 19u || item_id == 28u || item_id == 53u || item_id == 59u || item_id == 64u) {
+        int tier = (item_id == 18u) ? 0 : ((item_id == 28u) ? 2 : ((item_id == 53u) ? 3 : ((item_id == 59u) ? 4 : ((item_id == 64u) ? 5 : 1))));
+        return sample_held_shovel_voxel(p, tier);
+    }
+    if (item_id == 20u || item_id == 21u || item_id == 29u || item_id == 54u || item_id == 60u || item_id == 65u) {
+        int tier = (item_id == 21u) ? 0 : ((item_id == 29u) ? 2 : ((item_id == 54u) ? 3 : ((item_id == 60u) ? 4 : ((item_id == 65u) ? 5 : 1))));
+        return sample_held_sword_voxel(p, tier);
+    }
     return vec4(0.0);
 }
 
@@ -844,6 +876,45 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t, float bow_pull) {
         return vec4(0.0);
     }
 
+    // 90 (Ateş Oku) & 91 (Kristal Ok): 3B diyagonal sap + kuyruk tüyü + parlayan uç
+    if (item_id == 90u || item_id == 91u) {
+        bool is_fire = (item_id == 90u);
+        // Ok sapı (diyagonal, p.z = 5..6)
+        if (p.z >= 5 && p.z <= 6 && p.y >= 2 && p.y <= 7 && (p.x == p.y)) {
+            vec3 shaft_a = is_fire ? vec3(0.56, 0.36, 0.18) : vec3(0.22, 0.24, 0.30);
+            vec3 shaft_b = is_fire ? vec3(0.40, 0.24, 0.12) : vec3(0.14, 0.16, 0.22);
+            return vec4(mix(shaft_a, shaft_b, n * 0.65), 1.0);
+        }
+        // Kuyruk tüyü (alt-sol)
+        if (p.z >= 5 && p.z <= 6 && p.x >= 0 && p.x <= 2 && p.y >= 0 && p.y <= 2) {
+            bool on_feather = (p.x == 0 && p.y == 2) || (p.x == 2 && p.y == 0) || (p.x == 1 && p.y == 1) || (p.x == 0 && p.y == 1) || (p.x == 1 && p.y == 0);
+            if (on_feather) {
+                vec3 fc = is_fire ? vec3(0.94, 0.72, 0.42) : vec3(0.48, 0.76, 0.88);
+                return vec4(mix(fc, fc * 0.75, n * 0.5), 1.0);
+            }
+        }
+        // Parlayan ok başı (üst-sağ)
+        if (p.z >= 4 && p.z <= 7 && p.x >= 7 && p.x <= 10 && p.y >= 7 && p.y <= 10) {
+            int dx = p.x - 7;
+            int dy = p.y - 7;
+            bool in_head = (p.z >= 5 && p.z <= 6)
+                ? ((dx + dy <= 4) && (abs(dx - dy) <= 2))
+                : (dx <= 1 && dy <= 1);
+            if (in_head) {
+                float pulse = 0.90 + 0.10 * sin(t * (is_fire ? 12.0 : 5.5) + n * 4.0);
+                bool core = (dx >= 1 && dy >= 1 && dx + dy <= 3 && p.z >= 5 && p.z <= 6);
+                if (is_fire) {
+                    vec3 tip_c = core ? vec3(1.00, 0.90, 0.34) : vec3(1.00, 0.48, 0.08);
+                    return vec4(tip_c * 1.28 * pulse, 2.0);
+                } else {
+                    vec3 tip_c = core ? vec3(0.70, 1.00, 1.00) : vec3(0.16, 0.88, 0.94);
+                    return vec4(tip_c * 1.26 * pulse, 2.0);
+                }
+            }
+        }
+        return vec4(0.0);
+    }
+
     // Tüm 3B Voksel Blokları (8x8x8 mikro-voksel küp: p in [2..9])
     if (all(greaterThanEqual(p, ivec3(2))) && all(lessThanEqual(p, ivec3(9)))) {
         vec3 col = vec3(0.54, 0.56, 0.58);
@@ -909,6 +980,48 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t, float bow_pull) {
                 ? mix(vec3(0.76, 0.52, 0.34), vec3(0.72, 0.74, 0.78), n * 0.6)
                 : mix(vec3(0.52, 0.54, 0.56), vec3(0.39, 0.41, 0.44), n * 0.75);
             if (is_iron) mat_flag = 3.0;
+        } else if (item_id == 49u) { // COPPER_ORE
+            bool is_cu = ((p.x * 3 + p.y * 2 + p.z) % 7 == 0) || (n > 0.78);
+            col = is_cu
+                ? mix(vec3(0.84, 0.46, 0.24), vec3(0.95, 0.62, 0.36), n * 0.5)
+                : mix(vec3(0.46, 0.48, 0.51), vec3(0.34, 0.36, 0.39), n * 0.75);
+            if (is_cu) mat_flag = 3.0;
+        } else if (item_id == 50u) { // COPPER_INGOT
+            col = mix(vec3(0.84, 0.46, 0.24), vec3(0.64, 0.32, 0.16), n * 0.5);
+            mat_flag = 3.0;
+        } else if (item_id == 55u) { // GOLD_ORE
+            bool is_au = ((p.x * 2 + p.y + p.z * 3) % 7 == 0) || (n > 0.80);
+            col = is_au
+                ? mix(vec3(0.98, 0.80, 0.22), vec3(1.00, 0.92, 0.50), n * 0.5)
+                : mix(vec3(0.48, 0.49, 0.52), vec3(0.35, 0.37, 0.40), n * 0.75);
+            if (is_au) mat_flag = 3.0;
+        } else if (item_id == 56u) { // GOLD_INGOT
+            col = mix(vec3(0.98, 0.80, 0.22), vec3(0.82, 0.58, 0.12), n * 0.5);
+            mat_flag = 3.0;
+        } else if (item_id == 61u) { // DEEP_CRYSTAL shard
+            col = mix(vec3(0.24, 0.92, 1.00), vec3(0.64, 0.98, 1.00), n * 0.6);
+            mat_flag = 2.0;
+        } else if (item_id >= 66u && item_id <= 84u) { // Armor pieces (Leather/Copper/Iron/Gold/Crystal)
+            uint tier_idx = (item_id - 66u) / 4u;
+            vec3 ac = (tier_idx == 0u) ? vec3(0.56, 0.34, 0.18)
+                    : ((tier_idx == 1u) ? vec3(0.84, 0.46, 0.24)
+                    : ((tier_idx == 2u) ? vec3(0.72, 0.75, 0.80)
+                    : ((tier_idx == 3u) ? vec3(0.98, 0.80, 0.22)
+                                        : vec3(0.24, 0.92, 1.00))));
+            col = mix(ac, ac * 0.72, n * 0.55);
+            mat_flag = (tier_idx == 4u) ? 2.0 : ((tier_idx >= 1u) ? 3.0 : 1.0);
+        } else if (item_id == 85u) { // Leather Glider
+            col = mix(vec3(0.62, 0.40, 0.22), vec3(0.42, 0.25, 0.12), n * 0.6);
+        } else if (item_id == 86u) { // Crystal Glider
+            col = mix(vec3(0.24, 0.92, 1.00), vec3(0.68, 0.98, 1.00), n * 0.5);
+            mat_flag = 2.0;
+        } else if (item_id == 87u) { // DEEPSLATE
+            col = mix(vec3(0.26, 0.27, 0.32), vec3(0.18, 0.19, 0.23), n * 0.75);
+        } else if (item_id == 88u) { // DRIPSTONE
+            col = mix(vec3(0.52, 0.47, 0.39), vec3(0.38, 0.33, 0.27), n * 0.7);
+        } else if (item_id == 89u) { // GLOW_MUSHROOM
+            col = mix(vec3(0.27, 0.92, 0.72), vec3(0.14, 0.68, 0.58), n * 0.5);
+            mat_flag = 2.0;
         }
         return vec4(col, mat_flag);
     }
@@ -1461,10 +1574,10 @@ void main() {
                     float tension = mine_held * mine_prog * 0.14;
 
                     bool is_torch = (item_id == 10u);
-                    bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u);
-                    bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u);
-                    bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u);
-                    bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u);
+                    bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u || item_id == 51u || item_id == 57u || item_id == 62u);
+                    bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u || item_id == 52u || item_id == 58u || item_id == 63u);
+                    bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u || item_id == 53u || item_id == 59u || item_id == 64u);
+                    bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u || item_id == 54u || item_id == 60u || item_id == 65u);
                     bool is_food = (item_id == 15u || item_id == 30u || item_id == 32u);
                     bool is_bow = (item_id == 42u);
                     bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
@@ -1707,10 +1820,10 @@ void main() {
                     float bob_y = abs(sin(t_now * 7.8 + 1.57)) * 0.065 * bob_amp + sin(t_now * 2.25 + 0.8) * 0.015 + sway_y * 0.08;
 
                     bool is_torch = (item_id == 10u);
-                    bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u);
-                    bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u);
-                    bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u);
-                    bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u);
+                    bool is_axe = (item_id == 13u || item_id == 16u || item_id == 26u || item_id == 51u || item_id == 57u || item_id == 62u);
+                    bool is_pick = (item_id == 14u || item_id == 17u || item_id == 27u || item_id == 52u || item_id == 58u || item_id == 63u);
+                    bool is_shovel = (item_id == 18u || item_id == 19u || item_id == 28u || item_id == 53u || item_id == 59u || item_id == 64u);
+                    bool is_sword = (item_id == 20u || item_id == 21u || item_id == 29u || item_id == 54u || item_id == 60u || item_id == 65u);
                     bool is_hires = is_torch || is_axe || is_pick || is_shovel || is_sword;
 
                     vec3 ro = vec3(
@@ -1869,7 +1982,7 @@ void main() {
         uint ramp_yaw = (packed >> 3u) & 3u;
         bool ramp_inv = ((packed >> 5u) & 1u) != 0u;
         uint p_state = is_mc_outline ? 0u : ((packed >> 6u) & 3u);
-        uint mat_code = (packed >> 8u) & 15u;
+        uint mat_code = (packed >> 8u) & 31u;
         bool is_invalid_build = (p_state == 2u);
         bool is_highlight_state = (p_state == 1u);
         bool is_ghost_state = (p_state == 3u);

@@ -23,7 +23,6 @@ mod flora_physics;
 mod flora_stream;
 mod gi_sync;
 mod physics;
-mod island_trees;
 mod player;
 mod projectiles;
 mod space_trees;
@@ -113,6 +112,8 @@ pub(crate) struct MirugengApp {
     pub(crate) gi_trees_eye: Option<Vec3>,
     pub(crate) gi_trees_count: usize,
     pub(crate) stream_pending: usize,
+    pub(crate) stream_visible_pending: usize,
+    pub(crate) stream_unseen_pending: usize,
     pub(crate) initial_landscape: Option<BuiltLandscape>,
     pub(crate) last_stats: MeshFrameStats,
     pub(crate) render: Option<RenderState>,
@@ -155,6 +156,7 @@ pub(crate) struct MirugengApp {
     pub(crate) menu_dirty: bool,
     pub(crate) cursor_pos: (f32, f32),
     pub(crate) hovered_menu_idx: Option<usize>,
+    pub(crate) dragging_chunk_dist: bool,
     pub(crate) weather: WeatherSystem,
     pub(crate) audio: audio::AudioSystem,
     pub(crate) prev_in_water: bool,
@@ -207,6 +209,9 @@ pub(crate) struct MirugengApp {
     pub(crate) bow_drawing: bool,
     pub(crate) bow_draw_secs: f32,
     pub(crate) shield_blocking: bool,
+    pub(crate) shield_block_age_s: f32,
+    pub(crate) glider_wear_accum: f32,
+    pub(crate) thermal_fx_cd: f32,
     pub(crate) carve_size_idx: usize,
     pub(crate) carve_sphere_mode: bool,
     pub(crate) mining: mining::MiningState,
@@ -282,6 +287,7 @@ pub(crate) struct MirugengApp {
     pub(crate) auto_exposure_enabled: bool,
     pub(crate) dof_mode: u8,
     pub(crate) camera_feel_enabled: bool,
+    pub(crate) visual_style: u8,
     pub(crate) dof_focus_dist: f32,
     pub(crate) mirror_bounces: u32,
     pub(crate) path_tracing: bool,
@@ -467,6 +473,8 @@ impl MirugengApp {
             gi_trees_eye: None,
             gi_trees_count: usize::MAX,
             stream_pending: 0,
+            stream_visible_pending: 0,
+            stream_unseen_pending: 0,
             initial_landscape: Some(built),
             last_stats: MeshFrameStats::default(),
             render: None,
@@ -508,6 +516,7 @@ impl MirugengApp {
             menu_dirty: true,
             cursor_pos: (0.0, 0.0),
             hovered_menu_idx: None,
+            dragging_chunk_dist: false,
             weather: WeatherSystem::default(),
             audio: audio::AudioSystem::new(),
             prev_in_water: false,
@@ -564,6 +573,9 @@ impl MirugengApp {
             bow_drawing: false,
             bow_draw_secs: 0.0,
             shield_blocking: false,
+            shield_block_age_s: 0.0,
+            glider_wear_accum: 0.0,
+            thermal_fx_cd: 0.0,
             carve_size_idx: crate::mining::SURVIVAL_MAX_CARVE_IDX, // Varsayılan: 0.50 m (Survival max; Creative'de 5.00 m'ye kadar)
             carve_sphere_mode: true, // Varsayılan: Voksel Küre (B ile Küp/Küre geçişi)
             mining: mining::MiningState::default(),
@@ -636,6 +648,7 @@ impl MirugengApp {
             auto_exposure_enabled: true,
             dof_mode: 1,
             camera_feel_enabled: true,
+            visual_style: 0,
             dof_focus_dist: 42.0,
             mirror_bounces: 4,
             path_tracing: false,
@@ -688,7 +701,11 @@ impl MirugengApp {
         app.audio
             .set_volumes(cfg_apply.master_volume, cfg_apply.sfx_volume, cfg_apply.ambience_volume);
         app.lod_quality = cfg_apply.lod_quality;
+        app.render_chunks = cfg_apply.render_chunks;
         app.streamer.set_lod_quality(cfg_apply.lod_quality);
+        if cfg_apply.render_chunks < 256 {
+            app.streamer.set_render_chunks(cfg_apply.render_chunks);
+        }
         app.fsr_mode = cfg_apply.fsr_mode;
         app.shadows_enabled = cfg_apply.shadows_enabled;
         app.gi_quality = cfg_apply.gi_quality;
@@ -698,6 +715,7 @@ impl MirugengApp {
         app.auto_exposure_enabled = cfg_apply.auto_exposure_enabled;
         app.dof_mode = cfg_apply.dof_mode;
         app.camera_feel_enabled = cfg_apply.camera_feel_enabled;
+        app.visual_style = cfg_apply.visual_style.min(1);
         app.cirrus_enabled = cfg_apply.cirrus_enabled;
         app.mirror_bounces = cfg_apply.mirror_bounces;
         app.fog_density_mult = cfg_apply.fog_density_mult;

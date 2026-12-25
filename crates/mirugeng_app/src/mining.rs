@@ -170,6 +170,7 @@ pub fn harvest_class_of(mat: u8) -> HarvestClass {
             | material::RED_SANDSTONE
             | material::PACKED_ICE
             | material::COAL_ORE
+            | material::DRIPSTONE
     ) {
         HarvestClass::SoftRock
     } else if material::is_leaves(mat)
@@ -180,6 +181,7 @@ pub fn harvest_class_of(mat: u8) -> HarvestClass {
                 | material::PURPLE_FLOWER
                 | material::REED_LILY
                 | material::MUSHROOM_CAP
+                | material::GLOW_MUSHROOM
                 | material::CACTUS
         )
     {
@@ -656,6 +658,7 @@ pub fn is_pickaxe_material(mat: u8) -> bool {
             | material::GOLD_ORE
             | material::CRYSTAL_ORE
             | material::DEEPSLATE
+            | material::DRIPSTONE
     )
 }
 

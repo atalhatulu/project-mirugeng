@@ -27,7 +27,7 @@ pub struct Recipe {
 // 22=Campfire 23=Coal 24=IronOre 25=IronIngot 26=IronAxe 27=IronPickaxe 28=IronShovel 29=IronSword 30=CookedFood
 // 31=WaterBucket 32=RawMeat 33=Bed 34=Door 35=Furnace 36=Fiber 37=Seeds 38=Petal 39=Stick 40=Leather 41=Wool 42=Bow 43=Arrow
 // 44=Chest 45=Workbench 46=Bandage 47=LeatherVest 48=Shield
-pub const RECIPES: [Recipe; 48] = [
+pub const RECIPES: [Recipe; 76] = [
     Recipe {
         name: "AHSAP BALTA",
         output: crate::catalog::ITEM_WOOD_AXE,
@@ -421,6 +421,259 @@ pub const RECIPES: [Recipe; 48] = [
         requires_campfire: false,
         inputs: &[(2, 5), (1, 2)],
     },
+    Recipe {
+        name: "DERI KASK",
+        output: crate::catalog::ITEM_LEATHER_HELMET,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_LEATHER, 4)],
+    },
+    Recipe {
+        name: "DERI PANTOLON",
+        output: crate::catalog::ITEM_LEATHER_LEGGINGS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_LEATHER, 6)],
+    },
+    Recipe {
+        name: "DERI BOT",
+        output: crate::catalog::ITEM_LEATHER_BOOTS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_LEATHER, 4)],
+    },
+    Recipe {
+        name: "BAKIR KASK",
+        output: crate::catalog::ITEM_COPPER_HELMET,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_COPPER_INGOT, 4)],
+    },
+    Recipe {
+        name: "BAKIR GOGUSLUK",
+        output: crate::catalog::ITEM_COPPER_CHESTPLATE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_COPPER_INGOT, 7)],
+    },
+    Recipe {
+        name: "BAKIR PANTOLON",
+        output: crate::catalog::ITEM_COPPER_LEGGINGS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_COPPER_INGOT, 6)],
+    },
+    Recipe {
+        name: "BAKIR BOT",
+        output: crate::catalog::ITEM_COPPER_BOOTS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_COPPER_INGOT, 4)],
+    },
+    Recipe {
+        name: "DEMIR KASK",
+        output: crate::catalog::ITEM_IRON_HELMET,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_IRON_INGOT, 4)],
+    },
+    Recipe {
+        name: "DEMIR GOGUSLUK",
+        output: crate::catalog::ITEM_IRON_CHESTPLATE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_IRON_INGOT, 7)],
+    },
+    Recipe {
+        name: "DEMIR PANTOLON",
+        output: crate::catalog::ITEM_IRON_LEGGINGS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_IRON_INGOT, 6)],
+    },
+    Recipe {
+        name: "DEMIR BOT",
+        output: crate::catalog::ITEM_IRON_BOOTS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_IRON_INGOT, 4)],
+    },
+    Recipe {
+        name: "ALTIN KASK",
+        output: crate::catalog::ITEM_GOLD_HELMET,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_GOLD_INGOT, 4)],
+    },
+    Recipe {
+        name: "ALTIN GOGUSLUK",
+        output: crate::catalog::ITEM_GOLD_CHESTPLATE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_GOLD_INGOT, 7)],
+    },
+    Recipe {
+        name: "ALTIN PANTOLON",
+        output: crate::catalog::ITEM_GOLD_LEGGINGS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_GOLD_INGOT, 6)],
+    },
+    Recipe {
+        name: "ALTIN BOT",
+        output: crate::catalog::ITEM_GOLD_BOOTS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_GOLD_INGOT, 4)],
+    },
+    Recipe {
+        name: "KRISTAL KASK",
+        output: crate::catalog::ITEM_CRYSTAL_HELMET,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_CRYSTAL_SHARD, 4)],
+    },
+    Recipe {
+        name: "KRISTAL GOGUSLUK",
+        output: crate::catalog::ITEM_CRYSTAL_CHESTPLATE,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_CRYSTAL_SHARD, 7)],
+    },
+    Recipe {
+        name: "KRISTAL PANTOLON",
+        output: crate::catalog::ITEM_CRYSTAL_LEGGINGS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_CRYSTAL_SHARD, 6)],
+    },
+    Recipe {
+        name: "KRISTAL BOT",
+        output: crate::catalog::ITEM_CRYSTAL_BOOTS,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[(crate::catalog::ITEM_CRYSTAL_SHARD, 4)],
+    },
+    Recipe {
+        name: "DERI KANAT",
+        output: crate::catalog::ITEM_LEATHER_GLIDER,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_LEATHER, 6),
+            (crate::catalog::ITEM_STICK, 4),
+            (crate::catalog::ITEM_FIBER, 4),
+        ],
+    },
+    Recipe {
+        name: "KRISTAL KANAT",
+        output: crate::catalog::ITEM_CRYSTAL_GLIDER,
+        output_count: 1,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_LEATHER_GLIDER, 1),
+            (crate::catalog::ITEM_CRYSTAL_SHARD, 4),
+            (crate::catalog::ITEM_GOLD_INGOT, 2),
+        ],
+    },
+    Recipe {
+        name: "PARLAK MESALE",
+        output: 10,
+        output_count: 2,
+        category: RecipeCategory::Survival,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK, 1),
+            (crate::catalog::ITEM_STICK, 1),
+        ],
+    },
+    Recipe {
+        name: "SARKIT OKU",
+        output: crate::catalog::ITEM_ARROW,
+        output_count: 6,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_DRIPSTONE_BLOCK, 1),
+            (crate::catalog::ITEM_STICK, 2),
+        ],
+    },
+    Recipe {
+        name: "ATES OKU",
+        output: crate::catalog::ITEM_FIRE_ARROW,
+        output_count: 4,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_ARROW, 4),
+            (crate::catalog::ITEM_COAL, 1),
+        ],
+    },
+    Recipe {
+        name: "KRISTAL OK",
+        output: crate::catalog::ITEM_CRYSTAL_ARROW,
+        output_count: 4,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_ARROW, 4),
+            (crate::catalog::ITEM_CRYSTAL_SHARD, 1),
+        ],
+    },
+    Recipe {
+        name: "MAGARA YEMEGI",
+        output: crate::catalog::ITEM_COOKED_FOOD,
+        output_count: 3,
+        category: RecipeCategory::Survival,
+        requires_campfire: true,
+        inputs: &[
+            (crate::catalog::ITEM_RAW_MEAT, 1),
+            (crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK, 1),
+        ],
+    },
+    Recipe {
+        name: "KRISTAL BANDAJ",
+        output: crate::catalog::ITEM_BANDAGE,
+        output_count: 2,
+        category: RecipeCategory::Survival,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_BERRY, 2),
+            (crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK, 1),
+        ],
+    },
+    Recipe {
+        name: "BAKIR OK",
+        output: crate::catalog::ITEM_ARROW,
+        output_count: 12,
+        category: RecipeCategory::Tools,
+        requires_campfire: false,
+        inputs: &[
+            (crate::catalog::ITEM_COPPER_INGOT, 1),
+            (crate::catalog::ITEM_STICK, 2),
+        ],
+    },
 ];
 
 /// Verilen tarif indeksinin Survival modda calisma masasi (`ITEM_WORKBENCH`) gerektirip gerektirmedigini doner.
@@ -448,6 +701,23 @@ pub fn recipe_requires_workbench(recipe_idx: usize) -> bool {
             | crate::catalog::ITEM_CRYSTAL_SWORD
             | crate::catalog::ITEM_WATER_BUCKET
             | crate::catalog::ITEM_LEATHER_VEST
+            | crate::catalog::ITEM_COPPER_HELMET
+            | crate::catalog::ITEM_COPPER_CHESTPLATE
+            | crate::catalog::ITEM_COPPER_LEGGINGS
+            | crate::catalog::ITEM_COPPER_BOOTS
+            | crate::catalog::ITEM_IRON_HELMET
+            | crate::catalog::ITEM_IRON_CHESTPLATE
+            | crate::catalog::ITEM_IRON_LEGGINGS
+            | crate::catalog::ITEM_IRON_BOOTS
+            | crate::catalog::ITEM_GOLD_HELMET
+            | crate::catalog::ITEM_GOLD_CHESTPLATE
+            | crate::catalog::ITEM_GOLD_LEGGINGS
+            | crate::catalog::ITEM_GOLD_BOOTS
+            | crate::catalog::ITEM_CRYSTAL_HELMET
+            | crate::catalog::ITEM_CRYSTAL_CHESTPLATE
+            | crate::catalog::ITEM_CRYSTAL_LEGGINGS
+            | crate::catalog::ITEM_CRYSTAL_BOOTS
+            | crate::catalog::ITEM_CRYSTAL_GLIDER
     )
 }
 
@@ -963,5 +1233,96 @@ mod tests {
         assert!(!is_recipe_discovered(&inv, leather_vest_r));
         inv.discover_item(crate::catalog::ITEM_FIBER);
         assert!(is_recipe_discovered(&inv, leather_vest_r));
+    }
+
+    #[test]
+    fn test_cave_block_recipes_craft_and_consume() {
+        assert_eq!(RECIPES.len(), 76);
+        assert_eq!(RECIPES[69].name, "PARLAK MESALE");
+        assert_eq!(RECIPES[70].name, "SARKIT OKU");
+
+        // PARLAK MESALE: GlowMushroom x1 + Stick x1 -> Torch(10) x2
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK, 1);
+        inv.add_item(crate::catalog::ITEM_STICK, 1);
+        assert!(inv.can_craft(69));
+        assert!(inv.craft_once(69));
+        assert_eq!(inv.count_item(10), 2);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 0);
+
+        // SARKIT OKU: Dripstone x1 + Stick x2 -> Arrow x6
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_DRIPSTONE_BLOCK, 1);
+        inv.add_item(crate::catalog::ITEM_STICK, 2);
+        assert!(inv.can_craft(70));
+        assert!(inv.craft_once(70));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_ARROW), 6);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_DRIPSTONE_BLOCK), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 0);
+    }
+
+    #[test]
+    fn test_fire_and_crystal_arrow_recipes_craft_and_consume() {
+        assert_eq!(RECIPES[71].name, "ATES OKU");
+        assert_eq!(RECIPES[72].name, "KRISTAL OK");
+
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_ARROW, 4);
+        inv.add_item(crate::catalog::ITEM_COAL, 1);
+        assert!(inv.can_craft(71));
+        assert!(inv.craft_once(71));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_FIRE_ARROW), 4);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_ARROW), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_COAL), 0);
+
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_ARROW, 4);
+        inv.add_item(crate::catalog::ITEM_CRYSTAL_SHARD, 1);
+        assert!(inv.can_craft(72));
+        assert!(inv.craft_once(72));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_CRYSTAL_ARROW), 4);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_ARROW), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_CRYSTAL_SHARD), 0);
+    }
+
+    #[test]
+    fn test_survival_and_cave_extra_recipes_craft_and_consume() {
+        assert_eq!(RECIPES[73].name, "MAGARA YEMEGI");
+        assert!(RECIPES[73].requires_campfire);
+        assert_eq!(RECIPES[74].name, "KRISTAL BANDAJ");
+        assert!(!RECIPES[74].requires_campfire);
+        assert_eq!(RECIPES[75].name, "BAKIR OK");
+        assert!(!RECIPES[75].requires_campfire);
+
+        // MAGARA YEMEGI: RawMeat x1 + GlowMushroom x1 -> CookedFood x3
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_RAW_MEAT, 1);
+        inv.add_item(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK, 1);
+        assert!(inv.can_craft(73));
+        assert!(inv.craft_once(73));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_COOKED_FOOD), 3);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_RAW_MEAT), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK), 0);
+
+        // KRISTAL BANDAJ: Berry x2 + GlowMushroom x1 -> Bandage x2
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_BERRY, 2);
+        inv.add_item(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK, 1);
+        assert!(inv.can_craft(74));
+        assert!(inv.craft_once(74));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_BANDAGE), 2);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_BERRY), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK), 0);
+
+        // BAKIR OK: CopperIngot x1 + Stick x2 -> Arrow x12
+        let mut inv = InventoryState::empty();
+        inv.add_item(crate::catalog::ITEM_COPPER_INGOT, 1);
+        inv.add_item(crate::catalog::ITEM_STICK, 2);
+        assert!(inv.can_craft(75));
+        assert!(inv.craft_once(75));
+        assert_eq!(inv.count_item(crate::catalog::ITEM_ARROW), 12);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_COPPER_INGOT), 0);
+        assert_eq!(inv.count_item(crate::catalog::ITEM_STICK), 0);
     }
 }

@@ -20,9 +20,22 @@ pub(super) struct AmbienceState {
     pub(super) rain_target: f32,
     pub(super) underwater_target: f32,
     pub(super) altitude_target: f32,
+    pub(super) cave_target: f32,
+    pub(super) outdoor_target: f32,
+    pub(super) glide_wind_target: f32,
+    pub(super) forest_bird_target: f32,
     wind_cur: f32,
     rain_cur: f32,
     underwater_cur: f32,
+    cave_cur: f32,
+    outdoor_cur: f32,
+    glide_wind_cur: f32,
+    forest_bird_cur: f32,
+    bird_env: f32,
+    bird_phase: f32,
+    bird_freq: f32,
+    bird_pan: f32,
+    glide_lp: f32,
     rng: u64,
     wind_lp1: f32,
     wind_lp2: f32,
@@ -36,6 +49,12 @@ pub(super) struct AmbienceState {
     uw_bubble_env: f32,
     uw_bubble_phase: f32,
     uw_bubble_freq: f32,
+    cave_phase1: f32,
+    cave_phase2: f32,
+    cave_drip_env: f32,
+    cave_drip_phase: f32,
+    cave_drip_freq: f32,
+    cave_drip_pan: f32,
     drop_env: f32,
     drop_phase: f32,
     drop_freq: f32,
@@ -48,9 +67,22 @@ impl AmbienceState {
             rain_target: 0.0,
             underwater_target: 0.0,
             altitude_target: 68.0,
+            cave_target: 0.0,
+            outdoor_target: 1.0,
+            glide_wind_target: 0.0,
+            forest_bird_target: 0.0,
             wind_cur: 0.0,
             rain_cur: 0.0,
             underwater_cur: 0.0,
+            cave_cur: 0.0,
+            outdoor_cur: 1.0,
+            glide_wind_cur: 0.0,
+            forest_bird_cur: 0.0,
+            bird_env: 0.0,
+            bird_phase: 0.0,
+            bird_freq: 2800.0,
+            bird_pan: 0.0,
+            glide_lp: 0.0,
             rng: 0x5EED_A0D1_0F01_1234,
             wind_lp1: 0.0,
             wind_lp2: 0.0,
@@ -64,6 +96,12 @@ impl AmbienceState {
             uw_bubble_env: 0.0,
             uw_bubble_phase: 0.0,
             uw_bubble_freq: 180.0,
+            cave_phase1: 0.0,
+            cave_phase2: 0.5,
+            cave_drip_env: 0.0,
+            cave_drip_phase: 0.0,
+            cave_drip_freq: 1200.0,
+            cave_drip_pan: 0.5,
             drop_env: 0.0,
             drop_phase: 0.0,
             drop_freq: 900.0,
@@ -85,6 +123,13 @@ impl AmbienceState {
         self.wind_cur += (self.wind_target - self.wind_cur) * smooth;
         self.rain_cur += (self.rain_target - self.rain_cur) * smooth;
         self.underwater_cur += (self.underwater_target - self.underwater_cur) * (smooth * 2.5);
+        self.cave_cur += (self.cave_target - self.cave_cur) * smooth;
+        self.outdoor_cur += (self.outdoor_target - self.outdoor_cur) * smooth;
+        let glide_smooth = (inv_sr * 6.0).min(0.08);
+        self.glide_wind_cur += (self.glide_wind_target - self.glide_wind_cur) * glide_smooth;
+        self.forest_bird_cur += (self.forest_bird_target - self.forest_bird_cur) * smooth;
+        let cave_atten = 1.0 - self.cave_cur * 0.85;
+        let outdoor_atten = self.outdoor_cur.clamp(0.28, 1.0);
 
         let w1 = self.next_white();
         let w2 = self.next_white();
@@ -102,8 +147,10 @@ impl AmbienceState {
         let wc = wind_cut.clamp(0.005, 0.35);
         self.wind_lp1 += (w1 - self.wind_lp1) * wc;
         self.wind_lp2 += (self.wind_lp1 - self.wind_lp2) * (wc * 0.75);
-        let base_wind_gain =
-            (0.035 + self.wind_cur * 0.16 + alt_boost * 0.08) * (1.0 - self.underwater_cur * 0.85);
+        let base_wind_gain = (0.035 + self.wind_cur * 0.16 + alt_boost * 0.08)
+            * (1.0 - self.underwater_cur * 0.85)
+            * cave_atten
+            * outdoor_atten;
         let wind_l = self.wind_lp2 * base_wind_gain * (0.72 + 0.56 * swell_l);
         let wind_r = (self.wind_lp2 * 0.82 + self.wind_lp1 * 0.18)
             * base_wind_gain
@@ -127,9 +174,14 @@ impl AmbienceState {
             drop_s = self.drop_phase.sin() * self.drop_env;
             self.drop_env *= 1.0 - (48.0 * inv_sr).min(0.2);
         }
-        let rain_gain = self.rain_cur * 0.22 * (1.0 - self.underwater_cur * 0.88);
-        let rain_l = (self.rain_lp * rain_gain) + drop_s;
-        let rain_r = (self.rain_lp * rain_gain * 0.92) + drop_s * 0.8;
+        let rain_gain = self.rain_cur
+            * 0.22
+            * (1.0 - self.underwater_cur * 0.88)
+            * cave_atten
+            * outdoor_atten;
+        let drop_out = drop_s * outdoor_atten;
+        let rain_l = (self.rain_lp * rain_gain) + drop_out;
+        let rain_r = (self.rain_lp * rain_gain * 0.92) + drop_out * 0.8;
 
         // Su altı: modüle olan iki yakın alt-frekans + seyrek düşük frekanslı akıntı kabarcığı
         let uw_s = if self.underwater_cur > 0.005 {
@@ -161,7 +213,83 @@ impl AmbienceState {
             0.0
         };
 
-        (wind_l + rain_l + uw_s, wind_r + rain_r + uw_s)
+        // Mağara ambiyansı: derin yankılı uğultu + seyrek stereo damla sesi
+        let (cave_l, cave_r) = if self.cave_cur > 0.005 && self.underwater_cur < 0.8 {
+            let f1 = 42.0 + self.wind_lfo1.sin() * 2.0;
+            let f2 = 63.0 + self.wind_lfo2.cos() * 2.5;
+            self.cave_phase1 = (self.cave_phase1 + f1 * inv_sr * TAU) % TAU;
+            self.cave_phase2 = (self.cave_phase2 + f2 * inv_sr * TAU) % TAU;
+            let rumble = (self.cave_phase1.sin() * 0.6 + self.cave_phase2.sin() * 0.4)
+                * 0.018
+                * self.cave_cur;
+            if self.cave_drip_env < 0.0005 {
+                let roll = self.next_white() * 0.5 + 0.5;
+                if roll < 0.55 * self.cave_cur * inv_sr {
+                    self.cave_drip_env = 0.042 * self.cave_cur;
+                    self.cave_drip_freq = 950.0 + (self.next_white() * 0.5 + 0.5) * 900.0;
+                    self.cave_drip_phase = 0.0;
+                    self.cave_drip_pan = (self.next_white() * 0.5 + 0.5).clamp(0.15, 0.85);
+                }
+            }
+            let mut drip = 0.0;
+            if self.cave_drip_env > 0.0004 {
+                self.cave_drip_freq += 420.0 * inv_sr;
+                self.cave_drip_phase = (self.cave_drip_phase + self.cave_drip_freq * inv_sr * TAU) % TAU;
+                drip = self.cave_drip_phase.sin() * self.cave_drip_env;
+                self.cave_drip_env *= 1.0 - (14.0 * inv_sr).min(0.15);
+            }
+            let pan_l = (1.0 - self.cave_drip_pan) * 0.85 + 0.15;
+            let pan_r = self.cave_drip_pan * 0.85 + 0.15;
+            (rumble + drip * pan_l, rumble + drip * pan_r)
+        } else {
+            (0.0, 0.0)
+        };
+
+        // Süzülme rüzgarı: hıza göre kesim frekansı 450..1400 Hz arasında ölçeklenen hava akışı
+        let (glide_l, glide_r) = if self.glide_wind_cur > 0.005 {
+            let cut_hz = 450.0 + self.glide_wind_cur * 950.0;
+            let gc = (cut_hz * inv_sr * TAU).clamp(0.02, 0.45);
+            self.glide_lp += (w2 - self.glide_lp) * gc;
+            let g_gain = 0.24 * self.glide_wind_cur * (1.0 - self.underwater_cur * 0.9);
+            (
+                self.glide_lp * g_gain * (0.80 + 0.28 * swell_l),
+                self.glide_lp * g_gain * (0.80 + 0.28 * swell_r),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+
+        // Orman/çayır kuş cıvıltısı: gündüz, açık havada, yağmur ve su dışında seyrek stereo cıvıltı
+        let bird_atten = cave_atten
+            * outdoor_atten
+            * (1.0 - self.underwater_cur).max(0.0)
+            * (1.0 - self.rain_cur * 0.85).max(0.0);
+        if self.forest_bird_cur > 0.05 && bird_atten > 0.05 && self.bird_env < 0.0005 {
+            let roll = self.next_white() * 0.5 + 0.5;
+            if roll < 0.28 * self.forest_bird_cur * inv_sr {
+                let u = self.next_white() * 0.5 + 0.5;
+                self.bird_env = 0.032 * self.forest_bird_cur;
+                self.bird_freq = 2400.0 + u * 1400.0;
+                self.bird_phase = 0.0;
+                self.bird_pan = self.next_white() * 0.65;
+            }
+        }
+        let (bird_l, bird_r) = if self.bird_env > 0.0003 {
+            let f = self.bird_freq * (1.0 + 0.14 * (self.bird_env * 28.0).sin());
+            self.bird_phase = (self.bird_phase + f * inv_sr * TAU) % TAU;
+            let chirp = self.bird_phase.sin() * self.bird_env * bird_atten;
+            self.bird_env *= 1.0 - (14.0 * inv_sr).min(0.15);
+            let pan_l = (0.5 - self.bird_pan * 0.5).clamp(0.0, 1.0);
+            let pan_r = (0.5 + self.bird_pan * 0.5).clamp(0.0, 1.0);
+            (chirp * pan_l, chirp * pan_r)
+        } else {
+            (0.0, 0.0)
+        };
+
+        (
+            wind_l + rain_l + uw_s + cave_l + glide_l + bird_l,
+            wind_r + rain_r + uw_s + cave_r + glide_r + bird_r,
+        )
     }
 }
 

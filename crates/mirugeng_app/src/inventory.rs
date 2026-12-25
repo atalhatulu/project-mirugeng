@@ -7,7 +7,10 @@ use mirugeng_render::hud::{
 };
 use mirugeng_voxel::material;
 
-use crate::catalog::{draw_item_icon, CatalogCategory, CatalogKind, ItemRole, CATALOG_ITEMS};
+use crate::catalog::{
+    armor_info_for_item, draw_item_icon, ArmorSlot, ArmorTier, CatalogCategory, CatalogKind,
+    ItemRole, CATALOG_ITEMS,
+};
 use crate::ui_menu::{HUD_BADGE_GREEN, HUD_TAB_AMBER};
 
 pub const INV_HOTBAR_SLOTS: usize = 9;
@@ -32,20 +35,33 @@ pub const BANDAGE_HEAL_HP: f32 = 25.0;
 /// Deri yelek (`ITEM_LEATHER_VEST`) takiliyken alinan hasar azaltma orani (`%30`).
 pub const LEATHER_VEST_DAMAGE_REDUCTION: f32 = 0.30;
 /// Deri yelek (`ITEM_LEATHER_VEST`) takiliyken tasima kapasitesi carpani (`%140`).
+#[allow(dead_code)]
 pub const LEATHER_VEST_CARRY_BONUS: f32 = 1.40;
 
 pub fn is_bandage_item(item: usize) -> bool {
     item == crate::catalog::ITEM_BANDAGE
 }
 
+#[allow(dead_code)]
 pub fn is_leather_vest_item(item: usize) -> bool {
     item == crate::catalog::ITEM_LEATHER_VEST
+}
+
+pub const ARMOR_SLOTS: usize = 5;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ArmorStats {
+    pub damage_reduction: f32,
+    pub carry_bonus_mult: f32,
+    pub cold_insulation_c: i32,
+    pub speed_bonus_mult: f32,
 }
 
 pub fn inventory_has_item(inv: &InventoryState, item: usize) -> bool {
     inv.count_item(item) > 0
 }
 
+#[allow(dead_code)]
 pub fn damage_reduction_ratio(vest_equipped: bool) -> f32 {
     if vest_equipped {
         LEATHER_VEST_DAMAGE_REDUCTION
@@ -56,6 +72,11 @@ pub fn damage_reduction_ratio(vest_equipped: bool) -> f32 {
 
 /// Eşya mikro-voksel tabanlı inşa bloğu mu (hotbar'da ham voksel `12.2K` formatında gösterilir)?
 pub fn is_voxel_block_item(item_idx: usize) -> bool {
+    if let Some(entry) = CATALOG_ITEMS.get(item_idx) {
+        if matches!(entry.role, ItemRole::Armor(_, _) | ItemRole::LeatherVest) {
+            return false;
+        }
+    }
     if matches!(
         item_idx,
         crate::catalog::ITEM_CAMPFIRE
@@ -310,6 +331,10 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
         ItemRole::Bow => return 2.2,
         ItemRole::Bandage => return 0.1,
         ItemRole::LeatherVest => return 1.8,
+        ItemRole::Armor(_, ArmorTier::Leather) => return 1.8,
+        ItemRole::Armor(_, ArmorTier::Copper | ArmorTier::Iron) => return 3.2,
+        ItemRole::Armor(_, ArmorTier::Gold) => return 3.8,
+        ItemRole::Armor(_, ArmorTier::Crystal) => return 2.8,
         ItemRole::Shield => return 2.4,
         ItemRole::Standard => {
             if item_idx == crate::catalog::ITEM_BED {
@@ -333,6 +358,8 @@ pub fn unit_mass_kg(item_idx: usize) -> f32 {
                     | crate::catalog::ITEM_LEATHER
                     | crate::catalog::ITEM_WOOL
                     | crate::catalog::ITEM_ARROW
+                    | crate::catalog::ITEM_FIRE_ARROW
+                    | crate::catalog::ITEM_CRYSTAL_ARROW
             ) {
                 return 0.2;
             }
@@ -382,6 +409,7 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
             | ItemRole::WaterBucket
             | ItemRole::Bow
             | ItemRole::LeatherVest
+            | ItemRole::Armor(_, _)
             | ItemRole::Shield => return 1,
             ItemRole::Standard => {
                 if matches!(
@@ -400,6 +428,8 @@ pub fn max_stack_for(item_idx: usize) -> u32 {
                             | crate::catalog::ITEM_LEATHER
                             | crate::catalog::ITEM_WOOL
                             | crate::catalog::ITEM_ARROW
+                            | crate::catalog::ITEM_FIRE_ARROW
+                            | crate::catalog::ITEM_CRYSTAL_ARROW
                     )
                 {
                     return 64;
@@ -468,6 +498,11 @@ pub fn material_for_item(item_idx: usize) -> u8 {
         ItemRole::Bow => return material::WOOD,
         ItemRole::Bandage => return material::SNOW,
         ItemRole::LeatherVest | ItemRole::Shield => return material::WOOD,
+        ItemRole::Armor(_, ArmorTier::Leather) => return material::WOOD,
+        ItemRole::Armor(_, ArmorTier::Copper) => return material::COPPER_ORE,
+        ItemRole::Armor(_, ArmorTier::Iron) => return material::IRON_ORE,
+        ItemRole::Armor(_, ArmorTier::Gold) => return material::GOLD_ORE,
+        ItemRole::Armor(_, ArmorTier::Crystal) => return material::CRYSTAL_ORE,
         ItemRole::Standard => {
             if matches!(
                 item_idx,
@@ -480,6 +515,12 @@ pub fn material_for_item(item_idx: usize) -> u8 {
             }
             if item_idx == crate::catalog::ITEM_FURNACE {
                 return material::STONE;
+            }
+            if item_idx == crate::catalog::ITEM_FIRE_ARROW {
+                return material::CAMPFIRE_EMBER;
+            }
+            if item_idx == crate::catalog::ITEM_CRYSTAL_ARROW {
+                return material::CRYSTAL_ORE;
             }
         }
     }
@@ -513,7 +554,9 @@ pub fn item_for_material(mat: u8) -> Option<usize> {
         material::COPPER_ORE => Some(crate::catalog::ITEM_COPPER_ORE),
         material::GOLD_ORE => Some(crate::catalog::ITEM_GOLD_ORE),
         material::CRYSTAL_ORE => Some(crate::catalog::ITEM_CRYSTAL_SHARD),
-        material::DEEPSLATE => find_block(material::BASALT),
+        material::DEEPSLATE => Some(crate::catalog::ITEM_DEEPSLATE_BLOCK),
+        material::DRIPSTONE => Some(crate::catalog::ITEM_DRIPSTONE_BLOCK),
+        material::GLOW_MUSHROOM => Some(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK),
         material::RED_FLOWER | material::YELLOW_FLOWER | material::PURPLE_FLOWER => {
             Some(crate::catalog::ITEM_BERRY)
         }
@@ -606,8 +649,10 @@ pub struct InventoryState {
     pub voxel_remainder: [u16; CATALOG_ITEMS.len()],
     /// Sol el (offhand) slotu.
     pub offhand: Option<ItemStack>,
-    /// Keşfedilmiş eşya bitmask'ı (0..64 eşya ID'leri).
-    pub discovered_items: u64,
+    /// 4 zırh slotu: Baş, Gövde, Bacak, Bot.
+    pub armor: [Option<ItemStack>; ARMOR_SLOTS],
+    /// Keşfedilmiş eşya bitmask'ı (0..128 eşya ID'leri).
+    pub discovered_items: u128,
 }
 
 impl Default for InventoryState {
@@ -639,22 +684,200 @@ impl InventoryState {
             cursor_stack: None,
             voxel_remainder: [0; CATALOG_ITEMS.len()],
             offhand: None,
+            armor: [None; ARMOR_SLOTS],
             discovered_items: 0,
         }
     }
 
     pub fn discover_item(&mut self, item: usize) {
-        if item < 64 {
-            self.discovered_items |= 1u64 << item;
+        if item < 128 {
+            self.discovered_items |= 1u128 << item;
         }
     }
 
     pub fn is_item_discovered(&self, item: usize) -> bool {
-        if item < 64 {
-            (self.discovered_items & (1u64 << item)) != 0
+        if item < 128 {
+            (self.discovered_items & (1u128 << item)) != 0
         } else {
             false
         }
+    }
+
+    pub fn repair_slot_item(&mut self, slot: usize, fraction: f32) -> bool {
+        let Some(st) = self.slots.get_mut(slot).and_then(|s| s.as_mut()) else {
+            return false;
+        };
+        let Some(entry) = CATALOG_ITEMS.get(st.item) else {
+            return false;
+        };
+        let max_d = crate::catalog::max_durability_for(entry.role);
+        if max_d == 0 || st.durability >= max_d {
+            return false;
+        }
+        let restore = (max_d as f32 * fraction.clamp(0.05, 1.0)).round() as u16;
+        st.durability = st.durability.saturating_add(restore).min(max_d);
+        true
+    }
+
+    pub fn total_carry_kg(&self) -> f32 {
+        self.slots.iter().flatten().map(|st| slot_mass_kg(*st)).sum()
+    }
+
+    pub fn carry_speed_penalty(&self, legacy_vest_equipped: bool) -> f32 {
+        let total = self.total_carry_kg();
+        let max_kg = crate::gameplay_hud::BASE_HUD_CARRY_KG
+            * self.armor_stats(legacy_vest_equipped).carry_bonus_mult;
+        if total <= max_kg {
+            1.0
+        } else {
+            let t = ((total - max_kg) / (0.5 * max_kg)).clamp(0.0, 1.0);
+            (1.0 - 0.22 * t).clamp(0.78, 1.0)
+        }
+    }
+
+    pub fn armor_stats(&self, legacy_vest_equipped: bool) -> ArmorStats {
+        let mut dr = 0.0f32;
+        let mut carry_mult = 1.0f32;
+        let mut warmth = 0i32;
+        let mut speed_mult = 1.0f32;
+
+        let slot_weight = |slot: ArmorSlot| match slot {
+            ArmorSlot::Head => 0.22,
+            ArmorSlot::Chest => 0.36,
+            ArmorSlot::Legs => 0.26,
+            ArmorSlot::Boots => 0.16,
+            ArmorSlot::Back => 0.0,
+        };
+        let tier_full_dr = |tier: ArmorTier| match tier {
+            ArmorTier::Leather => 0.36,
+            ArmorTier::Copper => 0.48,
+            ArmorTier::Iron => 0.60,
+            ArmorTier::Gold => 0.64,
+            ArmorTier::Crystal => 0.76,
+        };
+
+        let mut has_chest = false;
+        let mut has_boots = false;
+        for st in self.armor.iter().flatten() {
+            if let Some((slot, tier)) = armor_info_for_item(st.item) {
+                if slot == ArmorSlot::Back {
+                    if tier == ArmorTier::Crystal {
+                        warmth += 2;
+                    }
+                    continue;
+                }
+                dr += tier_full_dr(tier) * slot_weight(slot);
+                warmth += match tier {
+                    ArmorTier::Leather => 3,
+                    ArmorTier::Crystal => 2,
+                    ArmorTier::Copper | ArmorTier::Iron | ArmorTier::Gold => 1,
+                };
+                if slot == ArmorSlot::Chest {
+                    has_chest = true;
+                    if tier == ArmorTier::Leather {
+                        carry_mult += 0.40;
+                    }
+                }
+                if slot == ArmorSlot::Boots {
+                    has_boots = true;
+                    speed_mult += match tier {
+                        ArmorTier::Leather => 0.05,
+                        ArmorTier::Copper => 0.06,
+                        ArmorTier::Iron => 0.07,
+                        ArmorTier::Gold => 0.10,
+                        ArmorTier::Crystal => 0.12,
+                    };
+                }
+            }
+        }
+        if !has_chest && legacy_vest_equipped {
+            dr += LEATHER_VEST_DAMAGE_REDUCTION;
+            carry_mult += 0.40;
+            warmth += 4;
+        }
+        if has_boots {
+            carry_mult += 0.10;
+        }
+        ArmorStats {
+            damage_reduction: dr.clamp(0.0, 0.78),
+            carry_bonus_mult: carry_mult,
+            cold_insulation_c: warmth,
+            speed_bonus_mult: speed_mult,
+        }
+    }
+
+    pub fn equip_armor_from_slot(&mut self, slot: usize) -> Option<(usize, ArmorSlot)> {
+        let st = self.slots.get(slot).copied().flatten()?;
+        let (armor_slot, _) = armor_info_for_item(st.item)?;
+        let idx = armor_slot as usize;
+        let prev = self.armor[idx];
+        self.armor[idx] = Some(ItemStack { count: 1, ..st });
+        self.slots[slot] = if st.count > 1 {
+            Some(ItemStack {
+                count: st.count - 1,
+                ..st
+            })
+        } else {
+            prev
+        };
+        Some((st.item, armor_slot))
+    }
+
+    pub fn equipped_glider_tier(&self) -> Option<ArmorTier> {
+        let st = self.armor.get(ArmorSlot::Back as usize).copied().flatten()?;
+        match armor_info_for_item(st.item) {
+            Some((ArmorSlot::Back, tier)) => Some(tier),
+            _ => None,
+        }
+    }
+
+    pub fn wear_equipped_glider(&mut self, amount: u16) -> Option<usize> {
+        if amount == 0 {
+            return None;
+        }
+        let slot = self.armor.get_mut(ArmorSlot::Back as usize)?;
+        let st = slot.as_mut()?;
+        let max_d = crate::catalog::max_durability_for(
+            CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)].role,
+        );
+        if max_d == 0 || st.durability == 0 {
+            return None;
+        }
+        st.durability = st.durability.saturating_sub(amount);
+        if st.durability == 0 {
+            let broken = st.item;
+            *slot = None;
+            Some(broken)
+        } else {
+            None
+        }
+    }
+
+    pub fn wear_equipped_armor(&mut self, amount: u16) -> Vec<usize> {
+        let mut broken = Vec::new();
+        if amount == 0 {
+            return broken;
+        }
+        for (i, slot) in self.armor.iter_mut().enumerate() {
+            if i == ArmorSlot::Back as usize {
+                continue;
+            }
+            let Some(st) = slot.as_mut() else {
+                continue;
+            };
+            let max_d = crate::catalog::max_durability_for(
+                CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)].role,
+            );
+            if max_d == 0 || st.durability == 0 {
+                continue;
+            }
+            st.durability = st.durability.saturating_sub(amount);
+            if st.durability == 0 {
+                broken.push(st.item);
+                *slot = None;
+            }
+        }
+        broken
     }
 
     pub fn offhand_stack(&self) -> Option<ItemStack> {
@@ -726,6 +949,7 @@ impl InventoryState {
         self.voxel_remainder.fill(0);
         self.cursor_stack = None;
         self.offhand = None;
+        self.armor.fill(None);
     }
 
     pub fn active_stack(&self) -> Option<ItemStack> {
@@ -741,6 +965,7 @@ impl InventoryState {
             .sum()
     }
 
+    #[allow(dead_code)]
     pub fn effective_carry_limit_kg(&self, vest_equipped: bool) -> f32 {
         if vest_equipped {
             INV_SLOT_CAPACITY_KG * LEATHER_VEST_CARRY_BONUS
@@ -1134,6 +1359,11 @@ impl InventoryState {
             | ItemRole::CrystalPickaxe
             | ItemRole::CrystalShovel
             | ItemRole::CrystalSword => crate::catalog::ITEM_CRYSTAL_SHARD,
+            ItemRole::Armor(_, ArmorTier::Leather) => crate::catalog::ITEM_LEATHER,
+            ItemRole::Armor(_, ArmorTier::Copper) => crate::catalog::ITEM_COPPER_INGOT,
+            ItemRole::Armor(_, ArmorTier::Iron) => crate::catalog::ITEM_IRON_INGOT,
+            ItemRole::Armor(_, ArmorTier::Gold) => crate::catalog::ITEM_GOLD_INGOT,
+            ItemRole::Armor(_, ArmorTier::Crystal) => crate::catalog::ITEM_CRYSTAL_SHARD,
             _ => return Err(None),
         };
         if !self.remove_item(mat, 1) {
@@ -1503,9 +1733,14 @@ fn quick_craft_recipe_ids() -> [usize; 5] {
 }
 
 const OFFHAND_SLOT_SENTINEL: usize = INV_TOTAL_SLOTS;
+const ARMOR_SLOT_SENTINEL_BASE: usize = INV_TOTAL_SLOTS + 1;
 
 fn offhand_slot_rect() -> (usize, usize, usize, usize) {
     (29, 346, SLOT_SIZE, SLOT_SIZE)
+}
+
+fn armor_slot_rect(idx: usize) -> (usize, usize, usize, usize) {
+    (29 + idx * 46, 430, SLOT_SIZE, SLOT_SIZE)
 }
 
 fn quick_craft_slot_rect(idx: usize) -> (usize, usize, usize, usize) {
@@ -1655,18 +1890,39 @@ fn draw_inventory_tab(
     } else {
         "SLOT USTUNE GEL VEYA HIZLI URETIMDEN TIKLA".to_string()
     };
-    canvas.fill_rect(24, info_y - 4, 464, 24, HUD_INPUT_BG);
-    canvas.draw_rect_border(24, info_y - 4, 464, 24, 1, HUD_BORDER);
-    canvas.draw_text_at(32, info_y + 4, &info, HUD_WHITE, 1);
+    canvas.fill_rect(24, info_y - 4, 464, 16, HUD_INPUT_BG);
+    canvas.draw_rect_border(24, info_y - 4, 464, 16, 1, HUD_BORDER);
+    let info_clip: String = info.chars().take(68).collect();
+    canvas.draw_text_at(32, info_y, &info_clip, HUD_WHITE, 1);
 
     let total_mass_kg: f32 = inv.slots.iter().flatten().map(|&st| slot_mass_kg(st)).sum();
-    let grid_w = 9 * SLOT_SIZE + 8 * SLOT_GAP;
-    canvas.fill_rect(GRID_X, HUD_HEIGHT - 36, grid_w, 1, HUD_BORDER);
-    let status = format!(
-        "{:.0} KG  |  SHIFT+TIK: TASI  |  SHIFT+SAG: TAMIR  |  TAB: KAPAT",
-        total_mass_kg
+    // 5 ekipman slotu (Baş, Gövde, Bacak, Bot, Kanat) + canlı koruma/ısı/hız özeti
+    const ARMOR_LABELS: [&str; ARMOR_SLOTS] = ["KASK", "ZIRH", "BACAK", "BOT", "KANAT"];
+    for i in 0..ARMOR_SLOTS {
+        let (ax, ay, _, _) = armor_slot_rect(i);
+        canvas.draw_text_at(ax + 2, ay - 9, ARMOR_LABELS[i], HUD_GOLD, 1);
+        draw_slot(
+            canvas,
+            ax,
+            ay,
+            inv.armor[i],
+            false,
+            inv.hover_slot == Some(ARMOR_SLOT_SENTINEL_BASE + i),
+            None,
+        );
+    }
+    let stats = inv.armor_stats(false);
+    let summary = format!(
+        "ZIRH:%{} +{}C +{}%HIZ {:.0}KG",
+        (stats.damage_reduction * 100.0).round() as i32,
+        stats.cold_insulation_c,
+        ((stats.speed_bonus_mult - 1.0) * 100.0).round() as i32,
+        total_mass_kg,
     );
-    canvas.draw_text_at(GRID_X, HUD_HEIGHT - 26, &status, HUD_MUTED, 1);
+    canvas.fill_rect(262, 434, 226, 30, HUD_INPUT_BG);
+    canvas.draw_rect_border(262, 434, 226, 30, 1, HUD_BORDER);
+    canvas.draw_text_at(268, 440, &summary, HUD_CYAN, 1);
+    canvas.draw_text_at(268, 452, "SHIFT+TIK:GIY  TAB:KAPAT", HUD_MUTED, 1);
 
     draw_cursor_stack_icon(canvas, inv, ext_w, ext_h, cursor_x, cursor_y);
 }
@@ -2043,6 +2299,7 @@ fn draw_craft_tab(
             ItemRole::WaterBucket => "SU DOK (SINIRLI AKIS)",
             ItemRole::Bandage => "BANDAJ (+25 CAN)",
             ItemRole::LeatherVest => "ZIRH (-30% HASAR +40% YUK)",
+            ItemRole::Armor(_, _) => out_entry.subtitle,
             _ => out_entry.subtitle,
         };
         canvas.draw_text_at(CRAFT_PANEL_X + 10, desc_y + 6, role_hint, HUD_CYAN, 1);
@@ -2392,6 +2649,12 @@ pub fn inventory_hit_test(px: f32, py: f32, ext_w: u32, ext_h: u32) -> Option<us
     let (ohx, ohy, ohw, ohh) = offhand_slot_rect();
     if lx >= ohx as i32 && lx < (ohx + ohw) as i32 && ly >= ohy as i32 && ly < (ohy + ohh) as i32 {
         return Some(OFFHAND_SLOT_SENTINEL);
+    }
+    for i in 0..ARMOR_SLOTS {
+        let (ax, ay, aw, ah) = armor_slot_rect(i);
+        if lx >= ax as i32 && lx < (ax + aw) as i32 && ly >= ay as i32 && ly < (ay + ah) as i32 {
+            return Some(ARMOR_SLOT_SENTINEL_BASE + i);
+        }
     }
     let grid_w = (9 * SLOT_SIZE + 8 * SLOT_GAP) as i32;
     if lx < GRID_X as i32 || lx >= GRID_X as i32 + grid_w {
@@ -2767,6 +3030,30 @@ impl crate::MirugengApp {
         let Some(slot) = slot else {
             return;
         };
+        if (ARMOR_SLOT_SENTINEL_BASE..ARMOR_SLOT_SENTINEL_BASE + ARMOR_SLOTS).contains(&slot) {
+            let a_idx = slot - ARMOR_SLOT_SENTINEL_BASE;
+            self.audio.play(crate::audio::SoundId::UiClick);
+            if shift_held && !right_click {
+                if let Some(st) = self.inventory.armor[a_idx].take() {
+                    self.inventory.armor[a_idx] = self.inventory.add_stack(st);
+                }
+            } else {
+                let valid = self
+                    .inventory
+                    .cursor_stack
+                    .is_none_or(|cur| {
+                        armor_info_for_item(cur.item)
+                            .is_some_and(|(s, _)| s as usize == a_idx)
+                    });
+                if valid {
+                    std::mem::swap(&mut self.inventory.armor[a_idx], &mut self.inventory.cursor_stack);
+                } else {
+                    self.toasts.push("BU ZIRH BU SLOTA UYMUYOR", HUD_RED);
+                }
+            }
+            self.menu_dirty = true;
+            return;
+        }
         if slot == OFFHAND_SLOT_SENTINEL {
             self.audio.play(crate::audio::SoundId::UiClick);
             if shift_held && !right_click {
@@ -2846,7 +3133,18 @@ impl crate::MirugengApp {
         }
         self.audio.play(crate::audio::SoundId::UiClick);
         let active_changed = if shift_held && !right_click {
-            self.inventory.quick_transfer_slot(slot)
+            if self
+                .inventory
+                .slots
+                .get(slot)
+                .copied()
+                .flatten()
+                .is_some_and(|st| armor_info_for_item(st.item).is_some())
+            {
+                self.inventory.equip_armor_from_slot(slot).is_some()
+            } else {
+                self.inventory.quick_transfer_slot(slot)
+            }
         } else {
             self.inventory.click_slot(slot, right_click)
         };
@@ -3273,16 +3571,111 @@ mod tests {
     fn test_discover_item_bitmask_and_bounds() {
         let mut inv = InventoryState::empty();
         assert!(!inv.is_item_discovered(1));
-        assert!(!inv.is_item_discovered(64));
+        assert!(!inv.is_item_discovered(84));
         inv.discover_item(1);
         inv.discover_item(63);
-        inv.discover_item(64); // out of u64 range -> ignored safely
+        inv.discover_item(84);
+        inv.discover_item(128); // out of u128 range -> ignored safely
         assert!(inv.is_item_discovered(1));
         assert!(inv.is_item_discovered(63));
-        assert!(!inv.is_item_discovered(64));
+        assert!(inv.is_item_discovered(84));
+        assert!(!inv.is_item_discovered(128));
         assert!(!inv.is_item_discovered(2));
 
         inv.add_item(5, 3);
         assert!(inv.is_item_discovered(5));
+    }
+
+    #[test]
+    fn test_armor_equip_stats_and_wear() {
+        let mut inv = InventoryState::empty();
+        inv.slots[0] = Some(ItemStack::new(crate::catalog::ITEM_CRYSTAL_HELMET, 1));
+        inv.slots[1] = Some(ItemStack::new(crate::catalog::ITEM_CRYSTAL_CHESTPLATE, 1));
+        inv.slots[2] = Some(ItemStack::new(crate::catalog::ITEM_CRYSTAL_LEGGINGS, 1));
+        inv.slots[3] = Some(ItemStack::new(crate::catalog::ITEM_CRYSTAL_BOOTS, 1));
+        for s in 0..4 {
+            assert!(inv.equip_armor_from_slot(s).is_some());
+        }
+        let st = inv.armor_stats(false);
+        assert!((st.damage_reduction - 0.76).abs() < 1e-4);
+        assert_eq!(st.cold_insulation_c, 8);
+        assert!((st.speed_bonus_mult - 1.12).abs() < 1e-4);
+        assert!((st.carry_bonus_mult - 1.10).abs() < 1e-4);
+
+        // Durability wear breaks item at 0
+        if let Some(h) = inv.armor[0].as_mut() {
+            h.durability = 2;
+        }
+        assert!(inv.wear_equipped_armor(1).is_empty());
+        let broken = inv.wear_equipped_armor(1);
+        assert_eq!(broken, vec![crate::catalog::ITEM_CRYSTAL_HELMET]);
+        assert!(inv.armor[0].is_none());
+    }
+
+    #[test]
+    fn test_cave_block_items_and_carry_speed_penalty() {
+        assert_eq!(
+            item_for_material(material::DEEPSLATE),
+            Some(crate::catalog::ITEM_DEEPSLATE_BLOCK)
+        );
+        assert_eq!(
+            item_for_material(material::DRIPSTONE),
+            Some(crate::catalog::ITEM_DRIPSTONE_BLOCK)
+        );
+        assert_eq!(
+            item_for_material(material::GLOW_MUSHROOM),
+            Some(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK)
+        );
+
+        let mut inv = InventoryState::empty();
+        // Fill past BASE_HUD_CARRY_KG (120.0 kg) with stone blocks
+        let stone_item = item_for_material(material::STONE).unwrap();
+        let per_stone = unit_mass_kg(stone_item);
+        let count_each = (35.0 / per_stone).ceil() as u32;
+        for s in 0..4 {
+            inv.slots[s] = Some(ItemStack::new(stone_item, count_each));
+        }
+        let total = inv.total_carry_kg();
+        assert!(total > crate::gameplay_hud::BASE_HUD_CARRY_KG);
+        let penalty_bare = inv.carry_speed_penalty(false);
+        assert!(penalty_bare < 1.0 && penalty_bare >= 0.78);
+
+        // Leather Chestplate grants carry bonus and reduces encumbrance penalty
+        inv.armor[1] = Some(ItemStack::new(crate::catalog::ITEM_LEATHER_VEST, 1));
+        let penalty_vest = inv.carry_speed_penalty(false);
+        assert!(penalty_vest > penalty_bare);
+    }
+
+    #[test]
+    fn test_repair_slot_item_partial_full_and_non_durable() {
+        let mut inv = InventoryState::empty();
+        // Empty slot -> false
+        assert!(!inv.repair_slot_item(0, 0.5));
+        // Out of bounds slot -> false
+        assert!(!inv.repair_slot_item(INV_TOTAL_SLOTS, 0.5));
+
+        // Non-durable item (stone) -> false
+        inv.slots[0] = Some(ItemStack::new(1, 10));
+        assert!(!inv.repair_slot_item(0, 0.5));
+
+        // Durable tool at full durability -> false
+        let pick_item = crate::catalog::ITEM_STONE_PICKAXE;
+        let max_d = crate::catalog::max_durability_for(CATALOG_ITEMS[pick_item].role);
+        assert!(max_d > 0);
+        inv.slots[1] = Some(ItemStack::new(pick_item, 1));
+        assert!(!inv.repair_slot_item(1, 0.5));
+
+        // Partial repair restores rounded fraction
+        inv.slots[1].as_mut().unwrap().durability = 10;
+        let expected_restore = (max_d as f32 * 0.25).round() as u16;
+        assert!(inv.repair_slot_item(1, 0.25));
+        assert_eq!(
+            inv.slots[1].unwrap().durability,
+            (10 + expected_restore).min(max_d)
+        );
+
+        // Full / over-repair clamps to max_durability
+        assert!(inv.repair_slot_item(1, 1.5));
+        assert_eq!(inv.slots[1].unwrap().durability, max_d);
     }
 }

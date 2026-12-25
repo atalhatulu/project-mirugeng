@@ -61,6 +61,32 @@ pub const ITEM_CRYSTAL_AXE: usize = 62;
 pub const ITEM_CRYSTAL_PICKAXE: usize = 63;
 pub const ITEM_CRYSTAL_SHOVEL: usize = 64;
 pub const ITEM_CRYSTAL_SWORD: usize = 65;
+pub const ITEM_LEATHER_HELMET: usize = 66;
+pub const ITEM_LEATHER_LEGGINGS: usize = 67;
+pub const ITEM_LEATHER_BOOTS: usize = 68;
+pub const ITEM_COPPER_HELMET: usize = 69;
+pub const ITEM_COPPER_CHESTPLATE: usize = 70;
+pub const ITEM_COPPER_LEGGINGS: usize = 71;
+pub const ITEM_COPPER_BOOTS: usize = 72;
+pub const ITEM_IRON_HELMET: usize = 73;
+pub const ITEM_IRON_CHESTPLATE: usize = 74;
+pub const ITEM_IRON_LEGGINGS: usize = 75;
+pub const ITEM_IRON_BOOTS: usize = 76;
+pub const ITEM_GOLD_HELMET: usize = 77;
+pub const ITEM_GOLD_CHESTPLATE: usize = 78;
+pub const ITEM_GOLD_LEGGINGS: usize = 79;
+pub const ITEM_GOLD_BOOTS: usize = 80;
+pub const ITEM_CRYSTAL_HELMET: usize = 81;
+pub const ITEM_CRYSTAL_CHESTPLATE: usize = 82;
+pub const ITEM_CRYSTAL_LEGGINGS: usize = 83;
+pub const ITEM_CRYSTAL_BOOTS: usize = 84;
+pub const ITEM_LEATHER_GLIDER: usize = 85;
+pub const ITEM_CRYSTAL_GLIDER: usize = 86;
+pub const ITEM_DEEPSLATE_BLOCK: usize = 87;
+pub const ITEM_DRIPSTONE_BLOCK: usize = 88;
+pub const ITEM_GLOW_MUSHROOM_BLOCK: usize = 89;
+pub const ITEM_FIRE_ARROW: usize = 90;
+pub const ITEM_CRYSTAL_ARROW: usize = 91;
 
 const HUD_ICON_COPPER: u8 = HUD_ICON_FLAME;
 const HUD_ICON_COPPER_DARK: u8 = HUD_ICON_BARK;
@@ -73,6 +99,24 @@ pub enum CatalogKind {
     Block(u8),
     LightOrb,
     MirrorBlock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmorSlot {
+    Head = 0,
+    Chest = 1,
+    Legs = 2,
+    Boots = 3,
+    Back = 4,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmorTier {
+    Leather,
+    Copper,
+    Iron,
+    Gold,
+    Crystal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +151,20 @@ pub enum ItemRole {
     Bow,
     Bandage,
     LeatherVest,
+    Armor(ArmorSlot, ArmorTier),
     Shield,
+}
+
+/// Eşya bir zırh parçasıysa `(slot, seviye)` döndürür (eski `ITEM_LEATHER_VEST` dahil).
+pub const fn armor_info_for_item(item_idx: usize) -> Option<(ArmorSlot, ArmorTier)> {
+    if item_idx >= CATALOG_ITEMS.len() {
+        return None;
+    }
+    match CATALOG_ITEMS[item_idx].role {
+        ItemRole::LeatherVest => Some((ArmorSlot::Chest, ArmorTier::Leather)),
+        ItemRole::Armor(slot, tier) => Some((slot, tier)),
+        _ => None,
+    }
 }
 
 /// Alet/eşya rolüne göre maksimum dayanıklılık (`0`: aşınmaz).
@@ -117,8 +174,8 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         ItemRole::StoneAxe
         | ItemRole::StonePickaxe
         | ItemRole::StoneShovel
-        | ItemRole::StoneSword
-        | ItemRole::Bow => 96,
+        | ItemRole::StoneSword => 96,
+        ItemRole::Bow => 120,
         ItemRole::IronAxe
         | ItemRole::IronPickaxe
         | ItemRole::IronShovel
@@ -136,6 +193,13 @@ pub const fn max_durability_for(role: ItemRole) -> u16 {
         | ItemRole::CrystalShovel
         | ItemRole::CrystalSword => 420,
         ItemRole::Shield => 120,
+        ItemRole::Armor(ArmorSlot::Back, ArmorTier::Leather) => 160,
+        ItemRole::Armor(ArmorSlot::Back, ArmorTier::Crystal) => 420,
+        ItemRole::Armor(_, ArmorTier::Leather) => 110,
+        ItemRole::Armor(_, ArmorTier::Copper) => 170,
+        ItemRole::Armor(_, ArmorTier::Iron) => 260,
+        ItemRole::Armor(_, ArmorTier::Gold) => 190,
+        ItemRole::Armor(_, ArmorTier::Crystal) => 460,
         ItemRole::Standard
         | ItemRole::ConsumableFood
         | ItemRole::WaterBucket
@@ -164,7 +228,7 @@ pub struct CatalogEntry {
     pub accent_col: u8,
 }
 
-pub const CATALOG_ITEMS: [CatalogEntry; 66] = [
+pub const CATALOG_ITEMS: [CatalogEntry; 92] = [
     CatalogEntry {
         name: "YIKIM / FIZIK",
         short: "YIKIM",
@@ -825,6 +889,266 @@ pub const CATALOG_ITEMS: [CatalogEntry; 66] = [
         primary_col: HUD_CYAN,
         accent_col: HUD_WHITE,
     },
+    CatalogEntry {
+        name: "DERI KASK",
+        short: "D.KSK",
+        subtitle: "ZIRH +8% +3C ISI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Head, ArmorTier::Leather),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "DERI PANTOLON",
+        short: "D.PNT",
+        subtitle: "ZIRH +9% +3C ISI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Legs, ArmorTier::Leather),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "DERI BOT",
+        short: "D.BOT",
+        subtitle: "ZIRH +6% +5% HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Boots, ArmorTier::Leather),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR KASK",
+        short: "B.KSK",
+        subtitle: "ZIRH +11%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Head, ArmorTier::Copper),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR GOGUSLUK",
+        short: "B.GOG",
+        subtitle: "ZIRH +17%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Chest, ArmorTier::Copper),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR PANTOLON",
+        short: "B.PNT",
+        subtitle: "ZIRH +12%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Legs, ArmorTier::Copper),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "BAKIR BOT",
+        short: "B.BOT",
+        subtitle: "ZIRH +8% +6% HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Boots, ArmorTier::Copper),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_COPPER,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "DEMIR KASK",
+        short: "DM.KS",
+        subtitle: "ZIRH +13%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Head, ArmorTier::Iron),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR GOGUSLUK",
+        short: "DM.GG",
+        subtitle: "ZIRH +22%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Chest, ArmorTier::Iron),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR PANTOLON",
+        short: "DM.PN",
+        subtitle: "ZIRH +16%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Legs, ArmorTier::Iron),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DEMIR BOT",
+        short: "DM.BT",
+        subtitle: "ZIRH +10% +7% HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Boots, ArmorTier::Iron),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_STEEL,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN KASK",
+        short: "A.KSK",
+        subtitle: "ZIRH +14%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Head, ArmorTier::Gold),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN GOGUSLUK",
+        short: "A.GOG",
+        subtitle: "ZIRH +23%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Chest, ArmorTier::Gold),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN PANTOLON",
+        short: "A.PNT",
+        subtitle: "ZIRH +17%",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Legs, ArmorTier::Gold),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ALTIN BOT",
+        short: "A.BOT",
+        subtitle: "ZIRH +10% +10% HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Boots, ArmorTier::Gold),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_GOLD,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL KASK",
+        short: "K.KSK",
+        subtitle: "ZIRH +17% +2C ISI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Head, ArmorTier::Crystal),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL GOGUSLUK",
+        short: "K.GOG",
+        subtitle: "ZIRH +27% +2C ISI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Chest, ArmorTier::Crystal),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL PANTOLON",
+        short: "K.PNT",
+        subtitle: "ZIRH +20% +2C ISI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Legs, ArmorTier::Crystal),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "KRISTAL BOT",
+        short: "K.BOT",
+        subtitle: "ZIRH +12% +12% HIZ",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Boots, ArmorTier::Crystal),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DERI KANAT",
+        short: "D.KNT",
+        subtitle: "HAVADA SPACE: SUZUL",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Back, ArmorTier::Leather),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_BARK,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "KRISTAL KANAT",
+        short: "K.KNT",
+        subtitle: "YUKSEK SUZULME VERIMI",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Armor(ArmorSlot::Back, ArmorTier::Crystal),
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "DERIN KAYRAK",
+        short: "KYRK",
+        subtitle: "DERIN MAGARA BLOKU",
+        kind: CatalogKind::Block(material::DEEPSLATE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_ICON_BASALT,
+        accent_col: HUD_ICON_STONE_DARK,
+    },
+    CatalogEntry {
+        name: "SARKIT TASI",
+        short: "SRKT",
+        subtitle: "MAGARA SARKIT BLOKU",
+        kind: CatalogKind::Block(material::DRIPSTONE),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_ICON_STONE_DARK,
+        accent_col: HUD_ICON_SAND,
+    },
+    CatalogEntry {
+        name: "ISIK MANTARI",
+        short: "MNTR",
+        subtitle: "MAGARA PARLAK BLOK",
+        kind: CatalogKind::Block(material::GLOW_MUSHROOM),
+        role: ItemRole::Standard,
+        category: CatalogCategory::Blocks,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
+    CatalogEntry {
+        name: "ATES OKU",
+        short: "A.OK",
+        subtitle: "YAY CEPHANESI / ISIK",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_ICON_FLAME,
+        accent_col: HUD_ICON_YELLOW,
+    },
+    CatalogEntry {
+        name: "KRISTAL OK",
+        short: "K.OK",
+        subtitle: "ZIRH DELEN OK",
+        kind: CatalogKind::DestroyPhysics,
+        role: ItemRole::Standard,
+        category: CatalogCategory::Tools,
+        primary_col: HUD_CYAN,
+        accent_col: HUD_WHITE,
+    },
 ];
 
 /// 22×22 veya 28×28 küçük piksel-sanat eşya ikonu (blok, parlayan küre, ayna, araç, yiyecek, düşen eşya veya istasyon).
@@ -1142,6 +1466,86 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
             canvas.fill_rect(mid_x + 1, mid_y.saturating_sub(arm / 2 + 1), 2, arm + 2, HUD_RED);
             return;
         }
+        ItemRole::Armor(slot, tier) => {
+            let (main_col, dark_col, hi_col) = match tier {
+                ArmorTier::Leather => (HUD_ICON_WOOD, HUD_ICON_BARK, HUD_ICON_SAND),
+                ArmorTier::Copper => (HUD_ICON_COPPER, HUD_ICON_COPPER_DARK, HUD_ICON_SAND),
+                ArmorTier::Iron => (HUD_ICON_STEEL, HUD_ICON_BASALT, HUD_WHITE),
+                ArmorTier::Gold => (HUD_GOLD, HUD_ICON_GOLD_DARK, HUD_WHITE),
+                ArmorTier::Crystal => (HUD_CYAN, HUD_ICON_CRYSTAL_DARK, HUD_WHITE),
+            };
+            let pad = (size / 6).max(2);
+            match slot {
+                ArmorSlot::Head => {
+                    let w = size.saturating_sub(pad * 2).max(6);
+                    let h = (size * 68 / 100).max(6);
+                    let hx = x + (size - w) / 2;
+                    let hy = y + (size - h) / 2;
+                    canvas.fill_rect(hx, hy, w, h, dark_col);
+                    canvas.fill_rect(hx + 1, hy + 1, w.saturating_sub(2), h.saturating_sub(2), main_col);
+                    canvas.fill_rect(hx + 2, hy + 1, w.saturating_sub(4), 2, hi_col);
+                    canvas.fill_rect(hx + 2, hy + h / 2, w.saturating_sub(4), 3, HUD_INPUT_BG);
+                    canvas.draw_rect_border(hx, hy, w, h, 1, HUD_INPUT_BG);
+                }
+                ArmorSlot::Chest => {
+                    let vx = x + pad;
+                    let vy = y + 3;
+                    let vw = size.saturating_sub(pad * 2).max(6);
+                    let vh = size.saturating_sub(6).max(6);
+                    let sh_w = (vw / 3).max(3);
+                    canvas.fill_rect(vx, vy, sh_w, 4, dark_col);
+                    canvas.fill_rect(vx + vw.saturating_sub(sh_w), vy, sh_w, 4, dark_col);
+                    canvas.fill_rect(vx + 1, vy + 3, vw.saturating_sub(2), vh.saturating_sub(3), dark_col);
+                    canvas.fill_rect(vx + 2, vy + 4, vw.saturating_sub(4), vh.saturating_sub(5), main_col);
+                    canvas.fill_rect(vx + 2, vy + 4, vw.saturating_sub(4), 2, hi_col);
+                    canvas.fill_rect(vx + 1, vy + vh.saturating_sub(5), vw.saturating_sub(2), 2, dark_col);
+                    canvas.draw_rect_border(vx + 1, vy + 3, vw.saturating_sub(2), vh.saturating_sub(3), 1, HUD_INPUT_BG);
+                }
+                ArmorSlot::Legs => {
+                    let w = size.saturating_sub(pad * 2).max(6);
+                    let lx = x + (size - w) / 2;
+                    let ly = y + 4;
+                    let h = size.saturating_sub(7).max(6);
+                    let leg_w = (w / 2).saturating_sub(1).max(2);
+                    canvas.fill_rect(lx, ly, w, 4, dark_col);
+                    canvas.fill_rect(lx + 1, ly + 1, w.saturating_sub(2), 2, hi_col);
+                    canvas.fill_rect(lx, ly + 3, leg_w, h.saturating_sub(3), main_col);
+                    canvas.fill_rect(lx + w - leg_w, ly + 3, leg_w, h.saturating_sub(3), main_col);
+                    canvas.draw_rect_border(lx, ly, w, h, 1, HUD_INPUT_BG);
+                }
+                ArmorSlot::Boots => {
+                    let bw = (size / 3).max(4);
+                    let bh = (size * 52 / 100).max(5);
+                    let by = y + size.saturating_sub(bh + 3);
+                    let lx = x + 3;
+                    let rx = x + size.saturating_sub(bw + 3);
+                    canvas.fill_rect(lx, by, bw, bh, dark_col);
+                    canvas.fill_rect(lx + 1, by + 1, bw.saturating_sub(2), bh.saturating_sub(2), main_col);
+                    canvas.fill_rect(lx + 1, by + 1, bw.saturating_sub(2), 2, hi_col);
+                    canvas.draw_rect_border(lx, by, bw, bh, 1, HUD_INPUT_BG);
+                    canvas.fill_rect(rx, by, bw, bh, dark_col);
+                    canvas.fill_rect(rx + 1, by + 1, bw.saturating_sub(2), bh.saturating_sub(2), main_col);
+                    canvas.fill_rect(rx + 1, by + 1, bw.saturating_sub(2), 2, hi_col);
+                    canvas.draw_rect_border(rx, by, bw, bh, 1, HUD_INPUT_BG);
+                }
+                ArmorSlot::Back => {
+                    let mid_x = x + size / 2;
+                    let top_y = y + 4;
+                    let wing_w = (size * 42 / 100).max(5);
+                    let wing_h = (size * 58 / 100).max(7);
+                    // Sol ve sağ kanat siluetleri + merkez kayış
+                    canvas.fill_rect(mid_x.saturating_sub(wing_w + 1), top_y + 2, wing_w, wing_h.saturating_sub(2), dark_col);
+                    canvas.fill_rect(mid_x.saturating_sub(wing_w), top_y + 3, wing_w.saturating_sub(2), wing_h.saturating_sub(5), main_col);
+                    canvas.fill_rect(mid_x.saturating_sub(wing_w), top_y + 3, wing_w.saturating_sub(2), 2, hi_col);
+                    canvas.fill_rect(mid_x + 1, top_y + 2, wing_w, wing_h.saturating_sub(2), dark_col);
+                    canvas.fill_rect(mid_x + 2, top_y + 3, wing_w.saturating_sub(2), wing_h.saturating_sub(5), main_col);
+                    canvas.fill_rect(mid_x + 2, top_y + 3, wing_w.saturating_sub(2), 2, hi_col);
+                    canvas.fill_rect(mid_x.saturating_sub(2), top_y + 1, 4, wing_h, HUD_INPUT_BG);
+                    canvas.fill_rect(mid_x.saturating_sub(1), top_y + 3, 2, 4, hi_col);
+                }
+            }
+            return;
+        }
         ItemRole::LeatherVest => {
             // Kahverengi deri zırh yeleği: omuz askıları + yaka boşluğu + açık dikiş + altın toka
             let pad = (size / 6).max(2);
@@ -1405,6 +1809,40 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                 canvas.set_pixel(tx + 3, ty, HUD_WHITE);
                 return;
             }
+            "ATES OKU" => {
+                // Çapraz ok: alevli uç + ahşap gövde + beyaz tüy
+                let steps = size.saturating_sub(6).max(4);
+                for i in 0..steps {
+                    let px = x + 3 + i;
+                    let py = y + size.saturating_sub(5 + i);
+                    canvas.fill_rect(px, py, 2, 2, HUD_ICON_WOOD);
+                }
+                canvas.fill_rect(x + 2, y + size.saturating_sub(6), 3, 2, HUD_WHITE);
+                canvas.fill_rect(x + 3, y + size.saturating_sub(4), 2, 2, HUD_ICON_FLAME);
+                let tx = x + size.saturating_sub(6);
+                let ty = y + 2;
+                canvas.fill_rect(tx.saturating_sub(1), ty, 5, 5, HUD_ICON_FLAME);
+                canvas.fill_rect(tx + 1, ty, 3, 3, HUD_ICON_YELLOW);
+                canvas.set_pixel(tx + 3, ty, HUD_WHITE);
+                return;
+            }
+            "KRISTAL OK" => {
+                // Çapraz ok: parlayan camgöbeği kristal uç + ahşap gövde + açık tüy
+                let steps = size.saturating_sub(6).max(4);
+                for i in 0..steps {
+                    let px = x + 3 + i;
+                    let py = y + size.saturating_sub(5 + i);
+                    canvas.fill_rect(px, py, 2, 2, HUD_ICON_WOOD);
+                }
+                canvas.fill_rect(x + 2, y + size.saturating_sub(6), 3, 2, HUD_WHITE);
+                canvas.fill_rect(x + 3, y + size.saturating_sub(4), 2, 2, HUD_ICON_CRYSTAL);
+                let tx = x + size.saturating_sub(6);
+                let ty = y + 2;
+                canvas.fill_rect(tx.saturating_sub(1), ty, 5, 5, HUD_ICON_CRYSTAL);
+                canvas.fill_rect(tx + 1, ty, 3, 3, HUD_CYAN);
+                canvas.set_pixel(tx + 3, ty, HUD_WHITE);
+                return;
+            }
             _ => {}
         },
     }
@@ -1572,6 +2010,25 @@ pub(crate) fn draw_item_icon(canvas: &mut DebugHudCanvas, x: usize, y: usize, si
                     canvas.fill_rect(bx + 3, by + 5, 2, 2, HUD_INPUT_BG);
                     canvas.fill_rect(bx + s / 2, by + s / 2, 2, 2, HUD_ICON_WOOD);
                 }
+                material::DEEPSLATE => {
+                    canvas.fill_rect(bx + 2, by + 5, s.saturating_sub(4), 1, HUD_ICON_STONE_DARK);
+                    canvas.fill_rect(bx + 2, by + s / 2 + 1, s.saturating_sub(4), 1, HUD_INPUT_BG);
+                    canvas.set_pixel(bx + 4, by + 7, HUD_ICON_STEEL);
+                    canvas.set_pixel(bx + s.saturating_sub(5), by + s.saturating_sub(4), HUD_ICON_STEEL);
+                }
+                material::DRIPSTONE => {
+                    canvas.fill_rect(bx + 3, by + 4, 2, s.saturating_sub(7), HUD_ICON_SAND);
+                    canvas.fill_rect(bx + s / 2, by + 3, 2, s.saturating_sub(6), HUD_ICON_BARK);
+                    canvas.fill_rect(bx + s.saturating_sub(5), by + 5, 2, s.saturating_sub(8), HUD_ICON_SAND);
+                    canvas.set_pixel(bx + s / 2, by + s.saturating_sub(3), HUD_WHITE);
+                }
+                material::GLOW_MUSHROOM => {
+                    let cap_y = by + 3;
+                    canvas.fill_rect(bx + 2, cap_y, s.saturating_sub(4), 4, HUD_CYAN);
+                    canvas.fill_rect(bx + 4, cap_y + 1, 2, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + s.saturating_sub(6), cap_y + 1, 2, 2, HUD_WHITE);
+                    canvas.fill_rect(bx + s / 2 - 1, cap_y + 4, 2, s.saturating_sub(8), HUD_ICON_SAND);
+                }
                 _ => {}
             }
             canvas.draw_rect_border(bx, by, s, s, 1, HUD_INPUT_BG);
@@ -1585,8 +2042,26 @@ mod tests {
 
     #[test]
     fn test_faz1_catalog_entries_and_durability() {
-        assert_eq!(CATALOG_ITEMS.len(), 66);
+        assert_eq!(CATALOG_ITEMS.len(), 92);
         assert_eq!(ITEM_SHIELD, 48);
+        assert_eq!(ITEM_LEATHER_HELMET, 66);
+        assert_eq!(ITEM_CRYSTAL_BOOTS, 84);
+        assert_eq!(ITEM_LEATHER_GLIDER, 85);
+        assert_eq!(ITEM_CRYSTAL_GLIDER, 86);
+        assert_eq!(ITEM_DEEPSLATE_BLOCK, 87);
+        assert_eq!(ITEM_DRIPSTONE_BLOCK, 88);
+        assert_eq!(ITEM_GLOW_MUSHROOM_BLOCK, 89);
+        assert_eq!(ITEM_FIRE_ARROW, 90);
+        assert_eq!(ITEM_CRYSTAL_ARROW, 91);
+        assert_eq!(max_durability_for(ItemRole::Bow), 120);
+        assert_eq!(max_durability_for(ItemRole::Armor(ArmorSlot::Back, ArmorTier::Leather)), 160);
+        assert_eq!(max_durability_for(ItemRole::Armor(ArmorSlot::Back, ArmorTier::Crystal)), 420);
+        assert_eq!(max_durability_for(ItemRole::Armor(ArmorSlot::Head, ArmorTier::Leather)), 110);
+        assert_eq!(max_durability_for(ItemRole::Armor(ArmorSlot::Chest, ArmorTier::Iron)), 260);
+        assert_eq!(max_durability_for(ItemRole::Armor(ArmorSlot::Boots, ArmorTier::Crystal)), 460);
+        assert_eq!(armor_info_for_item(ITEM_LEATHER_VEST), Some((ArmorSlot::Chest, ArmorTier::Leather)));
+        assert_eq!(armor_info_for_item(ITEM_CRYSTAL_BOOTS), Some((ArmorSlot::Boots, ArmorTier::Crystal)));
+        assert_eq!(armor_info_for_item(ITEM_SHIELD), None);
         assert_eq!(ITEM_COPPER_ORE, 49);
         assert_eq!(ITEM_COPPER_SWORD, 54);
         assert_eq!(ITEM_GOLD_ORE, 55);

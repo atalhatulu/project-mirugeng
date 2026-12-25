@@ -79,7 +79,36 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
     }
 }
 
-/// Biyom sınırlarında 20-30 m'lik beneklenmeler yerine geniş (~220 m) makro kıvrımlı geçişli biyom seçimi.
+#[inline]
+fn smoothstep_f32(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Biyomlar arası yumuşak geçiş ağırlıkları (0.0..1.0).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BiomeTransitionWeights {
+    pub snow_t: f32,
+    pub arid_t: f32,
+    pub lush_t: f32,
+}
+
+/// Sürekli iklim değerlerinden yumuşak ekoton geçiş ağırlıkları üretir.
+#[inline]
+pub fn biome_transition_weights(abs_lat: f32, temp: f32, moisture: f32) -> BiomeTransitionWeights {
+    let cold_temp = 1.0 - smoothstep_f32(0.16, 0.34, temp);
+    let cold_lat = smoothstep_f32(0.88, 0.96, abs_lat);
+    let snow_t = cold_temp.max(cold_lat);
+    let arid_t = smoothstep_f32(0.52, 0.70, temp) * (1.0 - smoothstep_f32(0.24, 0.48, moisture));
+    let lush_t = smoothstep_f32(0.54, 0.78, moisture) * smoothstep_f32(0.32, 0.56, temp);
+    BiomeTransitionWeights {
+        snow_t,
+        arid_t,
+        lush_t,
+    }
+}
+
+/// Biyom sınırlarında keskin çizgi yerine 3 ölçekli organik ekoton dalgası ile biyom seçimi.
 #[inline]
 pub fn classify_biome_dithered(
     abs_lat: f32,
@@ -89,13 +118,17 @@ pub fn classify_biome_dithered(
     wz: f32,
     seed: u64,
 ) -> BiomeId {
-    let dt_macro = (crate::terrain_noise::vnoise2(wx * 0.0042, wz * 0.0042, seed ^ 0xB10E) - 0.5) * 0.044;
-    let dt_micro = (crate::terrain_noise::vnoise2(wx * 0.032, wz * 0.032, seed ^ 0xB11E) - 0.5) * 0.024;
-    let dm_macro = (crate::terrain_noise::vnoise2(wx * 0.0038, wz * 0.0038, seed ^ 0xB10F) - 0.5) * 0.048;
-    let dm_micro = (crate::terrain_noise::vnoise2(wx * 0.030, wz * 0.030, seed ^ 0xB11F) - 0.5) * 0.028;
+    let dt_macro = (crate::terrain_noise::vnoise2(wx * 0.0028, wz * 0.0028, seed ^ 0xB10E) - 0.5) * 0.096;
+    let dt_mid = (crate::terrain_noise::vnoise2(wx * 0.014, wz * 0.014, seed ^ 0xB114) - 0.5) * 0.056;
+    let dt_fine = (crate::terrain_noise::vnoise2(wx * 0.065, wz * 0.065, seed ^ 0xB11E) - 0.5) * 0.028;
+    let dm_macro = (crate::terrain_noise::vnoise2(wx * 0.0028 + 13.7, wz * 0.0028 - 9.2, seed ^ 0xB10F) - 0.5) * 0.096;
+    let dm_mid = (crate::terrain_noise::vnoise2(wx * 0.014 - 7.1, wz * 0.014 + 11.4, seed ^ 0xB115) - 0.5) * 0.056;
+    let dm_fine = (crate::terrain_noise::vnoise2(wx * 0.065 + 4.3, wz * 0.065 - 6.8, seed ^ 0xB11F) - 0.5) * 0.028;
+    let dt = (dt_macro + dt_mid + dt_fine).clamp(-0.075, 0.075);
+    let dm = (dm_macro + dm_mid + dm_fine).clamp(-0.075, 0.075);
     classify_biome(
         abs_lat,
-        (temp + dt_macro + dt_micro).clamp(0.0, 1.0),
-        (moisture + dm_macro + dm_micro).clamp(0.0, 1.0),
+        (temp + dt).clamp(0.0, 1.0),
+        (moisture + dm).clamp(0.0, 1.0),
     )
 }

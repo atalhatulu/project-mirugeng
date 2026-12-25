@@ -27,7 +27,11 @@
         assert_eq!(SPECIES_CROP_STAGE1, 82);
         assert_eq!(SPECIES_CROP_STAGE2, 83);
         assert_eq!(CROP_SPECIES_COUNT, 3);
-        assert_eq!(FLORA_SPECIES_COUNT, 84);
+        assert_eq!(SPECIES_CAVE_HOSTILE_BASE, 84);
+        assert_eq!(SPECIES_ANIMAL_CAVE_CRAWLER, 84);
+        assert_eq!(SPECIES_ANIMAL_CRYSTAL_GOLEM, 85);
+        assert_eq!(CAVE_HOSTILE_SPECIES_COUNT, 2);
+        assert_eq!(FLORA_SPECIES_COUNT, 86);
     }
 
     #[test]
@@ -69,6 +73,8 @@
             SPECIES_CROP_STAGE0,
             SPECIES_CROP_STAGE1,
             SPECIES_CROP_STAGE2,
+            SPECIES_ANIMAL_CAVE_CRAWLER,
+            SPECIES_ANIMAL_CRYSTAL_GOLEM,
         ] {
             assert!(
                 ranges[sp].index_count > 0,
@@ -113,6 +119,8 @@
             SPECIES_CROP_STAGE0,
             SPECIES_CROP_STAGE1,
             SPECIES_CROP_STAGE2,
+            SPECIES_ANIMAL_CAVE_CRAWLER,
+            SPECIES_ANIMAL_CRYSTAL_GOLEM,
         ] {
             assert_grid(sp, 0.0625);
         }

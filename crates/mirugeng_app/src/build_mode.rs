@@ -8,7 +8,7 @@ use crate::{MirugengApp, CARVE_BOX_SIZES_M};
 
 pub const BUILD_UNDO_CAP: usize = 24;
 
-pub const BUILD_MATERIALS: [u8; 18] = [
+pub const BUILD_MATERIALS: [u8; 20] = [
     material::STONE,
     material::WOOD,
     material::RED_SANDSTONE,
@@ -27,6 +27,8 @@ pub const BUILD_MATERIALS: [u8; 18] = [
     material::GOLD_ORE,
     material::CRYSTAL_ORE,
     material::DEEPSLATE,
+    material::DRIPSTONE,
+    material::GLOW_MUSHROOM,
 ];
 
 /// Ekili ekinlerin büyüme evrelerini kendi 6.25 cm mikro-voksel tür slotlarına (`81..=83`) yazar.
@@ -3977,30 +3979,31 @@ impl MirugengApp {
         true
     }
 
-    /// Sağ tık (`ITEM_LEATHER_VEST`): deri yeleği giyer/çıkarır (-%30 hasar).
+    /// Sağ tık: aktif zırh/giyilebilir eşyayı doğrudan ilgili zırh slotuna giyer (eski `ITEM_LEATHER_VEST` dahil).
     pub fn try_toggle_leather_vest(&mut self) -> bool {
+        let slot_idx = self.inventory.active_slot.min(crate::inventory::INV_HOTBAR_SLOTS - 1);
         let Some(st) = self.inventory.active_stack() else {
             return false;
         };
-        if !crate::inventory::is_leather_vest_item(st.item) {
+        if crate::catalog::armor_info_for_item(st.item).is_none() {
             return false;
         }
-        self.leather_vest_equipped = !self.leather_vest_equipped;
-        let carry_kg = self
-            .inventory
-            .effective_carry_limit_kg(self.leather_vest_equipped);
-        let (msg, col) = if self.leather_vest_equipped {
-            (
-                format!("DERI YELEK: GIYILDI (-30% HASAR, {carry_kg:.0}KG)"),
+        let item_name = crate::catalog::CATALOG_ITEMS[st.item.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
+        if let Some((_, _)) = self.inventory.equip_armor_from_slot(slot_idx) {
+            let stats = self.inventory.armor_stats(self.leather_vest_equipped);
+            self.toasts.push(
+                format!(
+                    "{item_name}: GIYILDI (ZIRH %{} / +{}C)",
+                    (stats.damage_reduction * 100.0).round() as i32,
+                    stats.cold_insulation_c
+                ),
                 mirugeng_render::hud::HUD_GREEN,
-            )
-        } else {
-            ("DERI YELEK: CIKARILDI".to_string(), mirugeng_render::hud::HUD_MUTED)
-        };
-        self.toasts.push(msg, col);
-        self.audio.play(crate::audio::SoundId::UiClick);
-        self.menu_dirty = true;
-        true
+            );
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.menu_dirty = true;
+            return true;
+        }
+        false
     }
 
     pub(crate) fn sync_planted_crop_instances(&mut self) {

@@ -111,6 +111,18 @@ impl MirugengApp {
                 if self.menu_open {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
+                        if self.dragging_chunk_dist {
+                            if let Some(val) = crate::ui_menu::chunk_dist_from_bar_hit(
+                                self.cursor_pos.0,
+                                self.cursor_pos.1,
+                                ext.width,
+                                ext.height,
+                                true,
+                            ) {
+                                self.set_render_chunks_live(val, false);
+                            }
+                            return;
+                        }
                         let hit = menu_hit_test(
                             self.cursor_pos.0,
                             self.cursor_pos.1,

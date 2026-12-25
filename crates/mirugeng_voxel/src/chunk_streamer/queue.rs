@@ -23,9 +23,9 @@ pub const LOD_VOXEL_M: [f32; LOD_COUNT] = [MICRO_VOXEL_M, 0.125, 0.25, 0.50, 1.0
 pub const fn lod_preset_radii(quality: u8) -> [i32; LOD_COUNT] {
     match quality {
         0 => [1, 2, 2, 2, 2, 3, 4, 5],   // KISA   (~2.5 km ufuk, ultra akıcı)
-        1 => [2, 2, 2, 2, 3, 4, 5, 7],   // ORTA   (~3.5 km ufuk)
-        2 => [2, 2, 3, 3, 4, 6, 8, 11],  // YUKSEK (~5.6 km ufuk)
-        _ => [3, 3, 4, 5, 6, 8, 10, 14], // ULTRA  (~7.1 km ufuk)
+        1 => [2, 2, 2, 2, 3, 4, 5, 6],   // ORTA   (~3.1 km ufuk)
+        2 => [2, 2, 2, 3, 3, 5, 7, 9],   // YUKSEK (~4.6 km ufuk, düşük kuyruk yükü)
+        _ => [3, 3, 3, 4, 5, 7, 9, 12],  // ULTRA  (~6.1 km ufuk)
     }
 }
 
@@ -142,10 +142,8 @@ pub(super) struct StreamJob {
     pub(super) tier: u8,
     pub(super) behind: u8,
     pub(super) underground: u8,
-    pub(super) caves_allowed: bool,
     /// `None`: henüz test edilmedi (ör. koni 0 dışında); `Some`: önbelleğe alınmış sonuç.
     pub(super) ridge_occluded: Option<bool>,
-    pub(super) seabed_cull_y: f32,
     pub(super) dist_sq: f32,
 }
 
@@ -356,7 +354,6 @@ pub(super) fn make_stream_job(
     lod0_bounds: [f32; 6],
     covered: &HashSet<ChunkKey>,
     cached_ridge: Option<bool>,
-    seabed_cull_y: f32,
 ) -> StreamJob {
     let (lod, cx, cy, cz) = key;
     let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
@@ -445,37 +442,38 @@ pub(super) fn make_stream_job(
     };
     let ridge_occluded = ridge_cache.unwrap_or(false);
 
+    let _ = inside_lod0_fully;
     let tier = if caves_allowed {
         if lod == 0 && d2 < 24.0 * 24.0 {
             0
         } else if cone == 0 && lod <= 3 {
             1 + lod
-        } else if is_shield {
+        } else if cone == 0 && is_shield {
             5 + lod
         } else if cone == 1 && lod <= 3 {
             14 + lod
-        } else if lod <= 3 {
-            22 + lod
+        } else if cone == 1 && is_shield {
+            18 + lod.min(3)
+        } else if cone == 2 && lod <= 3 {
+            26 + lod
+        } else if is_shield {
+            30 + lod.min(3)
         } else {
             35 + cone * 5 + lod
         }
     } else if immediate_bubble {
-        // 1. Öncelik (0): Oyuncunun dibindeki 6 m yarıçap (360°, yamaç altı dahil) -> LOD 3 asla takılı kalmaz!
+        // 1. Öncelik (0): Oyuncunun dibindeki 6 m yarıçap (360°, yamaç altı dahil) -> ayak altı asla boş kalmaz!
         0
     } else if in_zoom_focus {
         // Zoom odağına (Z tuşu) yakın LOD 0..=5 chunk'larını çevre chunk'lardan öne çek
         lod.min(5)
-    } else if inside_lod0_fully {
-        // Zaten LOD 0 kutusunun tamamen içindeki ara katman (LOD 1..3): en düşük öncelik,
-        // LOD 0 bitince doğrudan kapsanmış sayılacağı için ara kademe basamaklanması olmaz!
-        45 + lod
     } else if underground != 0 && lod >= 1 && !is_shield {
-        // Yüzeyde ara LOD'ların derin tabanları en sona; LOD 0'ın yamaç altları üstte normal sırada kalır (LOD 3 kilidi önlenir!)
+        // Yüzeyde ara LOD'ların derin tabanları en sona; LOD 0'ın yamaç altları üstte normal sırada kalır
         50 + cone * 10 + lod
     } else if ridge_occluded {
         40 + lod
     } else if cone == 0 {
-        // 2. Öncelik: Kameranın baktığı yön (belirli mesafe LOD 0 -> kenar mührü -> LOD 1..3)
+        // 2. Öncelik: Kameranın baktığı yön — önce yakın LOD 0, hemen ardından yedek LOD 1..3, sonra uzak ufuk LOD 4..7
         if lod == 0 {
             1
         } else if is_shield {
@@ -484,28 +482,28 @@ pub(super) fn make_stream_job(
             6 + lod // 7..=13 (yakından uzağa: LOD 1 -> LOD 7)
         }
     } else if cone == 1 {
-        // 3. Öncelik: Çevre yan halkası (uzaklığa göre LOD 0 -> mühür -> LOD 1..3)
+        // 3. Öncelik: Çevre yan halkası (tier 16..=25 -> kesinlikle cone == 2'den önce!)
         if lod == 0 {
             16
         } else if is_shield {
-            17 + lod.min(3)
+            17 + lod.min(2) // 17..=19
         } else {
-            21 + lod
+            18 + lod // 19..=25
         }
     } else if lod == 0 {
-        // 4. Öncelik: Kamera arkası çevre (uzaklığa göre)
-        26
+        // 4. Öncelik: Kamera arkası çevre (tier 30..=39)
+        30
     } else if is_shield {
-        27 + lod.min(3)
+        31 + lod.min(2) // 31..=33
     } else {
-        31 + lod
+        32 + lod // 33..=39
     };
     let cone_w = if cone == 0 {
         (1.15 - 0.55 * dot_f.max(0.0)).max(0.45)
     } else {
         1.0
     };
-    let eff_d2 = if lod <= 1 && zoom_foci.is_empty() {
+    let eff_d2 = if lod <= 1 && cone >= 1 && zoom_foci.is_empty() {
         // LOD 3 (16×16 m) ebeveyn hücresi bazlı gruplama: dağınık sıralamak yerine
         // en yakın LOD 3 hücresinin tüm çocuklarını (64/64) arka arkaya bitirip yakından uzağa açar!
         let shift = 3 - lod;
@@ -530,9 +528,7 @@ pub(super) fn make_stream_job(
         tier,
         behind,
         underground,
-        caves_allowed,
         ridge_occluded: ridge_cache,
-        seabed_cull_y,
         dist_sq: eff_d2,
     }
 }

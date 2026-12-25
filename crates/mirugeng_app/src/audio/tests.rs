@@ -88,3 +88,38 @@
         }
         assert!(mixer.duck_env > 0.05, "Ambience ducking envelope did not engage");
     }
+
+    #[test]
+    fn test_glide_wind_produces_louder_finite_stereo() {
+        let audio_off = AudioSystem::disabled();
+        audio_off.set_glide_wind(0.0);
+        let mut out_off = vec![0.0f32; 4096 * 2];
+        audio_off.mixer.lock().render_stereo_frames(&mut out_off, 2);
+
+        let audio_on = AudioSystem::disabled();
+        audio_on.set_glide_wind(1.0);
+        let mut out_on = vec![0.0f32; 4096 * 2];
+        audio_on.mixer.lock().render_stereo_frames(&mut out_on, 2);
+
+        let rms_off: f32 = (out_off.iter().map(|s| s * s).sum::<f32>() / out_off.len() as f32).sqrt();
+        let rms_on: f32 = (out_on.iter().map(|s| s * s).sum::<f32>() / out_on.len() as f32).sqrt();
+        assert!(out_on.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        assert!(rms_on > rms_off, "Expected glide wind RMS ({rms_on}) > zero glide wind RMS ({rms_off})");
+    }
+
+    #[test]
+    fn test_forest_birds_factor_clamps_and_stays_finite() {
+        let audio = AudioSystem::disabled();
+        audio.set_forest_birds(f32::NAN);
+        assert_eq!(audio.mixer.lock().ambience.forest_bird_target, 0.0);
+        audio.set_forest_birds(f32::INFINITY);
+        assert_eq!(audio.mixer.lock().ambience.forest_bird_target, 0.0);
+        audio.set_forest_birds(-0.5);
+        assert_eq!(audio.mixer.lock().ambience.forest_bird_target, 0.0);
+        audio.set_forest_birds(2.5);
+        assert_eq!(audio.mixer.lock().ambience.forest_bird_target, 1.0);
+
+        let mut out = vec![0.0f32; 8192 * 2];
+        audio.mixer.lock().render_stereo_frames(&mut out, 2);
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    }

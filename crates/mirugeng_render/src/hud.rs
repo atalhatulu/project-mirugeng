@@ -164,6 +164,128 @@ impl DebugHudCanvas {
         self.draw_hud_bar_at_scaled(x0, y0, text, max_chars, color, 2);
     }
 
+    fn draw_hud_bar_segments_at_scaled(
+        &mut self,
+        x0: usize,
+        y0: usize,
+        segments: &[(&str, u8)],
+        max_chars: usize,
+        scale: usize,
+        accent_left: Option<u8>,
+        accent_right: Option<u8>,
+    ) {
+        let char_adv = 6 * scale;
+        let pad_x = 5usize;
+        let pad_y = 2usize;
+        let total_chars: usize = segments.iter().map(|(s, _)| s.chars().count()).sum();
+        let visible_len = total_chars.min(max_chars);
+        if visible_len == 0 {
+            return;
+        }
+        let box_w = visible_len * char_adv + pad_x * 2 - scale;
+        let box_h = 7 * scale + pad_y * 2;
+        for py in y0..(y0 + box_h) {
+            for px in x0..(x0 + box_w).min(HUD_WIDTH) {
+                self.set_px(px, py, HUD_BG);
+            }
+        }
+        if let Some(ac) = accent_left {
+            for py in y0..(y0 + box_h) {
+                for px in x0..(x0 + 2).min(HUD_WIDTH) {
+                    self.set_px(px, py, ac);
+                }
+            }
+        }
+        if let Some(ac) = accent_right {
+            let rx1 = (x0 + box_w).min(HUD_WIDTH);
+            let rx0 = rx1.saturating_sub(2);
+            for py in y0..(y0 + box_h) {
+                for px in rx0..rx1 {
+                    self.set_px(px, py, ac);
+                }
+            }
+        }
+        let tx = x0 + pad_x;
+        let ty = y0 + pad_y;
+        let mut char_idx = 0usize;
+        'outer: for &(text, color) in segments {
+            for ch in text.chars() {
+                if char_idx >= visible_len {
+                    break 'outer;
+                }
+                let glyph = glyph_5x7(ch.to_ascii_uppercase());
+                let cx = tx + char_idx * char_adv;
+                for (gy, &row_bits) in glyph.iter().enumerate() {
+                    for gx in 0..5usize {
+                        if (row_bits & (1 << (4 - gx))) != 0 {
+                            let px = cx + gx * scale;
+                            let py = ty + gy * scale;
+                            for sy in 0..scale {
+                                for sx in 0..scale {
+                                    self.set_px(px + sx + 1, py + sy + 1, HUD_SHADOW);
+                                }
+                            }
+                        }
+                    }
+                }
+                for (gy, &row_bits) in glyph.iter().enumerate() {
+                    for gx in 0..5usize {
+                        if (row_bits & (1 << (4 - gx))) != 0 {
+                            let px = cx + gx * scale;
+                            let py = ty + gy * scale;
+                            for sy in 0..scale {
+                                for sx in 0..scale {
+                                    self.set_px(px + sx, py + sy, color);
+                                }
+                            }
+                        }
+                    }
+                }
+                char_idx += 1;
+            }
+        }
+    }
+
+    /// Sol üst sütuna 1x kompakt fontla çok renkli segment şeridi çizer.
+    pub fn draw_hud_bar_left_segments(
+        &mut self,
+        y: usize,
+        segments: &[(&str, u8)],
+        accent: Option<u8>,
+    ) {
+        if segments.is_empty() || y + 12 > 176 {
+            return;
+        }
+        let max_chars = (HUD_WIDTH.saturating_sub(16)) / 6;
+        self.draw_hud_bar_segments_at_scaled(8, y, segments, max_chars, 1, accent, None);
+    }
+
+    /// Sağ üst sütuna 1x kompakt fontla sağa yaslı çok renkli segment şeridi çizer.
+    pub fn draw_hud_bar_right_segments(
+        &mut self,
+        y: usize,
+        segments: &[(&str, u8)],
+        accent: Option<u8>,
+    ) {
+        if segments.is_empty() || y + 12 > 176 {
+            return;
+        }
+        let max_chars = (HUD_WIDTH.saturating_sub(16)) / 6;
+        let total_chars: usize = segments.iter().map(|(s, _)| s.chars().count()).sum();
+        let visible_len = total_chars.min(max_chars);
+        let box_w = visible_len * 6 + 7;
+        let x0 = HUD_WIDTH.saturating_sub(8 + box_w);
+        self.draw_hud_bar_segments_at_scaled(
+            x0,
+            HUD_RIGHT_Y + y,
+            segments,
+            max_chars,
+            1,
+            None,
+            accent,
+        );
+    }
+
     /// Sol üst sütuna 1x küçük fontla bağlamsal tuş ipucu şeridi çizer.
     pub fn draw_hud_bar_left_small(&mut self, y: usize, text: &str, color: u8) {
         if text.is_empty() || y + 12 > 176 {

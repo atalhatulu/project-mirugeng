@@ -16,10 +16,15 @@ pub const SPECIES_ANIMAL_SHEEP: usize = 76;
 pub const SPECIES_ANIMAL_COW: usize = 77;
 pub const SPECIES_ANIMAL_WOLF: usize = 79;
 pub const SPECIES_ANIMAL_GOLEM: usize = 80;
+pub const SPECIES_ANIMAL_CAVE_CRAWLER: usize = mirugeng_render::flora::SPECIES_ANIMAL_CAVE_CRAWLER;
+pub const SPECIES_ANIMAL_CRYSTAL_GOLEM: usize = mirugeng_render::flora::SPECIES_ANIMAL_CRYSTAL_GOLEM;
 
 pub const LIGHT_FEAR_RADIUS_M: f32 = 7.0;
 pub const LIGHT_NO_LUNGE_RADIUS_M: f32 = 5.0;
 pub const HIT_FLASH_DURATION_S: f32 = 0.18;
+pub const HEAVY_WINDUP_DURATION_S: f32 = 0.45;
+pub const PARRY_WINDOW_S: f32 = 0.35;
+pub const PARRY_STUN_DURATION_S: f32 = 1.35;
 
 const MAX_LAND_ANIMALS: usize = 18;
 const MAX_FISH: usize = 54;
@@ -27,6 +32,9 @@ const MAX_WOLVES: usize = 4;
 const MAX_GOLEMS: usize = 2;
 const MAX_TUNDRA_WOLVES: usize = 6;
 const MAX_DESERT_GOLEMS: usize = 4;
+const MAX_CAVE_CRAWLERS: usize = 3;
+const MAX_CRYSTAL_GOLEMS: usize = 2;
+const CAVE_DESPAWN_DIST_M: f32 = 48.0;
 const DESERT_OASIS_MAX_H_OFFSET_M: f32 = 4.0;
 const HOSTILE_DAY_DESPAWN_DIST_M: f32 = 55.0;
 
@@ -110,6 +118,8 @@ pub fn biome_animal_tint(kind: WildlifeKind, biome: BiomeId, t: f32) -> [f32; 3]
             [1.08 + t * 0.14, 0.96 + t * 0.12, 0.78 + t * 0.12]
         }
         WildlifeKind::StoneGolem => [0.90 + t * 0.16, 0.91 + t * 0.15, 0.90 + t * 0.15],
+        WildlifeKind::CaveCrawler => [0.90 + t * 0.16, 0.86 + t * 0.16, 0.96 + t * 0.16],
+        WildlifeKind::CrystalGolem => [0.92 + t * 0.14, 0.96 + t * 0.14, 1.04 + t * 0.12],
         WildlifeKind::Fish => [1.0, 1.0, 1.0],
     }
 }
@@ -147,6 +157,14 @@ const LOOT_GOLEM: [(usize, u32); 2] = [
     (1, 4), // catalog item 1 = TAS BLOK (material::STONE)
     (crate::catalog::ITEM_IRON_ORE, 2),
 ];
+const LOOT_CAVE_CRAWLER: [(usize, u32); 2] = [
+    (crate::catalog::ITEM_FIBER, 2),
+    (crate::catalog::ITEM_COPPER_ORE, 1),
+];
+const LOOT_CRYSTAL_GOLEM: [(usize, u32); 2] = [
+    (crate::catalog::ITEM_CRYSTAL_SHARD, 2),
+    (crate::catalog::ITEM_GOLD_ORE, 1),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WildlifeKind {
@@ -157,6 +175,8 @@ pub enum WildlifeKind {
     Cow,
     Wolf,
     StoneGolem,
+    CaveCrawler,
+    CrystalGolem,
 }
 
 impl WildlifeKind {
@@ -170,6 +190,8 @@ impl WildlifeKind {
             WildlifeKind::Cow => SPECIES_ANIMAL_COW,
             WildlifeKind::Wolf => SPECIES_ANIMAL_WOLF,
             WildlifeKind::StoneGolem => SPECIES_ANIMAL_GOLEM,
+            WildlifeKind::CaveCrawler => SPECIES_ANIMAL_CAVE_CRAWLER,
+            WildlifeKind::CrystalGolem => SPECIES_ANIMAL_CRYSTAL_GOLEM,
         }
     }
 
@@ -180,7 +202,33 @@ impl WildlifeKind {
 
     #[inline]
     pub fn is_hostile(self) -> bool {
-        matches!(self, WildlifeKind::Wolf | WildlifeKind::StoneGolem)
+        matches!(
+            self,
+            WildlifeKind::Wolf
+                | WildlifeKind::StoneGolem
+                | WildlifeKind::CaveCrawler
+                | WildlifeKind::CrystalGolem
+        )
+    }
+
+    #[inline]
+    pub fn is_underground(self) -> bool {
+        matches!(self, WildlifeKind::CaveCrawler | WildlifeKind::CrystalGolem)
+    }
+
+    #[inline]
+    pub fn is_heavy_attacker(self) -> bool {
+        matches!(self, WildlifeKind::StoneGolem | WildlifeKind::CrystalGolem)
+    }
+
+    #[inline]
+    pub fn is_crystal_armored(self) -> bool {
+        matches!(self, WildlifeKind::CrystalGolem)
+    }
+
+    #[inline]
+    pub fn fears_light(self) -> bool {
+        matches!(self, WildlifeKind::Wolf | WildlifeKind::CaveCrawler)
     }
 
     #[inline]
@@ -193,6 +241,8 @@ impl WildlifeKind {
             WildlifeKind::Cow => 6,
             WildlifeKind::Wolf => 6,
             WildlifeKind::StoneGolem => 14,
+            WildlifeKind::CaveCrawler => 8,
+            WildlifeKind::CrystalGolem => 26,
         }
     }
 
@@ -201,6 +251,8 @@ impl WildlifeKind {
         match self {
             WildlifeKind::Wolf => 14.0,
             WildlifeKind::StoneGolem => 24.0,
+            WildlifeKind::CaveCrawler => 12.0,
+            WildlifeKind::CrystalGolem => 30.0,
             _ => 0.0,
         }
     }
@@ -210,6 +262,8 @@ impl WildlifeKind {
         match self {
             WildlifeKind::Wolf => 1.3,
             WildlifeKind::StoneGolem => 2.1,
+            WildlifeKind::CaveCrawler => 1.05,
+            WildlifeKind::CrystalGolem => 2.25,
             _ => 0.0,
         }
     }
@@ -219,6 +273,8 @@ impl WildlifeKind {
         match self {
             WildlifeKind::Wolf => 2.1,
             WildlifeKind::StoneGolem => 2.8,
+            WildlifeKind::CaveCrawler => 1.9,
+            WildlifeKind::CrystalGolem => 3.1,
             _ => 0.0,
         }
     }
@@ -228,6 +284,8 @@ impl WildlifeKind {
         match self {
             WildlifeKind::Wolf => 22.0,
             WildlifeKind::StoneGolem => 16.0,
+            WildlifeKind::CaveCrawler => 20.0,
+            WildlifeKind::CrystalGolem => 18.0,
             _ => 0.0,
         }
     }
@@ -237,6 +295,8 @@ impl WildlifeKind {
         match self {
             WildlifeKind::Wolf => 5.5,
             WildlifeKind::StoneGolem => 10.5,
+            WildlifeKind::CaveCrawler => 4.2,
+            WildlifeKind::CrystalGolem => 12.5,
             _ => 0.0,
         }
     }
@@ -251,7 +311,7 @@ impl WildlifeKind {
             WildlifeKind::Sheep => 2,
             WildlifeKind::Cow => 3,
             WildlifeKind::Wolf => 2,
-            WildlifeKind::StoneGolem => 0,
+            WildlifeKind::StoneGolem | WildlifeKind::CaveCrawler | WildlifeKind::CrystalGolem => 0,
         }
     }
 
@@ -266,6 +326,8 @@ impl WildlifeKind {
             WildlifeKind::Cow => &LOOT_COW,
             WildlifeKind::Wolf => &LOOT_WOLF,
             WildlifeKind::StoneGolem => &LOOT_GOLEM,
+            WildlifeKind::CaveCrawler => &LOOT_CAVE_CRAWLER,
+            WildlifeKind::CrystalGolem => &LOOT_CRYSTAL_GOLEM,
         }
     }
 
@@ -279,6 +341,8 @@ impl WildlifeKind {
             WildlifeKind::Cow => 0.92,
             WildlifeKind::Wolf => 0.68,
             WildlifeKind::StoneGolem => 1.15,
+            WildlifeKind::CaveCrawler => 0.58,
+            WildlifeKind::CrystalGolem => 1.25,
         }
     }
 
@@ -298,6 +362,8 @@ impl WildlifeKind {
             WildlifeKind::Cow => 0.78,
             WildlifeKind::Wolf => 0.52,
             WildlifeKind::StoneGolem => 1.12,
+            WildlifeKind::CaveCrawler => 0.34,
+            WildlifeKind::CrystalGolem => 1.24,
         }
     }
 
@@ -311,6 +377,8 @@ impl WildlifeKind {
             WildlifeKind::Cow => 0.95,
             WildlifeKind::Wolf => 2.3,
             WildlifeKind::StoneGolem => 1.35,
+            WildlifeKind::CaveCrawler => 2.6,
+            WildlifeKind::CrystalGolem => 1.25,
         }
     }
 
@@ -324,17 +392,21 @@ impl WildlifeKind {
             WildlifeKind::Cow => 0.95,
             WildlifeKind::Wolf => 4.6,
             WildlifeKind::StoneGolem => 2.5,
+            WildlifeKind::CaveCrawler => 5.8,
+            WildlifeKind::CrystalGolem => 2.4,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HostileAttackEvent {
+    pub entity_idx: usize,
     pub pos: Vec3,
     pub damage: f32,
     pub knockback_dir: Vec3,
     pub knockback_speed: f32,
     pub kind: WildlifeKind,
+    pub heavy: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -354,6 +426,8 @@ pub struct WildlifeEntity {
     pub hitstop_t: f32,
     pub hop_y: f32,
     pub hop_vy: f32,
+    pub windup_t: f32,
+    pub stun_t: f32,
 }
 
 #[derive(Default)]
@@ -363,7 +437,10 @@ pub struct WildlifeSystem {
     rng_state: u64,
     spawn_cooldown: f32,
     hostile_spawn_cooldown: f32,
+    cave_spawn_cooldown: f32,
     last_seed: Option<u64>,
+    pub surface_hibernated: bool,
+    surface_hibernate_time_s: f64,
 }
 
 impl WildlifeSystem {
@@ -374,7 +451,52 @@ impl WildlifeSystem {
             rng_state: 0x9E37_79B9_7F4A_7C15,
             spawn_cooldown: 0.0,
             hostile_spawn_cooldown: 0.0,
+            cave_spawn_cooldown: 0.0,
             last_seed: None,
+            surface_hibernated: false,
+            surface_hibernate_time_s: 0.0,
+        }
+    }
+
+    pub fn set_surface_hibernated(
+        &mut self,
+        hibernated: bool,
+        now_s: f64,
+        ground_h: impl Fn(f32, f32) -> f32,
+    ) {
+        if hibernated == self.surface_hibernated {
+            return;
+        }
+        if hibernated {
+            self.surface_hibernated = true;
+            self.surface_hibernate_time_s = now_s;
+        } else {
+            let elapsed = (now_s - self.surface_hibernate_time_s).clamp(0.0, 300.0) as f32;
+            for (idx, e) in self.entities.iter_mut().enumerate() {
+                if e.kind.is_underground() {
+                    continue;
+                }
+                e.attack_cd_t = (e.attack_cd_t - elapsed).max(0.0);
+                e.stun_t = (e.stun_t - elapsed).max(0.0);
+                e.timer = (e.timer - elapsed).max(0.0);
+                if e.fleeing && e.timer <= 0.0 {
+                    e.fleeing = false;
+                }
+                let max_offset = (elapsed * 0.35).min(18.0);
+                if max_offset > 0.0 && e.kind != WildlifeKind::Fish {
+                    let angle = (idx as f32 * 2.399_963 + e.bob_phase) % std::f32::consts::TAU;
+                    let dist = max_offset * (0.25 + 0.75 * ((idx as f32 * 0.618_034).fract()));
+                    let nx = e.pos.x + angle.cos() * dist;
+                    let nz = e.pos.z + angle.sin() * dist;
+                    let ny = ground_h(nx, nz);
+                    if ny.is_finite() && ny > LANDSCAPE_WATER_Y_M + 0.3 {
+                        e.pos.x = nx;
+                        e.pos.y = ny;
+                        e.pos.z = nz;
+                    }
+                }
+            }
+            self.surface_hibernated = false;
         }
     }
 
@@ -383,6 +505,28 @@ impl WildlifeSystem {
         self.spawned = false;
         self.spawn_cooldown = 0.0;
         self.hostile_spawn_cooldown = 0.0;
+        self.cave_spawn_cooldown = 0.0;
+    }
+
+    #[inline]
+    pub fn entity_kind(&self, idx: usize) -> Option<WildlifeKind> {
+        self.entities.get(idx).map(|e| e.kind)
+    }
+
+    /// Stuns a hostile entity (e.g. from a perfect shield parry), cancelling any active windup.
+    pub fn stun_entity(&mut self, idx: usize, duration_s: f32) {
+        if !duration_s.is_finite() || duration_s <= 0.0 {
+            return;
+        }
+        let Some(e) = self.entities.get_mut(idx) else {
+            return;
+        };
+        e.stun_t = e.stun_t.max(duration_s);
+        e.windup_t = 0.0;
+        e.attack_cd_t = e.attack_cd_t.max(0.6);
+        e.hitstop_t = e.hitstop_t.max(0.09);
+        let back = -Self::forward_from_yaw(e.yaw);
+        e.kb_vel = back * 3.8;
     }
 
     #[inline]
@@ -457,7 +601,7 @@ impl WildlifeSystem {
                 tint,
                 hit_flash_t: 0.0,
                 attack_cd_t: 0.0,
-                kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+                kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
             });
             land_count += 1;
         }
@@ -513,7 +657,7 @@ impl WildlifeSystem {
                     tint: fish_tint,
                     hit_flash_t: 0.0,
                     attack_cd_t: 0.0,
-                    kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+                    kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
                 });
                 fish_count += 1;
             }
@@ -552,8 +696,79 @@ impl WildlifeSystem {
             | WildlifeKind::StoneGolem => {
                 next_h > LANDSCAPE_WATER_Y_M + 0.6 && next_h <= LANDSCAPE_WATER_Y_M + 135.0
             }
+            WildlifeKind::CaveCrawler | WildlifeKind::CrystalGolem => true,
             WildlifeKind::Fish => LANDSCAPE_WATER_Y_M - next_h > 0.65,
         }
+    }
+
+    /// Searches vertically around `ref_y` inside cave volume for a solid floor with headroom.
+    fn probe_cave_floor(
+        wx: f32,
+        ref_y: f32,
+        wz: f32,
+        surf_h: f32,
+        headroom_m: f32,
+        seed: u64,
+    ) -> Option<f32> {
+        let mut best: Option<f32> = None;
+        let mut best_dy = f32::MAX;
+        let mut step = -4i32;
+        while step <= 4 {
+            let wy = ref_y + step as f32 * 0.5;
+            step += 1;
+            let floor_solid =
+                !mirugeng_voxel::is_cave_air(wx, wy - 0.5, wz, surf_h, LANDSCAPE_WATER_Y_M, seed);
+            let body_clear =
+                mirugeng_voxel::is_cave_air(wx, wy + 0.25, wz, surf_h, LANDSCAPE_WATER_Y_M, seed);
+            let head_clear = mirugeng_voxel::is_cave_air(
+                wx,
+                wy + headroom_m,
+                wz,
+                surf_h,
+                LANDSCAPE_WATER_Y_M,
+                seed,
+            );
+            if floor_solid && body_clear && head_clear {
+                let dy = (wy - ref_y).abs();
+                if dy < best_dy {
+                    best_dy = dy;
+                    best = Some(wy);
+                }
+            }
+        }
+        best
+    }
+
+    fn choose_clear_yaw_cave(
+        pos: Vec3,
+        desired_yaw: f32,
+        step_dist: f32,
+        headroom_m: f32,
+        seed: u64,
+        terrain_height: &impl Fn(f32, f32) -> f32,
+    ) -> f32 {
+        let mut chosen_yaw = desired_yaw;
+        for offset in [
+            0.0f32,
+            0.65,
+            -0.65,
+            1.25,
+            -1.25,
+            1.9,
+            -1.9,
+            std::f32::consts::PI,
+        ] {
+            let cand_yaw = desired_yaw + offset;
+            let cand_fwd = Self::forward_from_yaw(cand_yaw);
+            let cx = pos.x + cand_fwd.x * step_dist;
+            let cz = pos.z + cand_fwd.z * step_dist;
+            let surf_h = terrain_height(cx, cz);
+            if Self::probe_cave_floor(cx, pos.y, cz, surf_h, headroom_m, seed).is_some() {
+                chosen_yaw = cand_yaw;
+                break;
+            }
+        }
+        chosen_yaw
     }
 
     #[inline]
@@ -680,7 +895,7 @@ impl WildlifeSystem {
                     tint,
                     hit_flash_t: 0.0,
                     attack_cd_t: 0.4,
-                    kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+                    kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
                 });
                 return true;
             }
@@ -698,6 +913,125 @@ impl WildlifeSystem {
                 break;
             }
             golems += 1;
+        }
+    }
+
+    /// Spawns underground cave enemies (CaveCrawler, CrystalGolem) regardless of time of day.
+    /// Never spawns on the surface or on sky islands.
+    fn spawn_cave_hostiles(
+        &mut self,
+        player_pos: Vec3,
+        light_sources: &[Vec3],
+        terrain_height: &impl Fn(f32, f32) -> f32,
+    ) {
+        let player_surf = terrain_height(player_pos.x, player_pos.z);
+        if player_pos.y > player_surf - 8.0 || player_pos.y >= LANDSCAPE_WATER_Y_M + 140.0 {
+            return;
+        }
+        let seed = self.last_seed.unwrap_or(mirugeng_voxel::DEFAULT_WORLD_SEED);
+        let mut crawlers = 0usize;
+        let mut crystal_golems = 0usize;
+        for e in &self.entities {
+            match e.kind {
+                WildlifeKind::CaveCrawler => crawlers += 1,
+                WildlifeKind::CrystalGolem => crystal_golems += 1,
+                _ => {}
+            }
+        }
+        if crawlers >= MAX_CAVE_CRAWLERS && crystal_golems >= MAX_CRYSTAL_GOLEMS {
+            return;
+        }
+
+        let mut try_spawn_cave =
+            |kind: WildlifeKind, min_r: f32, max_r: f32, max_y: f32, min_y: f32, v_spread: f32, headroom: f32, min_light_r: f32| {
+                let mut attempts = 0usize;
+                while attempts < 24 {
+                    attempts += 1;
+                    let ang = self.next_f32() * std::f32::consts::TAU;
+                    let dist = min_r + self.next_f32() * (max_r - min_r);
+                    let wx = player_pos.x + ang.cos() * dist;
+                    let wz = player_pos.z + ang.sin() * dist;
+                    let ref_y = player_pos.y + (self.next_f32() * 2.0 - 1.0) * v_spread;
+                    if ref_y > max_y || ref_y < min_y {
+                        continue;
+                    }
+                    let surf_h = terrain_height(wx, wz);
+                    let Some(wy) = Self::probe_cave_floor(wx, ref_y, wz, surf_h, headroom, seed) else {
+                        continue;
+                    };
+                    if wy > max_y || wy < min_y {
+                        continue;
+                    }
+                    let cand_pos = Vec3::new(wx, wy, wz);
+                    if let Some((_, ld)) = Self::nearest_light(cand_pos, light_sources) {
+                        if ld < min_light_r {
+                            continue;
+                        }
+                    }
+                    let t = self.next_f32();
+                    let spawn_biome = sample_biome_at(wx, wz, seed);
+                    let tint = biome_animal_tint(kind, spawn_biome, t);
+                    let yaw = self.next_f32() * std::f32::consts::TAU;
+                    let timer = 1.5 + self.next_f32() * 3.0;
+                    let bob_phase = self.next_f32() * std::f32::consts::TAU;
+                    self.entities.push(WildlifeEntity {
+                        kind,
+                        pos: cand_pos,
+                        yaw,
+                        hp: kind.max_hp(),
+                        fleeing: false,
+                        grazing: false,
+                        timer,
+                        bob_phase,
+                        tint,
+                        hit_flash_t: 0.0,
+                        attack_cd_t: 0.45,
+                        kb_vel: Vec3::ZERO,
+                        hitstop_t: 0.0,
+                        hop_y: 0.0,
+                        hop_vy: 0.0,
+                        windup_t: 0.0,
+                        stun_t: 0.0,
+                    });
+                    return true;
+                }
+                false
+            };
+
+        let crawler_max_y = (player_surf - 8.0).min(LANDSCAPE_WATER_Y_M - 4.0);
+        if player_pos.y <= crawler_max_y && player_pos.y >= -90.0 {
+            while crawlers < MAX_CAVE_CRAWLERS {
+                if !try_spawn_cave(
+                    WildlifeKind::CaveCrawler,
+                    12.0,
+                    34.0,
+                    crawler_max_y,
+                    -90.0,
+                    5.0,
+                    1.6,
+                    LIGHT_FEAR_RADIUS_M,
+                ) {
+                    break;
+                }
+                crawlers += 1;
+            }
+        }
+        if player_pos.y <= mirugeng_voxel::DEEPSLATE_START_Y_M + 4.0 {
+            while crystal_golems < MAX_CRYSTAL_GOLEMS {
+                if !try_spawn_cave(
+                    WildlifeKind::CrystalGolem,
+                    14.0,
+                    36.0,
+                    mirugeng_voxel::DEEPSLATE_START_Y_M,
+                    -124.0,
+                    6.0,
+                    2.4,
+                    LIGHT_FEAR_RADIUS_M + 2.0,
+                ) {
+                    break;
+                }
+                crystal_golems += 1;
+            }
         }
     }
 
@@ -761,24 +1095,40 @@ impl WildlifeSystem {
         }
         self.spawn_cooldown = (self.spawn_cooldown - dt).max(0.0);
         self.hostile_spawn_cooldown = (self.hostile_spawn_cooldown - dt).max(0.0);
+        self.cave_spawn_cooldown = (self.cave_spawn_cooldown - dt).max(0.0);
 
-        if allow_hostile_spawn && is_night && self.hostile_spawn_cooldown <= 0.0 {
+        if !self.surface_hibernated && allow_hostile_spawn && is_night && self.hostile_spawn_cooldown <= 0.0 {
             if let Some(bp) = blueprint {
                 self.spawn_night_hostiles(player_pos, light_sources, bp, &terrain_height);
                 self.hostile_spawn_cooldown = 2.5;
             }
         }
+        if blueprint.is_some() && self.cave_spawn_cooldown <= 0.0 {
+            self.spawn_cave_hostiles(player_pos, light_sources, &terrain_height);
+            self.cave_spawn_cooldown = 2.8;
+        }
 
+        let player_surf_h = terrain_height(player_pos.x, player_pos.z);
+        let player_back_on_surface = player_pos.y > player_surf_h - 4.0;
+        let cave_seed_opt = self.last_seed;
         let player_near_light = Self::nearest_light(player_pos, light_sources)
             .is_some_and(|(_, d)| d < LIGHT_NO_LUNGE_RADIUS_M);
 
         let mut i = 0usize;
         while i < self.entities.len() {
+            if self.surface_hibernated && !self.entities[i].kind.is_underground() {
+                i += 1;
+                continue;
+            }
             // Tick timers & damped knockback impulse before steering.
             {
                 let e = &mut self.entities[i];
                 e.hit_flash_t = (e.hit_flash_t - dt).max(0.0);
                 e.attack_cd_t = (e.attack_cd_t - dt).max(0.0);
+                e.stun_t = (e.stun_t - dt).max(0.0);
+                if e.stun_t > 0.0 {
+                    e.windup_t = 0.0;
+                }
                 if e.hitstop_t > 0.0 {
                     e.hitstop_t = (e.hitstop_t - dt).max(0.0);
                     i += 1;
@@ -796,7 +1146,21 @@ impl WildlifeSystem {
                     let kb_x = e.pos.x + e.kb_vel.x * dt;
                     let kb_z = e.pos.z + e.kb_vel.z * dt;
                     let kb_h = terrain_height(kb_x, kb_z);
-                    if Self::is_valid_step(e.kind, kb_h) {
+                    if e.kind.is_underground() {
+                        if let Some(seed) = cave_seed_opt {
+                            let headroom = if e.kind == WildlifeKind::CrystalGolem { 2.4 } else { 1.6 };
+                            if let Some(cy) = Self::probe_cave_floor(kb_x, e.pos.y, kb_z, kb_h, headroom, seed) {
+                                e.pos.x = kb_x;
+                                e.pos.z = kb_z;
+                                e.pos.y = cy;
+                            } else {
+                                e.kb_vel = Vec3::ZERO;
+                            }
+                        } else {
+                            e.pos.x = kb_x;
+                            e.pos.z = kb_z;
+                        }
+                    } else if Self::is_valid_step(e.kind, kb_h) {
                         e.pos.x = kb_x;
                         e.pos.z = kb_z;
                         if e.kind != WildlifeKind::Fish {
@@ -818,7 +1182,13 @@ impl WildlifeSystem {
                 }
             }
 
-            if despawn_hostiles_far && self.entities[i].kind.is_hostile() {
+            if self.entities[i].kind.is_underground() {
+                let d_player = (self.entities[i].pos - player_pos).length();
+                if d_player > CAVE_DESPAWN_DIST_M || (player_back_on_surface && d_player > 26.0) {
+                    self.entities.swap_remove(i);
+                    continue;
+                }
+            } else if despawn_hostiles_far && self.entities[i].kind.is_hostile() {
                 let d_player = (self.entities[i].pos - player_pos).length();
                 if d_player > HOSTILE_DAY_DESPAWN_DIST_M {
                     self.entities.swap_remove(i);
@@ -841,11 +1211,13 @@ impl WildlifeSystem {
             let docile = e.kind.is_docile();
             let hostile = e.kind.is_hostile();
             e.timer -= dt;
-            e.bob_phase += dt * if e.fleeing {
+            e.bob_phase += dt * if e.stun_t > 0.0 {
+                1.5
+            } else if e.fleeing {
                 11.0
             } else if e.grazing {
                 2.0
-            } else if e.kind == WildlifeKind::StoneGolem {
+            } else if e.kind.is_heavy_attacker() {
                 2.8
             } else {
                 4.2
@@ -855,19 +1227,73 @@ impl WildlifeSystem {
 
             if hostile {
                 e.grazing = false;
+                if e.stun_t > 0.0 {
+                    // Stunned (e.g. from perfect shield parry): cannot steer or attack.
+                    e.windup_t = 0.0;
+                    i += 1;
+                    continue;
+                }
                 let to_player_xz = Vec3::new(player_pos.x - e.pos.x, 0.0, player_pos.z - e.pos.z);
                 let dist_xz = to_player_xz.length();
                 let dy_player = (player_pos.y - e.pos.y).abs();
-                let nearest_flame = if e.kind == WildlifeKind::Wolf {
+                let underground = e.kind.is_underground();
+                let fears_light = e.kind.fears_light();
+                let heavy_attacker = e.kind.is_heavy_attacker();
+                let cave_headroom = if e.kind == WildlifeKind::CrystalGolem { 2.4 } else { 1.6 };
+                let nearest_flame = if fears_light {
                     Self::nearest_light(e.pos, light_sources)
                 } else {
                     None
                 };
+                let pick_yaw = |pos: Vec3, desired_yaw: f32, step_d: f32, kind: WildlifeKind| {
+                    if underground {
+                        if let Some(seed) = cave_seed_opt {
+                            return Self::choose_clear_yaw_cave(
+                                pos,
+                                desired_yaw,
+                                step_d,
+                                cave_headroom,
+                                seed,
+                                &terrain_height,
+                            );
+                        }
+                        return desired_yaw;
+                    }
+                    Self::choose_clear_yaw(pos, desired_yaw, step_d, kind, &terrain_height)
+                };
 
-                if let Some((flame_pos, _)) =
+                if heavy_attacker && e.windup_t > 0.0 {
+                    // Active telegraph windup: face player, stay rooted until strike releases.
+                    e.windup_t = (e.windup_t - dt).max(0.0);
+                    if dist_xz > 0.01 {
+                        e.yaw = Self::yaw_from_dir(to_player_xz.x, to_player_xz.z);
+                    }
+                    move_speed = 0.0;
+                    if e.windup_t <= 0.0 {
+                        if dist_xz <= e.kind.attack_range_m() + 0.65 && dy_player < 3.0 {
+                            let kb_dir = if dist_xz > 0.001 {
+                                to_player_xz / dist_xz
+                            } else {
+                                Self::forward_from_yaw(e.yaw)
+                            };
+                            attacks.push(HostileAttackEvent {
+                                entity_idx: i,
+                                pos: e.pos + Vec3::Y * e.kind.hit_center_y_offset(),
+                                damage: e.kind.attack_damage(),
+                                knockback_dir: kb_dir,
+                                knockback_speed: e.kind.attack_knockback_speed(),
+                                kind: e.kind,
+                                heavy: true,
+                            });
+                            e.attack_cd_t = e.kind.attack_cooldown_s();
+                        } else {
+                            e.attack_cd_t = e.kind.attack_cooldown_s() * 0.55;
+                        }
+                    }
+                } else if let Some((flame_pos, _)) =
                     nearest_flame.filter(|&(_, d)| d < LIGHT_FEAR_RADIUS_M)
                 {
-                    // Wolves recoil from campfire/torch/furnace flames and refuse to lunge inside 5m.
+                    // Light-fearing hostiles (Wolf, CaveCrawler) recoil from torches/campfires.
                     e.fleeing = true;
                     let away = Vec3::new(e.pos.x - flame_pos.x, 0.0, e.pos.z - flame_pos.z)
                         .normalize_or_zero();
@@ -880,59 +1306,35 @@ impl WildlifeSystem {
                     };
                     move_speed = e.kind.flee_speed();
                     let desired_yaw = Self::yaw_from_dir(away_dir.x, away_dir.z);
-                    e.yaw = Self::choose_clear_yaw(
-                        e.pos,
-                        desired_yaw,
-                        move_speed * dt,
-                        e.kind,
-                        &terrain_height,
-                    );
-                } else if !is_night {
-                    // During daytime, hostiles retreat gently away from the player until despawn.
+                    e.yaw = pick_yaw(e.pos, desired_yaw, move_speed * dt, e.kind);
+                } else if !is_night && !underground {
+                    // During daytime, surface hostiles retreat gently away from the player until despawn.
                     e.fleeing = true;
                     move_speed = e.kind.walk_speed();
                     if dist_xz > 0.01 {
                         let away = -to_player_xz / dist_xz;
                         let desired_yaw = Self::yaw_from_dir(away.x, away.z);
-                        e.yaw = Self::choose_clear_yaw(
-                            e.pos,
-                            desired_yaw,
-                            move_speed * dt,
-                            e.kind,
-                            &terrain_height,
-                        );
+                        e.yaw = pick_yaw(e.pos, desired_yaw, move_speed * dt, e.kind);
                     } else if turn_now {
                         e.yaw += rand_yaw;
                         e.timer = rand_timer;
                     }
                 } else if dist_xz <= e.kind.aggro_range_m() {
-                    let wolf_blocked_by_fire = e.kind == WildlifeKind::Wolf && player_near_light;
-                    if wolf_blocked_by_fire && dist_xz < LIGHT_FEAR_RADIUS_M {
+                    let blocked_by_fire = fears_light && player_near_light;
+                    if blocked_by_fire && dist_xz < LIGHT_FEAR_RADIUS_M {
                         e.fleeing = true;
                         move_speed = e.kind.flee_speed();
                         if dist_xz > 0.01 {
                             let away = -to_player_xz / dist_xz;
                             let desired_yaw = Self::yaw_from_dir(away.x, away.z);
-                            e.yaw = Self::choose_clear_yaw(
-                                e.pos,
-                                desired_yaw,
-                                move_speed * dt,
-                                e.kind,
-                                &terrain_height,
-                            );
+                            e.yaw = pick_yaw(e.pos, desired_yaw, move_speed * dt, e.kind);
                         }
                     } else {
                         e.fleeing = true;
                         if dist_xz > 0.01 {
                             let dir = to_player_xz / dist_xz;
                             let desired_yaw = Self::yaw_from_dir(dir.x, dir.z);
-                            e.yaw = Self::choose_clear_yaw(
-                                e.pos,
-                                desired_yaw,
-                                e.kind.flee_speed() * dt,
-                                e.kind,
-                                &terrain_height,
-                            );
+                            e.yaw = pick_yaw(e.pos, desired_yaw, e.kind.flee_speed() * dt, e.kind);
                         }
                         let stop_dist = e.kind.attack_range_m() * 0.72;
                         move_speed = if dist_xz > stop_dist {
@@ -940,24 +1342,33 @@ impl WildlifeSystem {
                         } else {
                             0.0
                         };
-                        if !wolf_blocked_by_fire
+                        if !blocked_by_fire
                             && dist_xz <= e.kind.attack_range_m()
                             && dy_player < 2.8
                             && e.attack_cd_t <= 0.0
                         {
-                            let kb_dir = if dist_xz > 0.001 {
-                                to_player_xz / dist_xz
+                            if heavy_attacker {
+                                // Begin telegraph windup so the player can parry or dodge!
+                                e.windup_t = HEAVY_WINDUP_DURATION_S;
+                                e.hop_vy = 1.4;
+                                move_speed = 0.0;
                             } else {
-                                Self::forward_from_yaw(e.yaw)
-                            };
-                            attacks.push(HostileAttackEvent {
-                                pos: e.pos + Vec3::Y * e.kind.hit_center_y_offset(),
-                                damage: e.kind.attack_damage(),
-                                knockback_dir: kb_dir,
-                                knockback_speed: e.kind.attack_knockback_speed(),
-                                kind: e.kind,
-                            });
-                            e.attack_cd_t = e.kind.attack_cooldown_s();
+                                let kb_dir = if dist_xz > 0.001 {
+                                    to_player_xz / dist_xz
+                                } else {
+                                    Self::forward_from_yaw(e.yaw)
+                                };
+                                attacks.push(HostileAttackEvent {
+                                    entity_idx: i,
+                                    pos: e.pos + Vec3::Y * e.kind.hit_center_y_offset(),
+                                    damage: e.kind.attack_damage(),
+                                    knockback_dir: kb_dir,
+                                    knockback_speed: e.kind.attack_knockback_speed(),
+                                    kind: e.kind,
+                                    heavy: false,
+                                });
+                                e.attack_cd_t = e.kind.attack_cooldown_s();
+                            }
                         }
                     }
                 } else {
@@ -991,7 +1402,12 @@ impl WildlifeSystem {
                     WildlifeKind::Rabbit => 5.5,
                     WildlifeKind::Deer => 7.5,
                     WildlifeKind::Fish => 4.0,
-                    WildlifeKind::Sheep | WildlifeKind::Cow | WildlifeKind::Wolf | WildlifeKind::StoneGolem => 0.0,
+                    WildlifeKind::Sheep
+                    | WildlifeKind::Cow
+                    | WildlifeKind::Wolf
+                    | WildlifeKind::StoneGolem
+                    | WildlifeKind::CaveCrawler
+                    | WildlifeKind::CrystalGolem => 0.0,
                 };
                 if dist_sq < spook_r * spook_r && dist_sq > 0.0001 {
                     e.fleeing = true;
@@ -1039,6 +1455,23 @@ impl WildlifeSystem {
                         } else if !e.fleeing {
                             e.yaw += std::f32::consts::PI * 0.65;
                             e.timer = 1.8;
+                        }
+                    }
+                    WildlifeKind::CaveCrawler | WildlifeKind::CrystalGolem => {
+                        if let Some(seed) = cave_seed_opt {
+                            let headroom = if e.kind == WildlifeKind::CrystalGolem { 2.4 } else { 1.6 };
+                            if let Some(cy) = Self::probe_cave_floor(next_x, e.pos.y, next_z, next_h, headroom, seed) {
+                                e.pos.x = next_x;
+                                e.pos.z = next_z;
+                                e.pos.y = cy;
+                            } else if !e.fleeing {
+                                e.yaw += std::f32::consts::PI * 0.65;
+                                e.timer = 1.6;
+                            }
+                        } else {
+                            // Flat/unit-test mode without seed: keep current cave Y, never snap to surface.
+                            e.pos.x = next_x;
+                            e.pos.z = next_z;
                         }
                     }
                     WildlifeKind::Fish => {
@@ -1141,8 +1574,10 @@ impl WildlifeSystem {
         let away = Vec3::new(e.pos.x - attacker_pos.x, 0.0, e.pos.z - attacker_pos.z)
             .normalize_or_zero();
         let kb_speed = match e.kind {
+            WildlifeKind::CrystalGolem => 4.2,
             WildlifeKind::StoneGolem => 6.5,
             WildlifeKind::Wolf => 11.0,
+            WildlifeKind::CaveCrawler => 9.8,
             WildlifeKind::Sheep | WildlifeKind::Cow => 8.5,
             _ => 10.5,
         };
@@ -1150,7 +1585,7 @@ impl WildlifeSystem {
             e.kb_vel = away * kb_speed;
         }
         if e.kind != WildlifeKind::Fish {
-            e.hop_vy = if matches!(e.kind, WildlifeKind::StoneGolem) {
+            e.hop_vy = if e.kind.is_heavy_attacker() {
                 1.8
             } else {
                 3.8
@@ -1184,6 +1619,14 @@ impl WildlifeSystem {
                             e.pos.y = next_h;
                         }
                     }
+                    WildlifeKind::CaveCrawler | WildlifeKind::CrystalGolem => {
+                        let headroom = if e.kind == WildlifeKind::CrystalGolem { 2.4 } else { 1.6 };
+                        if let Some(cy) = Self::probe_cave_floor(next_x, e.pos.y, next_z, next_h, headroom, seed) {
+                            e.pos.x = next_x;
+                            e.pos.z = next_z;
+                            e.pos.y = cy;
+                        }
+                    }
                     WildlifeKind::Fish => {
                         if Self::is_valid_step(e.kind, next_h) {
                             e.pos.x = next_x;
@@ -1202,45 +1645,80 @@ impl WildlifeSystem {
         None
     }
 
-    /// Appends GPU instances for all live wildlife into species slots 73..=77 and 79..=80.
+    /// Appends GPU instances for all live wildlife into species slots 73..=77, 79..=80, and 84..=85.
     pub fn append_flora_instances(&self, flora_lists: &mut [Vec<FloraInstance>]) {
         for e in &self.entities {
+            if self.surface_hibernated && !e.kind.is_underground() {
+                continue;
+            }
             let slot = e.kind.species_slot();
             let Some(list) = flora_lists.get_mut(slot) else {
                 continue;
             };
-            let bob_y = match e.kind {
-                WildlifeKind::Rabbit => (e.bob_phase.sin().abs()) * if e.fleeing { 0.22 } else { 0.07 },
-                WildlifeKind::Deer => (e.bob_phase.sin().abs()) * if e.fleeing { 0.10 } else { 0.03 },
-                WildlifeKind::Fish => e.bob_phase.sin() * 0.18,
-                WildlifeKind::Sheep => {
-                    if e.grazing {
-                        -0.025 + e.bob_phase.sin() * 0.015
-                    } else {
-                        (e.bob_phase.sin().abs()) * 0.025
+            let bob_y = if e.stun_t > 0.0 {
+                0.0
+            } else {
+                match e.kind {
+                    WildlifeKind::Rabbit => (e.bob_phase.sin().abs()) * if e.fleeing { 0.22 } else { 0.07 },
+                    WildlifeKind::Deer => (e.bob_phase.sin().abs()) * if e.fleeing { 0.10 } else { 0.03 },
+                    WildlifeKind::Fish => e.bob_phase.sin() * 0.18,
+                    WildlifeKind::Sheep => {
+                        if e.grazing {
+                            -0.025 + e.bob_phase.sin() * 0.015
+                        } else {
+                            (e.bob_phase.sin().abs()) * 0.025
+                        }
                     }
-                }
-                WildlifeKind::Cow => {
-                    if e.grazing {
-                        -0.03 + e.bob_phase.sin() * 0.012
-                    } else {
-                        (e.bob_phase.sin().abs()) * 0.02
+                    WildlifeKind::Cow => {
+                        if e.grazing {
+                            -0.03 + e.bob_phase.sin() * 0.012
+                        } else {
+                            (e.bob_phase.sin().abs()) * 0.02
+                        }
                     }
+                    WildlifeKind::Wolf => (e.bob_phase.sin().abs()) * if e.fleeing { 0.09 } else { 0.03 },
+                    WildlifeKind::CaveCrawler => (e.bob_phase.sin().abs()) * if e.fleeing { 0.05 } else { 0.02 },
+                    WildlifeKind::StoneGolem | WildlifeKind::CrystalGolem => (e.bob_phase.sin().abs()) * 0.045,
                 }
-                WildlifeKind::Wolf => (e.bob_phase.sin().abs()) * if e.fleeing { 0.09 } else { 0.03 },
-                WildlifeKind::StoneGolem => (e.bob_phase.sin().abs()) * 0.045,
             };
+            let mut tint_r = e.tint[0];
+            let mut tint_g = e.tint[1];
+            let mut tint_b = e.tint[2];
+            let mut scale = 1.0f32;
+            if e.stun_t > 0.0 {
+                // Cool pale cyan-blue stun tint when parried.
+                let s = (e.stun_t / PARRY_STUN_DURATION_S).clamp(0.0, 1.0);
+                let w = 0.45 + 0.35 * s;
+                tint_r = tint_r + (0.55 - tint_r) * w;
+                tint_g = tint_g + (0.85 - tint_g) * w;
+                tint_b = tint_b + (1.35 - tint_b) * w;
+            } else if e.windup_t > 0.0 {
+                // Bright telegraph pulse before heavy slam attacks.
+                let p = 1.0 - (e.windup_t / HEAVY_WINDUP_DURATION_S).clamp(0.0, 1.0);
+                let pulse = 0.55 + 0.45 * (p * std::f32::consts::PI * 3.0).sin().abs();
+                let (wr, wg, wb) = if e.kind == WildlifeKind::CrystalGolem {
+                    (0.45, 1.55, 1.85)
+                } else {
+                    (1.65, 0.85, 0.25)
+                };
+                tint_r = tint_r + (wr - tint_r) * pulse;
+                tint_g = tint_g + (wg - tint_g) * pulse;
+                tint_b = tint_b + (wb - tint_b) * pulse;
+                scale = 1.0 + 0.08 * pulse;
+            }
             let flash = (e.hit_flash_t / HIT_FLASH_DURATION_S).clamp(0.0, 1.0);
-            let tint_r = e.tint[0] + (1.80 - e.tint[0]) * flash;
-            let tint_g = e.tint[1] + (0.22 - e.tint[1]) * flash;
-            let tint_b = e.tint[2] + (0.22 - e.tint[2]) * flash;
+            tint_r = tint_r + (1.80 - tint_r) * flash;
+            tint_g = tint_g + (0.22 - tint_g) * flash;
+            tint_b = tint_b + (0.22 - tint_b) * flash;
             let jitter = if e.hitstop_t > 0.0 {
                 (e.hitstop_t * 260.0).sin() * 0.03
+            } else if e.stun_t > 0.0 {
+                (e.bob_phase * 9.0).sin() * 0.025
             } else {
                 0.0
             };
             list.push(FloraInstance {
-                pos_scale: [e.pos.x + jitter, e.pos.y + bob_y + e.hop_y, e.pos.z, 1.0],
+                pos_scale: [e.pos.x + jitter, e.pos.y + bob_y + e.hop_y, e.pos.z, scale],
                 rot_color: [e.yaw, tint_r, tint_g, tint_b],
             });
         }
@@ -1282,6 +1760,12 @@ mod tests {
                 | WildlifeKind::StoneGolem => {
                     assert!(h >= LANDSCAPE_WATER_Y_M + 0.5, "land animal in water: {e:?}");
                 }
+                WildlifeKind::CaveCrawler | WildlifeKind::CrystalGolem => {
+                    assert!(
+                        e.pos.y <= LANDSCAPE_WATER_Y_M - 4.0,
+                        "cave enemy above underground: {e:?}"
+                    );
+                }
                 WildlifeKind::Fish => {
                     assert!(
                         e.pos.y <= LANDSCAPE_WATER_Y_M - 0.20 && e.pos.y >= h + 0.20,
@@ -1312,7 +1796,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
         });
 
         let eye = Vec3::new(0.0, 10.78, 0.0);
@@ -1346,7 +1830,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
         });
         sys.entities.push(WildlifeEntity {
             kind: WildlifeKind::Cow,
@@ -1360,7 +1844,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
         });
 
         let player_right_next = Vec3::new(0.5, 10.0, 2.5);
@@ -1431,7 +1915,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
         });
         let player_far_west = start + Vec3::new(-12.0, 0.0, 0.0);
         for _ in 0..30 {
@@ -1481,7 +1965,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
         });
         let attacker = fpos + Vec3::new(-1.0, 0.0, 0.0);
         assert!(sys.damage_entity(0, 1, attacker).is_none());
@@ -1507,7 +1991,7 @@ mod tests {
             tint: [1.0, 1.0, 1.0],
             hit_flash_t: 0.0,
             attack_cd_t: 0.0,
-            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0,
+            kb_vel: Vec3::ZERO, hitstop_t: 0.0, hop_y: 0.0, hop_vy: 0.0, windup_t: 0.0, stun_t: 0.0,
         }
     }
 
@@ -1700,5 +2184,237 @@ mod tests {
         let (dw, dg) = hostile_caps_for_biome(BiomeId::Desert);
         assert!(tw > MAX_WOLVES && tg == MAX_GOLEMS);
         assert!(dg > MAX_GOLEMS && dw == MAX_WOLVES);
+    }
+
+    #[test]
+    fn test_cave_hostile_stats_slots_and_loot() {
+        assert_eq!(WildlifeKind::CaveCrawler.species_slot(), SPECIES_ANIMAL_CAVE_CRAWLER);
+        assert_eq!(SPECIES_ANIMAL_CAVE_CRAWLER, 84);
+        assert_eq!(WildlifeKind::CaveCrawler.max_hp(), 8);
+        assert_eq!(WildlifeKind::CaveCrawler.attack_damage(), 12.0);
+        assert!(WildlifeKind::CaveCrawler.is_hostile());
+        assert!(WildlifeKind::CaveCrawler.is_underground());
+        assert!(WildlifeKind::CaveCrawler.fears_light());
+        assert!(!WildlifeKind::CaveCrawler.is_heavy_attacker());
+        assert!(!WildlifeKind::CaveCrawler.is_crystal_armored());
+        let crawler_drops = WildlifeKind::CaveCrawler.loot_drops();
+        assert!(crawler_drops.contains(&(crate::catalog::ITEM_FIBER, 2)));
+        assert!(crawler_drops.contains(&(crate::catalog::ITEM_COPPER_ORE, 1)));
+
+        assert_eq!(WildlifeKind::CrystalGolem.species_slot(), SPECIES_ANIMAL_CRYSTAL_GOLEM);
+        assert_eq!(SPECIES_ANIMAL_CRYSTAL_GOLEM, 85);
+        assert_eq!(WildlifeKind::CrystalGolem.max_hp(), 26);
+        assert_eq!(WildlifeKind::CrystalGolem.attack_damage(), 30.0);
+        assert!(WildlifeKind::CrystalGolem.is_hostile());
+        assert!(WildlifeKind::CrystalGolem.is_underground());
+        assert!(WildlifeKind::CrystalGolem.is_heavy_attacker());
+        assert!(WildlifeKind::CrystalGolem.is_crystal_armored());
+        assert!(!WildlifeKind::CrystalGolem.fears_light());
+        let cg_drops = WildlifeKind::CrystalGolem.loot_drops();
+        assert!(cg_drops.contains(&(crate::catalog::ITEM_CRYSTAL_SHARD, 2)));
+        assert!(cg_drops.contains(&(crate::catalog::ITEM_GOLD_ORE, 1)));
+    }
+
+    #[test]
+    fn test_heavy_golem_windup_telegraph_and_parry_stun() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let ground_y = LANDSCAPE_WATER_Y_M + 8.0;
+        let flat_h = |_x: f32, _z: f32| ground_y;
+        let player = Vec3::new(0.0, ground_y, 0.0);
+
+        sys.entities.push(make_hostile(
+            WildlifeKind::CrystalGolem,
+            Vec3::new(2.2, ground_y, 0.0),
+        ));
+
+        // First step enters telegraph windup WITHOUT dealing immediate damage.
+        let evs = sys.update_with_threats(0.05, player, true, &[], &bp, flat_h);
+        assert!(evs.is_empty(), "heavy attacker must telegraph before striking");
+        assert!(sys.entities[0].windup_t > 0.0, "windup_t must be active");
+
+        // Perfect parry stuns the golem and cancels windup.
+        sys.stun_entity(0, PARRY_STUN_DURATION_S);
+        assert_eq!(sys.entities[0].windup_t, 0.0, "stun must cancel windup");
+        assert!(sys.entities[0].stun_t >= PARRY_STUN_DURATION_S - 1e-4);
+
+        // No attacks while stunned.
+        for _ in 0..20 {
+            let evs = sys.update_with_threats(0.05, player, true, &[], &bp, flat_h);
+            assert!(evs.is_empty(), "stunned golem must not attack");
+        }
+
+        // After stun finishes (~1.35s total + windup 0.45s), golem resumes attacking.
+        let mut hits = 0usize;
+        for _ in 0..35 {
+            hits += sys.update_with_threats(0.05, player, true, &[], &bp, flat_h).len();
+        }
+        assert!(hits >= 1, "golem should resume attacking after stun expires");
+    }
+
+    #[test]
+    fn test_cave_enemies_stay_underground_and_active_in_daytime() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let surf_y = LANDSCAPE_WATER_Y_M + 12.0;
+        let flat_h = |_x: f32, _z: f32| surf_y;
+        let cave_y = -45.0;
+        let player = Vec3::new(0.0, cave_y, 0.0);
+
+        sys.entities.push(make_hostile(
+            WildlifeKind::CaveCrawler,
+            Vec3::new(8.0, cave_y, 0.0),
+        ));
+
+        let start_x = sys.entities[0].pos.x;
+        let mut hits = 0usize;
+        for _ in 0..40 {
+            hits += sys.update_with_threats(0.05, player, false, &[], &bp, flat_h).len();
+        }
+        let e = &sys.entities[0];
+        assert!(
+            (e.pos.y - cave_y).abs() < 1e-3,
+            "cave crawler must stay underground, not teleport to surface: y={}",
+            e.pos.y
+        );
+        assert!(e.pos.x < start_x - 2.0, "cave crawler must chase player during daytime");
+        assert!(hits >= 1, "cave crawler must attack player underground during daytime");
+    }
+
+    #[test]
+    fn test_stun_resets_windup_and_freezes_entity() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let ground_y = LANDSCAPE_WATER_Y_M + 8.0;
+        let flat_h = |_x: f32, _z: f32| ground_y;
+        let player = Vec3::new(0.0, ground_y, 0.0);
+
+        let mut crawler = make_hostile(
+            WildlifeKind::CaveCrawler,
+            Vec3::new(2.0, ground_y, 0.0),
+        );
+        crawler.windup_t = 0.35;
+        sys.entities.push(crawler);
+
+        sys.stun_entity(0, PARRY_STUN_DURATION_S);
+        assert!(
+            sys.entities[0].stun_t >= PARRY_STUN_DURATION_S - 1e-4,
+            "stun_t must be at least PARRY_STUN_DURATION_S, got {}",
+            sys.entities[0].stun_t
+        );
+        assert_eq!(sys.entities[0].windup_t, 0.0, "stun_entity must clear windup_t");
+
+        // While stunned, entity must not deal damage even when right next to the player.
+        let evs = sys.update_with_threats(0.05, player, true, &[], &bp, flat_h);
+        assert!(evs.is_empty(), "stunned entity must stay frozen and not attack");
+    }
+
+    #[test]
+    fn test_sky_island_altitude_stays_enemy_free() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let player_surf_h = LANDSCAPE_WATER_Y_M + 10.0;
+        let flat_h = |_x: f32, _z: f32| player_surf_h;
+        let player_pos = Vec3::new(0.0, LANDSCAPE_WATER_Y_M + 210.0, 0.0);
+
+        sys.ensure_spawned_around(player_pos, DEFAULT_WORLD_SEED);
+        assert!(
+            sys.entities.is_empty(),
+            "sky island altitude must not spawn starter wildlife"
+        );
+
+        for _ in 0..40 {
+            let evs = sys.update_with_threats(0.5, player_pos, true, &[], &bp, flat_h);
+            assert!(evs.is_empty(), "no attacks should occur on sky islands");
+        }
+
+        let hostile_or_underground = sys
+            .entities
+            .iter()
+            .filter(|e| e.kind.is_hostile() || e.kind.is_underground())
+            .count();
+        assert_eq!(
+            hostile_or_underground, 0,
+            "sky island altitude must produce zero underground/hostile spawns"
+        );
+    }
+
+    #[test]
+    fn test_surface_wildlife_hibernates_and_fast_forwards_on_wake() {
+        let mut sys = WildlifeSystem::new();
+        let bp = IslandBlueprint::from_seed(DEFAULT_WORLD_SEED);
+        let ground_y = LANDSCAPE_WATER_Y_M + 10.0;
+        let flat_h = |_x: f32, _z: f32| ground_y;
+
+        let mut deer = make_hostile(WildlifeKind::Deer, Vec3::new(12.0, ground_y, 0.0));
+        deer.attack_cd_t = 5.0;
+        deer.stun_t = 2.0;
+        deer.fleeing = true;
+        deer.timer = 4.0;
+        sys.entities.push(deer);
+
+        let crawler = make_hostile(
+            WildlifeKind::CaveCrawler,
+            Vec3::new(3.0, ground_y - 12.0, 0.0),
+        );
+        sys.entities.push(crawler);
+
+        let deer_pos_before = sys.entities[0].pos;
+        let crawler_pos_before = sys.entities[1].pos;
+
+        // Hibernate at t=10s
+        sys.set_surface_hibernated(true, 10.0, flat_h);
+        assert!(sys.surface_hibernated);
+
+        // Surface entity must be hidden from flora instances while hibernated.
+        let mut lists: [Vec<FloraInstance>; mirugeng_render::flora::FLORA_SPECIES_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        sys.append_flora_instances(&mut lists);
+        assert!(
+            lists[SPECIES_ANIMAL_DEER].is_empty(),
+            "hibernated surface deer must not emit flora instances"
+        );
+        assert_eq!(
+            lists[SPECIES_ANIMAL_CAVE_CRAWLER].len(),
+            1,
+            "underground cave crawler must remain visible while surface is hibernated"
+        );
+
+        // Surface entity must stay frozen while underground crawler keeps updating.
+        let player = Vec3::new(0.0, ground_y - 12.0, 0.0);
+        let _ = sys.update_with_threats(0.1, player, false, &[], &bp, flat_h);
+        assert_eq!(
+            sys.entities[0].pos, deer_pos_before,
+            "hibernated surface deer must remain frozen"
+        );
+        assert_eq!(
+            sys.entities[0].attack_cd_t, 5.0,
+            "hibernated surface deer timers must not tick while asleep"
+        );
+        assert_ne!(
+            sys.entities[1].pos, crawler_pos_before,
+            "underground cave crawler must remain active during surface hibernation"
+        );
+
+        // Wake at t=30s (elapsed=20s)
+        sys.set_surface_hibernated(false, 30.0, flat_h);
+        assert!(!sys.surface_hibernated);
+        assert_eq!(sys.entities[0].attack_cd_t, 0.0);
+        assert_eq!(sys.entities[0].stun_t, 0.0);
+        assert!(!sys.entities[0].fleeing);
+        assert!(
+            (sys.entities[0].pos - deer_pos_before).length() > 0.01,
+            "waking surface deer should apply deterministic wander offset"
+        );
+
+        for l in &mut lists {
+            l.clear();
+        }
+        sys.append_flora_instances(&mut lists);
+        assert_eq!(
+            lists[SPECIES_ANIMAL_DEER].len(),
+            1,
+            "woken surface deer must emit flora instances again"
+        );
     }
 }

@@ -379,7 +379,7 @@ impl MirugengApp {
         }
     }
 
-    fn wear_active_tool_in_survival(&mut self) {
+    pub(crate) fn wear_active_tool_in_survival(&mut self) {
         if self.game_mode != crate::chat::GameMode::Survival {
             return;
         }

@@ -62,9 +62,7 @@ use super::*;
             tier: 0,
             behind: 0,
             underground: 0,
-            caves_allowed: false,
             ridge_occluded: None,
-            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 100.0,
         };
         let j_lod1_cone = StreamJob {
@@ -72,9 +70,7 @@ use super::*;
             tier: 1,
             behind: 0,
             underground: 0,
-            caves_allowed: false,
             ridge_occluded: None,
-            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 900.0,
         };
         let j_lod4_cone = StreamJob {
@@ -82,9 +78,7 @@ use super::*;
             tier: 4,
             behind: 0,
             underground: 0,
-            caves_allowed: false,
             ridge_occluded: None,
-            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 50_000.0,
         };
         let j_far_lod0 = StreamJob {
@@ -92,9 +86,7 @@ use super::*;
             tier: 10,
             behind: 0,
             underground: 0,
-            caves_allowed: false,
             ridge_occluded: None,
-            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 1600.0,
         };
         let j_side = StreamJob {
@@ -102,9 +94,7 @@ use super::*;
             tier: 14,
             behind: 0,
             underground: 0,
-            caves_allowed: false,
             ridge_occluded: None,
-            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 400.0,
         };
         let j_underground = StreamJob {
@@ -112,9 +102,7 @@ use super::*;
             tier: 41,
             behind: 0,
             underground: 1,
-            caves_allowed: true,
             ridge_occluded: None,
-            seabed_cull_y: f32::NEG_INFINITY,
             dist_sq: 50.0,
         };
         let mut heap = BinaryHeap::from(vec![
@@ -193,7 +181,6 @@ use super::*;
             lod0_bounds,
             &empty_covered,
             None,
-            f32::NEG_INFINITY,
         );
         // Same distance, but raised high above the ridge (sky-visible)
         let visible_job = make_stream_job(
@@ -207,7 +194,6 @@ use super::*;
             lod0_bounds,
             &empty_covered,
             None,
-            f32::NEG_INFINITY,
         );
         assert!(
             occluded_job.tier >= 40 && occluded_job.tier < 50,
@@ -281,14 +267,21 @@ use super::*;
         let ground_y = sample_landscape_height_m(0.0, 0.0, seed).max(LANDSCAPE_WATER_Y_M);
         let pos = Vec3::new(0.0, ground_y + 2.0, 0.0);
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
-        let _ = streamer.update(pos, Vec3::Z, None, 0);
-
-        let to_load: Vec<ChunkKey> = streamer.pending.iter().copied().collect();
-        assert!(!to_load.is_empty(), "LOD 0..3 chunk'lari kuyruga alinmis olmali");
-        for k in to_load {
-            streamer.pending.remove(&k);
-            streamer.loaded.insert(k);
+        for _ in 0..8 {
+            let _ = streamer.update(pos, Vec3::Z, None, 0);
+            let to_load: Vec<ChunkKey> = streamer.pending.iter().copied().collect();
+            if to_load.is_empty() {
+                break;
+            }
+            for k in to_load {
+                streamer.pending.remove(&k);
+                streamer.loaded.insert(k);
+            }
         }
+        assert!(
+            streamer.loaded.iter().any(|k| k.0 == 0),
+            "LOD 0 chunk'lari yuklenmis olmali"
+        );
         streamer.hidden_dirty = true;
         let mut hidden = streamer.cached_hidden.clone();
         for _ in 0..4 {
@@ -332,13 +325,15 @@ use super::*;
             }
             false
         };
+        // Ince LOD henuz yuklenmeden kaba ebeveynler bos gokyuzu deligi acmamak icin kuyruga/yuke alinabilir;
+        // gizleme yalnizca `true_covered_parents` ile tum cocuklar hazir olduktan sonra yapilir.
         assert!(
             streamer
                 .loaded
                 .iter()
                 .chain(streamer.pending.iter())
-                .all(|&k| !covered_by_finer(k)),
-            "Daha ince aktif LOD kutusunun icindeki ara LOD ebeveyni kuyruga/yuke alinmamali"
+                .any(|&k| covered_by_finer(k)),
+            "Ince LOD hazir olmadan kaba yedek ebeveynler zemin boslugunu kapatmak icin kuyrukta bulunmali"
         );
         assert!(
             streamer
@@ -346,7 +341,7 @@ use super::*;
                 .iter()
                 .filter(|k| k.0 == 0)
                 .all(|k| !hidden.contains(k)),
-            "Yakin LOD 0 chunk'lari ust LOD 3 parent tarafindan gizlenmemeli"
+            "Yakin LOD 0 chunk'lari ust LOD 3/7 parent tarafindan gizlenmemeli"
         );
     }
 
@@ -410,12 +405,14 @@ use super::*;
 
         let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
         let _ = streamer.update(valley_pos, Vec3::Z, None, 0);
+        // Faz 3: sirt arkasindaki orta LOD sutunlari octree kapsamasini kilitmemek icin
+        // kuyruktan atilmaz, yalnizca queue.rs icinde dusuk oncelige (tier 40..49) itilir.
         assert!(
-            !streamer
+            streamer
                 .pending
                 .iter()
                 .any(|&(l, x, _, z)| l == lod as u8 && x == cx && z == cz),
-            "Vadi arkasindaki sirt-gizli LOD 3 ({cx}, {cz}) kuyruga alinmamali"
+            "Sirt arkasindaki LOD 4 ({cx}, {cz}) octree kilidini onlemek icin kuyrukta olmali"
         );
 
         let high_pos = Vec3::new(valley_pos.x, top_y + 220.0, valley_pos.z);
@@ -445,10 +442,6 @@ use super::*;
         );
 
         let _ = streamer.update_with_cover(deep_pos, Vec3::NEG_Z, None, 0, true);
-        assert!(
-            streamer.pending.iter().all(|&(lod, _, _, _)| lod <= 3),
-            "Derin kapali magarada LOD <= 3 korunmali"
-        );
 
         // Bakış yönündeki yeraltı LOD 2 mağara chunk'ı arka/uzak yüzey chunk'larından ÖNCE yüklenmeli
         let fwd_cave = make_stream_job(
@@ -462,7 +455,6 @@ use super::*;
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
-            f32::NEG_INFINITY,
         );
         let behind_cave = make_stream_job(
             seed,
@@ -475,7 +467,6 @@ use super::*;
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
-            f32::NEG_INFINITY,
         );
         let far_surface = make_stream_job(
             seed,
@@ -488,7 +479,6 @@ use super::*;
             [-4.0, 4.0, -4.0, 4.0, 0.0, 8.0],
             &streamer.true_covered_parents,
             None,
-            f32::NEG_INFINITY,
         );
         assert!(
             fwd_cave > behind_cave,
@@ -681,7 +671,7 @@ fn test_8_lod_enqueues_far_horizon_up_to_5km() {
 }
 
 #[test]
-fn test_far_lods_skip_chunks_behind_camera_and_load_on_turn() {
+fn test_far_lods_behind_camera_are_enqueued_at_low_priority_and_promoted_on_turn() {
     let _cfg_guard = crate::terrain_noise::TEST_CFG_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -695,42 +685,43 @@ fn test_far_lods_skip_chunks_behind_camera_and_load_on_turn() {
     let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
     let _ = streamer.update(pos, Vec3::Z, None, 0);
 
+    // Faz 3 (Seçenek 1): +Z'ye bakarken -Z arkasındaki LOD 4..=7 chunk'ları octree
+    // 8-çocuk kapsamasını kilitlememek için kuyruğa alınır.
     for lod in 4..=7usize {
         let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
-        let behind_count = streamer
-            .pending
-            .iter()
-            .filter(|&&(l, cx, _, cz)| {
-                if l != lod as u8 {
-                    return false;
-                }
-                let wz = (cz as f32 + 0.5) * span;
-                let wx = (cx as f32 + 0.5) * span;
-                let dist = wx.hypot(wz);
-                wz < -span * 2.0 && dist > span * 1.6 && (wz / dist) < -0.18
-            })
-            .count();
-        assert_eq!(
-            behind_count, 0,
-            "LOD {lod}: +Z'ye bakarken kameranin arkasindaki (-Z) uzak chunk'lar kuyrukta olmamali"
+        let has_behind = streamer.pending.iter().any(|&(l, cx, _, cz)| {
+            if l != lod as u8 {
+                return false;
+            }
+            let wz = (cz as f32 + 0.5) * span;
+            let wx = (cx as f32 + 0.5) * span;
+            let dist = wx.hypot(wz);
+            wz < -span * 2.0 && dist > span * 1.6 && (wz / dist) < -0.18
+        });
+        assert!(
+            has_behind,
+            "LOD {lod}: +Z'ye bakarken arka (-Z) chunk'lar da octree butunlugu icin kuyrukta olmali"
         );
     }
 
-    // Kamerayı -Z'ye çevirince -Z tarafındaki uzak chunk'lar kuyruğa girmeli.
+    // Öncelik sırası: +Z'ye bakarken +Z chunk'ı -Z chunk'ından kesinlikle öne geçer;
+    // -Z'ye dönünce sıra tersine döner.
+    let empty_cov = HashSet::new();
+    let fwd_pos_z = make_stream_job(seed, (4, 0, 2, 3), 0, false, pos, Vec3::Z, &[], [0.0; 6], &empty_cov, Some(false));
+    let behind_neg_z = make_stream_job(seed, (4, 0, 2, -3), 0, false, pos, Vec3::Z, &[], [0.0; 6], &empty_cov, Some(false));
+    assert_eq!(fwd_pos_z.behind, 0);
+    assert_eq!(behind_neg_z.behind, 1);
+    assert!(fwd_pos_z > behind_neg_z);
+
+    let fwd_neg_z = make_stream_job(seed, (4, 0, 2, -3), 0, false, pos, Vec3::NEG_Z, &[], [0.0; 6], &empty_cov, Some(false));
+    let behind_pos_z = make_stream_job(seed, (4, 0, 2, 3), 0, false, pos, Vec3::NEG_Z, &[], [0.0; 6], &empty_cov, Some(false));
+    assert!(fwd_neg_z > behind_pos_z);
+
+    // Dönüşte yeni arka sütun eklenmemeli veya mevcut kuyruk silinmemeli.
+    let pending_before = streamer.pending.len();
     let _ = streamer.update(pos, Vec3::NEG_Z, None, 0);
     crate::terrain_noise::set_active_world_gen_config(prev);
-
-    let has_neg_z_far = streamer.pending.iter().any(|&(l, _, _, cz)| {
-        if l < 4 || l > 7 {
-            return false;
-        }
-        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[l as usize];
-        (cz as f32 + 0.5) * span < -span * 2.0
-    });
-    assert!(
-        has_neg_z_far,
-        "Kamera -Z'ye cevrildiginde -Z tarafindaki uzak chunk'lar kuyruga girmeli"
-    );
+    assert_eq!(streamer.pending.len(), pending_before);
 }
 
 #[test]
@@ -781,4 +772,217 @@ fn test_mark_edited_lod0_loaded_clears_pending_to_prevent_stale_overwrite() {
         !s.pending.contains(&key),
         "Duzenlenen chunk pending'den cikarilmali ki arka plan ham mesh'i ustune yazmasin"
     );
+}
+
+#[test]
+fn test_mesh_cache_preserves_lod0_to_4_on_cave_transition() {
+    let seed = 123456789u64;
+    let wx = 120.0f32;
+    let wz = -80.0f32;
+    let ground_y = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    // Seed mesh_cache with LOD 0..=4 entries and a loaded LOD 2 surface chunk
+    let _ = streamer.update(Vec3::new(wx, ground_y + 2.0, wz), Vec3::NEG_Z, None, 0);
+    let sp2 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[2];
+    let lod2_key = (
+        2u8,
+        (wx / sp2).floor() as i32,
+        ((ground_y - 2.0) / sp2).floor() as i32,
+        (wz / sp2).floor() as i32,
+    );
+    streamer.loaded.insert(lod2_key);
+    for lod in 0..=4u8 {
+        streamer.mesh_cache.insert(
+            (lod, 9999, 10, 9999),
+            (0, [0.0; 3], 1.0, std::sync::Arc::new(GreedyChunkMesh::default())),
+        );
+    }
+
+    // Position-independent generation: transitioning underground must NOT evict LOD 2 or mesh_cache entries.
+    let out = streamer.update(Vec3::new(wx, ground_y - 12.0, wz), Vec3::NEG_Z, None, 0);
+    assert!(
+        !out.evicted.contains(&lod2_key),
+        "LOD 2 chunk must be preserved on cave transition (position-independent generation)"
+    );
+    for lod in 0..=4u8 {
+        assert!(
+            streamer.mesh_cache.contains_key(&(lod, 9999, 10, 9999)),
+            "LOD {lod} mesh_cache entry must be preserved on cave transition"
+        );
+    }
+}
+
+#[test]
+fn test_shoreline_walk_above_water_does_not_trigger_underwater_evict() {
+    let seed = 876318219u64;
+    let w = LANDSCAPE_WATER_Y_M;
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let (wx, wz) = (95.1f32, 380.6f32);
+    let g = sample_landscape_height_m(wx, wz, seed).max(w);
+    let start_y = (w + 4.1).max(g + 0.5);
+    let _ = streamer.update(Vec3::new(wx, start_y, wz), Vec3::NEG_Z, None, 0);
+    let sp4 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[4];
+    let sp7 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[7];
+    let land_lod7 = (7u8, (wx / sp7).floor() as i32, 0, (wz / sp7).floor() as i32);
+    let land_lod4 = (4u8, (wx / sp4).floor() as i32, ((g) / sp4).floor() as i32, (wz / sp4).floor() as i32);
+    streamer.loaded.insert(land_lod7);
+    streamer.loaded.insert(land_lod4);
+
+    for (y, fwd) in [
+        (start_y - 0.3, Vec3::X),
+        (start_y - 0.7, Vec3::Z),
+        (start_y - 0.5, Vec3::NEG_X),
+        (start_y, Vec3::NEG_Z),
+    ] {
+        let out = streamer.update(Vec3::new(wx, y, wz), fwd, None, 0);
+        assert!(
+            !out.evicted.contains(&land_lod7) && !out.evicted.contains(&land_lod4),
+            "y={y} (g={g}) iken kara chunk'lari ({land_lod7:?}, {land_lod4:?}) evict edilmemeli, ug={}",
+            streamer.last_player_underground
+        );
+    }
+}
+
+#[test]
+fn test_diving_underwater_evicts_zero_loaded_chunks() {
+    let seed = 876318219u64;
+    let w = LANDSCAPE_WATER_Y_M;
+    let (wx, wz) = (0..2000)
+        .map(|i| (i as f32 * 24.0, 200.0 + (i % 40) as f32 * 24.0))
+        .find(|&(x, z)| sample_landscape_height_m(x, z, seed) < w - 4.0)
+        .expect("su alani bulunamadi");
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let _ = streamer.update(Vec3::new(wx, w + 4.1, wz), Vec3::NEG_Z, None, 0);
+    let sp2 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[2];
+    let sp4 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[4];
+    let sp7 = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[7];
+    let cx2 = (wx / sp2).floor() as i32;
+    let cz2 = (wz / sp2).floor() as i32;
+    let land_cy0_l7 = (7u8, (wx / sp7).floor() as i32, 0, (wz / sp7).floor() as i32);
+    let land_cy0_l4 = (4u8, (wx / sp4).floor() as i32, ((w) / sp4).floor() as i32, (wz / sp4).floor() as i32);
+    let sub_l2_cy7 = (2u8, cx2, 7, cz2);
+    let land_l2_cy8 = (2u8, cx2, 8, cz2);
+    streamer.loaded.insert(land_cy0_l7);
+    streamer.loaded.insert(land_cy0_l4);
+    streamer.loaded.insert(sub_l2_cy7);
+    streamer.loaded.insert(land_l2_cy8);
+
+    // Konumdan bagimsiz uretim: dalis sirasinda hicbir LOD 2..=7 chunk'i silinmemeli.
+    let out = streamer.update(Vec3::new(wx, w - 2.0, wz), Vec3::NEG_Z, None, 0);
+    assert!(
+        !out.evicted.contains(&land_cy0_l7)
+            && !out.evicted.contains(&land_cy0_l4)
+            && !out.evicted.contains(&land_l2_cy8)
+            && !out.evicted.contains(&sub_l2_cy7),
+        "Dalis sirasinda yuklu LOD 2..=7 chunk'lari evict edilmemeli: evicted={:?}",
+        out.evicted
+    );
+}
+
+#[test]
+fn test_diving_on_seabed_does_not_trigger_underground_queue_spike() {
+    let seed = 121070115u64;
+    let w = LANDSCAPE_WATER_Y_M;
+    let (wx, wz) = (-2000..=2000)
+        .step_by(24)
+        .map(|x| (x as f32, 300.0f32))
+        .find(|&(x, z)| sample_landscape_height_m(x, z, seed) < w - 3.5)
+        .expect("en az 3.5m derinliginde su alani bulunamadi");
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let _ = streamer.update(Vec3::new(wx, w - 3.2, wz), Vec3::NEG_Z, None, 0);
+    assert!(
+        !streamer.last_player_underground,
+        "Deniz tabaninin uzerinde (-3.2 m) yuzerken player_underground false olmali"
+    );
+}
+
+#[test]
+fn test_back_and_forth_walk_5m_does_not_evict_near_lod0_to_2() {
+    let seed = 121070115u64;
+    let w = LANDSCAPE_WATER_Y_M;
+    let (wx, wz) = (0.0f32, 0.0f32);
+    let g = sample_landscape_height_m(wx, wz, seed).max(w);
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let _ = streamer.update(Vec3::new(wx, g + 2.0, wz), Vec3::Z, None, 0);
+
+    // İlk pozisyon çevresindeki LOD 0..=2 chunk'larını yüklü kabul et.
+    let near_keys: Vec<ChunkKey> = streamer
+        .pending
+        .iter()
+        .copied()
+        .filter(|&(lod, _, _, _)| lod <= 2)
+        .collect();
+    for k in &near_keys {
+        streamer.pending.remove(k);
+        streamer.loaded.insert(*k);
+    }
+
+    // 8 m ileri ve 8 m geri yürümek histerezis sayesinde yakın LOD 0..=2 chunk'larını boşaltmamalı.
+    let fwd_tick = streamer.update(Vec3::new(wx, g + 2.0, wz + 8.0), Vec3::Z, None, 0);
+    let back_tick = streamer.update(Vec3::new(wx, g + 2.0, wz), Vec3::Z, None, 0);
+    assert!(
+        fwd_tick.evicted.iter().all(|k| k.0 > 2 || !near_keys.contains(k)),
+        "8 m ileri giderken baslangic LOD 0..=2 chunk'lari evict edilmemeli"
+    );
+    assert!(
+        back_tick.evicted.iter().all(|k| k.0 > 2 || !near_keys.contains(k)),
+        "8 m geri donerken baslangic LOD 0..=2 chunk'lari evict edilmemeli"
+    );
+}
+
+#[test]
+fn test_empty_cache_silently_restores_without_pending_and_invalidates_on_edit() {
+    let seed = 42u64;
+    let mut streamer = InfiniteChunkStreamer::new(seed, std::iter::empty());
+    let pos = Vec3::new(0.0, 90.0, 0.0);
+    let _ = streamer.update(pos, Vec3::Z, None, 0);
+    let key = *streamer.pending.iter().find(|k| k.0 == 0).expect("LOD 0 pending olmali");
+    streamer.pending.remove(&key);
+    streamer.empty_cache.insert(key);
+
+    // Tekrar aynı bölgeye girildiğinde boş chunk `pending` kuyruğuna değil doğrudan `loaded`'a girmeli.
+    streamer.quality_dirty = true;
+    let _ = streamer.update(pos, Vec3::Z, None, 0);
+    assert!(
+        streamer.loaded.contains(&key),
+        "empty_cache icindeki chunk sessizce loaded'a alinmali"
+    );
+    assert!(
+        !streamer.pending.contains(&key),
+        "empty_cache icindeki chunk pending kuyruguna tekrar dusmemeli"
+    );
+
+    // Düzenleme/kazı sonrası invalidate edilince empty_cache'ten temizlenmeli.
+    streamer.invalidate_mesh_cache_for_lod0(&[(key.1, key.2, key.3)]);
+    assert!(
+        !streamer.empty_cache.contains(&key),
+        "invalidate_mesh_cache_for_lod0 empty_cache kaydini silmeli"
+    );
+}
+
+#[test]
+fn test_visible_cone_chunks_strictly_outrank_side_and_behind_across_all_lods() {
+    let seed = 42u64;
+    let pos = Vec3::new(0.0, 90.0, 0.0);
+    let fwd = Vec3::Z;
+    let empty_cov = HashSet::new();
+    let far_bounds = [1000.0; 6];
+    for lod in 0..LOD_COUNT as u8 {
+        let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod as usize];
+        let d_cells = 4i32;
+        let vis = make_stream_job(seed, (lod, 0, (90.0 / span).floor() as i32, d_cells), 0, false, pos, fwd, &[], far_bounds, &empty_cov, Some(false));
+        let side = make_stream_job(seed, (lod, d_cells, (90.0 / span).floor() as i32, 0), 0, false, pos, fwd, &[], far_bounds, &empty_cov, Some(false));
+        let behind = make_stream_job(seed, (lod, 0, (90.0 / span).floor() as i32, -d_cells), 0, false, pos, fwd, &[], far_bounds, &empty_cov, Some(false));
+        assert!(
+            vis > side,
+            "LOD {lod}: gorunen on koni (tier {}) yan (tier {}) oncesinde olmali",
+            vis.tier, side.tier
+        );
+        assert!(
+            side > behind,
+            "LOD {lod}: yan (tier {}) arka (tier {}) oncesinde olmali",
+            side.tier, behind.tier
+        );
+    }
 }

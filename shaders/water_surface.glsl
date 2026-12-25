@@ -134,27 +134,35 @@
                 vec2 w_drift = wind_dir * (time * (0.28 + wind_spd * 0.10));
                 vec2 wn_uv1 = wp * 0.55 - w_drift * 0.45;
                 vec2 wn_uv2 = wp * 1.85 + vec2(w_drift.y, -w_drift.x) * 0.35;
-                float n_a = noise2(wn_uv1);
-                float n_b = noise2(wn_uv2);
-                vec2 grad_a = vec2(
-                    noise2(wn_uv1 + vec2(0.22, 0.0)) - n_a,
-                    noise2(wn_uv1 + vec2(0.0, 0.22)) - n_a
-                ) * (0.042 * wave_amp * aa_a);
-                vec2 grad_b = vec2(
-                    noise2(wn_uv2 + vec2(0.18, 0.0)) - n_b,
-                    noise2(wn_uv2 + vec2(0.0, 0.18)) - n_b
-                ) * (0.032 * detail_near * wave_amp * aa_b);
+                float n_a = 0.5;
+                float n_b = 0.5;
+                vec2 w6_grad = vec2(0.0);
+                if (dist < 155.0 && (aa_a > 0.01 || aa_b > 0.01)) {
+                    n_a = noise2(wn_uv1);
+                    n_b = noise2(wn_uv2);
+                    vec2 grad_a = vec2(
+                        noise2(wn_uv1 + vec2(0.22, 0.0)) - n_a,
+                        noise2(wn_uv1 + vec2(0.0, 0.22)) - n_a
+                    ) * (0.042 * wave_amp * aa_a);
+                    vec2 grad_b = vec2(
+                        noise2(wn_uv2 + vec2(0.18, 0.0)) - n_b,
+                        noise2(wn_uv2 + vec2(0.0, 0.18)) - n_b
+                    ) * (0.032 * detail_near * wave_amp * aa_b);
+                    w6_grad = grad_a + grad_b;
+                }
                 float w1 = (n_a - 0.5) * 0.025;
                 float w2 = (n_b - 0.5) * 0.015;
-                vec2 w6_grad = grad_a + grad_b;
 
                 // Yükseltilmiş akan nehirler için hafif organik akıntı dokusu
-                float flow_ang = noise2(wp * 0.012) * 6.2831853;
-                vec2 flow_dir = normalize(mix(wind_dir, vec2(cos(flow_ang), sin(flow_ang)), 0.75));
-                vec2 flow_perp = vec2(-flow_dir.y, flow_dir.x);
-                vec2 f_uv = vec2(dot(wp, flow_dir), dot(wp, flow_perp));
-                float r_rip2 = (noise2(vec2(f_uv.x * 1.4 - time * 2.2, f_uv.y * 3.2)) - 0.5) * 0.024;
-                vec2 river_grad = flow_perp * r_rip2 * river_t;
+                vec2 river_grad = vec2(0.0);
+                if (river_t > 0.001 && dist < 155.0) {
+                    float flow_ang = noise2(wp * 0.012) * 6.2831853;
+                    vec2 flow_dir = normalize(mix(wind_dir, vec2(cos(flow_ang), sin(flow_ang)), 0.75));
+                    vec2 flow_perp = vec2(-flow_dir.y, flow_dir.x);
+                    vec2 f_uv = vec2(dot(wp, flow_dir), dot(wp, flow_perp));
+                    float r_rip2 = (noise2(vec2(f_uv.x * 1.4 - time * 2.2, f_uv.y * 3.2)) - 0.5) * 0.024;
+                    river_grad = flow_perp * r_rip2 * river_t;
+                }
 
                 float rain_i = scene.weather_params.x;
                 vec2 ripple_grad = vec2(0.0);
@@ -192,7 +200,7 @@
                 // Gökyüzündeki bulut katmanı (volumetric_clouds.frag) ile uyumlu, sakin ve kaynamayan su yansıması
                 vec3 wn_cloud = normalize(vec3(wn.x * 0.14, 1.0, wn.z * 0.14));
                 vec3 refl_dir_cloud = reflect(-view_dir, wn_cloud);
-                if (refl_dir_cloud.y > 0.02 && scene.cloud_params.x > 0.5) {
+                if (refl_dir_cloud.y > 0.02 && scene.cloud_params.x > 0.5 && dist < 280.0) {
                     float r_mid_y = max(0.5 * (scene.cloud_params.y + scene.cloud_params.z), v_world_pos.y + 80.0);
                     float t_rc = clamp(max(r_mid_y - v_world_pos.y, 120.0) / max(refl_dir_cloud.y, 0.14), 120.0, 2600.0);
                     const vec2 r_wind = vec2(22.0, 10.0);
@@ -314,7 +322,7 @@
                 float ndoth = max(dot(wn, half_v), 0.0);
                 float glint_aa = (1.0 - smoothstep(0.05, 0.32, px_foot)) * (1.0 - smoothstep(14.0, 55.0, dist)) * smoothstep(0.06, 0.30, ndotv);
                 float glint_n = noise2(wp * 3.6 - w_drift * 0.85 + vec2(time * 0.45, -time * 0.35));
-                float spec_sparkle = pow(ndoth, 280.0) * (0.45 + 0.55 * smoothstep(0.45, 0.85, glint_n)) * glint_aa * active_int * shadow;
+                float spec_sparkle = pow(ndoth, 280.0) * (0.45 + 0.55 * smoothstep(0.45, 0.85, glint_n)) * glint_aa * active_int * shadow * mix(1.0, 1.65, style_t);
                 float spec_tight = pow(ndoth, 140.0) * mix(0.35, 1.0, smoothstep(0.04, 0.25, ndotv)) * active_int * shadow;
                 float spec_broad = pow(ndoth, 32.0) * active_int * shadow * 0.16;
 
@@ -355,11 +363,23 @@
                 float mid_weight = exp(-vert_depth * 0.085);
                 float shallow_weight = clamp(max(shallow_band, river_t * 0.45), 0.0, 1.0);
 
-                vec3 sea_shallow_col = mix(vec3(0.008, 0.028, 0.042), vec3(0.038, 0.165, 0.215), day_t);
+                vec3 sea_shallow_col = mix(
+                    mix(vec3(0.008, 0.028, 0.042), vec3(0.038, 0.165, 0.215), day_t),
+                    mix(vec3(0.014, 0.062, 0.092), vec3(0.115, 0.540, 0.600), day_t),
+                    style_t
+                );
                 vec3 swe_shallow_col = mix(vec3(0.010, 0.040, 0.062), vec3(0.055, 0.340, 0.420), day_t);
                 vec3 shallow_col = mix(sea_shallow_col, swe_shallow_col, high_swe_t);
-                vec3 mid_col     = mix(vec3(0.004, 0.016, 0.032), vec3(0.012, 0.082, 0.145), day_t);
-                vec3 deep_col    = mix(vec3(0.002, 0.008, 0.020), vec3(0.004, 0.022, 0.058), day_t);
+                vec3 mid_col = mix(
+                    mix(vec3(0.004, 0.016, 0.032), vec3(0.012, 0.082, 0.145), day_t),
+                    mix(vec3(0.008, 0.038, 0.110), vec3(0.065, 0.285, 0.720), day_t),
+                    style_t
+                );
+                vec3 deep_col = mix(
+                    mix(vec3(0.002, 0.008, 0.020), vec3(0.004, 0.022, 0.058), day_t),
+                    mix(vec3(0.004, 0.018, 0.072), vec3(0.024, 0.095, 0.420), day_t),
+                    style_t
+                );
                 vec3 water_col = mix(deep_col, mid_col, clamp(mid_weight + shoal_macro * 0.14, 0.0, 1.0));
                 water_col = mix(water_col, shallow_col, clamp(shallow_band * 0.90, 0.0, 1.0));
                 vec3 water_body = water_col * (0.48 + 0.52 * shadow);

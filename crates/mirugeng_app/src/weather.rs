@@ -1,7 +1,7 @@
 //! Biyom-duyarlı dinamik hava durumu, yağmur, fırtına, kar ve rüzgar kontrolcüsü.
 
 use glam::{Vec2, Vec3};
-use mirugeng_voxel::biome_gen::{classify_biome, BiomeId};
+use mirugeng_voxel::biome_gen::{classify_biome_dithered, BiomeId};
 use mirugeng_voxel::sample_planet_climate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,7 @@ pub struct WeatherSystem {
     pub precip_time: f32,
     pub lightning_flash: f32,
     pub fog_tint: Vec3,
+    pub fog_density_mult: f32,
     auto_clock: f32,
     storm_flash_cooldown: f32,
     thunder_delay: f32,
@@ -65,6 +66,7 @@ impl Default for WeatherSystem {
             precip_time: 0.0,
             lightning_flash: 0.0,
             fog_tint: Vec3::ONE,
+            fog_density_mult: 1.0,
             auto_clock: 0.0,
             storm_flash_cooldown: 4.5,
             thunder_delay: -1.0,
@@ -99,7 +101,7 @@ impl WeatherSystem {
         self.auto_clock += dt;
 
         let (abs_lat, temp, moisture, _) = sample_planet_climate(world_x, world_z, world_y, seed);
-        let biome = classify_biome(abs_lat, temp, moisture);
+        let biome = classify_biome_dithered(abs_lat, temp, moisture, world_x, world_z, seed);
         self.active_biome = biome;
         let is_cold = matches!(biome, BiomeId::Tundra | BiomeId::Taiga)
             || temp < 0.28
@@ -119,8 +121,8 @@ impl WeatherSystem {
                 match biome {
                     BiomeId::Tundra => {
                         let s = ((cycle - 0.38) * 1.55).clamp(0.0, 0.95);
-                        let w = if s > 0.55 {
-                            Vec2::new(3.8, 1.9)
+                        let w = if s > 0.45 {
+                            Vec2::new(4.4, 2.2)
                         } else {
                             Vec2::new(2.0, 0.9)
                         };
@@ -218,20 +220,22 @@ impl WeatherSystem {
             self.snow_cover = (self.snow_cover - dt * melt_rate).max(0.0);
         }
 
-        // Biyom bazlı atmosferik sis tonu yumuşak geçişi
-        let target_tint = match biome {
-            BiomeId::Desert => Vec3::new(1.16, 1.00, 0.78),
-            BiomeId::Badlands => Vec3::new(1.10, 0.94, 0.82),
-            BiomeId::Savanna => Vec3::new(1.04, 1.00, 0.91),
-            BiomeId::Tundra => Vec3::new(0.86, 0.95, 1.12),
-            BiomeId::Taiga => Vec3::new(0.90, 0.96, 1.04),
-            BiomeId::Jungle => Vec3::new(0.93, 1.04, 0.97),
-            BiomeId::Swamp => Vec3::new(0.86, 0.94, 0.88),
-            BiomeId::Plains => Vec3::new(1.03, 1.04, 0.96),
-            BiomeId::Volcanic => Vec3::new(0.96, 0.82, 0.76),
-            BiomeId::TemperateForest => Vec3::ONE,
+        // Biyom bazlı atmosferik sis tonu ve yoğunluk çarpanı yumuşak geçişi
+        let (target_tint, target_density) = match biome {
+            BiomeId::Desert => (Vec3::new(1.16, 1.00, 0.78), 1.04f32),
+            BiomeId::Badlands => (Vec3::new(1.14, 0.92, 0.78), 1.00f32),
+            BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
+            BiomeId::Tundra => (Vec3::new(0.86, 0.95, 1.12), 1.14f32),
+            BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.04), 1.12f32),
+            BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
+            BiomeId::Swamp => (Vec3::new(0.84, 0.94, 0.86), 1.24f32),
+            BiomeId::Plains => (Vec3::new(1.02, 1.03, 0.95), 0.85f32),
+            BiomeId::Volcanic => (Vec3::new(0.92, 0.76, 0.70), 1.22f32),
+            BiomeId::TemperateForest => (Vec3::new(0.98, 1.00, 0.96), 1.08f32),
         };
-        self.fog_tint = self.fog_tint.lerp(target_tint, (dt * 1.5).min(1.0));
+        let fog_blend = (dt * 0.75).min(1.0);
+        self.fog_tint = self.fog_tint.lerp(target_tint, fog_blend);
+        self.fog_density_mult += (target_density - self.fog_density_mult) * fog_blend;
 
         // Fırtına şimşek parlaması + gerçekçi ses gecikmeli gök gürültüsü tetiklemesi
         self.lightning_flash = (self.lightning_flash - dt * 4.2).max(0.0);

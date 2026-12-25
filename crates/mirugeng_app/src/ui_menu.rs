@@ -40,6 +40,7 @@ pub struct MenuViewState<'a> {
     pub debug_menu_enabled: bool,
     pub debug_subtab: u8,
     pub lod_quality: u8,
+    pub render_chunks: u16,
     pub lod_radii: [i32; mirugeng_voxel::LOD_COUNT],
     pub fog_density_mult: f32,
     pub forest_mist_mult: f32,
@@ -66,6 +67,7 @@ pub struct MenuViewState<'a> {
     pub auto_exposure_enabled: bool,
     pub dof_mode: u8,
     pub camera_feel_enabled: bool,
+    pub visual_style: u8,
     pub path_tracing: bool,
     pub auto_sun: bool,
     pub sun_phase: &'a str,
@@ -116,7 +118,8 @@ pub struct HudViewState<'a> {
     pub pos: Vec3,
     pub mode_label: &'a str,
     pub stats: MeshFrameStats,
-    pub stream_pending: usize,
+    pub stream_visible_pending: usize,
+    pub stream_unseen_pending: usize,
     pub frustum_frozen: bool,
     pub cpu_pct: f32,
     pub gpu_pct: Option<u32>,
@@ -145,12 +148,12 @@ pub struct HudViewState<'a> {
 pub fn menu_row_count(tab: u8, debug_subtab: u8) -> usize {
     match tab {
         0 => 7, // OYUN
-        1 => 11, // GORUNTU
+        1 => 12, // GORUNTU (12 satir, varsayilan butonu dahil)
         2 => 6, // SES
         3 => 6, // DUNYA
         4 => match debug_subtab % DEBUG_SUBTAB_COUNT {
-            0 => 11, // DEBUG > RENDER (row 0 = subtab switch + 10 rows)
-            1 => 8,  // DEBUG > LOD/AKIS (row 0 + 7 rows)
+            0 => 12, // DEBUG > RENDER (row 0 = subtab switch + 11 rows incl. wireframe)
+            1 => 12, // DEBUG > LOD/AKIS (row 0 + CHUNK MESAFESI + L0..L7 + HIZ + ON KAYDIRMA)
             2 => 9,  // DEBUG > ATMOSFER (row 0 + 8 rows)
             _ => 11, // DEBUG > INSA (row 0 + 10 rows)
         },
@@ -193,6 +196,88 @@ pub fn menu_hit_test(
         }
     }
     None
+}
+
+pub const CHUNK_DIST_MIN: u16 = 4;
+pub const CHUNK_DIST_MAX: u16 = 256;
+pub const CHUNK_DIST_STEP: u16 = 4;
+pub const CHUNK_DIST_BAR_X: i32 = 148;
+pub const CHUNK_DIST_BAR_Y: i32 = 127;
+pub const CHUNK_DIST_BAR_W: i32 = 244;
+pub const CHUNK_DIST_BAR_H: i32 = 14;
+
+/// `DEBUG -> LOD/AKIS` satır 1 (`CHUNK MESAFESI`) sürgü çubuğu üzerindeki piksel konumunu
+/// `4..=256` aralığında `4` adımlı chunk mesafesine çevirir. Bar dışındaysa `None` döner.
+pub fn chunk_dist_from_bar_hit(px: f32, py: f32, ext_w: u32, ext_h: u32, ignore_y: bool) -> Option<u16> {
+    let ox = (ext_w as i32 - HUD_WIDTH as i32) / 2;
+    let oy = (ext_h as i32 - HUD_HEIGHT as i32) / 2;
+    let lx = px as i32 - ox;
+    let ly = py as i32 - oy;
+    if !ignore_y {
+        let y0 = 88 + 32;
+        if !(ly >= y0 && ly < y0 + 28) || !(lx >= CHUNK_DIST_BAR_X - 4 && lx <= CHUNK_DIST_BAR_X + CHUNK_DIST_BAR_W + 4) {
+            return None;
+        }
+    }
+    let t = ((lx - CHUNK_DIST_BAR_X) as f32 / CHUNK_DIST_BAR_W as f32).clamp(0.0, 1.0);
+    let raw = CHUNK_DIST_MIN as f32 + t * (CHUNK_DIST_MAX - CHUNK_DIST_MIN) as f32;
+    let snapped = ((raw / CHUNK_DIST_STEP as f32).round() as u16)
+        .saturating_mul(CHUNK_DIST_STEP)
+        .clamp(CHUNK_DIST_MIN, CHUNK_DIST_MAX);
+    Some(snapped)
+}
+
+fn format_chunk_dist_short(chunks: u16) -> String {
+    if chunks >= CHUNK_DIST_MAX {
+        format!("{chunks} (MAX)")
+    } else {
+        let m = chunks as f32 * 16.0;
+        if m >= 1000.0 {
+            format!("{chunks} ({:.1}KM)", m / 1000.0)
+        } else {
+            format!("{chunks} ({:.0}M)", m)
+        }
+    }
+}
+
+fn draw_chunk_dist_bar(canvas: &mut DebugHudCanvas, chunks: u16, hovered: bool) {
+    let y0 = 88 + 32; // row 1
+    let bg = if hovered {
+        crate::ui_menu::HUD_BTN_HOVER
+    } else {
+        crate::ui_menu::HUD_BTN
+    };
+    let border = if hovered { HUD_GOLD } else { crate::ui_menu::HUD_BORDER };
+    canvas.fill_rect(24, y0, 464, 28, bg);
+    canvas.draw_rect_border(24, y0, 464, 28, 1, border);
+    canvas.draw_text_at(34, y0 + 10, "CHUNK MESAFESI", HUD_WHITE, 1);
+
+    let bx = CHUNK_DIST_BAR_X as usize;
+    let by = CHUNK_DIST_BAR_Y as usize;
+    let bw = CHUNK_DIST_BAR_W as usize;
+    let bh = CHUNK_DIST_BAR_H as usize;
+    canvas.fill_rect(bx, by, bw, bh, crate::ui_menu::HUD_SHADOW);
+    canvas.draw_rect_border(bx, by, bw, bh, 1, border);
+
+    let c = chunks.clamp(CHUNK_DIST_MIN, CHUNK_DIST_MAX);
+    let t = (c - CHUNK_DIST_MIN) as f32 / (CHUNK_DIST_MAX - CHUNK_DIST_MIN) as f32;
+    let fill_w = ((bw.saturating_sub(2)) as f32 * t).round() as usize;
+    let fill_col = if c <= 32 {
+        HUD_CYAN
+    } else if c <= 128 {
+        HUD_GREEN
+    } else {
+        HUD_GOLD
+    };
+    if fill_w > 0 {
+        canvas.fill_rect(bx + 1, by + 1, fill_w.min(bw - 2), bh - 2, fill_col);
+    }
+    let knob_x = (bx + 1 + fill_w).min(bx + bw - 4);
+    canvas.fill_rect(knob_x, by.saturating_sub(1), 3, bh + 2, HUD_WHITE);
+
+    let lbl = format_chunk_dist_short(c);
+    let lx = 480usize.saturating_sub(lbl.chars().count() * 6);
+    canvas.draw_text_at(lx, y0 + 10, &lbl, fill_col, 1);
 }
 
 fn draw_menu_rows(
@@ -312,7 +397,11 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             _ => ("KAPALI", HUD_MUTED),
         };
         let feel_val = on_off(st.camera_feel_enabled, HUD_GREEN, HUD_RED);
-        let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
+        let style_val = match st.visual_style {
+            1 => ("MASALSI", HUD_GOLD),
+            _ => ("DOGAL", HUD_CYAN),
+        };
+        let rows: [(&str, Option<(&str, u8)>, u8); 12] = [
             ("EKRAN MODU (F11)", Some(screen_val), HUD_WHITE),
             ("COZUNURLUK", Some((st.window_res_label, HUD_GOLD)), HUD_WHITE),
             ("GORUS KALITESI (LOD)", Some(lod_q_val), HUD_WHITE),
@@ -323,6 +412,7 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             ("FPS LIMITI", Some(fps_val), HUD_WHITE),
             ("ALAN DERINLIGI (DOF)", Some(dof_val), HUD_WHITE),
             ("KAMERA HISSI", Some(feel_val), HUD_WHITE),
+            ("GORSEL STIL", Some(style_val), HUD_WHITE),
             ("GORUNTU VARSAYILANI", None, HUD_GOLD),
         ];
         draw_menu_rows(canvas, &rows, st.hovered_idx);
@@ -390,7 +480,8 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
             let bloom_val = on_off(st.bloom_enabled, HUD_GREEN, HUD_RED);
             let poz_val = on_off(st.auto_exposure_enabled, HUD_GREEN, HUD_RED);
             let pt_val = on_off(st.path_tracing, HUD_GREEN, HUD_RED);
-            let rows: [(&str, Option<(&str, u8)>, u8); 11] = [
+            let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
+            let rows: [(&str, Option<(&str, u8)>, u8); 12] = [
                 ("DEBUG KATEGORISI", Some((sub_label, HUD_GOLD)), HUD_CYAN),
                 ("SU YUZEYI", Some(water_val), HUD_WHITE),
                 ("GREEDY MESHING", Some(greedy_val), HUD_WHITE),
@@ -402,27 +493,37 @@ pub fn draw_pause_menu(canvas: &mut DebugHudCanvas, st: &MenuViewState<'_>) {
                 ("BLOOM", Some(bloom_val), HUD_WHITE),
                 ("OTO POZLAMA", Some(poz_val), HUD_WHITE),
                 ("PATH TRACING (P)", Some(pt_val), HUD_WHITE),
+                ("TELKAFES (WIREFRAME)", Some(wire_val), HUD_WHITE),
             ];
             draw_menu_rows(canvas, &rows, st.hovered_idx);
         } else if sub == 1 {
+            let chunk_dist_lbl = format_chunk_dist_short(st.render_chunks);
             let l0 = format_lod_range_label(0, st.lod_radii[0]);
             let l1 = format_lod_range_label(1, st.lod_radii[1]);
             let l2 = format_lod_range_label(2, st.lod_radii[2]);
             let l3 = format_lod_range_label(3, st.lod_radii[3]);
+            let l4 = format_lod_range_label(4, st.lod_radii[4]);
+            let l5 = format_lod_range_label(5, st.lod_radii[5]);
+            let l6 = format_lod_range_label(6, st.lod_radii[6]);
+            let l7 = format_lod_range_label(7, st.lod_radii[7]);
             let chunk_spd = format!("{} / KARE", st.chunk_drain_per_frame);
             let shift_pct = format!("{}%", (st.forward_shift_ratio * 100.0).round() as i32);
-            let wire_val = on_off(st.wireframe, HUD_GOLD, HUD_WHITE);
-            let rows: [(&str, Option<(&str, u8)>, u8); 8] = [
+            let rows: [(&str, Option<(&str, u8)>, u8); 12] = [
                 ("DEBUG KATEGORISI", Some((sub_label, HUD_GOLD)), HUD_CYAN),
-                ("L0 (12.5CM MIKRO)", Some((&l0, HUD_CYAN)), HUD_WHITE),
-                ("L1 (25CM YAKIN)", Some((&l1, HUD_GREEN)), HUD_WHITE),
-                ("L2 (50CM ORTA)", Some((&l2, HUD_GREEN)), HUD_WHITE),
-                ("L3 (1.0M UZAK UFUK)", Some((&l3, HUD_GOLD)), HUD_WHITE),
+                ("CHUNK MESAFESI", Some((&chunk_dist_lbl, HUD_GOLD)), HUD_WHITE),
+                ("L0 (6.25CM MIKRO)", Some((&l0, HUD_CYAN)), HUD_WHITE),
+                ("L1 (12.5CM COK YAKIN)", Some((&l1, HUD_CYAN)), HUD_WHITE),
+                ("L2 (25CM YAKIN)", Some((&l2, HUD_GREEN)), HUD_WHITE),
+                ("L3 (50CM ORTA)", Some((&l3, HUD_GREEN)), HUD_WHITE),
+                ("L4 (1.0M GENIS)", Some((&l4, HUD_GREEN)), HUD_WHITE),
+                ("L5 (2.0M UZAK)", Some((&l5, HUD_GOLD)), HUD_WHITE),
+                ("L6 (4.0M COK UZAK)", Some((&l6, HUD_GOLD)), HUD_WHITE),
+                ("L7 (8.0M UFUK)", Some((&l7, HUD_GOLD)), HUD_WHITE),
                 ("CHUNK HIZI", Some((&chunk_spd, HUD_GOLD)), HUD_WHITE),
                 ("CHUNK ON KAYDIRMA", Some((&shift_pct, HUD_CYAN)), HUD_WHITE),
-                ("TELKAFES (WIREFRAME)", Some(wire_val), HUD_WHITE),
             ];
             draw_menu_rows(canvas, &rows, st.hovered_idx);
+            draw_chunk_dist_bar(canvas, st.render_chunks, st.hovered_idx == Some(1));
         } else if sub == 2 {
             let min_y_str = format!("{} M", st.cloud_min_y.round() as i32);
             let max_y_str = format!("{} M", st.cloud_max_y.round() as i32);
@@ -609,21 +710,60 @@ fn draw_build_shape_icon(
     }
 }
 
+pub fn world_layer_label(msl_y: f64) -> &'static str {
+    if msl_y < -12.0 {
+        "YER ALTI"
+    } else if msl_y >= 180.0 {
+        "GOKYUZU"
+    } else {
+        "YERYUZU"
+    }
+}
+
 pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     let frz_tag = if h.frustum_frozen { " [FRZ]" } else { "" };
     let fps_col = if h.fps >= 55.0 {
-        HUD_WHITE
+        HUD_GREEN
     } else if h.fps >= 35.0 {
         HUD_GOLD
     } else {
         HUD_RED
     };
+    let gpu_ms_col = if h.stats.gpu_ms_total < 14.0 {
+        HUD_GREEN
+    } else if h.stats.gpu_ms_total < 22.0 {
+        HUD_GOLD
+    } else {
+        HUD_RED
+    };
+    let cpu_col = if h.cpu_pct >= 90.0 {
+        HUD_RED
+    } else if h.cpu_pct >= 70.0 {
+        HUD_GOLD
+    } else {
+        HUD_GREEN
+    };
+    let gpu_pct_col = match h.gpu_pct {
+        Some(g) if g >= 95 => HUD_RED,
+        Some(g) if g >= 75 => HUD_GOLD,
+        Some(_) => HUD_GREEN,
+        None => HUD_MUTED,
+    };
+    let pending_col = match h.stream_visible_pending {
+        0 => HUD_GREEN,
+        1..=60 => HUD_GOLD,
+        _ => HUD_RED,
+    };
+    let gpu_up_col = if h.pending_gpu_uploads == 0 {
+        HUD_GREEN
+    } else {
+        HUD_GOLD
+    };
 
     // Sol üst — Kompakt Grup 1: Motor, FPS ve GPU süresi
-    let l_top = format!(
-        "MIRUGENG {:.0} FPS ({:.1}MS) | GPU {:.1}MS{}",
-        h.fps, h.frame_ms, h.stats.gpu_ms_total, frz_tag
-    );
+    let fps_val_s = format!("{:.0} FPS", h.fps);
+    let frame_ms_s = format!(" ({:.1}MS)", h.frame_ms);
+    let gpu_ms_s = format!("{:.1}MS", h.stats.gpu_ms_total);
 
     // Sol üst — Kompakt Grup 2: Konum, bakış yönü, blok ve yükseklik
     let bx = (h.pos.x / 0.0625).floor() as i64;
@@ -641,14 +781,17 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     };
     let gnd_msl = h.ground_y - mirugeng_voxel::LANDSCAPE_WATER_Y_M;
     let above_gnd = (h.pos.y - h.ground_y).max(0.0);
-    let l_pos = format!(
-        "XYZ {:.1} {:.1} {:.1} | {} | YAW {:.0} PITCH {:.0}",
-        h.pos.x, h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M, h.pos.z, dir_lbl, h.yaw_deg, h.pitch_deg
+    let xyz_s = format!(
+        "{:.1} {:.1} {:.1}",
+        h.pos.x,
+        h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M,
+        h.pos.z
     );
-    let l_blk = format!(
-        "BLOK {} {} {} | ZEMIN {:+.1}M | YERDEN {:.1}M",
-        bx, by, bz, gnd_msl, above_gnd
-    );
+    let yaw_s = format!("{:.0}", h.yaw_deg);
+    let pitch_s = format!("{:.0}", h.pitch_deg);
+    let blk_s = format!("{} {} {}", bx, by, bz);
+    let gnd_s = format!("{:+.1}M", gnd_msl);
+    let agl_s = format!("{:.1}M", above_gnd);
 
     // Sol üst — Kompakt Grup 3: Saat ve hareket modu
     let total_hours = ((h.sun_angle / std::f32::consts::TAU) * 24.0 + 6.0).rem_euclid(24.0);
@@ -662,10 +805,14 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         19..=20 => "AKSAM",
         _ => "GECE",
     };
-    let l_time = format!(
-        "SAAT {:02}:{:02} {} ({:.0}X) | {}",
-        hh, mm, period, h.time_scale, h.mode_label
-    );
+    let msl_y = (h.pos.y - mirugeng_voxel::LANDSCAPE_WATER_Y_M) as f64;
+    let layer_lbl = world_layer_label(msl_y);
+    let layer_col = match layer_lbl {
+        "YER ALTI" => HUD_GOLD,
+        "GOKYUZU" => HUD_CYAN,
+        _ => HUD_GREEN,
+    };
+    let time_s = format!("{:02}:{:02} {} ({:.0}X)", hh, mm, period, h.time_scale);
 
     // Sağ üst — Kompakt Grup 1: Bellek ve donanım
     let gpu_pct_str = h
@@ -673,19 +820,12 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         .map(|g| format!("{g}%"))
         .unwrap_or_else(|| "-".to_string());
     let vram_mb = h.hw_vram_mb.unwrap_or(h.stats.vram_total_mb);
-    let r_sys1 = if vram_mb >= 1024.0 {
-        format!(
-            "RAM {:.0}MB CPU {:.0}% | GPU {} VRAM {:.2}GB",
-            h.ram_mb,
-            h.cpu_pct,
-            gpu_pct_str,
-            vram_mb / 1024.0
-        )
+    let ram_s = format!("{:.0}MB", h.ram_mb);
+    let cpu_s = format!("{:.0}%", h.cpu_pct);
+    let vram_s = if vram_mb >= 1024.0 {
+        format!("{:.2}GB", vram_mb / 1024.0)
     } else {
-        format!(
-            "RAM {:.0}MB CPU {:.0}% | GPU {} VRAM {:.0}MB",
-            h.ram_mb, h.cpu_pct, gpu_pct_str, vram_mb
-        )
+        format!("{:.0}MB", vram_mb)
     };
 
     // Sağ üst — Kompakt Grup 2: Voxel, chunk, üçgen ve akış kuyruğu
@@ -699,36 +839,74 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         }
     };
     let vox_str = fmt_voxels(h.stats.rendered_voxels);
-    let r_sys2 = format!(
-        "VOXEL {} | CHUNK {}/{} | YUKLENEN {} (GPU {})",
-        vox_str,
-        h.stats.rendered_chunks,
-        h.stats.total_chunks,
-        h.stream_pending,
-        h.pending_gpu_uploads
-    );
-    let r_sys2_col = if h.stream_pending > 0 || h.pending_gpu_uploads > 0 {
-        HUD_GOLD
+    let chunk_s = format!("{}/{}", h.stats.rendered_chunks, h.stats.total_chunks);
+    let pend_s = format!("{}", h.stream_visible_pending);
+    let pend_bg_s = if h.stream_unseen_pending > 0 {
+        format!(" (+{})", h.stream_unseen_pending)
     } else {
-        HUD_WHITE
+        String::new()
     };
+    let gpu_up_s = format!("{}", h.pending_gpu_uploads);
     let tri_m = h.stats.rendered_triangles as f32 / 1_000_000.0;
-    let r_sys3 = format!(
-        "UCGEN {:.2}M | HIZ {} | ARAZI {:.1} AGAC {:.1} BULUT {:.1}MS",
-        tri_m,
-        h.stats.hiz_culled_draws,
-        h.stats.gpu_ms_terrain,
-        h.stats.gpu_ms_flora,
-        h.stats.gpu_ms_clouds
-    );
+    let tri_s = format!("{:.2}M", tri_m);
+    let hiz_s = format!("{}", h.stats.hiz_culled_draws);
+    let ter_s = format!("{:.1}", h.stats.gpu_ms_terrain);
+    let fl_s = format!("{:.1}", h.stats.gpu_ms_flora);
+    let cl_s = format!("{:.1}MS", h.stats.gpu_ms_clouds);
 
     canvas.clear();
 
-    // Sol sütun: 1x kompakt font, 14 px satır aralığı
-    canvas.draw_hud_bar_left_small(8, &l_top, fps_col);
-    canvas.draw_hud_bar_left_small(22, &l_pos, HUD_WHITE);
-    canvas.draw_hud_bar_left_small(36, &l_blk, HUD_WHITE);
-    canvas.draw_hud_bar_left_small(50, &l_time, HUD_WHITE);
+    // Sol sütun: 1x kompakt font, anlamlı renk kodlu segmentler, 14 px satır aralığı
+    canvas.draw_hud_bar_left_segments(
+        8,
+        &[
+            ("MIRUGENG ", HUD_CYAN),
+            (&fps_val_s, fps_col),
+            (&frame_ms_s, HUD_MUTED),
+            (" | GPU ", HUD_MUTED),
+            (&gpu_ms_s, gpu_ms_col),
+            (frz_tag, HUD_RED),
+        ],
+        Some(fps_col),
+    );
+    canvas.draw_hud_bar_left_segments(
+        22,
+        &[
+            ("XYZ ", HUD_MUTED),
+            (&xyz_s, HUD_CYAN),
+            (" | ", HUD_MUTED),
+            (dir_lbl, HUD_GOLD),
+            (" | YAW ", HUD_MUTED),
+            (&yaw_s, HUD_WHITE),
+            (" PITCH ", HUD_MUTED),
+            (&pitch_s, HUD_WHITE),
+        ],
+        Some(HUD_CYAN),
+    );
+    canvas.draw_hud_bar_left_segments(
+        36,
+        &[
+            ("BLOK ", HUD_MUTED),
+            (&blk_s, HUD_WHITE),
+            (" | ZEMIN ", HUD_MUTED),
+            (&gnd_s, HUD_GREEN),
+            (" | YERDEN ", HUD_MUTED),
+            (&agl_s, HUD_CYAN),
+        ],
+        Some(HUD_GREEN),
+    );
+    canvas.draw_hud_bar_left_segments(
+        50,
+        &[
+            ("SAAT ", HUD_MUTED),
+            (&time_s, HUD_GOLD),
+            (" | ", HUD_MUTED),
+            (h.mode_label, HUD_CYAN),
+            (" | ", HUD_MUTED),
+            (layer_lbl, layer_col),
+        ],
+        Some(layer_col),
+    );
 
     let context_hint = if h.build_hud_label.is_some() {
         "B:SEKIL (KUTU/ODA/CATI) | SAG:BASLAT/BITIR | E:KILIT | ESC:CIK"
@@ -771,12 +949,12 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
     // Tanı katmanı paneli (V: LOD renkleri / F10: chunk + düzenlenmiş chunk çerçevesi)
     if h.debug_lod_colors || h.show_chunk_borders {
         let px = 136usize;
-        let py = mirugeng_render::hud::HUD_RIGHT_Y + 104;
-        canvas.fill_rect(px, py, 368, 64, HUD_BG);
-        canvas.draw_rect_border(px, py, 368, 64, 1, HUD_BORDER);
-        let mut ly = py + 5;
+        let py = mirugeng_render::hud::HUD_RIGHT_Y + 130;
+        canvas.fill_rect(px, py, 368, 44, HUD_BG);
+        canvas.draw_rect_border(px, py, 368, 44, 1, HUD_BORDER);
+        let mut ly = py + 3;
         canvas.draw_text_at(px + 8, ly, "TANI KATMANI | ESC > DEBUG: GORUNUM / CHUNK SINIRI", HUD_CYAN, 1);
-        ly += 12;
+        ly += 10;
         if h.debug_lod_colors {
             canvas.draw_text_at(
                 px + 8,
@@ -785,7 +963,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
                 HUD_WHITE,
                 1,
             );
-            ly += 12;
+            ly += 10;
         }
         if h.show_chunk_borders {
             canvas.draw_text_at(
@@ -795,7 +973,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
                 HUD_WHITE,
                 1,
             );
-            ly += 12;
+            ly += 10;
         }
         let info = format!(
             "KAYITLI EDIT CHUNK:{} | YUKLU:{} | GPU KUY:{}",
@@ -804,10 +982,15 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         canvas.draw_text_at(px + 8, ly, &info, HUD_GOLD, 1);
     }
 
-    // Sağ sütun: 1x kompakt satırlar, 14 px satır aralığı
-    canvas.draw_hud_bar_right_small(8, &r_sys1, HUD_WHITE);
-    canvas.draw_hud_bar_right_small(22, &r_sys2, r_sys2_col);
-    canvas.draw_hud_bar_right_small(36, &r_sys3, HUD_CYAN);
+    let pass_col = |ms: f32| -> u8 {
+        if ms >= 5.0 {
+            HUD_RED
+        } else if ms >= 2.0 {
+            HUD_GOLD
+        } else {
+            HUD_GREEN
+        }
+    };
 
     let n_hist = h.fps_history.len();
     let mut min_fps = f32::INFINITY;
@@ -819,17 +1002,138 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         sum_fps += s;
     }
     let avg_fps = sum_fps / n_hist as f32;
-    let r_fps_stats = format!(
-        "FPS MIN {:.0} ORT {:.0} MAX {:.0} | {}X{} SEED {}",
-        min_fps, avg_fps, max_fps, h.extent_w, h.extent_h, h.seed
-    );
-    canvas.draw_hud_bar_right_small(50, &r_fps_stats, fps_col);
+    let min_fps_col = if min_fps >= 55.0 {
+        HUD_GREEN
+    } else if min_fps >= 35.0 {
+        HUD_GOLD
+    } else {
+        HUD_RED
+    };
+    let avg_fps_col = if avg_fps >= 55.0 {
+        HUD_GREEN
+    } else if avg_fps >= 35.0 {
+        HUD_GOLD
+    } else {
+        HUD_RED
+    };
+    let min_s = format!("{:.0}", min_fps);
+    let avg_s = format!("{:.0}", avg_fps);
+    let max_s = format!("{:.0}", max_fps);
+    let res_s = format!("{}X{}", h.extent_w, h.extent_h);
+    let seed_s = format!("{}", h.seed);
 
-    // Kompakt FPS alan grafiği (160x32; sağa yaslı, y_buf = 66..98)
+    let wt_s = format!("{:.1}", h.stats.gpu_ms_water);
+    let sh_s = format!("{:.1}", h.stats.gpu_ms_shadow);
+    let pt_s = format!("{:.1}", h.stats.gpu_ms_post);
+    let gi_s = format!("{:.1}", h.stats.gpu_ms_gi);
+    let pl_s = format!("{:.1}", h.stats.gpu_ms_planar);
+    let fg_s = format!("{:.1}", h.stats.gpu_ms_fog);
+    let hd_s = format!("{:.1}", h.stats.gpu_ms_hud);
+    let extra_max = h
+        .stats
+        .gpu_ms_shadow
+        .max(h.stats.gpu_ms_post)
+        .max(h.stats.gpu_ms_gi)
+        .max(h.stats.gpu_ms_planar)
+        .max(h.stats.gpu_ms_fog)
+        .max(h.stats.gpu_ms_hud);
+
+    // Sağ sütun: 1x kompakt satırlar, tam GPU geçiş kırılımı, 14 px satır aralığı
+    canvas.draw_hud_bar_right_segments(
+        8,
+        &[
+            ("RAM ", HUD_MUTED),
+            (&ram_s, HUD_WHITE),
+            (" CPU ", HUD_MUTED),
+            (&cpu_s, cpu_col),
+            (" | GPU ", HUD_MUTED),
+            (&gpu_pct_str, gpu_pct_col),
+            (" VRAM ", HUD_MUTED),
+            (&vram_s, HUD_CYAN),
+        ],
+        Some(cpu_col),
+    );
+    canvas.draw_hud_bar_right_segments(
+        22,
+        &[
+            ("VOXEL ", HUD_MUTED),
+            (&vox_str, HUD_CYAN),
+            (" | CHUNK ", HUD_MUTED),
+            (&chunk_s, HUD_GREEN),
+            (" | YUKLENEN ", HUD_MUTED),
+            (&pend_s, pending_col),
+            (&pend_bg_s, HUD_MUTED),
+            (" (GPU ", HUD_MUTED),
+            (&gpu_up_s, gpu_up_col),
+            (")", HUD_MUTED),
+        ],
+        Some(pending_col),
+    );
+    canvas.draw_hud_bar_right_segments(
+        36,
+        &[
+            ("UCGEN ", HUD_MUTED),
+            (&tri_s, HUD_WHITE),
+            (" | HIZ ", HUD_MUTED),
+            (&hiz_s, HUD_CYAN),
+            (" | FPS MIN ", HUD_MUTED),
+            (&min_s, min_fps_col),
+            (" ORT ", HUD_MUTED),
+            (&avg_s, avg_fps_col),
+            (" MAX ", HUD_MUTED),
+            (&max_s, HUD_GREEN),
+        ],
+        Some(avg_fps_col),
+    );
+    canvas.draw_hud_bar_right_segments(
+        50,
+        &[
+            ("GPU ", HUD_MUTED),
+            (&gpu_ms_s, gpu_ms_col),
+            (" | ARAZI ", HUD_MUTED),
+            (&ter_s, pass_col(h.stats.gpu_ms_terrain)),
+            (" AGAC ", HUD_MUTED),
+            (&fl_s, pass_col(h.stats.gpu_ms_flora)),
+            (" SU ", HUD_MUTED),
+            (&wt_s, pass_col(h.stats.gpu_ms_water)),
+            (" BULUT ", HUD_MUTED),
+            (&cl_s, pass_col(h.stats.gpu_ms_clouds)),
+        ],
+        Some(gpu_ms_col),
+    );
+    canvas.draw_hud_bar_right_segments(
+        64,
+        &[
+            ("GOLGE ", HUD_MUTED),
+            (&sh_s, pass_col(h.stats.gpu_ms_shadow)),
+            (" | POST ", HUD_MUTED),
+            (&pt_s, pass_col(h.stats.gpu_ms_post)),
+            (" | GI ", HUD_MUTED),
+            (&gi_s, pass_col(h.stats.gpu_ms_gi)),
+            (" YANS ", HUD_MUTED),
+            (&pl_s, pass_col(h.stats.gpu_ms_planar)),
+            (" SIS ", HUD_MUTED),
+            (&fg_s, pass_col(h.stats.gpu_ms_fog)),
+            (" HUD ", HUD_MUTED),
+            (&hd_s, pass_col(h.stats.gpu_ms_hud)),
+        ],
+        Some(pass_col(extra_max)),
+    );
+    canvas.draw_hud_bar_right_segments(
+        78,
+        &[
+            (&res_s, HUD_MUTED),
+            (" | SEED ", HUD_MUTED),
+            (&seed_s, HUD_WHITE),
+        ],
+        Some(HUD_MUTED),
+    );
+
+    // Kompakt FPS alan grafiği (160x26; sağa yaslı, y_buf = 94..120)
     let chart_w = 160usize;
-    let chart_h = 32usize;
+    let chart_h = 26usize;
     let chart_x = HUD_WIDTH - 8 - chart_w;
-    let chart_y = mirugeng_render::hud::HUD_RIGHT_Y + 66;
+    let chart_y = mirugeng_render::hud::HUD_RIGHT_Y + 94;
     canvas.fill_rect(chart_x, chart_y, chart_w, chart_h, HUD_BG);
     canvas.draw_rect_border(chart_x, chart_y, chart_w, chart_h, 1, HUD_BORDER);
 
@@ -877,19 +1181,27 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         prev_py = Some(py);
     }
 
-    // Kompakt GPU geçiş payları çubuğu (120x6, sağa yaslı, y_buf = 94..100)
-    let gy = mirugeng_render::hud::HUD_RIGHT_Y + 94;
+    // Kompakt GPU geçiş payları çubuğu (160x6, sağa yaslı, y_buf = 122..128)
+    let gy = mirugeng_render::hud::HUD_RIGHT_Y + 122;
     let gpu_x = chart_x;
     let gpu_w = chart_w;
     canvas.fill_rect(gpu_x, gy, gpu_w, 6, HUD_BG);
     canvas.draw_rect_border(gpu_x, gy, gpu_w, 6, 1, HUD_MUTED);
     let gpu_tot = h.stats.gpu_ms_total.max(0.05);
+    let other_ms = h.stats.gpu_ms_water
+        + h.stats.gpu_ms_clouds
+        + h.stats.gpu_ms_gi
+        + h.stats.gpu_ms_planar
+        + h.stats.gpu_ms_fog
+        + h.stats.gpu_ms_hud
+        + h.stats.gpu_ms_cull
+        + h.stats.gpu_ms_envcube;
     let segs: [(f32, u8); 5] = [
         (h.stats.gpu_ms_shadow, HUD_GOLD),
         (h.stats.gpu_ms_terrain, HUD_GREEN),
-        (h.stats.gpu_ms_water, HUD_CYAN),
-        (h.stats.gpu_ms_clouds, HUD_WHITE),
+        (h.stats.gpu_ms_flora, HUD_CYAN),
         (h.stats.gpu_ms_post, HUD_RED),
+        (other_ms, HUD_WHITE),
     ];
     let mut cur_x = gpu_x + 1;
     let inner_w = gpu_w - 2;
@@ -1767,5 +2079,63 @@ mod tests {
             ..Default::default()
         };
         draw_worlds_panel(&mut canvas, &st, &rows, Some(WorldUiHit::Row(4)));
+    }
+
+    #[test]
+    fn test_world_layer_label() {
+        assert_eq!(world_layer_label(-48.0), "YER ALTI");
+        assert_eq!(world_layer_label(12.0), "YERYUZU");
+        assert_eq!(world_layer_label(220.0), "GOKYUZU");
+    }
+
+    #[test]
+    fn test_chunk_dist_bar_maps_min_max_and_clamps() {
+        let ox = (1280 - HUD_WIDTH as i32) / 2;
+        let oy = (720 - HUD_HEIGHT as i32) / 2;
+        let y_mid = (oy + 88 + 32 + 14) as f32;
+        let x_min = (ox + CHUNK_DIST_BAR_X) as f32;
+        let x_mid = (ox + CHUNK_DIST_BAR_X + CHUNK_DIST_BAR_W / 2) as f32;
+        let x_max = (ox + CHUNK_DIST_BAR_X + CHUNK_DIST_BAR_W) as f32;
+
+        assert_eq!(chunk_dist_from_bar_hit(x_min, y_mid, 1280, 720, false), Some(CHUNK_DIST_MIN));
+        assert_eq!(chunk_dist_from_bar_hit(x_max, y_mid, 1280, 720, false), Some(CHUNK_DIST_MAX));
+        let mid = chunk_dist_from_bar_hit(x_mid, y_mid, 1280, 720, false).unwrap();
+        assert!((mid as i32 - 130).abs() <= 4 && mid % CHUNK_DIST_STEP == 0);
+        // Sürükleme sırasında (ignore_y = true) sınır dışına taşsa da min/max'a kırpılır.
+        assert_eq!(chunk_dist_from_bar_hit(x_min - 200.0, 0.0, 1280, 720, true), Some(CHUNK_DIST_MIN));
+        assert_eq!(chunk_dist_from_bar_hit(x_max + 200.0, 0.0, 1280, 720, true), Some(CHUNK_DIST_MAX));
+        // Normal tıklamada bar dışı None döner.
+        assert_eq!(chunk_dist_from_bar_hit(x_min - 40.0, y_mid, 1280, 720, false), None);
+    }
+
+    #[test]
+    fn test_hud_segments_write_distinct_semantic_colors() {
+        let mut canvas = DebugHudCanvas::new();
+        canvas.draw_hud_bar_left_segments(
+            8,
+            &[
+                ("FPS ", HUD_MUTED),
+                ("60", HUD_GREEN),
+                (" ", HUD_MUTED),
+                ("GPU", HUD_CYAN),
+                ("!", HUD_RED),
+            ],
+            Some(HUD_GOLD),
+        );
+        canvas.draw_hud_bar_right_segments(
+            22,
+            &[
+                ("CHUNK ", HUD_MUTED),
+                ("120/240", HUD_GREEN),
+                (" YUK ", HUD_MUTED),
+                ("900", HUD_RED),
+            ],
+            Some(HUD_RED),
+        );
+        let bytes = canvas.as_bytes();
+        assert!(bytes.contains(&HUD_GREEN));
+        assert!(bytes.contains(&HUD_GOLD));
+        assert!(bytes.contains(&HUD_CYAN));
+        assert!(bytes.contains(&HUD_RED));
     }
 }

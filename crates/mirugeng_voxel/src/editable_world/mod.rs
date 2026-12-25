@@ -1190,7 +1190,7 @@ impl EditableMicroWorld {
         let (h, _, local_water_y) = sample_landscape_full_m(wx, wz, self.seed);
         if wy <= h {
             if crate::caves::is_cave_air(wx, wy, wz, h, local_water_y, self.seed) {
-                material::AIR
+                crate::caves::sample_cave_interior_voxel(wx, wy, wz, h, local_water_y, self.seed)
             } else {
                 crate::caves::underground_rock_material(wx, wy, wz, self.seed)
             }

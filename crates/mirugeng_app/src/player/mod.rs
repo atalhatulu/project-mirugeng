@@ -39,6 +39,11 @@ pub struct PlayerController {
     pub fly_speed_mult: f32,
     pub fly_ramp: f32,
     pub last_fly_speed_mps: f32,
+    pub move_speed_mult: f32,
+    pub glide_efficiency: f32,
+    pub glide_allow_free_boost: bool,
+    pub thermal_updraft_mps2: f32,
+    pub glide_boost_draining: bool,
     bob_phase: f32,
     bob_amp: f32,
     water_bob_phase: f32,
@@ -87,6 +92,11 @@ impl PlayerController {
             fly_speed_mult: 1.0,
             fly_ramp: 1.0,
             last_fly_speed_mps: 60.0,
+            move_speed_mult: 1.0,
+            glide_efficiency: 1.0,
+            glide_allow_free_boost: true,
+            thermal_updraft_mps2: 0.0,
+            glide_boost_draining: false,
             bob_phase: 0.0,
             bob_amp: 0.0,
             water_bob_phase: 0.0,
@@ -857,7 +867,7 @@ impl PlayerController {
             9.5
         } else {
             5.0
-        };
+        } * self.move_speed_mult.clamp(0.8, 1.5);
         let horiz = if wish.length_squared() > 0.0 {
             wish.normalize() * speed
         } else {
@@ -1013,8 +1023,12 @@ impl PlayerController {
         let pitch_sin = forward.y;
         let cos_pitch = (1.0 - pitch_sin * pitch_sin).max(0.0).sqrt();
 
-        let lift = cos_pitch * cos_pitch * 15.5;
-        self.glide_vel.y += (-16.5 + lift) * dt;
+        let eff = self.glide_efficiency.clamp(0.70, 1.25);
+        let lift = cos_pitch * cos_pitch * 15.5 * eff;
+        self.glide_vel.y += (-16.5 + lift + self.thermal_updraft_mps2) * dt;
+        if self.thermal_updraft_mps2 > 0.5 && self.glide_vel.y > 22.0 {
+            self.glide_vel.y = 22.0;
+        }
 
         if pitch_sin < -0.05 {
             let dive_gain = (-pitch_sin) * 28.0 * dt;
@@ -1028,15 +1042,29 @@ impl PlayerController {
         }
 
         let boosting = keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight);
-        if boosting {
-            self.glide_vel += forward * 42.0 * dt;
-        } else if keys.contains(&KeyCode::KeyW) {
-            self.glide_vel += forward * 10.0 * dt;
-        } else if keys.contains(&KeyCode::KeyS) {
-            self.glide_vel *= (-dt * 2.2).exp();
-        }
+        self.glide_boost_draining = false;
+        let max_speed = if self.glide_allow_free_boost {
+            if boosting {
+                self.glide_vel += forward * 42.0 * dt;
+            } else if keys.contains(&KeyCode::KeyW) {
+                self.glide_vel += forward * 10.0 * dt;
+            } else if keys.contains(&KeyCode::KeyS) {
+                self.glide_vel *= (-dt * 2.2).exp();
+            }
+            96.0
+        } else {
+            if boosting && !self.sprint_exhausted {
+                self.glide_vel += forward * (18.0 * eff) * dt;
+                self.glide_boost_draining = true;
+            } else if keys.contains(&KeyCode::KeyW) {
+                self.glide_vel += forward * (6.0 * eff) * dt;
+            } else if keys.contains(&KeyCode::KeyS) {
+                self.glide_vel *= (-dt * 2.2).exp();
+            }
+            44.0 * eff
+        };
 
-        let speed = self.glide_vel.length().clamp(8.0, 96.0);
+        let speed = self.glide_vel.length().clamp(8.0, max_speed);
         let aligned = forward * speed;
         self.glide_vel = self.glide_vel.lerp(aligned, (dt * 3.2).min(1.0));
         self.glide_vel *= (-dt * 0.14).exp();

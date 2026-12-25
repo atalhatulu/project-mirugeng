@@ -65,7 +65,11 @@ pub const SPECIES_CROP_STAGE0: usize = SPECIES_CROP_BASE; // 81 (Ekin filizi)
 pub const SPECIES_CROP_STAGE1: usize = SPECIES_CROP_BASE + 1; // 82 (Buyuyen ekin)
 pub const SPECIES_CROP_STAGE2: usize = SPECIES_CROP_BASE + 2; // 83 (Olgun ekin)
 pub const CROP_SPECIES_COUNT: usize = 3;
-pub const FLORA_SPECIES_COUNT: usize = SPECIES_CROP_BASE + CROP_SPECIES_COUNT; // 84
+pub const SPECIES_CAVE_HOSTILE_BASE: usize = SPECIES_CROP_BASE + CROP_SPECIES_COUNT; // 84
+pub const SPECIES_ANIMAL_CAVE_CRAWLER: usize = SPECIES_CAVE_HOSTILE_BASE; // 84 (Magara Surungeni)
+pub const SPECIES_ANIMAL_CRYSTAL_GOLEM: usize = SPECIES_CAVE_HOSTILE_BASE + 1; // 85 (Kristal Golem)
+pub const CAVE_HOSTILE_SPECIES_COUNT: usize = 2;
+pub const FLORA_SPECIES_COUNT: usize = SPECIES_CAVE_HOSTILE_BASE + CAVE_HOSTILE_SPECIES_COUNT; // 86
 
 pub const SPECIES_GRASS: usize = 0;
 pub const SPECIES_FLOWER: usize = 1;
@@ -477,7 +481,18 @@ pub fn build_flora_mesh_atlas() -> (Vec<FloraVertex>, Vec<u32>, [FloraMeshRange;
         append_animal(SPECIES_PROJECTILE_ARROW, animals::build_projectile_arrow_mesh());
         append_animal(SPECIES_ANIMAL_WOLF, animals::build_wolf_mesh());
         append_animal(SPECIES_ANIMAL_GOLEM, animals::build_stone_golem_mesh());
+        drop(append_animal);
         plants::append_crop_species(&mut verts, &mut idxs, &mut ranges);
+        for (sp, (av, ai)) in [
+            (SPECIES_ANIMAL_CAVE_CRAWLER, animals::build_cave_crawler_mesh()),
+            (SPECIES_ANIMAL_CRYSTAL_GOLEM, animals::build_crystal_golem_mesh()),
+        ] {
+            let v_start = verts.len();
+            let i_start = idxs.len();
+            verts.extend_from_slice(&av);
+            idxs.extend_from_slice(&ai);
+            finish_species(&mut ranges, sp, v_start, i_start, &idxs);
+        }
 
         (verts, idxs, ranges)
     });

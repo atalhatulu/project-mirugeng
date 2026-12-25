@@ -36,7 +36,9 @@ impl MirugengApp {
         let mut streamer = InfiniteChunkStreamer::new(new_seed, initial_keys);
         streamer.set_lod_quality(self.lod_quality);
         streamer.set_forward_shift_ratio(self.forward_shift_ratio);
-        streamer.set_render_chunks(self.render_chunks);
+        if self.render_chunks < 256 {
+            streamer.set_render_chunks(self.render_chunks);
+        }
 
         self.seed = new_seed;
         self.world = world;
@@ -52,6 +54,8 @@ impl MirugengApp {
         self.apply_active_hotbar_item();
         self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
         self.stream_pending = 0;
+        self.stream_visible_pending = 0;
+        self.stream_unseen_pending = 0;
 
         let dir = (scenic_target - (safe_feet + Vec3::Y * 1.75)).normalize_or_zero();
         self.player.feet_pos = safe_feet.as_dvec3();
@@ -127,7 +131,9 @@ impl MirugengApp {
         let mut streamer = InfiniteChunkStreamer::new(new_seed, initial_keys);
         streamer.set_lod_quality(self.lod_quality);
         streamer.set_forward_shift_ratio(self.forward_shift_ratio);
-        streamer.set_render_chunks(self.render_chunks);
+        if self.render_chunks < 256 {
+            streamer.set_render_chunks(self.render_chunks);
+        }
 
         self.seed = new_seed;
         self.world = world;
@@ -145,6 +151,8 @@ impl MirugengApp {
         self.apply_active_hotbar_item();
         self.tool_mode = crate::build_mode::ToolMode::DestroyPhysics;
         self.stream_pending = 0;
+        self.stream_visible_pending = 0;
+        self.stream_unseen_pending = 0;
 
         let dir_v = (scenic_target - (safe_feet + Vec3::Y * 1.75)).normalize_or_zero();
         self.player.feet_pos = safe_feet.as_dvec3();
@@ -364,18 +372,28 @@ impl MirugengApp {
                 return false;
             }
         }
-        let damage = match self.inventory.active_stack().map(|s| s.item) {
-            Some(crate::catalog::ITEM_CRYSTAL_SWORD) => 6,
-            Some(crate::catalog::ITEM_GOLD_SWORD) => 5,
-            Some(crate::catalog::ITEM_IRON_SWORD) => 4,
-            Some(crate::catalog::ITEM_COPPER_SWORD | crate::catalog::ITEM_STONE_SWORD) => 3,
-            Some(crate::catalog::ITEM_WOOD_SWORD | crate::catalog::ITEM_STONE_AXE) => 2,
-            _ => 1,
-        };
+        let target_kind = self.wildlife.entity_kind(idx);
+        let active_item = self.inventory.active_stack().map(|s| s.item);
+        let (damage, armor_deflected, stagger_stun_s) = melee_attack_profile(
+            active_item,
+            target_kind.is_some_and(crate::wildlife::WildlifeKind::is_crystal_armored),
+        );
         self.vm_combo ^= 1;
         self.swing_anim_t = 0.001;
-        self.audio.play(crate::audio::SoundId::HitMarker);
-        let kill_result = self.wildlife.damage_entity(idx, damage, eye);
+        if armor_deflected {
+            self.audio.play(crate::audio::SoundId::HitStone);
+            self.toasts.push(
+                "KRISTAL ZIRH! DEMIR+ SILAH GEREK",
+                mirugeng_render::hud::HUD_CYAN,
+            );
+        } else {
+            self.audio.play(crate::audio::SoundId::HitMarker);
+        }
+        let kill_result = self.wildlife.damage_entity(idx, damage.max(0) as u8, eye);
+        if stagger_stun_s > 0.0 && kill_result.is_none() {
+            self.wildlife.stun_entity(idx, stagger_stun_s);
+        }
+        self.wear_active_tool_in_survival();
         self.trigger_melee_hit_feedback(kill_result.is_some());
         self.menu_dirty = true;
         if let Some((drop_pos, drops)) = kill_result {
@@ -2269,6 +2287,8 @@ impl MirugengApp {
     pub(crate) fn pump_infinite_streaming(&mut self, overhead_cover: bool) -> (usize, usize) {
         if self.frozen_cull_vp.is_some() {
             self.stream_pending = 0;
+        self.stream_visible_pending = 0;
+        self.stream_unseen_pending = 0;
             return (0, 0);
         }
         let (forward, right, up) = self.player.basis();
@@ -2349,6 +2369,8 @@ impl MirugengApp {
             self.covered_parents = cp;
         }
         self.stream_pending = tick.pending_count;
+        self.stream_visible_pending = tick.visible_pending_count;
+        self.stream_unseen_pending = tick.unseen_pending_count;
 
         let evict_count = tick.evicted.len();
         if !tick.evicted.is_empty() {
@@ -2533,10 +2555,18 @@ fn probe_natural_water_surface<F: Fn(Vec3) -> bool>(
     let steps = (probe_r / step).ceil() as i32;
     let y_surf = local_water_y - 0.10;
     let y_center_surf = center_water_y - 0.10;
-    let y_mid = center.y.clamp(aabb_min_y, y_surf);
     let mut ys = [0.0f32; 3];
     let mut y_count = 0usize;
-    for y in [y_surf, y_center_surf, y_mid] {
+    let y_candidates = [
+        Some(y_surf),
+        Some(y_center_surf),
+        if aabb_min_y <= y_surf && aabb_min_y.is_finite() && y_surf.is_finite() {
+            Some(center.y.clamp(aabb_min_y, y_surf))
+        } else {
+            None
+        },
+    ];
+    for y in y_candidates.into_iter().flatten() {
         if ys[..y_count].iter().all(|&existing| (existing - y).abs() > 0.08) {
             ys[y_count] = y;
             y_count += 1;
@@ -2556,9 +2586,89 @@ fn probe_natural_water_surface<F: Fn(Vec3) -> bool>(
     false
 }
 
+/// Silah arketipine göre `(damage, armor_deflected, stagger_stun_s)` döndürür.
+/// Kılıçlar hızlı vurur (`stun = 0.0`); balta ve kazmalar zırh kırıp sersemletir.
+pub(crate) fn melee_attack_profile(
+    active_item: Option<usize>,
+    target_crystal_armored: bool,
+) -> (i32, bool, f32) {
+    use crate::catalog::*;
+    match active_item {
+        // Swords (fast, stagger_stun_s = 0.0)
+        Some(ITEM_CRYSTAL_SWORD) => (if target_crystal_armored { 8 } else { 6 }, false, 0.0),
+        Some(ITEM_GOLD_SWORD) => (5, false, 0.0),
+        Some(ITEM_IRON_SWORD) => (4, false, 0.0),
+        Some(ITEM_COPPER_SWORD) => (if target_crystal_armored { 2 } else { 3 }, false, 0.0),
+        Some(ITEM_STONE_SWORD) => (
+            if target_crystal_armored { 1 } else { 3 },
+            target_crystal_armored,
+            0.0,
+        ),
+        Some(ITEM_WOOD_SWORD) => (
+            if target_crystal_armored { 1 } else { 2 },
+            target_crystal_armored,
+            0.0,
+        ),
+        // Heavy Axes & Pickaxes (armor-cracking + stagger stun)
+        Some(ITEM_CRYSTAL_AXE | ITEM_CRYSTAL_PICKAXE) => {
+            (if target_crystal_armored { 7 } else { 5 }, false, 0.65)
+        }
+        Some(ITEM_GOLD_AXE | ITEM_GOLD_PICKAXE) => {
+            (if target_crystal_armored { 5 } else { 4 }, false, 0.55)
+        }
+        Some(ITEM_IRON_AXE | ITEM_IRON_PICKAXE) => {
+            (if target_crystal_armored { 4 } else { 3 }, false, 0.45)
+        }
+        Some(ITEM_COPPER_AXE | ITEM_COPPER_PICKAXE) => (3, false, 0.30),
+        Some(ITEM_STONE_AXE | ITEM_STONE_PICKAXE) => (
+            if target_crystal_armored { 1 } else { 2 },
+            target_crystal_armored,
+            0.0,
+        ),
+        _ => (1, target_crystal_armored, 0.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_melee_attack_profile_swords_vs_heavy_tools() {
+        use crate::catalog::*;
+
+        // Swords: fast strikes, zero stun.
+        assert_eq!(melee_attack_profile(Some(ITEM_CRYSTAL_SWORD), false), (6, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_CRYSTAL_SWORD), true), (8, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_GOLD_SWORD), false), (5, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_GOLD_SWORD), true), (5, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_IRON_SWORD), false), (4, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_IRON_SWORD), true), (4, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_COPPER_SWORD), false), (3, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_COPPER_SWORD), true), (2, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_STONE_SWORD), false), (3, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_STONE_SWORD), true), (1, true, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_WOOD_SWORD), false), (2, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_WOOD_SWORD), true), (1, true, 0.0));
+
+        // Heavy axes & pickaxes: armor-cracking + stagger stun.
+        assert_eq!(melee_attack_profile(Some(ITEM_CRYSTAL_AXE), false), (5, false, 0.65));
+        assert_eq!(melee_attack_profile(Some(ITEM_CRYSTAL_PICKAXE), true), (7, false, 0.65));
+        assert_eq!(melee_attack_profile(Some(ITEM_GOLD_AXE), false), (4, false, 0.55));
+        assert_eq!(melee_attack_profile(Some(ITEM_GOLD_PICKAXE), true), (5, false, 0.55));
+        assert_eq!(melee_attack_profile(Some(ITEM_IRON_AXE), false), (3, false, 0.45));
+        assert_eq!(melee_attack_profile(Some(ITEM_IRON_PICKAXE), true), (4, false, 0.45));
+        assert_eq!(melee_attack_profile(Some(ITEM_COPPER_AXE), false), (3, false, 0.30));
+        assert_eq!(melee_attack_profile(Some(ITEM_COPPER_PICKAXE), true), (3, false, 0.30));
+        assert_eq!(melee_attack_profile(Some(ITEM_STONE_AXE), false), (2, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_STONE_PICKAXE), true), (1, true, 0.0));
+
+        // Defaults / unarmed / wood tools.
+        assert_eq!(melee_attack_profile(None, false), (1, false, 0.0));
+        assert_eq!(melee_attack_profile(None, true), (1, true, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_WOOD_AXE), false), (1, false, 0.0));
+        assert_eq!(melee_attack_profile(Some(ITEM_WOOD_PICKAXE), true), (1, true, 0.0));
+    }
 
     #[test]
     fn test_probe_natural_water_surface_hits_shallow_shoreline_spanning_aabb() {
@@ -2596,6 +2706,16 @@ mod tests {
             4.33,
             water_y,
             water_y,
+            |_| false,
+        ));
+
+        // Above water level (aabb_min_y > local_water_y - 0.10): must not panic in clamp().
+        assert!(!probe_natural_water_surface(
+            Vec3::new(0.0, 66.0, 0.0),
+            65.441414,
+            1.0,
+            64.0,
+            64.0,
             |_| false,
         ));
     }

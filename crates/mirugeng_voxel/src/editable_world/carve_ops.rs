@@ -246,6 +246,7 @@ impl EditableMicroWorld {
                 | material::COPPER_ORE
                 | material::GOLD_ORE
                 | material::CRYSTAL_ORE
+                | material::DRIPSTONE
         )
     }
 

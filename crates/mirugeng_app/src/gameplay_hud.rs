@@ -109,16 +109,27 @@ impl SurvivalVitals {
     /// Düşman saldırısı kaynaklı hasar uygular: `i_frames_t` kontrolü, deri yelek hasar
     /// azaltması (`damage_reduction_ratio`) ve yönlü vinyet açısını işler.
     /// Oyuncu öldüyse `true` döner.
+    #[allow(dead_code)]
     pub fn apply_hit_damage(
         &mut self,
         raw_dmg: f32,
         vest_equipped: bool,
         src_rel_angle: Option<f32>,
     ) -> bool {
+        let red = crate::inventory::damage_reduction_ratio(vest_equipped);
+        self.apply_hit_damage_with_reduction(raw_dmg, red, src_rel_angle)
+    }
+
+    pub fn apply_hit_damage_with_reduction(
+        &mut self,
+        raw_dmg: f32,
+        damage_reduction: f32,
+        src_rel_angle: Option<f32>,
+    ) -> bool {
         if !raw_dmg.is_finite() || raw_dmg <= 0.0 || self.i_frames_t > 0.0 {
             return false;
         }
-        let mult = (1.0 - crate::inventory::damage_reduction_ratio(vest_equipped)).clamp(0.0, 1.0);
+        let mult = (1.0 - damage_reduction.clamp(0.0, 0.78)).clamp(0.0, 1.0);
         let dmg = raw_dmg * mult;
         self.health = (self.health - dmg).max(0.0);
         self.i_frames_t = PLAYER_IFRAMES_S;
@@ -758,10 +769,83 @@ pub fn draw_compass_hud(canvas: &mut DebugHudCanvas, yaw_rad: f32) {
     draw_degree_symbol(canvas, dx + deg_str.len() * 6 + 1, tape_y + 18, HUD_WHITE);
 }
 
+/// Üst-orta pusula şeridi üzerinde `/wp` işaretçilerini elmas iğne olarak çizer.
+pub fn draw_compass_waypoints(
+    canvas: &mut DebugHudCanvas,
+    yaw_rad: f32,
+    player_pos: glam::DVec3,
+    waypoints: &[(String, glam::DVec3)],
+) {
+    if waypoints.is_empty() {
+        return;
+    }
+    let x0 = 224usize;
+    let w = 288usize;
+    let y0 = HUD_GAME_TOP_Y;
+    let cx = x0 + w / 2;
+    let tape_y = y0 + 16;
+    let px_per_deg = 1.45f32;
+    let half_fov_deg = 92.0f32;
+    let heading_deg = (yaw_rad.to_degrees() + 90.0).rem_euclid(360.0);
+    let pin_y = tape_y.saturating_sub(6);
+
+    let mut closest: Option<(f64, usize, &str)> = None;
+
+    for (name, wp) in waypoints {
+        let dx = wp.x - player_pos.x;
+        let dz = wp.z - player_pos.z;
+        let dist = (dx * dx + dz * dz).sqrt();
+        if dist < 1.0 {
+            continue;
+        }
+        // -Z = 0° (N), +X = 90° (E), +Z = 180° (S), -X = 270° (W)
+        let bearing_deg = (dx.atan2(-dz).to_degrees() as f32).rem_euclid(360.0);
+        let diff = (bearing_deg - heading_deg + 540.0).rem_euclid(360.0) - 180.0;
+        if diff.abs() > half_fov_deg {
+            continue;
+        }
+        let px = (cx as f32 + diff * px_per_deg).round() as usize;
+        if px < x0 + 14 || px >= x0 + w - 14 {
+            continue;
+        }
+
+        // 3x3 elmas iğne (`HUD_CYAN`)
+        for (ox, oy) in [(0isize, -1isize), (-1, 0), (0, 0), (1, 0), (0, 1)] {
+            let sx = px as isize + ox;
+            let sy = pin_y as isize + oy;
+            if sx >= 0 && sy >= 0 && (sx as usize) < HUD_WIDTH && (sy as usize) < HUD_TOTAL_HEIGHT {
+                canvas.set_pixel(sx as usize, sy as usize, HUD_CYAN);
+            }
+        }
+
+        if closest.map_or(true, |(best_d, _, _)| dist < best_d) {
+            closest = Some((dist, px, name.as_str()));
+        }
+    }
+
+    if let Some((_, px, name)) = closest {
+        let label: String = name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(3)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if !label.is_empty() {
+            let lw = label.len() * 6;
+            let lx = px.saturating_sub(lw / 2);
+            let ly = pin_y.saturating_sub(9);
+            if lx >= x0 + 8 && lx + lw < x0 + w - 8 && ly >= y0 {
+                canvas.draw_text_at(lx, ly, &label, HUD_CYAN, 1);
+            }
+        }
+    }
+}
+
 /// 2. Sol-Alt: Susuzluk, Açlık, Taşıma Kapasitesi (dikey) + Sağlık ve Enerji (parçalı yatay).
 /// Temel HUD taşıma ağırlığı referansı (kg); Deri Yelek +%40 artırır.
 pub const BASE_HUD_CARRY_KG: f32 = 120.0;
 
+#[allow(dead_code)]
 pub fn hud_carry_limit_kg(vest_equipped: bool) -> f32 {
     if vest_equipped {
         BASE_HUD_CARRY_KG * crate::inventory::LEATHER_VEST_CARRY_BONUS
@@ -788,7 +872,17 @@ pub fn draw_survival_vitals_hud(
     for st in inv.slots.iter().flatten() {
         total_kg += slot_mass_kg(*st);
     }
-    let max_carry_kg = hud_carry_limit_kg(vest_equipped);
+    let armor_stats = inv.armor_stats(vest_equipped);
+    let max_carry_kg = BASE_HUD_CARRY_KG * armor_stats.carry_bonus_mult;
+    if armor_stats.damage_reduction > 0.01 {
+        canvas.draw_text_at(
+            188,
+            y0 + 10,
+            &format!("ZIRH %{}", (armor_stats.damage_reduction * 100.0).round() as i32),
+            HUD_CYAN,
+            1,
+        );
+    }
     let weight_frac = (total_kg / max_carry_kg).clamp(0.0, 1.0);
     let weight_col = if weight_frac > 0.85 {
         HUD_RED
@@ -2893,6 +2987,43 @@ mod tests {
         assert_eq!(
             v.health, 0.0,
             "lethal hit must not be resurrected by passive or campfire regen"
+        );
+    }
+
+    #[test]
+    fn test_compass_waypoints_draws_pin_in_fov() {
+        let yaw_north = -std::f32::consts::FRAC_PI_2; // heading_deg = 0° (-Z)
+        let origin = glam::DVec3::ZERO;
+        let pin_y = HUD_GAME_TOP_Y + 16 - 6;
+        let cx = 224 + 288 / 2;
+
+        // 1) İleride (-Z, 20m) -> HUD_CYAN elmas çizilmeli
+        let mut c_ahead = DebugHudCanvas::new();
+        let wp_ahead = vec![("ev".to_string(), glam::DVec3::new(0.0, 0.0, -20.0))];
+        draw_compass_waypoints(&mut c_ahead, yaw_north, origin, &wp_ahead);
+        let ahead_idx = pin_y * HUD_WIDTH + cx;
+        assert_eq!(
+            c_ahead.as_bytes()[ahead_idx],
+            HUD_CYAN,
+            "waypoint directly ahead should draw HUD_CYAN pin at center"
+        );
+
+        // 2) Arkada (+Z, 20m) -> çizilmemeli
+        let mut c_behind = DebugHudCanvas::new();
+        let wp_behind = vec![("arka".to_string(), glam::DVec3::new(0.0, 0.0, 20.0))];
+        draw_compass_waypoints(&mut c_behind, yaw_north, origin, &wp_behind);
+        assert!(
+            c_behind.as_bytes().iter().all(|&px| px != HUD_CYAN),
+            "waypoint behind player must not draw HUD_CYAN pixels"
+        );
+
+        // 3) 1m'den yakın -> çizilmemeli
+        let mut c_near = DebugHudCanvas::new();
+        let wp_near = vec![("yakin".to_string(), glam::DVec3::new(0.0, 0.0, -0.5))];
+        draw_compass_waypoints(&mut c_near, yaw_north, origin, &wp_near);
+        assert!(
+            c_near.as_bytes().iter().all(|&px| px != HUD_CYAN),
+            "waypoint closer than 1m must not draw HUD_CYAN pixels"
         );
     }
 }

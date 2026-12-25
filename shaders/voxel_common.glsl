@@ -41,6 +41,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 chop_hit;             // xyz: son vurus dunya konumu, w: son vurustan gecen sure (sn)
     vec4 tree_zoom_flash;      // x: l1_scale, y: tree_zoom_flash, z: flora_stream_flash, w: l0_scale
     vec4 swe_debug_origin_size; // xy: SWE grid origin XZ, z: grid size (m), w: grid dim (96.0 = active, 0.0 = off)
+    vec4 ghost_box_meta;        // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), zw: reserved
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;

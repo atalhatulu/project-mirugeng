@@ -45,6 +45,7 @@ pub struct ChatState {
     pub history: Vec<String>,
     pub history_idx: Option<usize>,
     pub show_timer: f32,
+    pub waypoints: Vec<(String, glam::DVec3)>,
 }
 
 impl Default for ChatState {
@@ -59,6 +60,7 @@ impl Default for ChatState {
             history: Vec::new(),
             history_idx: None,
             show_timer: 0.0,
+            waypoints: Vec::new(),
         }
     }
 }
@@ -115,7 +117,11 @@ impl ChatState {
             ("time", &["zaman"]),
             ("weather", &["hava"]),
             ("tp", &["teleport", "isinla"]),
+            ("wp", &["konum"]),
             ("tpbiome", &["biyom"]),
+            ("tpdeep", &["derin", "magara"]),
+            ("tpsky", &["gokyuzu", "ada"]),
+            ("repair", &["tamir"]),
             ("heal", &["iyilestir", "can"]),
             ("save", &["kaydet"]),
             ("load", &["yukle"]),
@@ -127,6 +133,12 @@ impl ChatState {
         const ITEM_SUGGESTIONS: &[&str] = &[
             "TAS", "AHSAP", "KUMTASI", "BAZALT", "TOPRAK", "CIMEN", "KUM", "KAR", "BUZ",
             "LUMEN", "AYNA", "PRIZMA", "YIKIM", "SU",
+            "BAKIR", "BAKIR_CEVHER", "BAKIR_KAZMA", "BAKIR_BALTA", "BAKIR_KUREK", "BAKIR_KILIC",
+            "ALTIN", "ALTIN_CEVHER", "ALTIN_KAZMA", "ALTIN_BALTA", "ALTIN_KUREK", "ALTIN_KILIC",
+            "KRISTAL", "KRISTAL_KAZMA", "KRISTAL_BALTA", "KRISTAL_KUREK", "KRISTAL_KILIC",
+            "PLANOR", "KRISTAL_PLANOR",
+            "ATES_OKU", "KRISTAL_OK",
+            "KAYRAK", "SARKIT", "ISIKMANTARI",
         ];
         let raw = self.input.trim_start();
         let body = raw.strip_prefix('/').unwrap_or(raw);
@@ -155,6 +167,11 @@ impl ChatState {
                     .map(str::to_string)
                     .collect(),
                 "weather" | "hava" => ["CLEAR", "RAIN", "SNOW", "STORM", "AUTO"]
+                    .into_iter()
+                    .filter(|s| s.to_ascii_lowercase().starts_with(&prefix))
+                    .map(str::to_string)
+                    .collect(),
+                "wp" | "konum" => ["SET", "LIST", "GO", "DEL"]
                     .into_iter()
                     .filter(|s| s.to_ascii_lowercase().starts_with(&prefix))
                     .map(str::to_string)
@@ -223,6 +240,29 @@ impl ChatState {
             }
         }
         out
+    }
+
+    pub fn set_waypoint(&mut self, name: String, pos: glam::DVec3) -> bool {
+        let key = name.to_ascii_uppercase();
+        if let Some((_, existing)) = self.waypoints.iter_mut().find(|(n, _)| n == &key) {
+            *existing = pos;
+            return true;
+        }
+        if self.waypoints.len() >= 24 {
+            return false;
+        }
+        self.waypoints.push((key, pos));
+        true
+    }
+
+    pub fn delete_waypoint(&mut self, name: &str) -> bool {
+        let key = name.to_ascii_uppercase();
+        if let Some(idx) = self.waypoints.iter().position(|(n, _)| n == &key) {
+            self.waypoints.remove(idx);
+            true
+        } else {
+            false
+        }
     }
 
     /// `hud.frag` sol-alt konsol bölgesi: canvas y = 200..372.
@@ -319,6 +359,30 @@ fn parse_item_name(raw: &str) -> Option<usize> {
         "mirror" | "ayna" | "krom" => 11,
         "prism" | "prizma" => 12,
         "water" | "su" | "kova" => crate::catalog::ITEM_WATER_BUCKET,
+        "copper" | "bakir" => crate::catalog::ITEM_COPPER_INGOT,
+        "copper_ore" | "bakir_cevher" => crate::catalog::ITEM_COPPER_ORE,
+        "copper_pickaxe" | "bakir_kazma" => crate::catalog::ITEM_COPPER_PICKAXE,
+        "copper_axe" | "bakir_balta" => crate::catalog::ITEM_COPPER_AXE,
+        "copper_shovel" | "bakir_kurek" => crate::catalog::ITEM_COPPER_SHOVEL,
+        "copper_sword" | "bakir_kilic" => crate::catalog::ITEM_COPPER_SWORD,
+        "gold" | "altin" => crate::catalog::ITEM_GOLD_INGOT,
+        "gold_ore" | "altin_cevher" => crate::catalog::ITEM_GOLD_ORE,
+        "gold_pickaxe" | "altin_kazma" => crate::catalog::ITEM_GOLD_PICKAXE,
+        "gold_axe" | "altin_balta" => crate::catalog::ITEM_GOLD_AXE,
+        "gold_shovel" | "altin_kurek" => crate::catalog::ITEM_GOLD_SHOVEL,
+        "gold_sword" | "altin_kilic" => crate::catalog::ITEM_GOLD_SWORD,
+        "crystal" | "kristal" => crate::catalog::ITEM_CRYSTAL_SHARD,
+        "crystal_pickaxe" | "kristal_kazma" => crate::catalog::ITEM_CRYSTAL_PICKAXE,
+        "crystal_axe" | "kristal_balta" => crate::catalog::ITEM_CRYSTAL_AXE,
+        "crystal_shovel" | "kristal_kurek" => crate::catalog::ITEM_CRYSTAL_SHOVEL,
+        "crystal_sword" | "kristal_kilic" => crate::catalog::ITEM_CRYSTAL_SWORD,
+        "glider" | "planor" => crate::catalog::ITEM_LEATHER_GLIDER,
+        "crystal_glider" | "kristal_planor" => crate::catalog::ITEM_CRYSTAL_GLIDER,
+        "fire_arrow" | "ates_oku" => crate::catalog::ITEM_FIRE_ARROW,
+        "crystal_arrow" | "kristal_ok" => crate::catalog::ITEM_CRYSTAL_ARROW,
+        "deepslate" | "kayrak" => crate::catalog::ITEM_DEEPSLATE_BLOCK,
+        "dripstone" | "sarkit" => crate::catalog::ITEM_DRIPSTONE_BLOCK,
+        "glowmushroom" | "isikmantari" => crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK,
         _ => return None,
     };
     Some(alias)
@@ -421,7 +485,7 @@ impl crate::MirugengApp {
                     ChatLineKind::Info,
                 );
                 self.chat.push_line(
-                    "/TP <X> <Y> <Z> | /HEAL | /SAVE | /LOAD | /WORLDS | /SEED | /RUN A; B",
+                    "/TP <X> <Y> <Z> | /WP SET|LIST|GO|DEL | /TPDEEP | /TPSKY | /REPAIR | /HEAL",
                     ChatLineKind::Info,
                 );
                 self.chat.push_line(
@@ -529,6 +593,99 @@ impl crate::MirugengApp {
                     .push_line("TUM DEGERLER YENILENDI (100/100).", ChatLineKind::Success);
                 self.menu_dirty = true;
             }
+            "repair" | "tamir" => {
+                let slot = self.inventory.active_slot;
+                let Some(st) = self.inventory.slots.get(slot).and_then(|s| *s) else {
+                    self.chat
+                        .push_line("AKTIF SLOT BOS.", ChatLineKind::Info);
+                    return;
+                };
+                let entry = &CATALOG_ITEMS[st.item.min(CATALOG_ITEMS.len() - 1)];
+                let max_d = crate::catalog::max_durability_for(entry.role);
+                if max_d == 0 {
+                    self.chat.push_line(
+                        &format!("{} TAMIR EDILEMEZ.", entry.name),
+                        ChatLineKind::Info,
+                    );
+                    return;
+                }
+                if st.durability >= max_d {
+                    self.chat.push_line(
+                        &format!("{} ZATEN SAGLAM ({}/{}).", entry.name, st.durability, max_d),
+                        ChatLineKind::Info,
+                    );
+                    return;
+                }
+                if self.game_mode == GameMode::Creative {
+                    if self.inventory.repair_slot_item(slot, 1.0) {
+                        self.chat.push_line(
+                            &format!("TAMIR EDILDI (CREATIVE): {} (%100)", entry.name),
+                            ChatLineKind::Success,
+                        );
+                        self.menu_dirty = true;
+                    }
+                    return;
+                }
+                let Some(mat) = repair_material_for_item(st.item) else {
+                    self.chat.push_line(
+                        &format!("{} ICIN TAMIR MALZEMESI TANIMLI DEGIL.", entry.name),
+                        ChatLineKind::Error,
+                    );
+                    return;
+                };
+                if !self.inventory.remove_item(mat, 1) {
+                    let mat_name = CATALOG_ITEMS[mat.min(CATALOG_ITEMS.len() - 1)].name;
+                    self.chat.push_line(
+                        &format!("TAMIR ICIN 1x {} GEREKLI.", mat_name),
+                        ChatLineKind::Error,
+                    );
+                    return;
+                }
+                if self.inventory.repair_slot_item(slot, 1.0) {
+                    let mat_name = CATALOG_ITEMS[mat.min(CATALOG_ITEMS.len() - 1)].name;
+                    self.chat.push_line(
+                        &format!("TAMIR EDILDI: {} (-1 {})", entry.name, mat_name),
+                        ChatLineKind::Success,
+                    );
+                    self.menu_dirty = true;
+                }
+            }
+            "tpdeep" | "derin" | "magara" => {
+                let x = self.player.feet_pos.x;
+                let z = self.player.feet_pos.z;
+                let y = -48.0;
+                self.player.feet_pos = glam::DVec3::new(x, y, z);
+                self.player.vel_y = 0.0;
+                self.player.glide_vel = glam::Vec3::ZERO;
+                self.player.grounded = false;
+                self.chat.push_line(
+                    &format!("DERIN MAGARAYA ISINLANDI: {:.1}, {:.1}, {:.1}", x, y, z),
+                    ChatLineKind::Success,
+                );
+                self.menu_dirty = true;
+            }
+            "tpsky" | "gokyuzu" | "ada" => {
+                let wx = 150.0f32;
+                let wz = 120.0f32;
+                let wy = if let Some(s) = mirugeng_voxel::sky_islands::sample_sky_island_at(wx, wz, self.seed) {
+                    if s.has_solid {
+                        s.top_y + 1.5
+                    } else {
+                        mirugeng_voxel::LANDSCAPE_WATER_Y_M + 219.0
+                    }
+                } else {
+                    mirugeng_voxel::LANDSCAPE_WATER_Y_M + 219.0
+                };
+                self.player.feet_pos = glam::DVec3::new(wx as f64, wy as f64, wz as f64);
+                self.player.vel_y = 0.0;
+                self.player.glide_vel = glam::Vec3::ZERO;
+                self.player.grounded = false;
+                self.chat.push_line(
+                    &format!("GOKYUZU ADASINA ISINLANDI: {:.1}, {:.1}, {:.1}", wx, wy, wz),
+                    ChatLineKind::Success,
+                );
+                self.menu_dirty = true;
+            }
             "tp" | "teleport" | "isinla" => {
                 if let Some(pos) = parse_tp_coords(rest) {
                     self.player.feet_pos = pos;
@@ -543,6 +700,105 @@ impl crate::MirugengApp {
                 } else {
                     self.chat
                         .push_line("KULLANIM: /TP <X> <Y> <Z>", ChatLineKind::Error);
+                }
+            }
+            "wp" | "konum" => {
+                let mut parts = rest.split_whitespace();
+                let sub = parts.next().unwrap_or("").to_ascii_lowercase();
+                let name = parts.next().map(|s| s.to_ascii_uppercase());
+                match sub.as_str() {
+                    "set" | "kaydet" => {
+                        let Some(wp_name) = name else {
+                            self.chat
+                                .push_line("KULLANIM: /WP SET <AD>", ChatLineKind::Error);
+                            return;
+                        };
+                        let pos = self.player.feet_pos;
+                        if self.chat.set_waypoint(wp_name.clone(), pos) {
+                            self.chat.push_line(
+                                &format!(
+                                    "KONUM KAYDEDILDI: {} ({:.0}, {:.0}, {:.0})",
+                                    wp_name, pos.x, pos.y, pos.z
+                                ),
+                                ChatLineKind::Success,
+                            );
+                        } else {
+                            self.chat.push_line(
+                                "KONUM LIMITI DOLU (MAKS 24). ONCE /WP DEL <AD> ILE SIL.",
+                                ChatLineKind::Error,
+                            );
+                        }
+                    }
+                    "list" | "liste" | "" => {
+                        if self.chat.waypoints.is_empty() {
+                            self.chat.push_line(
+                                "KAYITLI KONUM YOK. (/WP SET <AD>)",
+                                ChatLineKind::Info,
+                            );
+                        } else {
+                            let summary = self
+                                .chat
+                                .waypoints
+                                .iter()
+                                .map(|(n, p)| format!("{} ({:.0},{:.0},{:.0})", n, p.x, p.y, p.z))
+                                .collect::<Vec<_>>()
+                                .join(" | ");
+                            self.chat
+                                .push_line(&format!("KONUMLAR: {}", summary), ChatLineKind::Info);
+                        }
+                    }
+                    "go" | "git" => {
+                        let Some(wp_name) = name else {
+                            self.chat
+                                .push_line("KULLANIM: /WP GO <AD>", ChatLineKind::Error);
+                            return;
+                        };
+                        if let Some((_, pos)) = self.chat.waypoints.iter().find(|(n, _)| n == &wp_name)
+                        {
+                            let pos = *pos;
+                            self.player.feet_pos = pos;
+                            self.player.vel_y = 0.0;
+                            self.player.glide_vel = glam::Vec3::ZERO;
+                            self.player.grounded = false;
+                            self.chat.push_line(
+                                &format!(
+                                    "KONUMA ISINLANDI: {} ({:.1}, {:.1}, {:.1})",
+                                    wp_name, pos.x, pos.y, pos.z
+                                ),
+                                ChatLineKind::Success,
+                            );
+                            self.menu_dirty = true;
+                        } else {
+                            self.chat.push_line(
+                                &format!("KONUM BULUNAMADI: {}", wp_name),
+                                ChatLineKind::Error,
+                            );
+                        }
+                    }
+                    "del" | "sil" => {
+                        let Some(wp_name) = name else {
+                            self.chat
+                                .push_line("KULLANIM: /WP DEL <AD>", ChatLineKind::Error);
+                            return;
+                        };
+                        if self.chat.delete_waypoint(&wp_name) {
+                            self.chat.push_line(
+                                &format!("KONUM SILINDI: {}", wp_name),
+                                ChatLineKind::Success,
+                            );
+                        } else {
+                            self.chat.push_line(
+                                &format!("KONUM BULUNAMADI: {}", wp_name),
+                                ChatLineKind::Error,
+                            );
+                        }
+                    }
+                    _ => {
+                        self.chat.push_line(
+                            "KULLANIM: /WP SET|LIST|GO|DEL <AD>",
+                            ChatLineKind::Error,
+                        );
+                    }
                 }
             }
             "tpbiome" | "biyom" => {
@@ -700,6 +956,57 @@ impl crate::MirugengApp {
     }
 }
 
+pub fn repair_material_for_item(item: usize) -> Option<usize> {
+    use crate::catalog::{ArmorTier, ItemRole};
+    let entry = CATALOG_ITEMS.get(item)?;
+    match entry.role {
+        ItemRole::CrystalAxe
+        | ItemRole::CrystalPickaxe
+        | ItemRole::CrystalShovel
+        | ItemRole::CrystalSword
+        | ItemRole::Armor(_, ArmorTier::Crystal) => Some(crate::catalog::ITEM_CRYSTAL_SHARD),
+        ItemRole::GoldAxe
+        | ItemRole::GoldPickaxe
+        | ItemRole::GoldShovel
+        | ItemRole::GoldSword
+        | ItemRole::Armor(_, ArmorTier::Gold) => Some(crate::catalog::ITEM_GOLD_INGOT),
+        ItemRole::IronAxe
+        | ItemRole::IronPickaxe
+        | ItemRole::IronShovel
+        | ItemRole::IronSword
+        | ItemRole::Armor(_, ArmorTier::Iron) => Some(crate::catalog::ITEM_IRON_INGOT),
+        ItemRole::CopperAxe
+        | ItemRole::CopperPickaxe
+        | ItemRole::CopperShovel
+        | ItemRole::CopperSword
+        | ItemRole::Armor(_, ArmorTier::Copper) => Some(crate::catalog::ITEM_COPPER_INGOT),
+        ItemRole::LeatherVest | ItemRole::Armor(_, ArmorTier::Leather) => {
+            Some(crate::catalog::ITEM_LEATHER)
+        }
+        ItemRole::StoneAxe
+        | ItemRole::StonePickaxe
+        | ItemRole::StoneShovel
+        | ItemRole::StoneSword => Some(1),
+        ItemRole::WoodAxe
+        | ItemRole::WoodPickaxe
+        | ItemRole::WoodShovel
+        | ItemRole::WoodSword
+        | ItemRole::Bow
+        | ItemRole::Shield => Some(2),
+        _ => {
+            if item == crate::catalog::ITEM_LEATHER_GLIDER
+                || item == crate::catalog::ITEM_LEATHER_VEST
+            {
+                Some(crate::catalog::ITEM_LEATHER)
+            } else if item == crate::catalog::ITEM_CRYSTAL_GLIDER {
+                Some(crate::catalog::ITEM_CRYSTAL_SHARD)
+            } else {
+                None
+            }
+        }
+    }
+}
+
 pub fn parse_biome_arg(arg: &str) -> Option<(mirugeng_voxel::biome_gen::BiomeId, &'static str)> {
     use mirugeng_voxel::biome_gen::BiomeId;
     match arg.trim().to_ascii_lowercase().as_str() {
@@ -805,5 +1112,144 @@ mod tests {
         assert!(w_sugg.iter().any(|s| s == "STORM"));
         assert!(chat.apply_first_suggestion());
         assert_eq!(chat.input, "/weather snow ");
+    }
+
+    #[test]
+    fn test_give_paket_item_aliases_and_suggestions() {
+        assert_eq!(parse_item_name("bakir"), Some(crate::catalog::ITEM_COPPER_INGOT));
+        assert_eq!(parse_item_name("copper"), Some(crate::catalog::ITEM_COPPER_INGOT));
+        assert_eq!(parse_item_name("bakir_cevher"), Some(crate::catalog::ITEM_COPPER_ORE));
+        assert_eq!(parse_item_name("bakir_kazma"), Some(crate::catalog::ITEM_COPPER_PICKAXE));
+        assert_eq!(parse_item_name("bakir_balta"), Some(crate::catalog::ITEM_COPPER_AXE));
+        assert_eq!(parse_item_name("bakir_kurek"), Some(crate::catalog::ITEM_COPPER_SHOVEL));
+        assert_eq!(parse_item_name("bakir_kilic"), Some(crate::catalog::ITEM_COPPER_SWORD));
+
+        assert_eq!(parse_item_name("altin"), Some(crate::catalog::ITEM_GOLD_INGOT));
+        assert_eq!(parse_item_name("gold"), Some(crate::catalog::ITEM_GOLD_INGOT));
+        assert_eq!(parse_item_name("altin_cevher"), Some(crate::catalog::ITEM_GOLD_ORE));
+        assert_eq!(parse_item_name("altin_kazma"), Some(crate::catalog::ITEM_GOLD_PICKAXE));
+        assert_eq!(parse_item_name("altin_balta"), Some(crate::catalog::ITEM_GOLD_AXE));
+        assert_eq!(parse_item_name("altin_kurek"), Some(crate::catalog::ITEM_GOLD_SHOVEL));
+        assert_eq!(parse_item_name("altin_kilic"), Some(crate::catalog::ITEM_GOLD_SWORD));
+
+        assert_eq!(parse_item_name("kristal"), Some(crate::catalog::ITEM_CRYSTAL_SHARD));
+        assert_eq!(parse_item_name("crystal"), Some(crate::catalog::ITEM_CRYSTAL_SHARD));
+        assert_eq!(parse_item_name("kristal_kazma"), Some(crate::catalog::ITEM_CRYSTAL_PICKAXE));
+        assert_eq!(parse_item_name("kristal_balta"), Some(crate::catalog::ITEM_CRYSTAL_AXE));
+        assert_eq!(parse_item_name("kristal_kurek"), Some(crate::catalog::ITEM_CRYSTAL_SHOVEL));
+        assert_eq!(parse_item_name("kristal_kilic"), Some(crate::catalog::ITEM_CRYSTAL_SWORD));
+
+        assert_eq!(parse_item_name("planor"), Some(crate::catalog::ITEM_LEATHER_GLIDER));
+        assert_eq!(parse_item_name("glider"), Some(crate::catalog::ITEM_LEATHER_GLIDER));
+        assert_eq!(parse_item_name("kristal_planor"), Some(crate::catalog::ITEM_CRYSTAL_GLIDER));
+        assert_eq!(parse_item_name("crystal_glider"), Some(crate::catalog::ITEM_CRYSTAL_GLIDER));
+
+        assert_eq!(parse_item_name("kayrak"), Some(crate::catalog::ITEM_DEEPSLATE_BLOCK));
+        assert_eq!(parse_item_name("deepslate"), Some(crate::catalog::ITEM_DEEPSLATE_BLOCK));
+        assert_eq!(parse_item_name("sarkit"), Some(crate::catalog::ITEM_DRIPSTONE_BLOCK));
+        assert_eq!(parse_item_name("dripstone"), Some(crate::catalog::ITEM_DRIPSTONE_BLOCK));
+        assert_eq!(parse_item_name("isikmantari"), Some(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK));
+        assert_eq!(parse_item_name("glowmushroom"), Some(crate::catalog::ITEM_GLOW_MUSHROOM_BLOCK));
+
+        assert_eq!(parse_item_name("49"), Some(49));
+        assert_eq!(parse_item_name("89"), Some(89));
+        assert_eq!(parse_item_name(&CATALOG_ITEMS.len().to_string()), None);
+
+        let mut chat = ChatState::default();
+        for (prefix, expected) in [
+            ("/give bak", "BAKIR"),
+            ("/give alt", "ALTIN"),
+            ("/give kri", "KRISTAL"),
+            ("/give pla", "PLANOR"),
+            ("/give kay", "KAYRAK"),
+            ("/give sar", "SARKIT"),
+            ("/give isi", "ISIKMANTARI"),
+        ] {
+            chat.input = prefix.to_string();
+            assert!(
+                chat.suggestions().iter().any(|s| s == expected),
+                "expected suggestion {expected} for {prefix}, got {:?}",
+                chat.suggestions()
+            );
+        }
+    }
+
+    #[test]
+    fn test_repair_and_layer_tp_suggestions_and_materials() {
+        let mut chat = ChatState::default();
+        for (prefix, expected) in [
+            ("/rep", "REPAIR"),
+            ("/tam", "REPAIR"),
+            ("/tpd", "TPDEEP"),
+            ("/tps", "TPSKY"),
+        ] {
+            chat.input = prefix.to_string();
+            assert!(
+                chat.suggestions().iter().any(|s| s == expected),
+                "expected suggestion {expected} for {prefix}, got {:?}",
+                chat.suggestions()
+            );
+        }
+        assert_eq!(
+            repair_material_for_item(crate::catalog::ITEM_CRYSTAL_PICKAXE),
+            Some(crate::catalog::ITEM_CRYSTAL_SHARD)
+        );
+        assert_eq!(
+            repair_material_for_item(crate::catalog::ITEM_GOLD_SWORD),
+            Some(crate::catalog::ITEM_GOLD_INGOT)
+        );
+        assert_eq!(
+            repair_material_for_item(crate::catalog::ITEM_COPPER_AXE),
+            Some(crate::catalog::ITEM_COPPER_INGOT)
+        );
+        assert_eq!(
+            repair_material_for_item(crate::catalog::ITEM_LEATHER_GLIDER),
+            Some(crate::catalog::ITEM_LEATHER)
+        );
+    }
+
+    #[test]
+    fn test_waypoint_set_list_del_and_special_arrow_aliases() {
+        let mut chat = ChatState::default();
+        assert!(chat.waypoints.is_empty());
+
+        assert!(chat.set_waypoint("ev".to_string(), glam::DVec3::new(10.2, 64.0, -5.8)));
+        assert_eq!(chat.waypoints.len(), 1);
+        assert_eq!(chat.waypoints[0].0, "EV");
+        // Overwrite existing waypoint
+        assert!(chat.set_waypoint("EV".to_string(), glam::DVec3::new(20.0, 70.0, 30.0)));
+        assert_eq!(chat.waypoints.len(), 1);
+        assert_eq!(chat.waypoints[0].1, glam::DVec3::new(20.0, 70.0, 30.0));
+
+        // Max 24 cap
+        for i in 1..24 {
+            assert!(chat.set_waypoint(format!("WP{i}"), glam::DVec3::new(i as f64, 0.0, 0.0)));
+        }
+        assert_eq!(chat.waypoints.len(), 24);
+        assert!(!chat.set_waypoint("OVERFLOW".to_string(), glam::DVec3::ZERO));
+
+        // Delete
+        assert!(chat.delete_waypoint("ev"));
+        assert!(!chat.delete_waypoint("ev"));
+        assert_eq!(chat.waypoints.len(), 23);
+
+        // /wp command suggestions
+        chat.input = "/wp".to_string();
+        assert!(chat.suggestions().iter().any(|s| s == "WP"));
+        chat.input = "/kon".to_string();
+        assert!(chat.suggestions().iter().any(|s| s == "WP"));
+        chat.input = "/wp s".to_string();
+        assert_eq!(chat.suggestions(), vec!["SET".to_string()]);
+
+        // Special arrow aliases & suggestions
+        assert_eq!(parse_item_name("ates_oku"), Some(crate::catalog::ITEM_FIRE_ARROW));
+        assert_eq!(parse_item_name("fire_arrow"), Some(crate::catalog::ITEM_FIRE_ARROW));
+        assert_eq!(parse_item_name("kristal_ok"), Some(crate::catalog::ITEM_CRYSTAL_ARROW));
+        assert_eq!(parse_item_name("crystal_arrow"), Some(crate::catalog::ITEM_CRYSTAL_ARROW));
+
+        chat.input = "/give ates".to_string();
+        assert!(chat.suggestions().iter().any(|s| s == "ATES_OKU"));
+        chat.input = "/give kristal_o".to_string();
+        assert!(chat.suggestions().iter().any(|s| s == "KRISTAL_OK"));
     }
 }

@@ -25,6 +25,7 @@ impl MirugengApp {
             debug_menu_enabled: self.debug_menu_enabled,
             debug_subtab: self.debug_subtab,
             lod_quality: self.lod_quality,
+            render_chunks: self.render_chunks,
             lod_radii: self.streamer.lod_radii(),
             fog_density_mult: self.fog_density_mult,
             forest_mist_mult: self.forest_mist_mult,
@@ -51,6 +52,7 @@ impl MirugengApp {
             auto_exposure_enabled: self.auto_exposure_enabled,
             dof_mode: self.dof_mode,
             camera_feel_enabled: self.camera_feel_enabled,
+            visual_style: self.visual_style,
             path_tracing: self.path_tracing,
             auto_sun: self.auto_sun,
             sun_phase: phase,
@@ -124,6 +126,7 @@ impl MirugengApp {
                 }
                 2 => {
                     self.lod_quality = (self.lod_quality as i32 + step).rem_euclid(4) as u8;
+                    self.render_chunks = 256;
                     self.streamer.set_lod_quality(self.lod_quality);
                 }
                 3 => {
@@ -149,6 +152,9 @@ impl MirugengApp {
                     self.camera_feel_enabled = !self.camera_feel_enabled;
                 }
                 10 => {
+                    self.visual_style = (self.visual_style + 1) % 2;
+                }
+                11 => {
                     self.lod_quality = 2;
                     self.render_chunks = 256;
                     self.streamer.set_lod_quality(2);
@@ -160,6 +166,7 @@ impl MirugengApp {
                     self.fps_limit = 0;
                     self.dof_mode = 1;
                     self.camera_feel_enabled = true;
+                    self.visual_style = 0;
                 }
                 _ => {}
             },
@@ -253,14 +260,24 @@ impl MirugengApp {
                         7 => self.bloom_enabled = !self.bloom_enabled,
                         8 => self.auto_exposure_enabled = !self.auto_exposure_enabled,
                         9 => self.toggle_path_tracing(),
+                        10 => self.wireframe = !self.wireframe,
                         _ => {}
                     },
                     1 => match r {
-                        0..=3 => {
-                            let cur = self.streamer.lod_radii()[r];
-                            self.streamer.set_lod_radius(r, cur + delta);
+                        0 => {
+                            let step_c = delta * 16;
+                            let next = (self.render_chunks as i32 + step_c).clamp(
+                                crate::ui_menu::CHUNK_DIST_MIN as i32,
+                                crate::ui_menu::CHUNK_DIST_MAX as i32,
+                            ) as u16;
+                            self.set_render_chunks_live(next, false);
                         }
-                        4 => {
+                        1..=8 => {
+                            let lod = r - 1;
+                            let cur = self.streamer.lod_radii()[lod];
+                            self.streamer.set_lod_radius(lod, cur + delta);
+                        }
+                        9 => {
                             const STEPS: [usize; 6] = [4, 8, 16, 24, 32, 48];
                             let pos = STEPS
                                 .iter()
@@ -269,17 +286,16 @@ impl MirugengApp {
                             let next = (pos + delta).clamp(0, (STEPS.len() - 1) as i32) as usize;
                             self.chunk_drain_per_frame = STEPS[next];
                         }
-                        5 => {
+                        10 => {
                             const SHIFTS: [f32; 4] = [0.0, 0.20, 0.35, 0.50];
                             let pos = SHIFTS
                                 .iter()
                                 .position(|&s| (s - self.forward_shift_ratio).abs() < 0.05)
-                                .unwrap_or(2) as i32;
+                                .unwrap_or(0) as i32;
                             let next = (pos + delta).clamp(0, (SHIFTS.len() - 1) as i32) as usize;
                             self.forward_shift_ratio = SHIFTS[next];
                             self.streamer.set_forward_shift_ratio(self.forward_shift_ratio);
                         }
-                        6 => self.wireframe = !self.wireframe,
                         _ => {}
                     },
                     2 => match r {
@@ -398,12 +414,33 @@ impl MirugengApp {
         self.menu_dirty = true;
     }
 
+    pub(crate) fn set_render_chunks_live(&mut self, chunks: u16, persist: bool) {
+        let clamped = chunks.clamp(
+            crate::ui_menu::CHUNK_DIST_MIN,
+            crate::ui_menu::CHUNK_DIST_MAX,
+        );
+        if self.render_chunks != clamped {
+            self.render_chunks = clamped;
+            if clamped < crate::ui_menu::CHUNK_DIST_MAX {
+                self.streamer.set_render_chunks(clamped);
+            } else {
+                self.streamer.set_render_chunks(clamped);
+                self.lod_quality = 3;
+            }
+            self.menu_dirty = true;
+        }
+        if persist {
+            self.persist_settings(false);
+        }
+    }
+
     pub(crate) fn snapshot_settings(&self) -> crate::settings::AppSettings {
         crate::settings::AppSettings {
             windowed_mode: self.windowed_mode,
             window_res_idx: self.window_res_idx,
             fps_limit: self.fps_limit,
             lod_quality: self.lod_quality,
+            render_chunks: self.render_chunks,
             fsr_mode: self.fsr_mode,
             shadows_enabled: self.shadows_enabled,
             gi_quality: self.gi_quality,
@@ -413,6 +450,7 @@ impl MirugengApp {
             auto_exposure_enabled: self.auto_exposure_enabled,
             dof_mode: self.dof_mode,
             camera_feel_enabled: self.camera_feel_enabled,
+            visual_style: self.visual_style,
             cirrus_enabled: self.cirrus_enabled,
             mirror_bounces: self.mirror_bounces,
             master_volume: self.audio.master_volume,
@@ -573,7 +611,8 @@ impl MirugengApp {
             pos: p_pos,
             mode_label: &mode_label,
             stats: self.last_stats,
-            stream_pending: self.stream_pending,
+            stream_visible_pending: self.stream_visible_pending,
+            stream_unseen_pending: self.stream_unseen_pending,
             frustum_frozen: self.frozen_cull_vp.is_some(),
             cpu_pct: self.sys_mon.cpu_pct,
             gpu_pct: self.sys_mon.gpu_pct,
@@ -658,6 +697,12 @@ impl MirugengApp {
             starter_checklist,
         );
         crate::gameplay_hud::draw_compass_hud(&mut self.hud_canvas, self.player.yaw);
+        crate::gameplay_hud::draw_compass_waypoints(
+            &mut self.hud_canvas,
+            self.player.yaw,
+            self.player.feet_pos,
+            &self.chat.waypoints,
+        );
         let near_workbench = self.is_near_workbench();
         crate::gameplay_hud::draw_station_badges(
             &mut self.hud_canvas,

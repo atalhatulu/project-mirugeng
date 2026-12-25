@@ -86,6 +86,34 @@ impl MirugengApp {
                 &self.pressed_keys
             };
             let player_feet_y = self.player.feet_pos.y as f32;
+            let armor_stats_move = self.inventory.armor_stats(self.leather_vest_equipped);
+            let carry_mult = if self.game_mode == crate::chat::GameMode::Creative {
+                1.0
+            } else {
+                self.inventory.carry_speed_penalty(self.leather_vest_equipped)
+            };
+            self.player.move_speed_mult = armor_stats_move.speed_bonus_mult * carry_mult;
+            let glider_tier = self.inventory.equipped_glider_tier();
+            self.player.glide_allow_free_boost =
+                self.game_mode == crate::chat::GameMode::Creative;
+            self.player.glide_efficiency = match glider_tier {
+                Some(crate::catalog::ArmorTier::Crystal) => 1.15,
+                Some(crate::catalog::ArmorTier::Leather) => 0.85,
+                _ => 1.0,
+            };
+            if self.game_mode == crate::chat::GameMode::Survival
+                && self.player.glide_mode
+                && glider_tier.is_none()
+            {
+                self.player.glide_mode = false;
+            }
+            let updraft = mirugeng_voxel::sample_thermal_updraft(
+                self.player.feet_pos.x as f32,
+                player_feet_y,
+                self.player.feet_pos.z as f32,
+                seed,
+            );
+            self.player.thermal_updraft_mps2 = updraft;
             self.player.update_sprint_exhaustion(self.vitals.energy);
             self.player.update_with_terrain_queries_f64(
                 dt,
@@ -107,6 +135,34 @@ impl MirugengApp {
                     h
                 },
             );
+            if self.game_mode == crate::chat::GameMode::Survival && self.player.glide_mode {
+                if self.player.glide_boost_draining {
+                    self.vitals.energy = (self.vitals.energy - dt * 18.0).max(0.0);
+                }
+                self.glider_wear_accum += dt;
+                if self.glider_wear_accum >= 4.0 {
+                    self.glider_wear_accum = 0.0;
+                    if let Some(broken) = self.inventory.wear_equipped_glider(1) {
+                        let nm = crate::catalog::CATALOG_ITEMS[broken.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
+                        self.player.glide_mode = false;
+                        self.audio.play_scaled(crate::audio::SoundId::HitWood, 0.7, 0.0);
+                        self.toasts.push(
+                            format!("{nm} KIRILDI!"),
+                            mirugeng_render::hud::HUD_RED,
+                        );
+                        self.menu_dirty = true;
+                    }
+                }
+            }
+            self.thermal_fx_cd = (self.thermal_fx_cd - dt).max(0.0);
+            if updraft > 2.0 && self.thermal_fx_cd <= 0.0 {
+                self.thermal_fx_cd = 0.14;
+                self.debris.spawn_water_foam_cubes(
+                    self.player.feet_pos.as_vec3() + Vec3::Y * 0.4,
+                    3.2,
+                    4,
+                );
+            }
             let eye_now = self.player.eye_position();
             let (fwd_now, right_now, up_now) = self.player.basis();
             // Elde tutulan bloğu klavyeyle pürüzsüz 3B döndürme (Ok tuşları: ileri/geri/sağ/sol/çapraz)
@@ -323,6 +379,24 @@ impl MirugengApp {
                         for torch_pos in self.debris.torch_drop_positions() {
                             light_sources.push(torch_pos);
                         }
+                        for arrow_pos in self.projectiles.fire_arrow_light_positions() {
+                            light_sources.push(arrow_pos);
+                        }
+                        let deep_enclosed_cave = self
+                            .world
+                            .has_overhead_cover(self.player.eye_position(), 48.0)
+                            && self.player.feet_position_f32().y
+                                < sample_landscape_height_m(
+                                    player_pos_wl.x,
+                                    player_pos_wl.z,
+                                    seed,
+                                ) - 8.0;
+                        let now_s = self.start_time.elapsed().as_secs_f64();
+                        self.wildlife.set_surface_hibernated(
+                            deep_enclosed_cave,
+                            now_s,
+                            |x, z| sample_landscape_height_m(x, z, seed),
+                        );
                         hostile_attacks = self.wildlife.update_with_threats(
                             dt,
                             player_pos_wl,
@@ -332,6 +406,11 @@ impl MirugengApp {
                             |x, z| sample_landscape_height_m(x, z, seed),
                         );
                     });
+                }
+                if self.shield_blocking {
+                    self.shield_block_age_s = (self.shield_block_age_s + dt).min(10.0);
+                } else {
+                    self.shield_block_age_s = 0.0;
                 }
                 if self.game_mode == crate::chat::GameMode::Survival {
                     for ev in hostile_attacks {
@@ -350,10 +429,25 @@ impl MirugengApp {
                                 .offhand_stack()
                                 .is_some_and(|s| s.item == crate::catalog::ITEM_SHIELD)
                         {
+                            if self.shield_block_age_s <= crate::wildlife::PARRY_WINDOW_S {
+                                self.wildlife.stun_entity(
+                                    ev.entity_idx,
+                                    crate::wildlife::PARRY_STUN_DURATION_S,
+                                );
+                                self.audio.play(crate::audio::SoundId::HitMarker);
+                                self.player.add_impact_trauma(0.18);
+                                self.toasts.push(
+                                    "MUKEMMEL BLOK! (PARRY)",
+                                    mirugeng_render::hud::HUD_GOLD,
+                                );
+                                self.menu_dirty = true;
+                                continue;
+                            }
                             let blocked_dmg = ev.damage * 0.25;
                             let blocked_kb = ev.knockback_speed * 0.30;
                             if self.inventory.wear_offhand_shield() {
                                 self.shield_blocking = false;
+                                self.shield_block_age_s = 0.0;
                                 self.toasts.push(
                                     "KALKAN KIRILDI!",
                                     mirugeng_render::hud::HUD_RED,
@@ -365,9 +459,13 @@ impl MirugengApp {
                                 );
                             }
                             self.audio.play(crate::audio::SoundId::HitWood);
-                            let died = self.vitals.apply_hit_damage(
+                            let armor_dr = self
+                                .inventory
+                                .armor_stats(self.leather_vest_equipped)
+                                .damage_reduction;
+                            let died = self.vitals.apply_hit_damage_with_reduction(
                                 blocked_dmg,
-                                self.leather_vest_equipped,
+                                armor_dr,
                                 src_rel_angle,
                             );
                             if !died && can_take_hit {
@@ -376,12 +474,23 @@ impl MirugengApp {
                             self.menu_dirty = true;
                             continue;
                         }
-                        let died = self.vitals.apply_hit_damage(
+                        let armor_dr = self
+                            .inventory
+                            .armor_stats(self.leather_vest_equipped)
+                            .damage_reduction;
+                        let died = self.vitals.apply_hit_damage_with_reduction(
                             ev.damage,
-                            self.leather_vest_equipped,
+                            armor_dr,
                             src_rel_angle,
                         );
                         if can_take_hit {
+                            for broken in self.inventory.wear_equipped_armor(1) {
+                                let nm = crate::catalog::CATALOG_ITEMS[broken.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
+                                self.toasts.push(
+                                    format!("{nm} KIRILDI!"),
+                                    mirugeng_render::hud::HUD_RED,
+                                );
+                            }
                             if !died {
                                 self.player
                                     .apply_knockback(ev.knockback_dir, ev.knockback_speed);
@@ -400,6 +509,8 @@ impl MirugengApp {
                     mirugeng_render::flora::SPECIES_ANIMAL_COW,
                     mirugeng_render::flora::SPECIES_ANIMAL_WOLF,
                     mirugeng_render::flora::SPECIES_ANIMAL_GOLEM,
+                    mirugeng_render::flora::SPECIES_ANIMAL_CAVE_CRAWLER,
+                    mirugeng_render::flora::SPECIES_ANIMAL_CRYSTAL_GOLEM,
                 ] {
                     if let Some(list) = self.flora_lists.get_mut(sp) {
                         list.clear();
@@ -416,6 +527,8 @@ impl MirugengApp {
                     mirugeng_render::flora::SPECIES_ANIMAL_COW,
                     mirugeng_render::flora::SPECIES_ANIMAL_WOLF,
                     mirugeng_render::flora::SPECIES_ANIMAL_GOLEM,
+                    mirugeng_render::flora::SPECIES_ANIMAL_CAVE_CRAWLER,
+                    mirugeng_render::flora::SPECIES_ANIMAL_CRYSTAL_GOLEM,
                 ] {
                     if let Some(list) = self.flora_lists.get_mut(sp) {
                         if !list.is_empty() {
@@ -621,10 +734,17 @@ impl MirugengApp {
                     static FLORA_GPU_PENDING: Cell<bool> = const { Cell::new(false) };
                 }
                 let t_fl = Instant::now();
-                let updated = (self.trees_enabled || self.plants_enabled || self.props_enabled)
+                let feet_fl = self.player.feet_position_f32();
+                let deep_cave_fl = self
+                    .world
+                    .has_overhead_cover(self.player.eye_position(), 48.0)
+                    && feet_fl.y
+                        < sample_landscape_height_m(feet_fl.x, feet_fl.z, self.seed) - 8.0;
+                let updated = !deep_cave_fl
+                    && (self.trees_enabled || self.plants_enabled || self.props_enabled)
                     && self
                         .flora_streamer
-                        .update_async(self.player.feet_position_f32(), &mut self.flora_lists);
+                        .update_async(feet_fl, &mut self.flora_lists);
                 if updated {
                     self.flora_stream_flash = 1.0;
                     self.static_flora_colliders
@@ -991,6 +1111,10 @@ impl MirugengApp {
                 eye.y,
                 underwater,
             );
+            let audio_ground_y =
+                mirugeng_voxel::sample_landscape_height_m(eye.x, eye.z, self.seed);
+            let audio_cave_depth = (audio_ground_y - eye.y).max(0.0);
+            self.audio.set_cave_depth(audio_cave_depth);
             if self.weather.take_thunder_trigger() && !underwater {
                 self.audio.play(crate::audio::SoundId::Thunder);
             }
@@ -1179,10 +1303,17 @@ impl MirugengApp {
             let mut arrow_impacts: Vec<Vec3> = Vec::new();
             let arrow_hits = {
                 let world_ref = &self.world;
+                let debris_ref = &self.debris;
+                let flora_colliders_ref = &self.static_flora_colliders;
                 self.projectiles.update_with_impacts(
                     dt,
                     &mut self.wildlife,
-                    |p| world_ref.is_solid_at_f64(p.as_dvec3()),
+                    |p| {
+                        let pd = p.as_dvec3();
+                        world_ref.is_solid_at_f64(pd)
+                            || flora_colliders_ref.is_solid_point(pd)
+                            || debris_ref.is_point_in_resting_body(pd.x, pd.y, pd.z)
+                    },
                     |pos, drops| arrow_kills.push((pos, drops.to_vec())),
                     |imp_pos| arrow_impacts.push(imp_pos),
                 )
@@ -1395,11 +1526,78 @@ impl MirugengApp {
                 self.vitals.season_index(),
                 &self.weather,
             );
-            let eff_temp_c = (ambient_c + warmth_bonus).clamp(-40, 55);
+            let armor_stats_frame = self.inventory.armor_stats(self.leather_vest_equipped);
+            let enclosure = {
+                thread_local! {
+                    static SHELTER_CACHE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((-1.0, 0.0)) };
+                }
+                let t = self.weather.precip_time;
+                let (last_t, cached) = SHELTER_CACHE.with(|c| c.get());
+                if last_t < 0.0 || (t - last_t).abs() >= 0.25 {
+                    let e = self
+                        .world
+                        .sky_enclosure_factor(player_pos_f32 + glam::Vec3::Y * 1.4, 9.0);
+                    SHELTER_CACHE.with(|c| c.set((t, e)));
+                    e
+                } else {
+                    cached
+                }
+            };
+            let outdoor_factor = 1.0 - ((enclosure - 0.35) / 0.65).clamp(0.0, 1.0) * 0.72;
+            self.audio.set_outdoor_factor(outdoor_factor);
+            let glide_wind = if self.player.glide_mode
+                && !self.player.grounded
+                && !self.prev_in_water
+            {
+                let spd = self.player.glide_vel.length();
+                let t = ((spd - 6.0) / (38.0 - 6.0)).clamp(0.0, 1.0);
+                let base_glide_wind = 0.25 + t * 0.75;
+                let thermal_boost = (self.player.thermal_updraft_mps2 / 14.0).clamp(0.0, 0.35);
+                (base_glide_wind + thermal_boost).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            self.audio.set_glide_wind(glide_wind);
+            let sun_elev = self.sun_angle.sin();
+            let player_y = player_pos_f32.y;
+            let bird_biome = matches!(
+                self.weather.active_biome,
+                mirugeng_voxel::biome_gen::BiomeId::TemperateForest
+                    | mirugeng_voxel::biome_gen::BiomeId::Plains
+                    | mirugeng_voxel::biome_gen::BiomeId::Jungle
+                    | mirugeng_voxel::biome_gen::BiomeId::Swamp
+            );
+            let forest_birds = if bird_biome
+                && sun_elev > 0.08
+                && player_y > mirugeng_voxel::LANDSCAPE_WATER_Y_M - 4.0
+                && player_y < mirugeng_voxel::LANDSCAPE_WATER_Y_M + 165.0
+            {
+                ((sun_elev - 0.08) / 0.35).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            self.audio.set_forest_birds(forest_birds);
+            let shelter_thermal_c = if enclosure > 0.60 {
+                let frac = ((enclosure - 0.60) / 0.40).clamp(0.0, 1.0);
+                if ambient_c < 14 {
+                    (frac * 8.0).round() as i32
+                } else if ambient_c > 28 {
+                    -((frac * 6.0).round() as i32)
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let eff_temp_c = (ambient_c
+                + warmth_bonus
+                + armor_stats_frame.cold_insulation_c
+                + shelter_thermal_c)
+                .clamp(-40, 55);
             self.vitals.apply_thermal_effect(
                 dt,
                 eff_temp_c,
-                warmth_bonus > 0,
+                warmth_bonus > 0 || (enclosure > 0.68 && ambient_c < 16),
                 self.game_mode == crate::chat::GameMode::Creative,
             );
             // Survival yüksekten düşüş hasarı ve gerçek ölüm / başlangıca dönüş
@@ -1411,9 +1609,15 @@ impl MirugengApp {
                 && fall_impact > 10.5
             {
                 let raw_dmg = ((fall_impact - 10.5) * 6.5).clamp(4.0, 95.0);
-                let reduction =
-                    crate::inventory::damage_reduction_ratio(self.leather_vest_equipped);
+                let reduction = armor_stats_frame.damage_reduction;
                 let dmg = raw_dmg * (1.0 - reduction);
+                for broken in self.inventory.wear_equipped_armor(1) {
+                    let nm = crate::catalog::CATALOG_ITEMS[broken.min(crate::catalog::CATALOG_ITEMS.len() - 1)].name;
+                    self.toasts.push(
+                        format!("{nm} KIRILDI!"),
+                        mirugeng_render::hud::HUD_RED,
+                    );
+                }
                 let _ = self.vitals.apply_damage(dmg);
                 self.audio.play_scaled(crate::audio::SoundId::Land, 1.15, 0.0);
                 self.toasts.push(
@@ -1687,7 +1891,8 @@ impl MirugengApp {
                 } else {
                     self.build.shape.shader_id() & 7
                 };
-                let mat_code: u32 = (self.build.mat_idx as u32) & 15;
+                // bits 8..12: mat_idx (0..=31)
+let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 let packed_u: u32 = shape_id
                     | (((self.build.ramp_yaw as u32) & 3) << 3)
                     | ((self.build.ramp_inverted as u32) << 5)
@@ -1769,7 +1974,8 @@ impl MirugengApp {
                         let center = (bmin + bmax) * 0.5;
                         let half = ((bmax - bmin) * 0.5).as_vec3();
                         let rel = (center - eye_f64).as_vec3();
-                        let mat_code: u32 = (self.build.mat_idx as u32) & 15;
+                        // bits 8..12: mat_idx (0..=31)
+let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                         let packed_u: u32 = mat_code << 8;
                         brush_sphere = [rel.x, rel.y, rel.z, 1.0 + (packed_u as f32) * 0.0001];
                         brush_half_ext = [half.x.max(0.0625), half.y.max(0.0625), half.z.max(0.0625)];
@@ -1919,26 +2125,13 @@ impl MirugengApp {
         let day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
         let sunset_t = ((sun_dir.y + 0.16) / 0.24).clamp(0.0, 1.0)
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
-        // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (bataklık/orman daha puslu, çöl/kanyon sıcak tozlu, volkan dumanlı, tundra serin)
-        let (biome_fog_tint, biome_fog_mult) = match self.weather.active_biome {
-            mirugeng_voxel::biome_gen::BiomeId::Plains => (Vec3::new(1.02, 1.03, 0.95), 0.85f32),
-            mirugeng_voxel::biome_gen::BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
-            mirugeng_voxel::biome_gen::BiomeId::Swamp => (Vec3::new(0.84, 0.94, 0.86), 1.24f32),
-            mirugeng_voxel::biome_gen::BiomeId::TemperateForest => {
-                (Vec3::new(0.98, 1.00, 0.96), 1.08f32)
-            }
-            mirugeng_voxel::biome_gen::BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.04), 1.12f32),
-            mirugeng_voxel::biome_gen::BiomeId::Desert => (Vec3::new(1.16, 1.00, 0.78), 0.92f32),
-            mirugeng_voxel::biome_gen::BiomeId::Badlands => (Vec3::new(1.14, 0.92, 0.78), 1.00f32),
-            mirugeng_voxel::biome_gen::BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
-            mirugeng_voxel::biome_gen::BiomeId::Tundra => (Vec3::new(0.86, 0.95, 1.12), 1.14f32),
-            mirugeng_voxel::biome_gen::BiomeId::Volcanic => (Vec3::new(0.92, 0.76, 0.70), 1.22f32),
-        };
+        // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (`weather.rs` içinde yumuşak ara değerli)
+        let biome_fog_tint = self.weather.fog_tint;
+        let biome_fog_mult = self.weather.fog_density_mult;
         let fog_day = Vec3::new(0.60, 0.72, 0.88) * biome_fog_tint;
         let fog_sunset = Vec3::new(0.94, 0.56, 0.32);
         let fog_night = Vec3::new(0.006, 0.011, 0.026);
-        let base_fog =
-            fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t) * self.weather.fog_tint;
+        let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t);
         let storm_fog = Vec3::new(0.008, 0.012, 0.020).lerp(Vec3::new(0.16, 0.19, 0.24), day_t);
         let mut fog_rgb = base_fog
             .lerp(storm_fog, overcast * 0.65)
@@ -2032,7 +2225,16 @@ impl MirugengApp {
         let rt_origin_cell = gi_out.rt_origin_cell;
         if cam_depth > 4.0 {
             let cave_fog_t = ((cam_depth - 4.0) / 16.0).clamp(0.0, 1.0);
-            fog_rgb = fog_rgb.lerp(Vec3::new(0.014, 0.017, 0.024), cave_fog_t);
+            let cave_fog_col = if eye.y < -95.0 {
+                Vec3::new(0.028, 0.014, 0.014)
+            } else {
+                match mirugeng_voxel::sample_cave_biome(eye.x, eye.y, eye.z, self.seed) {
+                    mirugeng_voxel::CaveBiome::LushGlow => Vec3::new(0.010, 0.026, 0.024),
+                    mirugeng_voxel::CaveBiome::CrystalGrotto => Vec3::new(0.010, 0.022, 0.036),
+                    mirugeng_voxel::CaveBiome::Dripstone => Vec3::new(0.016, 0.020, 0.026),
+                }
+            };
+            fog_rgb = fog_rgb.lerp(cave_fog_col, cave_fog_t);
         }
 
         let mut point_lights_pos_rad = gi_out.pos_rad;
@@ -2121,6 +2323,26 @@ impl MirugengApp {
             let rad = 11.5;
             point_lights_pos_rad[slot] = [rel.x, rel.y + 0.12, rel.z, rad];
             point_lights_col_int[slot] = [1.0, 0.58, 0.18, 2.60 * flk];
+            point_lights_occ_a[slot] = [rad; 4];
+            point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
+            active_pl += 1;
+        }
+        // Ateş oklarının (ArrowKind::Fire) sıcak titreşimli nokta ışığı
+        for (ai, pos) in self.projectiles.fire_arrow_light_positions().into_iter().enumerate() {
+            if (active_pl as usize) >= point_lights_pos_rad.len() {
+                break;
+            }
+            let rel = pos - eye;
+            if rel.length_squared() > 48.0 * 48.0 {
+                continue;
+            }
+            let flicker = 1.0
+                + 0.09 * (elapsed * 14.3 + ai as f32 * 2.3).sin()
+                + 0.05 * (elapsed * 23.1 + ai as f32 * 3.7).cos();
+            let slot = active_pl as usize;
+            let rad = 11.0;
+            point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, rad];
+            point_lights_col_int[slot] = [1.0, 0.56, 0.16, 2.45 * flicker];
             point_lights_occ_a[slot] = [rad; 4];
             point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
             active_pl += 1;
@@ -2291,7 +2513,12 @@ impl MirugengApp {
                 }
                 None => [0.0; 4],
             },
-            ghost_box_meta: [self.build.ghost_plans.len().min(32) as f32, 0.0, 0.0, 0.0],
+            ghost_box_meta: [
+                self.build.ghost_plans.len().min(32) as f32,
+                if self.visual_style == 1 { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+            ],
             ghost_box_centers: {
                 let mut arr = [[0.0f32; 4]; 32];
                 for (i, p) in self.build.ghost_plans.iter().take(32).enumerate() {
@@ -2386,15 +2613,22 @@ impl MirugengApp {
                 );
             }
         }
+        let deep_enclosed_cave = overhead_cover
+            && self.player.feet_position_f32().y
+                < sample_landscape_height_m(
+                    self.player.feet_position_f32().x,
+                    self.player.feet_position_f32().z,
+                    self.seed,
+                ) - 8.0;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
             cloud_coverage: self.cloud_coverage,
             hiz_cull_enabled: self.hiz_cull_enabled,
             cirrus_enabled: self.cirrus_enabled,
-            trees_enabled: self.trees_enabled && !prof_has("notrees"),
-            plants_enabled: self.plants_enabled && !prof_has("noplants"),
-            props_enabled: self.props_enabled && !prof_has("noprops"),
+            trees_enabled: self.trees_enabled && !prof_has("notrees") && !deep_enclosed_cave,
+            plants_enabled: self.plants_enabled && !prof_has("noplants") && !deep_enclosed_cave,
+            props_enabled: self.props_enabled && !prof_has("noprops") && !deep_enclosed_cave,
             creatures_enabled: self.creatures_enabled && !prof_has("nocreatures"),
             water_enabled: self.water_enabled && !prof_has("nowater"),
             suppress_weather_particles: overhead_cover || cam_depth > 2.2 || cam_depth < -0.5,
@@ -2407,6 +2641,7 @@ impl MirugengApp {
             soft_voxels: self.foliage_soft,
             dof_strength,
             dof_focus_dist: self.dof_focus_dist,
+            visual_style: self.visual_style,
         });
         let center_overlay_open = self.menu_open
             || self.worlds_panel_open

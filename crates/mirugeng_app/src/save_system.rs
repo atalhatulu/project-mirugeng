@@ -2,7 +2,7 @@
 //! oyuncu konumu ve envanter dahil tüm kalıcı durumu tek ikili dosyada saklar.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use glam::{DVec3, Vec3};
 use mirugeng_voxel::{ChunkKey, EditableMicroWorld, GreedyChunkMesh, MICRO_VOXEL_M};
@@ -63,6 +63,8 @@ pub struct SaveData {
     pub placed_workbenches: Vec<crate::storage::PlacedWorkbench>,
     pub planted_crops: Vec<crate::storage::PlantedCrop>,
     pub leather_vest_equipped: bool,
+    pub removed_tree_keys: Vec<(i32, i32)>,
+    pub waypoints: Vec<(String, DVec3)>,
 }
 
 pub fn autosave_enabled() -> bool {
@@ -762,7 +764,7 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
             }
         }
     }
-    // İsteğe bağlı geriye uyumlu sığınak/yerleştirilmiş nesne kuyruğu (`b"SHL1"`..`b"SHL5"`).
+    // İsteğe bağlı geriye uyumlu sığınak/yerleştirilmiş nesne kuyruğu (`b"SHL1"`..`b"SHL8"`).
     let mut respawn_pos: Option<DVec3> = None;
     let mut placed_torches: Vec<crate::build_mode::PlacedTorch> = Vec::new();
     let mut placed_beds: Vec<crate::build_mode::PlacedBed> = Vec::new();
@@ -772,17 +774,31 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
     let mut placed_workbenches: Vec<crate::storage::PlacedWorkbench> = Vec::new();
     let mut planted_crops: Vec<crate::storage::PlantedCrop> = Vec::new();
     let mut leather_vest_equipped = false;
+    let mut removed_tree_keys: Vec<(i32, i32)> = Vec::new();
+    let mut waypoints: Vec<(String, DVec3)> = Vec::new();
     if r.len() >= 4
         && (&r[..4] == b"SHL1"
             || &r[..4] == b"SHL2"
             || &r[..4] == b"SHL3"
             || &r[..4] == b"SHL4"
-            || &r[..4] == b"SHL5")
+            || &r[..4] == b"SHL5"
+            || &r[..4] == b"SHL6"
+            || &r[..4] == b"SHL7"
+            || &r[..4] == b"SHL8")
     {
-        let is_shl2 = matches!(&r[..4], b"SHL2" | b"SHL3" | b"SHL4" | b"SHL5");
-        let is_shl3 = matches!(&r[..4], b"SHL3" | b"SHL4" | b"SHL5");
-        let is_shl4 = matches!(&r[..4], b"SHL4" | b"SHL5");
-        let is_shl5 = &r[..4] == b"SHL5";
+        let is_shl2 = matches!(
+            &r[..4],
+            b"SHL2" | b"SHL3" | b"SHL4" | b"SHL5" | b"SHL6" | b"SHL7" | b"SHL8"
+        );
+        let is_shl3 = matches!(
+            &r[..4],
+            b"SHL3" | b"SHL4" | b"SHL5" | b"SHL6" | b"SHL7" | b"SHL8"
+        );
+        let is_shl4 = matches!(&r[..4], b"SHL4" | b"SHL5" | b"SHL6" | b"SHL7" | b"SHL8");
+        let is_shl5 = matches!(&r[..4], b"SHL5" | b"SHL6" | b"SHL7" | b"SHL8");
+        let is_shl6 = matches!(&r[..4], b"SHL6" | b"SHL7" | b"SHL8");
+        let is_shl7 = matches!(&r[..4], b"SHL7" | b"SHL8");
+        let is_shl8 = &r[..4] == b"SHL8";
         let _ = read_bytes(&mut r, 4)?;
         let has_respawn = read_u8(&mut r)? != 0;
         if has_respawn {
@@ -1069,10 +1085,77 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
                 return Err("kayit dosyasi gecersiz kesfedilmis esya boyutu".into());
             }
             let disc_bytes = read_bytes(&mut r, disc_len)?;
-            let mut mask_buf = [0u8; 8];
-            let copy_n = disc_bytes.len().min(8);
+            let mut mask_buf = [0u8; 16];
+            let copy_n = disc_bytes.len().min(16);
             mask_buf[..copy_n].copy_from_slice(&disc_bytes[..copy_n]);
-            inventory.discovered_items = u64::from_le_bytes(mask_buf);
+            inventory.discovered_items = u128::from_le_bytes(mask_buf);
+        }
+        if is_shl6 {
+            for slot in inventory.armor.iter_mut() {
+                let present = read_u8(&mut r)? != 0;
+                if present {
+                    let item = read_u32(&mut r)? as usize;
+                    let count = read_u32(&mut r)?;
+                    let dur = read_u16(&mut r)?;
+                    if item < CATALOG_ITEMS.len()
+                        && count > 0
+                        && crate::catalog::armor_info_for_item(item).is_some()
+                    {
+                        let max_d = crate::catalog::max_durability_for(CATALOG_ITEMS[item].role);
+                        let durability = if max_d > 0 {
+                            if dur == 0 {
+                                max_d
+                            } else {
+                                dur.min(max_d)
+                            }
+                        } else {
+                            dur
+                        };
+                        *slot = Some(ItemStack {
+                            item,
+                            count: 1,
+                            durability,
+                        });
+                    }
+                }
+            }
+        }
+        if is_shl7 {
+            let tree_n = read_u32(&mut r)? as usize;
+            if tree_n > 200_000 {
+                return Err("kayit dosyasi cok buyuk kesilen agac sayisi".into());
+            }
+            removed_tree_keys.reserve(tree_n.min(4096));
+            for _ in 0..tree_n {
+                let kx = read_i32(&mut r)?;
+                let kz = read_i32(&mut r)?;
+                removed_tree_keys.push((kx, kz));
+            }
+        }
+        if is_shl8 {
+            let wp_count = read_u32(&mut r)? as usize;
+            if wp_count > 64 {
+                return Err("kayit dosyasi cok buyuk waypoint sayisi".into());
+            }
+            waypoints.reserve(wp_count.min(24));
+            for _ in 0..wp_count {
+                let name_len = read_u8(&mut r)? as usize;
+                if name_len > 32 {
+                    return Err("kayit dosyasi cok uzun waypoint adi".into());
+                }
+                let name_bytes = read_bytes(&mut r, name_len)?;
+                let name = String::from_utf8(name_bytes.to_vec())
+                    .map_err(|_| "kayit dosyasi gecersiz waypoint adi (UTF-8)".to_string())?;
+                let x = read_f64(&mut r)?;
+                let y = read_f64(&mut r)?;
+                let z = read_f64(&mut r)?;
+                if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+                    return Err("kayit dosyasi gecersiz waypoint koordinati (NaN/Inf)".into());
+                }
+                if waypoints.len() < 24 {
+                    waypoints.push((name, DVec3::new(x, y, z)));
+                }
+            }
         }
     }
     Ok(Some(SaveData {
@@ -1102,6 +1185,8 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         placed_workbenches,
         planted_crops,
         leather_vest_equipped,
+        removed_tree_keys,
+        waypoints,
     }))
 }
 
@@ -1153,7 +1238,7 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
         let dur = slot.map(|s| s.durability).unwrap_or(0);
         write_u16(&mut out, dur);
     }
-    out.extend_from_slice(b"SHL5");
+    out.extend_from_slice(b"SHL8");
     match data.respawn_pos {
         Some(rp) => {
             out.push(1);
@@ -1306,6 +1391,37 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
     let disc_bytes = data.inventory.discovered_items.to_le_bytes();
     write_u32(&mut out, disc_bytes.len() as u32);
     out.extend_from_slice(&disc_bytes);
+    for slot in &data.inventory.armor {
+        match slot {
+            Some(st) if st.count > 0 && st.item < CATALOG_ITEMS.len() => {
+                out.push(1);
+                write_u32(&mut out, st.item as u32);
+                write_u32(&mut out, st.count);
+                write_u16(&mut out, st.durability);
+            }
+            _ => out.push(0),
+        }
+    }
+    let tree_n = data.removed_tree_keys.len().min(200_000);
+    write_u32(&mut out, tree_n as u32);
+    for &(kx, kz) in &data.removed_tree_keys[..tree_n] {
+        write_i32(&mut out, kx);
+        write_i32(&mut out, kz);
+    }
+    let wp_n = data.waypoints.len().min(24);
+    write_u32(&mut out, wp_n as u32);
+    for (name, pos) in &data.waypoints[..wp_n] {
+        let mut end = name.len().min(32);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let bytes = &name.as_bytes()[..end];
+        out.push(bytes.len() as u8);
+        out.extend_from_slice(bytes);
+        write_f64(&mut out, pos.x);
+        write_f64(&mut out, pos.y);
+        write_f64(&mut out, pos.z);
+    }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)
@@ -1322,11 +1438,25 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
         f.sync_all()
             .map_err(|e| format!("kayit diske eslenemedi ({}): {e}", tmp.display()))?;
     }
+    if path.exists() {
+        let bak = backup_path_for(path);
+        if let Err(e) = fs::copy(path, &bak) {
+            eprintln!(
+                "UYARI: yedek kayit olusturulamadi ({} -> {}): {e}",
+                path.display(),
+                bak.display()
+            );
+        }
+    }
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("kayit tamamlanamadi ({}): {e}", path.display()));
     }
     Ok(())
+}
+
+pub fn backup_path_for(path: &Path) -> PathBuf {
+    path.with_extension("miru.bak")
 }
 
 impl MirugengApp {
@@ -1358,6 +1488,8 @@ impl MirugengApp {
             placed_workbenches: self.placed_workbenches.clone(),
             planted_crops: self.planted_crops.clone(),
             leather_vest_equipped: self.leather_vest_equipped,
+            removed_tree_keys: self.flora_streamer.export_removed_keys(),
+            waypoints: self.chat.waypoints.clone(),
         }
     }
 
@@ -1465,6 +1597,9 @@ impl MirugengApp {
         let mut streamer = mirugeng_voxel::InfiniteChunkStreamer::new(seed, initial_keys);
         streamer.set_lod_quality(self.lod_quality);
         streamer.set_forward_shift_ratio(self.forward_shift_ratio);
+        if self.render_chunks < 256 {
+            streamer.set_render_chunks(self.render_chunks);
+        }
         streamer.register_edited_lod0_chunks(&edited_keys);
         collect_loaded_edited_uploads(&mut world, &streamer, &edited_keys, &mut startup_uploads);
 
@@ -1475,6 +1610,8 @@ impl MirugengApp {
         self.reset_world_state(seed);
         self.pending_gpu_chunk_uploads = startup_uploads;
         self.stream_pending = 0;
+        self.stream_visible_pending = 0;
+        self.stream_unseen_pending = 0;
         self.player.reset_physics_state();
         self.player.feet_pos = save.feet;
         self.player.yaw = save.yaw;
@@ -1510,6 +1647,7 @@ impl MirugengApp {
         self.placed_workbenches = save.placed_workbenches;
         self.planted_crops = save.planted_crops;
         self.leather_vest_equipped = save.leather_vest_equipped;
+        self.chat.waypoints = save.waypoints.clone();
         self.close_station();
         self.sync_campfire_instances();
         self.sync_planted_crop_instances();
@@ -1530,11 +1668,16 @@ impl MirugengApp {
             if self.trees_enabled {
                 self.flora_streamer
                     .reset(seed, feet_v, &mut self.flora_lists);
+                self.flora_streamer
+                    .import_removed_keys(&save.removed_tree_keys);
                 state
                     .pipeline
                     .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
                 self.static_flora_colliders
                     .rebuild(self.flora_lists.as_slice());
+            } else {
+                self.flora_streamer
+                    .import_removed_keys(&save.removed_tree_keys);
             }
         }
         self.menu_dirty = true;
@@ -1610,6 +1753,8 @@ mod tests {
             placed_workbenches: Vec::new(),
             planted_crops: Vec::new(),
             leather_vest_equipped: false,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         };
         let path = unique_temp_save_path("save_roundtrip");
         write_save_file_to(&path, &data).expect("save yazilmali");
@@ -1713,6 +1858,8 @@ mod tests {
             placed_workbenches: Vec::new(),
             planted_crops: Vec::new(),
             leather_vest_equipped: false,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         };
 
         // 1. Out-of-bounds voxel delta index (>= 32_768)
@@ -1801,6 +1948,8 @@ mod tests {
             placed_workbenches: Vec::new(),
             planted_crops: Vec::new(),
             leather_vest_equipped: false,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         };
         let path = unique_temp_save_path("save_shl2_roundtrip");
         write_save_file_to(&path, &data).expect("SHL2 save yazilmali");
@@ -1856,6 +2005,8 @@ mod tests {
             placed_workbenches: Vec::new(),
             planted_crops: Vec::new(),
             leather_vest_equipped: false,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         };
         let path_nan = unique_temp_save_path("save_shl2_nan");
         write_save_file_to(&path_nan, &data).unwrap();
@@ -1944,6 +2095,8 @@ mod tests {
             placed_workbenches: vec![wb.clone()],
             planted_crops: crops.clone(),
             leather_vest_equipped: true,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         };
 
         let path = unique_temp_save_path("save_shl4_roundtrip");
@@ -2070,6 +2223,8 @@ mod tests {
                 kind: 0,
             }],
             leather_vest_equipped: false,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         };
         let path_nan = unique_temp_save_path("save_shl4_crop_nan");
         write_save_file_to(&path_nan, &data).unwrap();
@@ -2128,6 +2283,8 @@ mod tests {
             placed_workbenches: Vec::new(),
             planted_crops: Vec::new(),
             leather_vest_equipped: false,
+            removed_tree_keys: Vec::new(),
+            waypoints: Vec::new(),
         }
     }
 
@@ -2349,6 +2506,193 @@ mod tests {
         let after = list_worlds_in(&dir);
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].id, "legacy-old");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_save_shl6_roundtrip_armor_and_u128_discovered() {
+        let dir = unique_temp_dir("shl6_armor");
+        let path = dir.join("world.save");
+        let mut data = sample_save_data(777_123, GameMode::Survival, 4);
+        data.inventory.armor[0] = Some(ItemStack {
+            item: crate::catalog::ITEM_IRON_HELMET,
+            count: 1,
+            durability: 140,
+        });
+        data.inventory.armor[1] = Some(ItemStack {
+            item: crate::catalog::ITEM_CRYSTAL_CHESTPLATE,
+            count: 1,
+            durability: 380,
+        });
+        data.inventory.armor[4] = Some(ItemStack {
+            item: crate::catalog::ITEM_CRYSTAL_GLIDER,
+            count: 1,
+            durability: 310,
+        });
+        data.inventory.discover_item(crate::catalog::ITEM_CRYSTAL_BOOTS);
+
+        write_save_file_to(&path, &data).expect("SHL6 kayit yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL6 kayit okunmali")
+            .expect("Some(SaveData)");
+        assert_eq!(loaded.inventory.armor[0], data.inventory.armor[0]);
+        assert_eq!(loaded.inventory.armor[1], data.inventory.armor[1]);
+        assert_eq!(loaded.inventory.armor[4], data.inventory.armor[4]);
+        assert!(loaded.inventory.armor[2].is_none());
+        assert!(loaded.inventory.is_item_discovered(crate::catalog::ITEM_CRYSTAL_BOOTS));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shl7_removed_tree_keys_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "mirugeng_shl7_trees_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("world.save");
+        let mut data = sample_save_data(42, GameMode::Survival, 3);
+        data.removed_tree_keys = vec![(-12, 34), (0, 0), (55, -8)];
+
+        write_save_file_to(&path, &data).expect("SHL7 kayit yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL7 kayit okunmali")
+            .expect("Some(SaveData)");
+        assert_eq!(loaded.removed_tree_keys, data.removed_tree_keys);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shl8_waypoints_round_trip() {
+        let dir = unique_temp_dir("shl8_waypoints");
+        let path = dir.join("world.save");
+        let mut data = sample_save_data(42, GameMode::Survival, 3);
+        data.waypoints = (0..30)
+            .map(|i| (format!("wp_{i}"), DVec3::new(i as f64, 64.0 + i as f64 * 0.5, -(i as f64))))
+            .collect();
+
+        write_save_file_to(&path, &data).expect("SHL8 kayit yazilmali");
+        let loaded = load_save_file_from(&path)
+            .expect("SHL8 kayit okunmali")
+            .expect("Some(SaveData)");
+        assert_eq!(loaded.waypoints.len(), 24, "waypoints must be capped at 24");
+        assert_eq!(loaded.waypoints, data.waypoints[..24]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shl6_and_shl7_raw_payloads_load_into_shl8_reader() {
+        let dir = unique_temp_dir("shl6_shl7_compat");
+        let shl8_path = dir.join("shl8.save");
+        let mut data = sample_save_data(42, GameMode::Survival, 3);
+        data.removed_tree_keys = vec![(-12, 34), (55, -8)];
+        data.waypoints = vec![("base".to_string(), DVec3::new(10.0, 64.0, -5.0))];
+
+        write_save_file_to(&shl8_path, &data).expect("SHL8 kayit yazilmali");
+        let raw = fs::read(&shl8_path).expect("SHL8 baytlari okunmali");
+        let shl_off = raw
+            .windows(4)
+            .position(|w| w == b"SHL8")
+            .expect("SHL8 etiketi bulunmali");
+
+        let wp_section_len = 4 + data
+            .waypoints
+            .iter()
+            .map(|(name, _)| 1 + name.len() + 24)
+            .sum::<usize>();
+        let tree_section_len = 4 + data.removed_tree_keys.len() * 8;
+
+        let mut shl7_bytes = raw.clone();
+        shl7_bytes[shl_off..shl_off + 4].copy_from_slice(b"SHL7");
+        shl7_bytes.truncate(raw.len() - wp_section_len);
+        let shl7_path = dir.join("shl7.save");
+        fs::write(&shl7_path, &shl7_bytes).expect("SHL7 baytlari yazilmali");
+        let loaded_shl7 = load_save_file_from(&shl7_path)
+            .expect("SHL7 kayit okunmali")
+            .expect("Some(SaveData)");
+        assert_eq!(loaded_shl7.removed_tree_keys, data.removed_tree_keys);
+        assert!(loaded_shl7.waypoints.is_empty());
+
+        let mut shl6_bytes = raw;
+        shl6_bytes[shl_off..shl_off + 4].copy_from_slice(b"SHL6");
+        shl6_bytes.truncate(shl6_bytes.len() - wp_section_len - tree_section_len);
+        let shl6_path = dir.join("shl6.save");
+        fs::write(&shl6_path, &shl6_bytes).expect("SHL6 baytlari yazilmali");
+        let loaded_shl6 = load_save_file_from(&shl6_path)
+            .expect("SHL6 kayit okunmali")
+            .expect("Some(SaveData)");
+        assert!(loaded_shl6.removed_tree_keys.is_empty());
+        assert!(loaded_shl6.waypoints.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shl8_rejects_malformed_waypoints() {
+        let dir = unique_temp_dir("shl8_malformed_wp");
+        let base_path = dir.join("base.save");
+        let mut data = sample_save_data(42, GameMode::Survival, 3);
+        data.waypoints = vec![("base".to_string(), DVec3::new(10.0, 64.0, -5.0))];
+
+        write_save_file_to(&base_path, &data).expect("SHL8 kayit yazilmali");
+        let raw = fs::read(&base_path).expect("SHL8 baytlari okunmali");
+        let wp_section_len = 4 + 1 + "base".len() + 24;
+        let wp_start = raw.len() - wp_section_len;
+
+        let mut bad_count = raw.clone();
+        bad_count[wp_start..wp_start + 4].copy_from_slice(&65u32.to_le_bytes());
+        let bad_count_path = dir.join("bad_count.save");
+        fs::write(&bad_count_path, &bad_count).unwrap();
+        assert!(load_save_file_from(&bad_count_path).is_err());
+
+        let mut bad_name_len = raw.clone();
+        bad_name_len[wp_start + 4] = 33;
+        let bad_name_len_path = dir.join("bad_name_len.save");
+        fs::write(&bad_name_len_path, &bad_name_len).unwrap();
+        assert!(load_save_file_from(&bad_name_len_path).is_err());
+
+        let mut bad_coord = raw;
+        let x_off = wp_start + 4 + 1 + "base".len();
+        bad_coord[x_off..x_off + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+        let bad_coord_path = dir.join("bad_coord.save");
+        fs::write(&bad_coord_path, &bad_coord).unwrap();
+        assert!(load_save_file_from(&bad_coord_path).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_write_save_creates_rolling_backup() {
+        let dir = unique_temp_dir("rolling_backup");
+        let path = dir.join("world.save");
+        let bak_path = backup_path_for(&path);
+        assert_eq!(bak_path, dir.join("world.miru.bak"));
+
+        let mut data = sample_save_data(99, GameMode::Survival, 1);
+        data.day_count = 3;
+        write_save_file_to(&path, &data).expect("ilk kayit yazilmali");
+        assert!(path.exists());
+        assert!(!bak_path.exists(), "ilk kayitta yedek olmamali");
+
+        data.day_count = 7;
+        write_save_file_to(&path, &data).expect("ikinci kayit yazilmali");
+        assert!(bak_path.exists(), "ikinci kayitta .miru.bak olusmali");
+
+        let current = load_save_file_from(&path)
+            .expect("guncel kayit okunmali")
+            .expect("Some(SaveData)");
+        assert_eq!(current.day_count, 7);
+
+        let backup = load_save_file_from(&bak_path)
+            .expect("yedek kayit okunmali")
+            .expect("Some(SaveData)");
+        assert_eq!(backup.day_count, 3);
 
         let _ = fs::remove_dir_all(&dir);
     }

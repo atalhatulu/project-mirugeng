@@ -377,7 +377,11 @@ impl PostProcessResources {
                     texel_fxaa: [inv_full[0], inv_full[1], fxaa_on, vig_str],
                     underwater,
                     sun_screen: final_sun_screen,
-                    dof: if dof_active { dof_params } else { [0.0; 4] },
+                    dof: if dof_active {
+                        dof_params
+                    } else {
+                        [0.0, 0.0, 0.0, dof_params[3]]
+                    },
                 },
             );
         }

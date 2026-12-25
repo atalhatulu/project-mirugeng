@@ -12,7 +12,7 @@ layout(push_constant) uniform PostPush {
     vec4 texel_fxaa; // x: 1/w, y: 1/h, z: fxaa_on, w: vignette_str
     vec4 underwater; // x: cam_depth (< -0.5 su altı), y: water_depth_m, z: time, w: submerge_t (0..1)
     vec4 sun_screen; // xy: kırılmış güneş ekran UV, z: güneş görünürlüğü (0..1), w: day_t (0..1)
-    vec4 dof;        // x: dof_strength (0..1), y: focus_dist_m, z: z_near (m), w: reserved
+    vec4 dof;        // x: dof_strength (0..1), y: focus_dist_m, z: z_near (m), w: bit0=dof_vis, bit1=visual_style (0=DOGAL, 1=MASALSI)
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -65,24 +65,34 @@ float luma_srgb(vec3 c) {
 // kaldırılmış doğal gölgeler + sıcak altın ışıklar + dengeli doygunluk + gece korumalı hafif S-eğrisi
 vec3 apply_stylized_grade(vec3 srgb) {
     float day_t = pc.sun_screen.w;
+    float style_t = (pc.dof.w >= 1.5) ? 1.0 : 0.0;
     float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
     // Aşırı doygun ham RGB uçlarını yumuşatan doğal Lay of the Land canlılığı
     float max_c = max(srgb.r, max(srgb.g, srgb.b));
     float min_c = min(srgb.r, min(srgb.g, srgb.b));
     float sat = max_c - min_c;
-    float sat_scale = mix(1.04, 0.88, smoothstep(0.32, 0.76, sat));
+    float nat_sat = mix(1.04, 0.88, smoothstep(0.32, 0.76, sat));
+    float fan_sat = mix(1.38, 1.12, smoothstep(0.48, 0.90, sat));
+    float sat_scale = mix(nat_sat, fan_sat, style_t);
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Soğuk Kuzey / Alp renk dengesi: serin berrak gölgeler + temiz nötr-serin ışıklar
-    float sh_w = (1.0 - smoothstep(0.05, 0.44, luma)) * day_t;
-    float hi_w = smoothstep(0.54, 0.94, luma) * day_t;
-    c *= mix(vec3(1.0), vec3(0.95, 0.985, 1.05), sh_w * 0.36);
-    c *= mix(vec3(1.0), vec3(0.98, 1.00, 1.03), hi_w * 0.24);
+    // Gölgeler ve ışıklar: DOGAL'de nötr-serin, MASALSI'da sıcak altın ışık + soğuk safir/mor gölge
+    float sh_w = (1.0 - smoothstep(0.04, 0.48, luma)) * day_t;
+    float hi_w = smoothstep(0.50, 0.92, luma) * day_t;
+    vec3 nat_sh = vec3(0.95, 0.985, 1.05);
+    vec3 fan_sh = vec3(0.84, 0.91, 1.18);
+    vec3 nat_hi = vec3(0.98, 1.00, 1.03);
+    vec3 fan_hi = vec3(1.18, 1.10, 0.68);
+    c *= mix(vec3(1.0), mix(nat_sh, fan_sh, style_t), sh_w * mix(0.36, 0.68, style_t));
+    c *= mix(vec3(1.0), mix(nat_hi, fan_hi, style_t), hi_w * mix(0.24, 0.68, style_t));
+
+    // MASALSI'da gölgelere çok hafif mavi-mor atmosfer lifti (derinlik ezilmeden okunur kalır)
+    c += vec3(0.012, 0.016, 0.042) * sh_w * style_t;
 
     // Çok hafif filmik S-eğrisi (kaldırılmış gölgeleri ezmeden derinlik korur)
     vec3 cc = clamp(c, 0.0, 1.0);
     vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
-    float s_amt = mix(0.018, 0.065, day_t);
+    float s_amt = mix(mix(0.018, 0.065, day_t), mix(0.06, 0.22, day_t), style_t);
     return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
 }
 
@@ -182,7 +192,8 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
         float edge_guard = 1.0 - smoothstep(0.0008, 0.0032, z_grad);
         float eff_edge = mix(edge_guard, 1.0, smoothstep(0.05, 0.35, fg_f) * 0.55);
         float blend_w = clamp(coc_f * clamp(pc.dof.x, 0.0, 1.0) * eff_edge, 0.0, 0.60);
-        if (pc.dof.w > 0.5) {
+        bool dof_vis = (fract(pc.dof.w * 0.5) > 0.25);
+        if (dof_vis) {
             return mix(vec3(0.05, 0.08, 0.14), vec3(1.0, 0.35, 0.10), blend_w);
         }
         if (blend_w > 0.015) {
@@ -192,7 +203,9 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
             }
         }
     }
-    vec3 hdr = src_hdr * exposure + bloom_and_rays;
+    float style_t = (pc.dof.w >= 1.5) ? 1.0 : 0.0;
+    vec3 bloom_tinted = bloom_and_rays * mix(vec3(1.0), vec3(1.22, 1.10, 0.64) * 1.72, style_t * pc.sun_screen.w);
+    vec3 hdr = src_hdr * exposure + bloom_tinted;
     vec3 srgb = agx_tonemap_srgb(hdr);
     return apply_stylized_grade(srgb);
 }

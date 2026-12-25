@@ -572,7 +572,7 @@ void main() {
                 float e0 = beer0 * (0.45 + 3.10 * phase_ms0) * powder * mix(0.62, 1.28, sun_face);
                 float e1 = beer1 * (0.55 + 1.85 * phase_ms1) * 0.62;
                 float e2 = beer2 * (0.65 + 1.20 * phase_ms2) * 0.34;
-                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2)) * (top_down ? 1.18 : 1.0);
+                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2)) * (top_down ? 1.28 : 1.0);
 
                 float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
                 float light_energy = clamp(beer0 * 0.65 + beer1 * 0.35, 0.0, 1.0);
@@ -597,9 +597,9 @@ void main() {
                 // Dağ sırtlarına değen bulut denizinde keskin kesişim çizgisini önleyen yumuşak temas geçişi
                 float contact_fade = smoothstep(0.0, 24.0, t_scene - t);
                 float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t))
-                    * (top_down ? smoothstep(0.004, 0.045, abs(rd.y)) : smoothstep(0.012, 0.090, abs(rd.y)));
-                float ext_mul = top_down ? 0.085 : 0.022;
-                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, 1.35);
+                    * (top_down ? smoothstep(0.002, 0.026, abs(rd.y)) : smoothstep(0.012, 0.090, abs(rd.y)));
+                float ext_mul = top_down ? 0.175 : 0.024;
+                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, top_down ? 2.25 : 1.45);
                 float step_trans = exp(-step_ext);
                 accum_light += transmittance * scatter * (1.0 - step_trans);
                 transmittance *= step_trans;

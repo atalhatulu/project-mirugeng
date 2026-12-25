@@ -234,13 +234,15 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         let wf_x = body.cx + body.wf_dir.0 * (body.radius + 1.35);
         let wf_z = body.cz + body.wf_dir.1 * (body.radius + 1.35);
         let wf_d2 = (wx - wf_x) * (wx - wf_x) + (wz - wf_z) * (wz - wf_z);
-        if wf_d2 <= 1.25 * 1.25 {
-            let fall_bot = (body.base_y - body.depth * 0.65 - 22.0).max(LANDSCAPE_WATER_Y_M + 8.0);
+        if wf_d2 <= 1.15 * 1.15 {
+            let fall_bot = (pond_y - (body.depth * 0.72 + 10.0).clamp(26.0, 46.0))
+                .max(LANDSCAPE_WATER_Y_M + 24.0);
             let wf_dist = wf_d2.sqrt();
-            let r_norm = (wf_dist / 1.25).clamp(0.0, 1.0);
+            let r_norm = (wf_dist / 1.15).clamp(0.0, 1.0);
             let mist_n = fbm2_simple(wx * 0.25 + 5.1, wz * 0.25 - 3.7, body.seed_salt ^ 0x555);
-            let col_bot =
-                fall_bot + (pond_y - fall_bot) * (r_norm * r_norm * 0.65) + mist_n * 6.0 * r_norm;
+            let col_bot = fall_bot
+                + (pond_y - fall_bot) * (r_norm.powf(1.55) * 0.72)
+                + mist_n * 7.5 * r_norm;
             let rim_top = pond_y - 0.15;
             waterfall_y_range = Some((col_bot.min(rim_top - 1.5), rim_top));
         }
@@ -319,16 +321,17 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         SkyUndersideShape::CragSpire => {
             let raw_depth = edge_t.powf(0.72) * (0.62 * body.depth)
                 + keel_t.powf(0.85) * (0.48 * body.depth)
-                + (stal_n * 7.5 + ridge_n * 6.5) * edge_t;
+                + (stal_n * 8.5 + ridge_n * 7.5) * edge_t;
             let terraced_depth = (raw_depth / 5.5).floor() * 5.5;
             body.base_y - (raw_depth * 0.65 + terraced_depth * 0.35)
         }
         SkyUndersideShape::LayeredSlab => {
-            let slab_d = body.depth * 0.42;
-            let rim_step = (edge_t * 3.2).clamp(0.0, 1.0);
-            let raw_depth = rim_step.powf(0.45) * slab_d + (stal_n - 0.5) * 4.5 * edge_t;
-            let terraced_depth = (raw_depth / 3.5).floor() * 3.5;
-            body.base_y - (raw_depth * 0.45 + terraced_depth * 0.55)
+            let hull_depth = edge_t.powf(0.62) * (0.58 * body.depth)
+                + keel_t.powf(1.1) * (0.42 * body.depth);
+            let raw_depth = hull_depth + (stal_n * 8.5 + ridge_n * 7.0) * edge_t;
+            let step_h = (body.depth / 3.5).max(3.5);
+            let terraced_depth = (raw_depth / step_h).floor() * step_h;
+            body.base_y - (raw_depth * 0.58 + terraced_depth * 0.42)
         }
         SkyUndersideShape::TwinFang => {
             let k2dx = dx + body.keel_off.0 * 0.9;
@@ -336,11 +339,17 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             let k2_r01 = ((k2dx * k2dx + k2dz * k2dz).sqrt() / body.radius.max(1.0)).clamp(0.0, 1.0);
             let k2_t = (1.0 - k2_r01).clamp(0.0, 1.0);
             let fang = (keel_t.powf(1.35) * 0.78 + k2_t.powf(1.45) * 0.68) * body.depth;
-            body.base_y - (edge_t * 0.25 * body.depth + fang + ridge_n * 5.5 * edge_t)
+            body.base_y - (edge_t * 0.25 * body.depth + fang + (stal_n * 4.5 + ridge_n * 6.5) * edge_t)
         }
         SkyUndersideShape::ArchVault => {
             let ring_t = (1.0 - ((r01 - 0.62).abs() / 0.42).clamp(0.0, 1.0)).powf(0.75);
-            let raw_depth = ring_t * (0.68 * body.depth) + edge_t * 0.18 * body.depth + stal_n * 4.0 * edge_t;
+            let angle = dz.atan2(dx);
+            let rib_t = (angle * 5.0 + body.seed_salt as f32 * 0.13).sin().abs().powf(2.0);
+            let raw_depth = ring_t * (0.62 * body.depth)
+                + keel_t.powf(1.2) * (0.35 * body.depth)
+                + rib_t * (0.16 * body.depth) * edge_t
+                + edge_t * 0.18 * body.depth
+                + (stal_n * 7.0 + ridge_n * 5.0) * edge_t;
             body.base_y - raw_depth
         }
     };
@@ -405,6 +414,42 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         water_y,
         waterfall_y_range,
     })
+}
+
+/// Dünya `(wx, wy, wz)` noktasındaki termal hava akımı kaldırma ivmesini (m/s²) döndürür.
+/// Her ana uçan adanın kenarında yerden ada üstüne kadar yükselen bir rüzgar sütunu bulunur.
+pub fn sample_thermal_updraft(wx: f32, wy: f32, wz: f32, seed: u64) -> f32 {
+    let cell_x = (wx / SKY_CELL_M).floor() as i32;
+    let cell_z = (wz / SKY_CELL_M).floor() as i32;
+    let mut bodies = Vec::with_capacity(12);
+    let mut best_lift = 0.0f32;
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            bodies.clear();
+            push_cell_bodies(cell_x + dx, cell_z + dz, seed, &mut bodies);
+            for b in &bodies {
+                if !b.is_main {
+                    continue;
+                }
+                let tx = b.cx - b.wf_dir.0 * (b.radius * 0.95);
+                let tz = b.cz - b.wf_dir.1 * (b.radius * 0.95);
+                let r_col = 20.0f32;
+                let dist_sq = (wx - tx) * (wx - tx) + (wz - tz) * (wz - tz);
+                if dist_sq >= r_col * r_col {
+                    continue;
+                }
+                let y_min = LANDSCAPE_WATER_Y_M - 2.0;
+                let y_max = b.base_y + b.top_dome + 28.0;
+                if wy < y_min || wy > y_max {
+                    continue;
+                }
+                let radial = 1.0 - dist_sq / (r_col * r_col);
+                let top_fade = ((y_max - wy) / 24.0).clamp(0.0, 1.0);
+                best_lift = best_lift.max(24.0 * radial * top_fade);
+            }
+        }
+    }
+    best_lift
 }
 
 /// Dünya `(wx, wz)` sütununda uçan ada varsa üst/alt yüzey profilini döner.
@@ -509,14 +554,16 @@ pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> O
                         && wz1 >= wf_z - 2.5
                         && wz0 <= wf_z + 2.5
                     {
-                        let fall_bot =
-                            (b.base_y - b.depth * 0.65 - 22.0).max(LANDSCAPE_WATER_Y_M + 8.0) - 2.0;
-                        let pond_y = b.base_y + b.top_dome * 0.74 + 1.0;
+                        let pond_y = b.base_y + b.top_dome * 0.74;
+                        let fall_bot = (pond_y - (b.depth * 0.72 + 10.0).clamp(26.0, 46.0))
+                            .max(LANDSCAPE_WATER_Y_M + 24.0)
+                            - 2.0;
+                        let pond_top = pond_y + 1.0;
                         if fall_bot < out_min {
                             out_min = fall_bot;
                         }
-                        if pond_y > out_max {
-                            out_max = pond_y;
+                        if pond_top > out_max {
+                            out_max = pond_top;
                         }
                         hit = true;
                     }
@@ -625,6 +672,20 @@ mod tests {
             .waterfall_y_range
             .expect("Ada kenarında şelale sütunu olmalı");
         assert!(fbot < ftop);
+        assert!(
+            ftop - fbot <= 50.0,
+            "Şelale uzunluğu 50 m'yi aşmamalı: {}",
+            ftop - fbot
+        );
+
+        let wf_edge = sample_sky_island_at(wf_x + 1.0, wf_z, seed).expect("Şelale kenar noktası");
+        let (ebot, etop) = wf_edge
+            .waterfall_y_range
+            .expect("Şelale kenarında da su aralığı olmalı");
+        assert!(
+            ebot > fbot,
+            "Şelale dış kenarı merkeze göre daha yukarıda incelerek sönümlenmeli (edge={ebot}, center={fbot}, etop={etop})"
+        );
 
         let vox_m = 0.5f32;
         let span = 32.0 * vox_m;
@@ -676,5 +737,63 @@ mod tests {
         }
         crate::terrain_noise::set_active_world_gen_config(prev);
         assert!(saw.iter().filter(|&&v| v).count() >= 3);
+    }
+
+    #[test]
+    fn test_spawn_sky_island_has_thermal_updraft_column() {
+        let seed = 42_1337u64;
+        let mut bodies = Vec::new();
+        push_cell_bodies(0, 0, seed, &mut bodies);
+        let main = bodies.iter().find(|b| b.is_main).expect("Ana ada olmalı");
+        let tx = main.cx - main.wf_dir.0 * (main.radius * 0.95);
+        let tz = main.cz - main.wf_dir.1 * (main.radius * 0.95);
+        let lift_mid = sample_thermal_updraft(tx, 100.0, tz, seed);
+        assert!(lift_mid > 15.0, "Termal sütun kaldırma ivmesi vermeli: {lift_mid}");
+        assert_eq!(sample_thermal_updraft(tx + 120.0, 100.0, tz + 120.0, seed), 0.0);
+    }
+
+    #[test]
+    fn test_layered_slab_underside_is_not_flat_pancake() {
+        let prev = active_world_gen_config();
+        crate::terrain_noise::set_active_world_gen_config(crate::terrain_noise::WorldGenConfig {
+            size_idx: 4,
+            ..Default::default()
+        });
+        let seed = 42_1337u64;
+        let mut bodies = Vec::new();
+        let mut slab_opt = None;
+        'search: for cz in -8..=8 {
+            for cx in -8..=8 {
+                bodies.clear();
+                push_cell_bodies(cx, cz, seed, &mut bodies);
+                if let Some(b) = bodies
+                    .iter()
+                    .find(|b| b.underside == SkyUndersideShape::LayeredSlab)
+                    .copied()
+                {
+                    slab_opt = Some(b);
+                    break 'search;
+                }
+            }
+        }
+        let slab = slab_opt.expect("Sonsuz dünyada en az bir LayeredSlab ada bulunmalı");
+        let center = sample_sky_island_at(slab.cx, slab.cz, seed).expect("Merkez noktası");
+        let mid_ring = [
+            (slab.cx + slab.radius * 0.55, slab.cz),
+            (slab.cx - slab.radius * 0.55, slab.cz),
+            (slab.cx, slab.cz + slab.radius * 0.55),
+            (slab.cx, slab.cz - slab.radius * 0.55),
+        ];
+        let mut max_diff = 0.0f32;
+        for (px, pz) in mid_ring {
+            if let Some(s) = sample_sky_island_at(px, pz, seed) {
+                max_diff = max_diff.max((s.bottom_y - center.bottom_y).abs());
+            }
+        }
+        crate::terrain_noise::set_active_world_gen_config(prev);
+        assert!(
+            max_diff > 6.0,
+            "LayeredSlab alt yüzeyi düz pankek olmamalı; merkez ile orta halka arasındaki fark: {max_diff}"
+        );
     }
 }

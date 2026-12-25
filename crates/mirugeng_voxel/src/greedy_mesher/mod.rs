@@ -287,9 +287,9 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::CAMPFIRE_EMBER => [255, 118, 28, 2], // parlayan kamp ateşi koru (emissive)
         material::SAVANNA_GRASS => {
             if normal_id == 2 {
-                [102, 102, 56, 0] // doğal sıcak zeytin-okra savan otu
+                [92, 94, 54, 0] // doğal sıcak zeytin-okra savan otu
             } else {
-                [86, 86, 48, 0]
+                [78, 80, 46, 0]
             }
         }
         material::TAIGA_GRASS => {
@@ -301,16 +301,16 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         }
         material::TUNDRA_GROUND => {
             if normal_id == 2 {
-                [104, 96, 74, 0] // arktik liken/permafrost zemini
+                [96, 92, 76, 0] // arktik liken/permafrost zemini
             } else {
-                [86, 80, 62, 0]
+                [80, 76, 64, 0]
             }
         }
         material::JUNGLE_GRASS => {
             if normal_id == 2 {
-                [94, 114, 62, 0] // doğal sıcak zeytin orman zemini
+                [74, 96, 56, 0] // zengin doğal orman zemini
             } else {
-                [80, 98, 54, 0]
+                [62, 82, 48, 0]
             }
         }
         material::RED_SANDSTONE => [162, 96, 60, 0], // kızıl çöl/kanyon kumtaşı
@@ -338,6 +338,8 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
         material::COPPER_ORE => [166, 98, 62, 0], // sıcak bakır damarı
         material::GOLD_ORE => [212, 174, 58, 0],  // metalik altın damarı
         material::CRYSTAL_ORE => [96, 214, 232, 2], // parlayan derin kristal cevheri (emissive)
+        material::DRIPSTONE => [128, 116, 98, 0], // sıcak kalker / traverten sarkıt taşı
+        material::GLOW_MUSHROOM => [68, 224, 168, 2], // parlayan mağara mantarı (emissive)
         material::MANTLE_CRUST => {
             let band = ((world_y_m * 0.15).floor() as i32).rem_euclid(3);
             match band {

@@ -35,6 +35,8 @@ pub struct RenderDebugConfig {
     pub dof_strength: f32,
     /// Yumuşatılmış merkez odak mesafesi (metre).
     pub dof_focus_dist: f32,
+    /// Görsel stil önayarı (`0 = DOGAL`, `1 = MASALSI`).
+    pub visual_style: u8,
 }
 
 impl Default for RenderDebugConfig {
@@ -60,6 +62,7 @@ impl Default for RenderDebugConfig {
             soft_voxels: false,
             dof_strength: 0.35,
             dof_focus_dist: 42.0,
+            visual_style: 0,
         }
     }
 }

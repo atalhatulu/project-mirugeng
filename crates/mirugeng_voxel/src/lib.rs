@@ -14,9 +14,11 @@ pub mod terrain_gen;
 pub mod terrain_noise;
 
 pub use caves::{
-    is_cave_air, is_mantle_crust, sample_ore_vein, underground_rock_material, DEEPSLATE_START_Y_M,
-    MANTLE_CRUST_TOP_Y_M, MIN_EDITABLE_VOX_Y,
+    is_cave_air, is_mantle_crust, sample_cave_biome, sample_cave_interior_voxel, sample_ore_vein,
+    underground_rock_material, CaveBiome, DEEPSLATE_START_Y_M, MANTLE_CRUST_TOP_Y_M,
+    MIN_EDITABLE_VOX_Y,
 };
+pub use sky_islands::sample_thermal_updraft;
 
 pub use editable_world::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_cy_range, ChunkKey, ChunkVoxelDelta,
@@ -116,6 +118,8 @@ pub mod material {
     pub const COPPER_ORE: u8 = 54;
     pub const GOLD_ORE: u8 = 55;
     pub const CRYSTAL_ORE: u8 = 56;
+    pub const DRIPSTONE: u8 = 57;
+    pub const GLOW_MUSHROOM: u8 = 58;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -175,6 +179,16 @@ pub mod material {
                 density_kg_m3: 3100.0,
                 hardness: 9.0,
                 toughness: 2.6,
+            },
+            DRIPSTONE => MaterialProps {
+                density_kg_m3: 2450.0,
+                hardness: 6.4,
+                toughness: 1.5,
+            },
+            GLOW_MUSHROOM => MaterialProps {
+                density_kg_m3: 450.0,
+                hardness: 1.5,
+                toughness: 0.5,
             },
             RED_SANDSTONE => MaterialProps {
                 density_kg_m3: 2250.0,
@@ -329,6 +343,8 @@ pub mod material {
             COPPER_ORE => "BAKIR",
             GOLD_ORE => "ALTIN",
             CRYSTAL_ORE => "KRISTAL",
+            DRIPSTONE => "SARKIT TASI",
+            GLOW_MUSHROOM => "PARLAYAN MANTAR",
             BASALT => "BAZALT",
             RED_SANDSTONE => "KUMTASI",
             SAND | VOLCANIC_SAND => "KUM",
@@ -409,6 +425,8 @@ pub mod material {
             COPPER_ORE => "COPPER_ORE",
             GOLD_ORE => "GOLD_ORE",
             CRYSTAL_ORE => "CRYSTAL_ORE",
+            DRIPSTONE => "DRIPSTONE",
+            GLOW_MUSHROOM => "GLOW_MUSHROOM",
             _ => "UNKNOWN",
         }
     }

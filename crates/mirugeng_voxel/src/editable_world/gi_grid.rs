@@ -122,7 +122,12 @@ impl EditableMicroWorld {
         let o1 = ((step_v * 3) / 4).clamp(0, step_v - 1);
         let offs = [o0, o1];
         let solid = |m: u8| m != material::AIR && m != material::WATER;
-        let is_emissive = |m: u8| m == material::CAMPFIRE_EMBER;
+        let is_emissive = |m: u8| {
+            matches!(
+                m,
+                material::CAMPFIRE_EMBER | material::GLOW_MUSHROOM | material::CRYSTAL_ORE
+            )
+        };
 
         for cz in start_cz..=c_max_z {
             let ch_vz0 = cz * cs;
