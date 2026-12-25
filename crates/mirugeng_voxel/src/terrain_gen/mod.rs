@@ -73,6 +73,31 @@ pub fn generate_landscape_chunk_ex(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn generate_landscape_chunk_for_stream(
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+    detail_flora: bool,
+    fill_underground_stone: bool,
+    caves_allowed: bool,
+) -> PaddedChunk {
+    generate_landscape_chunk_impl(
+        cx,
+        cy,
+        cz,
+        voxel_m,
+        seed,
+        detail_flora,
+        fill_underground_stone,
+        caves_allowed,
+        f32::NEG_INFINITY,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn generate_landscape_chunk_with_seabed_cull(
     cx: i32,
     cy: i32,
@@ -83,6 +108,33 @@ pub fn generate_landscape_chunk_with_seabed_cull(
     fill_underground_stone: bool,
     caves_allowed: bool,
     seabed_cull_y: f32,
+) -> PaddedChunk {
+    generate_landscape_chunk_impl(
+        cx,
+        cy,
+        cz,
+        voxel_m,
+        seed,
+        detail_flora,
+        fill_underground_stone,
+        caves_allowed,
+        seabed_cull_y,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn generate_landscape_chunk_impl(
+    cx: i32,
+    cy: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+    detail_flora: bool,
+    fill_underground_stone: bool,
+    caves_allowed: bool,
+    seabed_cull_y: f32,
+    mesh_only: bool,
 ) -> PaddedChunk {
     let mut chunk = PaddedChunk::new_empty();
     let chunk_m = GREEDY_CHUNK_SIZE as f32 * voxel_m;
@@ -141,12 +193,21 @@ pub fn generate_landscape_chunk_with_seabed_cull(
     }
     let is_below_skipped = |top_y: f32| -> bool { top_y < nbr_min_h - voxel_m * 2.5 };
     let underground_skip = is_below_skipped(base_y + chunk_m);
-    if underground_skip && !in_sky_band && !caves_allowed {
-        return if fill_underground_stone {
-            PaddedChunk::new_filled(material::STONE)
-        } else {
-            chunk
-        };
+    if underground_skip && !in_sky_band {
+        if !caves_allowed {
+            return if fill_underground_stone {
+                PaddedChunk::new_filled(material::STONE)
+            } else {
+                chunk
+            };
+        }
+        if mesh_only
+            && crate::caves::chunk_has_no_caves_conservative(
+                base_x, base_y, base_z, chunk_m, voxel_m, seed,
+            )
+        {
+            return PaddedChunk::new_filled(material::STONE);
+        }
     }
     if seabed_cull_y.is_finite()
         && !in_sky_band
@@ -331,15 +392,25 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                     && surf_h > local_water_y
                     && surf_h <= local_water_y + 6.0 + rock_moss_patch * 2.0
                     && slope < 1.0;
-                let vf_warp_x = vnoise2(wx * 0.035, wz * 0.035, seed ^ 0x5F17) * 2.0 - 1.0;
-                let vf_warp_z =
-                    vnoise2(wx * 0.035 + 17.3, wz * 0.035 - 11.9, seed ^ 0x5F18) * 2.0 - 1.0;
-                let volcanic_fissure = vnoise2(
-                    wx * 0.095 + vf_warp_x * 2.4,
-                    wz * 0.095 + vf_warp_z * 2.4,
-                    seed ^ 0x5F19,
-                ) * 2.0
-                    - 1.0;
+                let col_in_cave_entrance = if caves_allowed && voxel_m <= 0.55 {
+                    crate::caves::column_is_cave_entrance(wx, wz, surf_h, local_water_y, seed)
+                } else {
+                    false
+                };
+                let col_deepslate_y = crate::caves::column_deepslate_y(wx, wz, seed);
+                let volcanic_fissure = if biome_c == BiomeId::Volcanic {
+                    let vf_warp_x = vnoise2(wx * 0.035, wz * 0.035, seed ^ 0x5F17) * 2.0 - 1.0;
+                    let vf_warp_z =
+                        vnoise2(wx * 0.035 + 17.3, wz * 0.035 - 11.9, seed ^ 0x5F18) * 2.0 - 1.0;
+                    vnoise2(
+                        wx * 0.095 + vf_warp_x * 2.4,
+                        wz * 0.095 + vf_warp_z * 2.4,
+                        seed ^ 0x5F19,
+                    ) * 2.0
+                        - 1.0
+                } else {
+                    1.0
+                };
                 let (
                     island_slope_thresh,
                     island_grass_max_h,
@@ -380,7 +451,15 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                         }
                         if caves_allowed
                             && voxel_m <= 0.55
-                            && crate::caves::is_cave_air(wx, wy, wz, surf_h, local_water_y, seed)
+                            && crate::caves::is_cave_air_with_entrance(
+                                wx,
+                                wy,
+                                wz,
+                                surf_h,
+                                local_water_y,
+                                col_in_cave_entrance,
+                                seed,
+                            )
                         {
                             if voxel_m <= 0.26 {
                                 let deco = crate::caves::sample_cave_interior_voxel(
@@ -734,11 +813,19 @@ pub fn generate_landscape_chunk_with_seabed_cull(
                         let mat = if (mat == material::STONE || mat == material::BASALT)
                             && (depth > surf_thick.max(2.0) || wy < -36.0)
                         {
-                            crate::caves::underground_rock_material(wx, wy, wz, seed)
+                            crate::caves::underground_rock_material_fast(
+                                wx,
+                                wy,
+                                wz,
+                                col_deepslate_y,
+                                seed,
+                            )
                         } else {
                             mat
                         };
-                        let mat = if mat == material::STONE || mat == material::DEEPSLATE {
+                        let mat = if (!mesh_only || voxel_m <= 0.26)
+                            && (mat == material::STONE || mat == material::DEEPSLATE)
+                        {
                             crate::caves::sample_ore_vein(wx, wy, wz, depth, slope, seed)
                                 .unwrap_or(mat)
                         } else {

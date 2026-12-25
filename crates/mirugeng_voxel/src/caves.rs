@@ -78,15 +78,38 @@ pub fn is_mantle_crust(wx: f32, wy: f32, wz: f32, seed: u64) -> bool {
     wy <= MANTLE_CRUST_TOP_Y_M + n * 3.0
 }
 
+/// Sütun başına bir kez hesaplanan derin kayrak (`DEEPSLATE`) geçiş yüksekliği.
+#[inline]
+pub fn column_deepslate_y(wx: f32, wz: f32, seed: u64) -> f32 {
+    DEEPSLATE_START_Y_M + (vnoise2(wx * 0.04, wz * 0.04, seed ^ 0xD339_2002) * 2.0 - 1.0) * 5.0
+}
+
+/// Önceden hesaplanmış `deepslate_y` ile hızlı yeraltı ana kaya malzemesi sorgusu.
+#[inline]
+pub fn underground_rock_material_fast(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    deepslate_y: f32,
+    seed: u64,
+) -> u8 {
+    if is_mantle_crust(wx, wy, wz, seed) {
+        return material::MANTLE_CRUST;
+    }
+    if wy < deepslate_y {
+        material::DEEPSLATE
+    } else {
+        material::STONE
+    }
+}
+
 /// Yeraltı ana kaya malzemesini döndürür (`MANTLE_CRUST`, `DEEPSLATE` veya `STONE`).
 #[inline]
 pub fn underground_rock_material(wx: f32, wy: f32, wz: f32, seed: u64) -> u8 {
     if is_mantle_crust(wx, wy, wz, seed) {
         return material::MANTLE_CRUST;
     }
-    let n = vnoise2(wx * 0.04, wz * 0.04, seed ^ 0xD339_2002) * 2.0 - 1.0;
-    let transition_y = DEEPSLATE_START_Y_M + n * 5.0;
-    if wy < transition_y {
+    if wy < column_deepslate_y(wx, wz, seed) {
         material::DEEPSLATE
     } else {
         material::STONE
@@ -145,14 +168,27 @@ pub fn sample_ore_vein(
     None
 }
 
-/// 3B tünel (spaghetti) + derin salon (cheese) mağara boşluğu sorgusu.
+/// Sütun başına bir kez hesaplanan yüzey mağara ağzı maskesi.
 #[inline]
-pub fn is_cave_air(
+pub fn column_is_cave_entrance(
+    wx: f32,
+    wz: f32,
+    surf_h: f32,
+    local_water_y: f32,
+    seed: u64,
+) -> bool {
+    surf_h > local_water_y + 4.5 && vnoise2(wx * 0.0085, wz * 0.0085, seed ^ 0xCA7E_0001) > 0.72
+}
+
+/// Önceden hesaplanmış `in_entrance_zone` ile hızlı 3B tünel/salon mağara sorgusu.
+#[inline]
+pub fn is_cave_air_with_entrance(
     wx: f32,
     wy: f32,
     wz: f32,
     surf_h: f32,
     local_water_y: f32,
+    in_entrance_zone: bool,
     seed: u64,
 ) -> bool {
     // 1. Manto kabuğu zonu asla oyulmaz.
@@ -165,23 +201,11 @@ pub fn is_cave_air(
     }
 
     let depth = surf_h - wy;
-    // 3. Yüzey mağara ağzı maskesi (yalnızca kuru arazide seyrek giriş bölgeleri).
-    let in_entrance_zone = surf_h > local_water_y + 4.5
-        && vnoise2(wx * 0.0085, wz * 0.0085, seed ^ 0xCA7E_0001) > 0.72;
-
     if !in_entrance_zone && depth < 3.5 {
         return false;
     }
 
-    // 4. Kıvrımlı tünel (spaghetti) mağara ağı.
-    let n1 = vnoise3(wx * 0.022, wy * 0.028, wz * 0.022, seed ^ 0x59A6_1101);
-    let n2 = vnoise3(
-        wx * 0.022 + 37.3,
-        wy * 0.028 - 19.1,
-        wz * 0.022 + 53.7,
-        seed ^ 0x59A6_2202,
-    );
-    let tunnel_r2 = n1 * n1 + n2 * n2;
+    // 4. Kıvrımlı tünel (spaghetti) mağara ağı — eşik önce hesaplanır, n2 yalnızca gerekirse örneklenir.
     let base_thresh = if in_entrance_zone || wy < -30.0 {
         0.032
     } else {
@@ -194,23 +218,125 @@ pub fn is_cave_air(
     };
     let floor_fade = smoothstep(MANTLE_CRUST_TOP_Y_M + 2.5, MANTLE_CRUST_TOP_Y_M + 10.0, wy);
     let thresh = base_thresh * surface_fade * floor_fade;
-    if tunnel_r2 < thresh {
-        return true;
+    if thresh > 0.0 {
+        let n1 = vnoise3(wx * 0.022, wy * 0.028, wz * 0.022, seed ^ 0x59A6_1101);
+        let n1_sq = n1 * n1;
+        if n1_sq < thresh {
+            let n2 = vnoise3(
+                wx * 0.022 + 37.3,
+                wy * 0.028 - 19.1,
+                wz * 0.022 + 53.7,
+                seed ^ 0x59A6_2202,
+            );
+            if n1_sq + n2 * n2 < thresh {
+                return true;
+            }
+        }
     }
 
-    // 5. Geniş derin mağara salonları (cheese caverns).
+    // 5. Geniş derin mağara salonları (cheese caverns) — erken sönümleme ve detay atlama.
     if wy < -18.0 && depth > 12.0 {
-        let ch = vnoise3(wx * 0.011, wy * 0.016, wz * 0.011, seed ^ 0xC4E5_3303);
-        let detail = vnoise3(wx * 0.035, wy * 0.040, wz * 0.035, seed ^ 0xC4E5_4404) * 0.14;
         let top_fade = 1.0 - smoothstep(-32.0, -18.0, wy);
         let bot_fade = smoothstep(MANTLE_CRUST_TOP_Y_M + 4.0, MANTLE_CRUST_TOP_Y_M + 18.0, wy);
-        let chamber_val = (ch + detail) * top_fade * bot_fade;
-        if chamber_val > 0.64 {
-            return true;
+        let fade = top_fade * bot_fade;
+        if fade > 0.56 {
+            let ch = vnoise3(wx * 0.011, wy * 0.016, wz * 0.011, seed ^ 0xC4E5_3303);
+            if (ch + 0.14) * fade > 0.64 {
+                let detail =
+                    vnoise3(wx * 0.035, wy * 0.040, wz * 0.035, seed ^ 0xC4E5_4404) * 0.14;
+                if (ch + detail) * fade > 0.64 {
+                    return true;
+                }
+            }
         }
     }
 
     false
+}
+
+/// 3B tünel (spaghetti) + derin salon (cheese) mağara boşluğu sorgusu.
+#[inline]
+pub fn is_cave_air(
+    wx: f32,
+    wy: f32,
+    wz: f32,
+    surf_h: f32,
+    local_water_y: f32,
+    seed: u64,
+) -> bool {
+    let in_entrance_zone = column_is_cave_entrance(wx, wz, surf_h, local_water_y, seed);
+    is_cave_air_with_entrance(wx, wy, wz, surf_h, local_water_y, in_entrance_zone, seed)
+}
+
+#[inline]
+fn box_has_no_caves(cx: f32, cy: f32, cz: f32, half: f32, seed: u64) -> bool {
+    let dn = 3.0 * (0.022 + 0.028 + 0.022) * half;
+    let tunnel_margin = 0.17888544 + dn; // sqrt(0.032) + dn
+    let n1 = vnoise3(cx * 0.022, cy * 0.028, cz * 0.022, seed ^ 0x59A6_1101);
+    let tunnel_clear = if n1.abs() > tunnel_margin {
+        true
+    } else {
+        vnoise3(
+            cx * 0.022 + 37.3,
+            cy * 0.028 - 19.1,
+            cz * 0.022 + 53.7,
+            seed ^ 0x59A6_2202,
+        )
+        .abs()
+            > tunnel_margin
+    };
+    if !tunnel_clear {
+        return false;
+    }
+    if cy - half >= -18.0 {
+        return true;
+    }
+    let dch = 3.0 * (0.011 + 0.016 + 0.011) * half;
+    let ch = vnoise3(cx * 0.011, cy * 0.016, cz * 0.011, seed ^ 0xC4E5_3303);
+    (ch + dch + 0.14) <= 0.64
+}
+
+/// Konservatif Lipschitz mağarasız chunk testi (yalnızca LOD 0..=2).
+/// `true` döndüğünde dolgulu chunk sınırları içinde kesinlikle hiçbir `is_cave_air` vokseli yoktur.
+pub fn chunk_has_no_caves_conservative(
+    base_x: f32,
+    base_y: f32,
+    base_z: f32,
+    chunk_m: f32,
+    voxel_m: f32,
+    seed: u64,
+) -> bool {
+    if chunk_m > 8.5 {
+        return false;
+    }
+    if chunk_m <= 2.5 {
+        let half = chunk_m * 0.5 + voxel_m;
+        return box_has_no_caves(
+            base_x + chunk_m * 0.5,
+            base_y + chunk_m * 0.5,
+            base_z + chunk_m * 0.5,
+            half,
+            seed,
+        );
+    }
+    let q = chunk_m * 0.25;
+    let half = q + voxel_m;
+    for oz in [0.25f32, 0.75] {
+        for oy in [0.25f32, 0.75] {
+            for ox in [0.25f32, 0.75] {
+                if !box_has_no_caves(
+                    base_x + chunk_m * ox,
+                    base_y + chunk_m * oy,
+                    base_z + chunk_m * oz,
+                    half,
+                    seed,
+                ) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Yeraltı mağara biyom türleri.
@@ -520,5 +646,42 @@ mod tests {
         }
         assert!(saw_drip || saw_mushroom, "Sarkit veya parlayan mantar olusmali");
         assert!(saw_pool, "Derin magarada yeralti su havuzu olusmali");
+    }
+
+    #[test]
+    fn test_chunk_has_no_caves_conservative_is_sound() {
+        let seed = 421_337u64;
+        let mut tested_solid = 0usize;
+        for &(voxel_m, span) in &[(0.0625f32, 2.0f32), (0.125, 4.0), (0.25, 8.0)] {
+            for cz in -3..=3 {
+                for cy in [-12, -6, 0, 2] {
+                    for cx in -3..=3 {
+                        let base_x = cx as f32 * span;
+                        let base_y = cy as f32 * span;
+                        let base_z = cz as f32 * span;
+                        if chunk_has_no_caves_conservative(
+                            base_x, base_y, base_z, span, voxel_m, seed,
+                        ) {
+                            tested_solid += 1;
+                            // Sample padded grid to verify zero cave voxels.
+                            for lz in (0..34).step_by(4) {
+                                let wz = base_z + (lz as f32 - 0.5) * voxel_m;
+                                for ly in (0..34).step_by(4) {
+                                    let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                                    for lx in (0..34).step_by(4) {
+                                        let wx = base_x + (lx as f32 - 0.5) * voxel_m;
+                                        assert!(
+                                            !is_cave_air(wx, wy, wz, 200.0, 64.0, seed),
+                                            "conservative skip disagreed at ({wx},{wy},{wz}) vox={voxel_m}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(tested_solid > 0, "at least one solid chunk should be skipped");
     }
 }

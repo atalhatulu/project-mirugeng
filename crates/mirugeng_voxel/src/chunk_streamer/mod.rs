@@ -156,7 +156,7 @@ impl InfiniteChunkStreamer {
                 let detail_flora = lod == 0;
                 let allow_caves = lod <= 3;
                 let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let padded = crate::terrain_gen::generate_landscape_chunk_with_seabed_cull(
+                    let padded = crate::terrain_gen::generate_landscape_chunk_for_stream(
                         cx,
                         cy,
                         cz,
@@ -165,7 +165,6 @@ impl InfiniteChunkStreamer {
                         detail_flora,
                         lod == 0, // LOD 0 yeraltı taşı dolu üretilir: kazma/sürtmede mavi chunk boşluğu 0!
                         allow_caves,
-                        f32::NEG_INFINITY,
                     );
                     let mesh = greedy_mesh_chunk(&padded, origin[1], vox_m);
                     let padded_lod0 = if lod == 0 && !mesh.is_empty() {
@@ -737,7 +736,7 @@ impl InfiniteChunkStreamer {
         let total_pending = self.pending.len();
         let eff_backlog = l0_pending.max(total_pending / 2);
         let boost = if self.initialized {
-            drain_boost(eff_backlog).min(4)
+            drain_boost(eff_backlog).min(6)
         } else {
             drain_boost(eff_backlog)
         };
@@ -745,7 +744,7 @@ impl InfiniteChunkStreamer {
         let eff_drain_bytes = if self.initialized {
             MAX_DRAIN_BYTES_PER_FRAME
                 .saturating_mul(boost as usize)
-                .min(4 * 1024 * 1024)
+                .min(6 * 1024 * 1024)
         } else {
             MAX_DRAIN_BYTES_PER_FRAME
                 .saturating_mul(boost as usize)
@@ -822,7 +821,7 @@ impl InfiniteChunkStreamer {
                 let mut empty_restored = false;
                 let edited_col_bounds = &self.edited_col_bounds;
                 let last_centers_ro = self.last_centers;
-                let enq_budget_ms = if self.initialized && !cfg!(test) { 1.2f32 } else { f32::MAX };
+                let enq_budget_ms = if self.initialized && !cfg!(test) { 2.0f32 } else { f32::MAX };
                 let mut enq_lod_done = [true; LOD_COUNT];
                 let mut enqueue_box = |lod: usize,
                                        center: (i32, i32, i32),

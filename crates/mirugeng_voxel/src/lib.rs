@@ -27,6 +27,7 @@ pub use editable_world::{
     StreamTick, StreamedChunkResult, SweCell, SweConfig, SweSource, SweStepStats,
     SweVisualSnapshot, WaterFlowTick, WaterfallParticle, LOD_COUNT, LOD_VOXEL_M,
 };
+pub use terrain_gen::generate_landscape_chunk_for_stream;
 pub use greedy_mesher::{
     generate_landscape_chunk, generate_landscape_chunk_ex, greedy_mesh_chunk,
     sample_landscape_height_m, sample_planet_climate, GreedyChunkMesh, PaddedChunk, VoxelVertex,

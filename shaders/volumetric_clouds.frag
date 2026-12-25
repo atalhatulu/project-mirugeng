@@ -330,21 +330,21 @@ void main() {
 
     // Ultra bulut paleti: sıcak kremsi/şeftali güneşli sırtlar + yumuşak lavanta-mavi gölgeli vadiler
     vec3 sun_warm = mix(
-        vec3(0.034, 0.056, 0.125),
-        mix(vec3(1.42, 1.28, 1.10), vec3(1.52, 0.72, 0.38), sunset_t),
+        vec3(0.055, 0.062, 0.165),
+        mix(vec3(1.52, 1.36, 0.96), vec3(1.56, 0.48, 0.46), sunset_t),
         day_t
     ) * (1.0 - overcast * 0.48);
     vec3 sky_top = mix(
-        vec3(0.010, 0.016, 0.042),
-        mix(vec3(0.76, 0.88, 1.02), vec3(0.92, 0.58, 0.56), sunset_t),
+        vec3(0.022, 0.020, 0.068),
+        mix(vec3(0.84, 0.88, 0.92), vec3(0.96, 0.44, 0.60), sunset_t),
         day_t
     );
     vec3 shadow_cool = mix(
-        vec3(0.004, 0.007, 0.020),
-        mix(vec3(0.28, 0.36, 0.58), vec3(0.28, 0.22, 0.44), sunset_t),
+        vec3(0.010, 0.009, 0.032),
+        mix(vec3(0.30, 0.36, 0.54), vec3(0.30, 0.14, 0.38), sunset_t),
         day_t
     );
-    vec3 ms_tint = mix(vec3(1.0), mix(vec3(1.04, 0.96, 0.90), vec3(1.18, 0.76, 0.58), sunset_t), 0.65);
+    vec3 ms_tint = mix(vec3(1.0), mix(vec3(1.04, 0.96, 0.90), vec3(1.22, 0.60, 0.66), sunset_t), 0.65);
     sky_top = mix(sky_top, shadow_cool * 0.82, overcast * 0.54);
     shadow_cool *= (1.0 - overcast * 0.38);
 
@@ -368,9 +368,9 @@ void main() {
     float phase_M = min((1.0 - g2_m) / (4.0 * 3.14159265 * pow(max(1.0 + g2_m - 2.0 * 0.76 * mu_sky, 0.001), 1.5)), 2.4);
     vec3 single_sc = 20.0 * T_sun * (1.0 - T_view) * ((TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total);
 
-    vec3 multi_day = mix(vec3(0.18, 0.34, 0.56), vec3(0.032, 0.105, 0.34), pow(up_sky, 0.55));
-    vec3 multi_tw = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_sky, 0.45));
-    vec3 multi_ng = mix(vec3(0.0025, 0.0055, 0.015), vec3(0.0010, 0.0022, 0.007), pow(up_sky, 0.55));
+    vec3 multi_day = mix(vec3(0.42, 0.36, 0.21), vec3(0.048, 0.165, 0.44), pow(up_sky, 0.52));
+    vec3 multi_tw = mix(vec3(0.30, 0.09, 0.18), vec3(0.045, 0.028, 0.125), pow(up_sky, 0.48));
+    vec3 multi_ng = mix(vec3(0.022, 0.018, 0.062), vec3(0.009, 0.014, 0.046), pow(up_sky, 0.55));
     vec3 sky_hor_exact = single_sc + mix(mix(multi_ng, multi_day, day_t), multi_tw, twilight_t * 0.72);
     float hor_blend = pow(1.0 - up_sky, 6.0) * mix(0.18, 0.32, day_t);
     sky_hor_exact = mix(sky_hor_exact, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
@@ -681,7 +681,7 @@ void main() {
             float shaft_vis = smoothstep(0.04, 0.14, light_dir.y);
             float shaft_strength = (shaft_accum / 520.0) * shaft_phase * (is_day ? 1.15 : 0.08) * shaft_vis;
             shaft_strength *= (1.0 - overcast * 0.42);
-            vec3 shaft_col = is_day ? mix(vec3(1.04, 0.85, 0.54), vec3(1.06, 0.66, 0.34), sunset_t) : vec3(0.42, 0.56, 0.88);
+            vec3 shaft_col = is_day ? mix(vec3(1.10, 0.90, 0.46), vec3(1.10, 0.44, 0.48), sunset_t) : vec3(0.46, 0.42, 0.88);
             god_rays = shaft_col * clamp(shaft_strength, 0.0, 0.68);
         }
     }

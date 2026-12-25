@@ -1608,7 +1608,10 @@ impl MirugengApp {
         self.streamer = streamer;
         self.active_world_deleted = false;
         self.reset_world_state(seed);
-        self.pending_gpu_chunk_uploads = startup_uploads;
+        self.pending_gpu_chunk_uploads = startup_uploads
+            .into_iter()
+            .map(|(k, o, v, m)| (k, (o, v, m)))
+            .collect();
         self.stream_pending = 0;
         self.stream_visible_pending = 0;
         self.stream_unseen_pending = 0;

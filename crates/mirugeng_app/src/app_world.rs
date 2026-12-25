@@ -2125,9 +2125,7 @@ impl MirugengApp {
         vox_m: f32,
         mesh: mirugeng_voxel::GreedyChunkMesh,
     ) {
-        self.pending_gpu_chunk_uploads.retain(|e| e.0 != key);
-        self.pending_gpu_chunk_uploads
-            .push_back((key, origin, vox_m, mesh));
+        self.pending_gpu_chunk_uploads.insert(key, (origin, vox_m, mesh));
     }
 
     /// Arka plan `WorldWorkerPool` çıktılarından hazır olan mesh'leri toplar ve kare başına
@@ -2182,32 +2180,35 @@ impl MirugengApp {
         }
         // En yakın LOD0 -> LOD1 -> ... önceliğiyle sırala; kuyruk birikirse bütçeyi esnet.
         let eye = self.player.eye_position_f64().as_vec3();
-        self.pending_gpu_chunk_uploads
-            .make_contiguous()
-            .sort_by_key(|e| {
-                let half = 16.0 * e.2;
-                let dx = e.1[0] + half - eye.x;
-                let dy = e.1[1] + half - eye.y;
-                let dz = e.1[2] + half - eye.z;
-                let d2 = (dx * dx + dy * dy + dz * dz) as i64;
-                (e.0 .0, d2)
-            });
         let qlen = self.pending_gpu_chunk_uploads.len();
         let max_uploads_per_frame = if qlen > 200 {
-            48
+            72
         } else if qlen > 64 {
-            28
+            44
         } else {
-            16
+            24
         };
+        let mut order: Vec<(u8, i64, ChunkKey)> = Vec::with_capacity(qlen);
+        for (&key, &(origin, vox_m, _)) in &self.pending_gpu_chunk_uploads {
+            let half = 16.0 * vox_m;
+            let dx = origin[0] + half - eye.x;
+            let dy = origin[1] + half - eye.y;
+            let dz = origin[2] + half - eye.z;
+            let d2 = (dx * dx + dy * dy + dz * dz) as i64;
+            order.push((key.0, d2, key));
+        }
+        order.sort_unstable_by_key(|&(lod, d2, _)| (lod, d2));
         if let Some(state) = self.render.as_mut() {
             let mut batch: Vec<(ChunkKey, [f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)> =
                 Vec::with_capacity(max_uploads_per_frame);
             let mut evicts = Vec::new();
-            while batch.len() < max_uploads_per_frame {
-                let Some((key, origin, vox_m, mesh)) = self.pending_gpu_chunk_uploads.pop_front()
-                else {
+            for (_, _, key) in order {
+                if batch.len() >= max_uploads_per_frame {
                     break;
+                }
+                let Some((origin, vox_m, mesh)) = self.pending_gpu_chunk_uploads.remove(&key)
+                else {
+                    continue;
                 };
                 if mesh.is_empty() {
                     evicts.push(key);
@@ -2383,7 +2384,9 @@ impl MirugengApp {
             }
             if !gpu_evict.is_empty() {
                 let ev: std::collections::HashSet<ChunkKey> = gpu_evict.iter().copied().collect();
-                self.pending_gpu_chunk_uploads.retain(|e| !ev.contains(&e.0));
+                for k in &ev {
+                    self.pending_gpu_chunk_uploads.remove(k);
+                }
                 self.pending_coarse_tasks.retain(|t| !ev.contains(t));
             }
             if !gpu_evict.is_empty() {

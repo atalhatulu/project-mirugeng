@@ -74,9 +74,9 @@ vec3 compute_rayleigh_mie_sky(
     vec3 scatter_coeff = (TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total;
     vec3 single_scatter = 20.0 * T_sun * (1.0 - T_view) * scatter_coeff;
 
-    vec3 multi_day = mix(vec3(0.18, 0.34, 0.56), vec3(0.032, 0.105, 0.34), pow(up_t, 0.55));
-    vec3 multi_twilight = mix(vec3(0.11, 0.06, 0.14), vec3(0.012, 0.022, 0.065), pow(up_t, 0.45));
-    vec3 multi_night = mix(vec3(0.004, 0.008, 0.020), vec3(0.0018, 0.0038, 0.011), pow(up_t, 0.55));
+    vec3 multi_day = mix(vec3(0.42, 0.36, 0.21), vec3(0.048, 0.165, 0.44), pow(up_t, 0.52));
+    vec3 multi_twilight = mix(vec3(0.30, 0.09, 0.18), vec3(0.045, 0.028, 0.125), pow(up_t, 0.48));
+    vec3 multi_night = mix(vec3(0.022, 0.018, 0.062), vec3(0.009, 0.014, 0.046), pow(up_t, 0.55));
 
     vec3 sky_multi = mix(multi_night, multi_day, day_t);
     sky_multi = mix(sky_multi, multi_twilight, twilight_t * 0.72);
@@ -85,14 +85,22 @@ vec3 compute_rayleigh_mie_sky(
     float venus_band = exp(-pow((up_t - 0.08) / 0.09, 2.0)) * anti_sun * twilight_t;
     float earth_shadow = (1.0 - smoothstep(0.0, 0.055, up_t)) * anti_sun * twilight_t;
     vec3 atmo = (single_scatter + sky_multi);
-    atmo += vec3(0.32, 0.14, 0.24) * venus_band * 0.55;
-    atmo = mix(atmo, vec3(0.014, 0.020, 0.048), earth_shadow * 0.55);
+    if (sunset_t > 0.001) {
+        float sun_side = smoothstep(-0.35, 0.85, mu);
+        float ss_band = exp(-up_t * 3.8);
+        vec3 ss_col = mix(vec3(0.56, 0.18, 0.40), vec3(0.88, 0.20, 0.24), sun_side);
+        atmo += ss_col * ss_band * sunset_t * 0.48;
+    }
+    float day_warm = day_t * (1.0 - sunset_t) * (1.0 - precip_overcast * 0.75);
+    atmo += vec3(0.24, 0.19, 0.045) * exp(-up_t * 4.5) * (0.55 + 0.45 * smoothstep(-0.2, 0.9, mu)) * day_warm;
+    atmo += vec3(0.48, 0.16, 0.36) * venus_band * 0.65;
+    atmo = mix(atmo, vec3(0.026, 0.018, 0.072), earth_shadow * 0.55);
 
     float hor_blend = pow(1.0 - up_t, 6.0) * mix(0.28, 0.45, day_t);
     atmo = mix(atmo, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
 
     if (rd.y < 0.0) {
-        vec3 ground_fog = mix(vec3(0.0015, 0.003, 0.008), fog_lin * 0.42, day_t * atmo_vis);
+        vec3 ground_fog = mix(vec3(0.012, 0.010, 0.036), fog_lin * 0.42, day_t * atmo_vis);
         atmo = mix(atmo, ground_fog, smoothstep(0.0, 0.35, -rd.y));
     }
     if (precip_overcast > 0.01) {

@@ -761,8 +761,9 @@ impl MirugengApp {
                 }
             }
             if !swe_evict_keys.is_empty() {
-                self.pending_gpu_chunk_uploads
-                    .retain(|e| !swe_evict_keys.contains(&e.0));
+                for k in &swe_evict_keys {
+                    self.pending_gpu_chunk_uploads.remove(k);
+                }
             }
             let doors_animating = self.tick_door_animations(dt);
             if let Some(state) = self.render.as_mut() {
@@ -2128,9 +2129,9 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (`weather.rs` içinde yumuşak ara değerli)
         let biome_fog_tint = self.weather.fog_tint;
         let biome_fog_mult = self.weather.fog_density_mult;
-        let fog_day = Vec3::new(0.60, 0.72, 0.88) * biome_fog_tint;
-        let fog_sunset = Vec3::new(0.94, 0.56, 0.32);
-        let fog_night = Vec3::new(0.006, 0.011, 0.026);
+        let fog_day = Vec3::new(0.84, 0.77, 0.56) * biome_fog_tint;
+        let fog_sunset = Vec3::new(0.96, 0.36, 0.44);
+        let fog_night = Vec3::new(0.024, 0.022, 0.072);
         let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t);
         let storm_fog = Vec3::new(0.008, 0.012, 0.020).lerp(Vec3::new(0.16, 0.19, 0.24), day_t);
         let mut fog_rgb = base_fog
@@ -2653,8 +2654,8 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             || !self.pending_lod0_remesh.is_empty()
         {
             let mut set = (*self.covered_parents).clone();
-            for entry in &self.pending_gpu_chunk_uploads {
-                let (mut lod, mut cx, mut cy, mut cz) = entry.0;
+            for &key in self.pending_gpu_chunk_uploads.keys() {
+                let (mut lod, mut cx, mut cy, mut cz) = key;
                 if cx <= -900_000 {
                     continue;
                 }

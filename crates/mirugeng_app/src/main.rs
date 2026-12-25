@@ -84,12 +84,10 @@ pub(crate) struct MirugengApp {
     pub(crate) pending_cluster_extracts:
         std::collections::HashMap<u64, (mirugeng_voxel::editable_world::PendingClusterExtract, f32)>,
     pub(crate) next_cluster_job_id: u64,
-    pub(crate) pending_gpu_chunk_uploads: std::collections::VecDeque<(
+    pub(crate) pending_gpu_chunk_uploads: std::collections::HashMap<
         ChunkKey,
-        [f32; 3],
-        f32,
-        mirugeng_voxel::GreedyChunkMesh,
-    )>,
+        ([f32; 3], f32, mirugeng_voxel::GreedyChunkMesh),
+    >,
     pub(crate) pending_lod0_remesh: std::collections::VecDeque<(i32, i32, i32)>,
     pub(crate) pending_impact_remeshes: std::collections::VecDeque<(i32, Vec3, Vec<ChunkKey>)>,
     pub(crate) coarse_remesh_timer: f32,
@@ -450,7 +448,10 @@ impl MirugengApp {
             pending_coarse_tasks: Vec::new(),
             pending_cluster_extracts: std::collections::HashMap::new(),
             next_cluster_job_id: 1,
-            pending_gpu_chunk_uploads: startup_uploads,
+            pending_gpu_chunk_uploads: startup_uploads
+                .into_iter()
+                .map(|(k, o, v, m)| (k, (o, v, m)))
+                .collect(),
             pending_lod0_remesh: std::collections::VecDeque::new(),
             pending_impact_remeshes: std::collections::VecDeque::new(),
             coarse_remesh_timer: 0.0,

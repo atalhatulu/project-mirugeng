@@ -220,20 +220,20 @@ vec3 sky_gradient(vec3 rd, vec3 light_dir) {
 
     vec3 rayleigh_col = vec3(0.18, 0.42, 0.88) * (1.0 - view_trans) * ray_phase * (0.45 + 0.55 * sun_trans);
     vec3 horizon = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
-    vec3 golden_hor = mix(vec3(1.00, 0.48, 0.20), vec3(0.56, 0.32, 0.50), smoothstep(0.35, -0.45, cos_th));
+    vec3 golden_hor = mix(vec3(0.98, 0.28, 0.30), vec3(0.68, 0.24, 0.50), smoothstep(0.35, -0.45, cos_th));
     horizon = mix(horizon, mix(horizon, golden_hor, 0.62), sunset_t);
 
-    vec3 zenith_day = mix(vec3(0.12, 0.32, 0.74), vec3(0.14, 0.22, 0.52), sunset_t);
-    vec3 zenith_night = vec3(0.0018, 0.0038, 0.011);
+    vec3 zenith_day = mix(vec3(0.10, 0.30, 0.72), vec3(0.18, 0.10, 0.36), sunset_t);
+    vec3 zenith_night = vec3(0.009, 0.014, 0.046);
     vec3 zenith = mix(zenith_night, zenith_day, day_t);
 
     vec3 col = mix(horizon, zenith, pow(up_t, 0.50));
     col = mix(col, max(col, rayleigh_col), day_t * 0.55);
-    col += mix(vec3(0.95, 0.76, 0.48), vec3(1.05, 0.48, 0.20), sunset_t)
+    col += mix(vec3(1.08, 0.88, 0.40), vec3(1.08, 0.32, 0.36), sunset_t)
          * clamp(hg_mie * 0.16, 0.0, 1.2) * day_t * (1.0 - overcast * 0.80);
 
     float sdot = max(dot(rd, light_dir), 0.0);
-    vec3 glint_col = mix(vec3(0.22, 0.32, 0.56), mix(vec3(1.0, 0.78, 0.45), vec3(1.0, 0.48, 0.20), sunset_t), day_t);
+    vec3 glint_col = mix(vec3(0.34, 0.28, 0.68), mix(vec3(1.06, 0.88, 0.42), vec3(1.06, 0.34, 0.38), sunset_t), day_t);
     col += glint_col * pow(sdot, 24.0) * mix(0.14, 0.55, day_t) * (1.0 - overcast * 0.78);
     col = mix(col, mix(vec3(0.018, 0.022, 0.034), vec3(0.22, 0.25, 0.30), day_t), overcast * 0.65);
     col += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75;

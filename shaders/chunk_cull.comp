@@ -137,20 +137,28 @@ void main() {
 
     // 2. GPU Hi-Z Occlusion Culling (önceki karenin derinlik piramidine göre sıkı muhafazakâr test)
     if (pc.hiz_params.w > 0.5 && !crosses_near) {
-        uv_min = clamp(uv_min - vec2(0.0018), vec2(0.0), vec2(1.0));
-        uv_max = clamp(uv_max + vec2(0.0018), vec2(0.0), vec2(1.0));
+        uv_min = clamp(uv_min - vec2(0.0008), vec2(0.0), vec2(1.0));
+        uv_max = clamp(uv_max + vec2(0.0008), vec2(0.0), vec2(1.0));
 
         float px_w = (uv_max.x - uv_min.x) * pc.hiz_params.x;
         float px_h = (uv_max.y - uv_min.y) * pc.hiz_params.y;
-        float mip = clamp(ceil(log2(max(max(px_w, px_h) * 0.5, 1.0))), 0.0, pc.hiz_params.z);
+        float mip_f = clamp(ceil(log2(max(max(px_w, px_h) * 0.25, 1.0))), 0.0, pc.hiz_params.z);
+        int mip_i = int(mip_f);
 
-        vec2 uv_mid = 0.5 * (uv_min + uv_max);
-        float u_coords[3] = float[3](uv_min.x, uv_mid.x, uv_max.x);
-        float v_coords[3] = float[3](uv_min.y, uv_mid.y, uv_max.y);
+        ivec2 mip_sz = max(textureSize(hiz_tex, mip_i), ivec2(1));
+        ivec2 t_min = clamp(ivec2(floor(uv_min * vec2(mip_sz))), ivec2(0), mip_sz - ivec2(1));
+        ivec2 t_max = clamp(ivec2(floor(uv_max * vec2(mip_sz))), ivec2(0), mip_sz - ivec2(1));
+        if ((t_max.x - t_min.x) > 4 || (t_max.y - t_min.y) > 4) {
+            mip_i = min(mip_i + 1, int(pc.hiz_params.z));
+            mip_sz = max(textureSize(hiz_tex, mip_i), ivec2(1));
+            t_min = clamp(ivec2(floor(uv_min * vec2(mip_sz))), ivec2(0), mip_sz - ivec2(1));
+            t_max = clamp(ivec2(floor(uv_max * vec2(mip_sz))), ivec2(0), mip_sz - ivec2(1));
+        }
+
         float hiz_max = 0.0;
-        for (int iy = 0; iy < 3; ++iy) {
-            for (int ix = 0; ix < 3; ++ix) {
-                hiz_max = max(hiz_max, textureLod(hiz_tex, vec2(u_coords[ix], v_coords[iy]), mip).r);
+        for (int ty = t_min.y; ty <= t_max.y; ++ty) {
+            for (int tx = t_min.x; tx <= t_max.x; ++tx) {
+                hiz_max = max(hiz_max, texelFetch(hiz_tex, ivec2(tx, ty), mip_i).r);
             }
         }
 

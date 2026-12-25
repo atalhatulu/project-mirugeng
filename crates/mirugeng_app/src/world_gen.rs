@@ -8,7 +8,7 @@ use glam::{DMat4, DVec3, Mat4, Vec3};
 use mirugeng_render::{ChunkDrawRecord, SHADOW_MAP_RES};
 use mirugeng_voxel::chunk_streamer::MIN_WORLD_Y_M;
 use mirugeng_voxel::{
-    generate_landscape_chunk_ex, greedy_mesh_chunk, lod_cy_range, sample_landscape_height_m,
+    generate_landscape_chunk_for_stream, greedy_mesh_chunk, lod_cy_range, sample_landscape_height_m,
     ChunkKey, GreedyChunkMesh, PaddedChunk, VoxelVertex,
     GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, LOD_COUNT, LOD_VOXEL_M,
 };
@@ -112,7 +112,7 @@ pub fn build_landscape_parallel_with_progress(
                     let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
                     let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
                     let flora = lod == 0;
-                    let padded = generate_landscape_chunk_ex(
+                    let padded = generate_landscape_chunk_for_stream(
                         cx,
                         cy,
                         cz,
