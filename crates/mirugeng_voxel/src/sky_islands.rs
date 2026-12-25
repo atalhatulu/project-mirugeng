@@ -312,26 +312,28 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         + (1.0 - r01 * r01) * body.top_dome
         + (back_dot * 3.8 * edge_t + hill_n * 6.0 * edge_t.sqrt()) * pond_flat;
 
-    // 4 farklı prosedürel alt kaya arketipi
+    // 4 farklı prosedürel alt kaya arketipi (kalın yatay teraslar ve heykelsi silüetler)
+    let shelf_n = fbm2_simple(wx * 0.024 + 4.7, wz * 0.024 - 8.1, body.seed_salt ^ 0x206);
     let kdx = dx - body.keel_off.0;
     let kdz = dz - body.keel_off.1;
     let keel_r01 = ((kdx * kdx + kdz * kdz).sqrt() / body.radius.max(1.0)).clamp(0.0, 1.0);
     let keel_t = (1.0 - keel_r01).clamp(0.0, 1.0);
     let bottom_y = match body.underside {
         SkyUndersideShape::CragSpire => {
-            let raw_depth = edge_t.powf(0.72) * (0.62 * body.depth)
-                + keel_t.powf(0.85) * (0.48 * body.depth)
-                + (stal_n * 8.5 + ridge_n * 7.5) * edge_t;
-            let terraced_depth = (raw_depth / 5.5).floor() * 5.5;
-            body.base_y - (raw_depth * 0.65 + terraced_depth * 0.35)
+            let raw_depth = edge_t.powf(0.68) * (0.56 * body.depth)
+                + keel_t.powf(0.95) * (0.52 * body.depth)
+                + (shelf_n * 5.0 + ridge_n * 4.5) * edge_t;
+            let step_h = 4.5f32;
+            let terraced = (raw_depth / step_h).floor() * step_h;
+            body.base_y - (raw_depth * 0.42 + terraced * 0.58)
         }
         SkyUndersideShape::LayeredSlab => {
-            let hull_depth = edge_t.powf(0.62) * (0.58 * body.depth)
-                + keel_t.powf(1.1) * (0.42 * body.depth);
-            let raw_depth = hull_depth + (stal_n * 8.5 + ridge_n * 7.0) * edge_t;
-            let step_h = (body.depth / 3.5).max(3.5);
-            let terraced_depth = (raw_depth / step_h).floor() * step_h;
-            body.base_y - (raw_depth * 0.58 + terraced_depth * 0.42)
+            let hull_depth = edge_t.powf(0.45) * (0.52 * body.depth)
+                + keel_t.powf(1.15) * (0.36 * body.depth)
+                + shelf_n * 3.5 * edge_t;
+            let step_h = (body.depth / 4.2).clamp(3.2, 7.5);
+            let terraced = (hull_depth / step_h).floor() * step_h;
+            body.base_y - (hull_depth * 0.22 + terraced * 0.78)
         }
         SkyUndersideShape::TwinFang => {
             let k2dx = dx + body.keel_off.0 * 0.9;
@@ -339,18 +341,23 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             let k2_r01 = ((k2dx * k2dx + k2dz * k2dz).sqrt() / body.radius.max(1.0)).clamp(0.0, 1.0);
             let k2_t = (1.0 - k2_r01).clamp(0.0, 1.0);
             let fang = (keel_t.powf(1.35) * 0.78 + k2_t.powf(1.45) * 0.68) * body.depth;
-            body.base_y - (edge_t * 0.25 * body.depth + fang + (stal_n * 4.5 + ridge_n * 6.5) * edge_t)
+            let raw_depth = edge_t * 0.25 * body.depth + fang + (stal_n * 2.5 + ridge_n * 3.5) * edge_t;
+            let step_h = 5.0f32;
+            let terraced = (raw_depth / step_h).floor() * step_h;
+            body.base_y - (raw_depth * 0.65 + terraced * 0.35)
         }
         SkyUndersideShape::ArchVault => {
             let ring_t = (1.0 - ((r01 - 0.62).abs() / 0.42).clamp(0.0, 1.0)).powf(0.75);
             let angle = dz.atan2(dx);
-            let rib_t = (angle * 5.0 + body.seed_salt as f32 * 0.13).sin().abs().powf(2.0);
+            let rib_t = (angle * 6.0 + body.seed_salt as f32 * 0.13).sin().abs().powf(2.0);
             let raw_depth = ring_t * (0.62 * body.depth)
                 + keel_t.powf(1.2) * (0.35 * body.depth)
                 + rib_t * (0.16 * body.depth) * edge_t
                 + edge_t * 0.18 * body.depth
-                + (stal_n * 7.0 + ridge_n * 5.0) * edge_t;
-            body.base_y - raw_depth
+                + (shelf_n * 3.5 + ridge_n * 3.0) * edge_t;
+            let step_h = 4.0f32;
+            let terraced = (raw_depth / step_h).floor() * step_h;
+            body.base_y - (raw_depth * 0.55 + terraced * 0.45)
         }
     };
 

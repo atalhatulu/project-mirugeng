@@ -872,6 +872,8 @@ fn generate_landscape_chunk_impl(
                     let ly_max = (((sky.top_y - base_y) / voxel_m + 0.5).ceil() as isize)
                         .clamp(0, PADDED_SIZE as isize - 1) as usize;
                     let vein = vnoise2(wx * 0.065 + 4.1, wz * 0.065 - 7.3, seed ^ 0x51A7);
+                    let strata_shift =
+                        (vnoise2(wx * 0.025 + 1.3, wz * 0.025 - 2.9, seed ^ 0x51A8) - 0.5) * 4.0;
                     let is_pond_bed = sky.water_y.is_some_and(|wy_s| sky.top_y < wy_s);
                     for ly in ly_min..=ly_max {
                         let wy = base_y + (ly as f32 - 0.5) * voxel_m;
@@ -879,12 +881,32 @@ fn generate_landscape_chunk_impl(
                             continue;
                         }
                         let depth_top = sky.top_y - wy;
+                        if sky.center_dist01 > 0.38
+                            && depth_top > 4.5
+                            && wy > sky.bottom_y + 1.8
+                            && voxel_m <= 1.05
+                        {
+                            let undercut = crate::caves::vnoise3(
+                                wx * 0.055,
+                                wy * 0.095,
+                                wz * 0.055,
+                                seed ^ 0x51A9_0001,
+                            );
+                            if undercut > 0.56 {
+                                continue;
+                            }
+                        }
+                        let strata = ((wy + strata_shift) * 0.22).sin();
                         let mat = if (sky.is_core
                             && wy < sky.top_y - 4.0
                             && wy > sky.bottom_y + 3.0)
-                            || (wy < sky.bottom_y + 4.5 && vein > 0.78 && sky.center_dist01 < 0.72)
+                            || (wy < sky.bottom_y + 4.5 && sky.center_dist01 < 0.48 && vein > 0.74)
                         {
-                            material::CRYSTAL
+                            if wy < sky.bottom_y + 4.5 && vein > 0.84 {
+                                material::CRYSTAL_ORE
+                            } else {
+                                material::CRYSTAL
+                            }
                         } else if sky.is_core
                             && !is_pond_bed
                             && sky.center_dist01 < 0.08
@@ -919,9 +941,23 @@ fn generate_landscape_chunk_impl(
                                 }
                                 _ => material::DIRT,
                             }
-                        } else if vein > 0.62 {
+                        } else if depth_top < 5.0
+                            && sky.center_dist01 > 0.55
+                            && sky.theme != crate::sky_islands::SkyIslandTheme::AlpineSnow
+                            && vein > 0.72
+                        {
+                            material::WOOD
+                        } else if depth_top < 7.5
+                            && sky.center_dist01 > 0.55
+                            && sky.theme != crate::sky_islands::SkyIslandTheme::AlpineSnow
+                            && vein > 0.48
+                        {
                             material::MOSS_STONE
-                        } else if vein < 0.24 {
+                        } else if strata > 0.45 {
+                            material::STONE
+                        } else if strata < -0.35 {
+                            material::DEEPSLATE
+                        } else if vein < 0.28 {
                             material::BASALT
                         } else {
                             material::STONE
