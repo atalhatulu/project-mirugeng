@@ -6,6 +6,11 @@ use std::time::{Duration, Instant};
 use glam::Vec3;
 use mirugeng_render::{MeshSceneUniforms, SHADOW_MAP_RES};
 
+#[inline]
+pub(crate) fn is_deep_enclosed_cave(depth_below_surf: f32, has_overhead_cover: bool) -> bool {
+    depth_below_surf > 16.0 || (depth_below_surf > 8.0 && has_overhead_cover)
+}
+
 /// Bitki/çimen yumuşak gölgelendirme config'i (shader `scene.foliage_params` bloğu; pasif).
 const FOLIAGE_WRAP_DIFFUSE: f32 = 0.65;
 const FOLIAGE_THIN_SSS: f32 = 0.55;
@@ -328,7 +333,22 @@ impl MirugengApp {
             let mut wildlife_dirty = false;
             if self.creatures_enabled {
                 let player_pos_wl = self.player.feet_position_f32();
-                self.wildlife.ensure_spawned_around(player_pos_wl, seed);
+                let depth_below_surf_wl =
+                    sample_landscape_height_m(player_pos_wl.x, player_pos_wl.z, seed)
+                        - player_pos_wl.y;
+                let deep_enclosed_cave = is_deep_enclosed_cave(
+                    depth_below_surf_wl,
+                    self.world.has_overhead_cover(self.player.eye_position(), 48.0),
+                );
+                let now_s = self.start_time.elapsed().as_secs_f64();
+                self.wildlife.set_surface_hibernated(
+                    deep_enclosed_cave,
+                    now_s,
+                    |x, z| sample_landscape_height_m(x, z, seed),
+                );
+                if !deep_enclosed_cave {
+                    self.wildlife.ensure_spawned_around(player_pos_wl, seed);
+                }
                 let hour_wl = crate::gameplay_hud::sun_angle_to_hour(self.sun_angle);
                 let is_night = hour_wl >= 20.0 || hour_wl < 5.5;
                 let bp = {
@@ -382,21 +402,6 @@ impl MirugengApp {
                         for arrow_pos in self.projectiles.fire_arrow_light_positions() {
                             light_sources.push(arrow_pos);
                         }
-                        let deep_enclosed_cave = self
-                            .world
-                            .has_overhead_cover(self.player.eye_position(), 48.0)
-                            && self.player.feet_position_f32().y
-                                < sample_landscape_height_m(
-                                    player_pos_wl.x,
-                                    player_pos_wl.z,
-                                    seed,
-                                ) - 8.0;
-                        let now_s = self.start_time.elapsed().as_secs_f64();
-                        self.wildlife.set_surface_hibernated(
-                            deep_enclosed_cave,
-                            now_s,
-                            |x, z| sample_landscape_height_m(x, z, seed),
-                        );
                         hostile_attacks = self.wildlife.update_with_threats(
                             dt,
                             player_pos_wl,
@@ -622,7 +627,7 @@ impl MirugengApp {
                 let rand01 = |x: u64| ((x & 0xFFFF) as f32) / 65535.0;
 
                 self.ambient_animal_cd = (self.ambient_animal_cd - dt).max(0.0);
-                if self.ambient_animal_cd <= 0.0 {
+                if !self.wildlife.surface_hibernated && self.ambient_animal_cd <= 0.0 {
                     let mut candidates: Vec<(f32, Vec3, crate::wildlife::WildlifeKind)> = Vec::new();
                     for ent in &self.wildlife.entities {
                         if matches!(
@@ -651,7 +656,7 @@ impl MirugengApp {
                 }
 
                 self.wolf_growl_cd = (self.wolf_growl_cd - dt).max(0.0);
-                if self.wolf_growl_cd <= 0.0 {
+                if !self.wildlife.surface_hibernated && self.wolf_growl_cd <= 0.0 {
                     let mut nearest_wolf: Option<(f32, Vec3)> = None;
                     for ent in &self.wildlife.entities {
                         if ent.kind == crate::wildlife::WildlifeKind::Wolf {
@@ -735,11 +740,10 @@ impl MirugengApp {
                 }
                 let t_fl = Instant::now();
                 let feet_fl = self.player.feet_position_f32();
-                let deep_cave_fl = self
-                    .world
-                    .has_overhead_cover(self.player.eye_position(), 48.0)
-                    && feet_fl.y
-                        < sample_landscape_height_m(feet_fl.x, feet_fl.z, self.seed) - 8.0;
+                let deep_cave_fl = is_deep_enclosed_cave(
+                    sample_landscape_height_m(feet_fl.x, feet_fl.z, self.seed) - feet_fl.y,
+                    self.world.has_overhead_cover(self.player.eye_position(), 48.0),
+                );
                 let updated = !deep_cave_fl
                     && (self.trees_enabled || self.plants_enabled || self.props_enabled)
                     && self
@@ -2410,7 +2414,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             shadow_params: [
                 52.0,
                 210.0,
-                if self.shadows_enabled {
+                if self.shadows_enabled && cam_depth < 26.0 {
                     self.mirror_bounces.clamp(1, 4) as f32
                 } else {
                     -(self.mirror_bounces.clamp(1, 4) as f32)
@@ -2586,7 +2590,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
 
         let prof = std::env::var("MIRUGENG_PROF").unwrap_or_default();
         let prof_has = |k: &str| prof.split(',').any(|x| x == k);
-        let eff_shadows = shadows_enabled && !prof_has("noshadow");
+        let eff_shadows = shadows_enabled && cam_depth < 26.0 && !prof_has("noshadow");
         let eff_clouds = cloud_mode;
         self.player.camera_feel_enabled = self.camera_feel_enabled;
         self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
@@ -2614,13 +2618,11 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 );
             }
         }
-        let deep_enclosed_cave = overhead_cover
-            && self.player.feet_position_f32().y
-                < sample_landscape_height_m(
-                    self.player.feet_position_f32().x,
-                    self.player.feet_position_f32().z,
-                    self.seed,
-                ) - 8.0;
+        let feet_cfg = self.player.feet_position_f32();
+        let deep_enclosed_cave = is_deep_enclosed_cave(
+            sample_landscape_height_m(feet_cfg.x, feet_cfg.z, self.seed) - feet_cfg.y,
+            overhead_cover,
+        );
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
@@ -2935,7 +2937,7 @@ fn save_rgba_as_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> std::io
 
 #[cfg(test)]
 mod tests {
-    use super::SUN_RAD_PER_SEC;
+    use super::{is_deep_enclosed_cave, SUN_RAD_PER_SEC};
 
     #[test]
     fn test_sun_rad_per_sec_is_48_minute_day() {
@@ -2944,5 +2946,13 @@ mod tests {
             (day_secs - 2880.0).abs() < 1e-2,
             "expected 2880.0s (48m) game day, got {day_secs}"
         );
+    }
+
+    #[test]
+    fn test_is_deep_enclosed_cave_thresholds() {
+        assert!(is_deep_enclosed_cave(45.0, false));
+        assert!(is_deep_enclosed_cave(10.0, true));
+        assert!(!is_deep_enclosed_cave(10.0, false));
+        assert!(!is_deep_enclosed_cave(0.0, true));
     }
 }
