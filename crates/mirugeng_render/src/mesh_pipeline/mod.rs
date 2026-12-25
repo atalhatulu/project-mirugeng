@@ -65,6 +65,8 @@ pub struct VoxelMeshPipeline {
     hud_buffer_alt: GpuBuf,
     hud_cpu_shadow: Vec<u8>,
     hud_dirty: [bool; FRAMES_IN_FLIGHT],
+    world_map_cpu_shadow: Vec<u8>,
+    world_map_dirty: [bool; FRAMES_IN_FLIGHT],
     /// Tek büyük saf VRAM (`GpuOnly`) Mega Vertex Buffer (128 MB) + Free-List Arena.
     arena_vb: GpuBuf,
     /// Tek büyük saf VRAM (`GpuOnly`) Mega Index Buffer (96 MB) + Free-List Arena.

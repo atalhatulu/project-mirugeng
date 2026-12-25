@@ -78,6 +78,13 @@ fn main() {
         "water_mesh.frag.spv",
         &["-DWATER_PASS=1", "-DALLOW_DISCARD=1"],
     );
+    compile_shader_ex(
+        &manifest_dir,
+        &out_dir,
+        "flora.frag",
+        "flora_opaque.frag.spv",
+        &["-DFLORA_OPAQUE_MAIN=1"],
+    );
 
     for shader in [
         "voxel_mesh.vert",

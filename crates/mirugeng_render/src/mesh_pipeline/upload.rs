@@ -13,7 +13,7 @@ use crate::flora::{
     SPECIES_KELP, SPECIES_OAK, SPECIES_OBJ_BASE, SPECIES_PINE, SPECIES_PROP_BASE,
     SPECIES_TREE_BASE, TREE_ATLAS_SLOTS,
 };
-use crate::hud::HUD_BYTES;
+use crate::hud::{HUD_BYTES, WORLD_MAP_TEX_BYTES};
 
 use super::arena::{ArenaDynamicChunk, ArenaSlice, PendingDmaBlob};
 use super::culling::{ChunkDrawRecord, DynamicChunkUpload};
@@ -854,7 +854,7 @@ impl VoxelMeshPipeline {
 
         let slot = ctx.current_frame % FRAMES_IN_FLIGHT;
         // Çift-tamponlu HUD SSBO senkronu: `begin_frame` bu `slot` fence'ini beklediği için GPU bu slota dokunmuyor.
-        if self.hud_dirty[slot] {
+        if self.hud_dirty[slot] || self.world_map_dirty[slot] {
             let hb = if slot == 0 {
                 &mut self.hud_buffer
             } else {
@@ -862,11 +862,22 @@ impl VoxelMeshPipeline {
             };
             if let Some(alloc) = hb.allocation.as_mut() {
                 if let Some(mapped) = alloc.mapped_slice_mut() {
-                    let len = self.hud_cpu_shadow.len().min(mapped.len());
-                    mapped[..len].copy_from_slice(&self.hud_cpu_shadow[..len]);
+                    if self.hud_dirty[slot] {
+                        let len = self.hud_cpu_shadow.len().min(HUD_BYTES).min(mapped.len());
+                        mapped[..len].copy_from_slice(&self.hud_cpu_shadow[..len]);
+                    }
+                    if self.world_map_dirty[slot] {
+                        let end = (HUD_BYTES + WORLD_MAP_TEX_BYTES).min(mapped.len());
+                        let len = self.world_map_cpu_shadow.len().min(end.saturating_sub(HUD_BYTES));
+                        if len > 0 {
+                            mapped[HUD_BYTES..HUD_BYTES + len]
+                                .copy_from_slice(&self.world_map_cpu_shadow[..len]);
+                        }
+                    }
                 }
             }
             self.hud_dirty[slot] = false;
+            self.world_map_dirty[slot] = false;
         }
         if let Some(alloc) = self.scene_ubos[slot].allocation.as_mut() {
             if let Some(mapped) = alloc.mapped_slice_mut() {
@@ -916,6 +927,15 @@ impl VoxelMeshPipeline {
         }
         self.hud_cpu_shadow[..len].copy_from_slice(&bytes[..len]);
         self.hud_dirty = [true; FRAMES_IN_FLIGHT];
+    }
+
+    pub fn update_world_map_rgba(&mut self, rgba_bytes: &[u8]) {
+        let len = rgba_bytes.len().min(WORLD_MAP_TEX_BYTES);
+        if self.world_map_cpu_shadow.len() < WORLD_MAP_TEX_BYTES {
+            self.world_map_cpu_shadow.resize(WORLD_MAP_TEX_BYTES, 0);
+        }
+        self.world_map_cpu_shadow[..len].copy_from_slice(&rgba_bytes[..len]);
+        self.world_map_dirty = [true; FRAMES_IN_FLIGHT];
     }
 
     pub fn ensure_extent(&mut self, ctx: &VulkanContext) -> Result<(), String> {

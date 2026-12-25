@@ -21,6 +21,7 @@ mod inventory;
 mod mining;
 mod flora_physics;
 mod fire_system;
+mod world_map;
 mod flora_stream;
 mod gi_sync;
 mod physics;
@@ -265,6 +266,7 @@ pub(crate) struct MirugengApp {
     pub(crate) wildlife: wildlife::WildlifeSystem,
     pub(crate) projectiles: projectiles::ProjectileSystem,
     pub(crate) fire_system: fire_system::FireSystem,
+    pub(crate) world_map: world_map::WorldMapState,
     pub(crate) active_save_path: Option<std::path::PathBuf>,
     pub(crate) active_world_deleted: bool,
     pub(crate) worlds_panel_open: bool,
@@ -650,6 +652,7 @@ impl MirugengApp {
             wildlife: wildlife::WildlifeSystem::new(),
             projectiles: projectiles::ProjectileSystem::new(),
             fire_system: fire_system::FireSystem::new(),
+            world_map: world_map::WorldMapState::new(),
             active_save_path: None,
             active_world_deleted: false,
             worlds_panel_open: false,

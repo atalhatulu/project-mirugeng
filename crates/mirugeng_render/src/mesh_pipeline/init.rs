@@ -9,7 +9,7 @@ use gpu_allocator::MemoryLocation;
 
 use crate::context::{VulkanContext, FRAMES_IN_FLIGHT};
 use crate::flora::{build_flora_mesh_atlas, FloraInstance, FLORA_SPECIES_COUNT};
-use crate::hud::HUD_BYTES;
+use crate::hud::{HUD_BUFFER_TOTAL_BYTES, HUD_BYTES, WORLD_MAP_TEX_BYTES};
 
 use super::arena::{
     FreeListArena, GpuChunkMeta, ARENA_INDEX_CAP, ARENA_VERTEX_CAP, MAX_MDI_DRAWS,
@@ -157,14 +157,14 @@ impl VoxelMeshPipeline {
         ];
         let mut hud_buffer = GpuBuf::create(
             ctx,
-            HUD_BYTES as u64,
+            HUD_BUFFER_TOTAL_BYTES as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER,
             MemoryLocation::CpuToGpu,
             "mesh_hud_overlay_0",
         )?;
         let mut hud_buffer_alt = GpuBuf::create(
             ctx,
-            HUD_BYTES as u64,
+            HUD_BUFFER_TOTAL_BYTES as u64,
             vk::BufferUsageFlags::STORAGE_BUFFER,
             MemoryLocation::CpuToGpu,
             "mesh_hud_overlay_1",
@@ -172,7 +172,7 @@ impl VoxelMeshPipeline {
         for hb in [&mut hud_buffer, &mut hud_buffer_alt] {
             if let Some(alloc) = hb.allocation.as_mut() {
                 if let Some(mapped) = alloc.mapped_slice_mut() {
-                    mapped[..HUD_BYTES].fill(0);
+                    mapped[..HUD_BUFFER_TOTAL_BYTES].fill(0);
                 }
             }
         }
@@ -678,15 +678,22 @@ impl VoxelMeshPipeline {
             build_shadow_pipeline(ctx, pipeline_layout, shadow_vs, depth_format)?;
         let flora_shadow_pipeline =
             build_flora_shadow_pipeline(ctx, pipeline_layout, flora_shadow_vs, depth_format)?;
+        let flora_opaque_fs = create_shader_module(
+            ctx,
+            include_bytes!(concat!(env!("OUT_DIR"), "/flora_opaque.frag.spv")),
+        )?;
         let flora_pipeline = build_flora_pipeline(
             ctx,
             pipeline_layout,
             flora_vs,
-            flora_fs,
+            flora_opaque_fs,
             color_format,
             depth_format,
             vk::CullModeFlags::BACK,
         )?;
+        unsafe {
+            ctx.device.destroy_shader_module(flora_opaque_fs, None);
+        }
         let flora_wireframe_pipeline = build_flora_pipeline_ext(
             ctx,
             pipeline_layout,
@@ -1007,6 +1014,8 @@ impl VoxelMeshPipeline {
             hud_buffer_alt,
             hud_cpu_shadow: vec![0u8; HUD_BYTES],
             hud_dirty: [false; FRAMES_IN_FLIGHT],
+            world_map_cpu_shadow: vec![0u8; WORLD_MAP_TEX_BYTES],
+            world_map_dirty: [false; FRAMES_IN_FLIGHT],
             arena_vb,
             arena_ib,
             vb_arena,

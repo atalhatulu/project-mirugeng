@@ -106,6 +106,7 @@ impl MirugengApp {
                         let ui_blocking = self.inventory.open
                             || self.menu_open
                             || self.worlds_panel_open
+                            || self.world_map.open
                             || self.chat.open
                             || self.open_station.is_open()
                             || self.mode_wheel.open;
@@ -139,6 +140,22 @@ impl MirugengApp {
                 if let Some(st) = self.render.as_ref() {
                     let ext = st.ctx.swapchain.extent;
                     self.handle_worlds_panel_click(ext.width, ext.height);
+                }
+            }
+            return;
+        }
+        if self.world_map.open {
+            if button == MouseButton::Left {
+                if state == ElementState::Pressed {
+                    let px = self.cursor_pos.0;
+                    let py = self.cursor_pos.1;
+                    if self.world_map.handle_screen_click(px, py) {
+                        self.menu_dirty = true;
+                    } else {
+                        self.world_map.begin_drag(px, py);
+                    }
+                } else {
+                    self.world_map.end_drag();
                 }
             }
             return;

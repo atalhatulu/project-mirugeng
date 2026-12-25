@@ -691,12 +691,25 @@ fn generate_landscape_chunk_impl(
                                 let strata = (wy * 0.11 + (wx * 0.021 - wz * 0.017) + rock_moss_patch * 2.1).sin()
                                     * 0.65
                                     + rock_moss_patch * 0.55;
-                                if biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0 {
-                                    let band = (wy * 0.36 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
+                                let is_canyon_wall = slope > 1.35
+                                    && surf_h < 185.0
+                                    && depth < 28.0
+                                    && (biome_c == BiomeId::Badlands
+                                        || biome_c == BiomeId::Savanna
+                                        || biome_c == BiomeId::Desert
+                                        || (river_f > 0.25 && btw.arid_t > 0.06));
+                                if (biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0)
+                                    || is_canyon_wall
+                                {
+                                    let band = (wy * 0.34 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
                                         * 2.4
-                                        + (wy * 0.12).cos() * 1.4;
-                                    if band < -1.8 {
+                                        + (wy * 0.11).cos() * 1.4;
+                                    if band > 2.6 {
+                                        material::BASALT
+                                    } else if band < -1.8 {
                                         material::DIRT
+                                    } else if band < 0.2 && is_canyon_wall && biome_c != BiomeId::Badlands {
+                                        material::STONE
                                     } else {
                                         material::RED_SANDSTONE
                                     }
@@ -780,8 +793,10 @@ fn generate_landscape_chunk_impl(
                                     }
                                 }
                                 BiomeId::Swamp => {
-                                    if surf_h < local_water_y + 1.8 || rock_moss_patch < -0.10 {
+                                    if surf_h < local_water_y + 0.85 {
                                         material::WET_GRAVEL
+                                    } else if rock_moss_patch > 0.32 {
+                                        material::MOSS_STONE
                                     } else {
                                         material::MOSS_TURF
                                     }

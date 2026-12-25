@@ -844,6 +844,7 @@ impl MirugengApp {
             0
         };
         let ctrl_y = mirugeng_render::hud::HUD_TOTAL_HEIGHT - 1;
+        self.hud_canvas.set_pixel(493, ctrl_y, 0);
         self.hud_canvas.set_pixel(498, ctrl_y, crosshair_mode);
         self.hud_canvas.set_pixel(499, ctrl_y, (bow_draw_01 * 255.0).round() as u8);
         self.hud_canvas.set_pixel(509, ctrl_y, self.eat_state.phase_u8());
@@ -863,6 +864,57 @@ impl MirugengApp {
         );
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
+        }
+    }
+
+    pub(crate) fn refresh_world_map_panel(&mut self) {
+        self.hud_canvas.clear();
+        let player_pos = self.player.feet_position_f32();
+        let campfires: Vec<glam::Vec3> = self
+            .placed_torches
+            .iter()
+            .filter(|t| t.is_campfire)
+            .map(|t| t.flame_pos)
+            .collect();
+        let waypoints_f32: Vec<(String, glam::Vec3)> = self
+            .chat
+            .waypoints
+            .iter()
+            .map(|(n, p)| (n.clone(), p.as_vec3()))
+            .collect();
+        let perf = crate::world_map::MapPerfInfo {
+            fps: self.current_fps,
+        };
+        let (win_w, win_h) = self
+            .render
+            .as_ref()
+            .map(|s| (s.ctx.swapchain.extent.width, s.ctx.swapchain.extent.height))
+            .unwrap_or((1920, 1080));
+        self.world_map.draw_overlay(
+            &mut self.hud_canvas,
+            player_pos,
+            self.seed,
+            &campfires,
+            &waypoints_f32,
+            perf,
+            win_w,
+            win_h,
+        );
+        let map_mode = if self.world_map.is_3d_camera_active() {
+            1u8
+        } else {
+            2u8
+        };
+        self.hud_canvas
+            .set_pixel(493, mirugeng_render::hud::HUD_TOTAL_HEIGHT - 1, map_mode);
+        self.menu_dirty = false;
+        if let Some(state) = self.render.as_mut() {
+            state.pipeline.update_hud(self.hud_canvas.as_bytes());
+            if !self.world_map.is_3d_camera_active() && self.world_map.take_rgba_dirty() {
+                state
+                    .pipeline
+                    .update_world_map_rgba(self.world_map.rgba_bytes());
+            }
         }
     }
 

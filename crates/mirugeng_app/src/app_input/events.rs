@@ -46,6 +46,14 @@ impl MirugengApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x as f32, position.y as f32);
+                if self.world_map.open && self.world_map.dragging {
+                    if let Some(state) = self.render.as_ref() {
+                        let win_h = state.ctx.swapchain.extent.height as f32;
+                        self.world_map
+                            .drag_pan(self.cursor_pos.0, self.cursor_pos.1, win_h);
+                    }
+                    return;
+                }
                 if self.open_station.is_open() {
                     if let Some(state) = self.render.as_ref() {
                         let ext = state.ctx.swapchain.extent;
@@ -171,6 +179,18 @@ impl MirugengApp {
                     winit::event::MouseScrollDelta::LineDelta(_, y) => y,
                     winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
                 };
+                if self.world_map.open {
+                    if dy > 0.05 {
+                        if self.world_map.zoom_in() {
+                            self.menu_dirty = true;
+                        }
+                    } else if dy < -0.05 {
+                        if self.world_map.zoom_out() {
+                            self.menu_dirty = true;
+                        }
+                    }
+                    return;
+                }
                 if self.inventory.open && self.inventory.ui_tab == 1 {
                     if dy.abs() > 0.05 {
                         let indices =

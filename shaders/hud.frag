@@ -1092,6 +1092,99 @@ vec4 sample_held_voxel(ivec3 p, uint item_id, float t, float bow_pull) {
     return vec4(0.0);
 }
 
+vec4 sample_world_map_crisp(vec2 uv) {
+    const uint MAP_BASE_U32 = 121856u; // HUD_BYTES / 4 = 512 * 952 / 4
+    const int MW = 960;
+    const int MH = 540;
+    ivec2 p = ivec2(clamp(floor(uv * vec2(float(MW), float(MH))), vec2(0.0), vec2(float(MW - 1), float(MH - 1))));
+    return unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p.y * MW + p.x)]);
+}
+
+float sd_round_box(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float map_hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+
+float map_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = map_hash(i);
+    float b = map_hash(i + vec2(1.0, 0.0));
+    float c = map_hash(i + vec2(0.0, 1.0));
+    float d = map_hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+float map_cloud_fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.52;
+    for (int i = 0; i < 3; i++) {
+        v += a * map_noise(p);
+        p = p * 2.04 + vec2(17.1, 9.2);
+        a *= 0.5;
+    }
+    return v;
+}
+
+vec4 draw_map_pin_sdf(vec2 p, vec2 pos, uint kind) {
+    vec2 d = p - pos;
+    if (kind == 1u) {
+        // Player ("SEN") golden teardrop pin
+        vec2 c = d + vec2(0.0, 18.0);
+        float head = length(c) - 14.0;
+        float tail = sd_round_box(d + vec2(0.0, 6.0), vec2(5.5, 9.0), 4.0);
+        float dist = min(head, tail);
+        // Dark crisp outline + warm golden fill
+        if (dist < 2.2) {
+            float border_t = smoothstep(0.4, 2.2, dist);
+            vec3 fill = mix(vec3(0.99, 0.85, 0.28), vec3(0.96, 0.72, 0.16), clamp((c.y + 14.0) / 28.0, 0.0, 1.0));
+            // Cute face dots
+            float eye_l = length(c - vec2(-4.5, -1.5)) - 1.8;
+            float eye_r = length(c - vec2(4.5, -1.5)) - 1.8;
+            if (eye_l < 0.0 || eye_r < 0.0) {
+                fill = vec3(0.24, 0.16, 0.08);
+            }
+            float smile = abs(length(c - vec2(0.0, 0.5)) - 4.2);
+            if (c.y > 1.5 && smile < 1.1) {
+                fill = vec3(0.24, 0.16, 0.08);
+            }
+            vec3 col = mix(fill, vec3(0.24, 0.16, 0.06), border_t);
+            float a = 1.0 - smoothstep(1.2, 2.2, dist);
+            return vec4(col, a);
+        }
+        return vec4(0.0);
+    } else if (kind == 2u) {
+        // Campfire flame pin
+        float dist = length(d) - 10.0;
+        if (dist < 2.0) {
+            vec3 col = dist < 0.0 ? mix(vec3(1.0, 0.86, 0.28), vec3(0.96, 0.36, 0.12), clamp(length(d) / 10.0, 0.0, 1.0))
+                                  : vec3(0.18, 0.10, 0.06);
+            return vec4(col, 1.0 - smoothstep(0.8, 2.0, dist));
+        }
+        return vec4(0.0);
+    } else {
+        // Waypoint diamond pin
+        vec2 ad = abs(d);
+        float dist = (ad.x + ad.y) * 0.7071 - 9.0;
+        if (dist < 2.0) {
+            vec3 col = dist < 0.0 ? vec3(0.28, 0.84, 0.98) : vec3(0.08, 0.16, 0.24);
+            return vec4(col, 1.0 - smoothstep(0.8, 2.0, dist));
+        }
+        return vec4(0.0);
+    }
+}
+
+vec4 blend_over(vec4 dst, vec4 src) {
+    float a = src.a + dst.a * (1.0 - src.a);
+    vec3 rgb = (a > 0.0001) ? (src.rgb * src.a + dst.rgb * dst.a * (1.0 - src.a)) / a : vec3(0.0);
+    return vec4(rgb, a);
+}
+
 void main() {
     // HUD + Nisangah veya ESC Duraklatma/Ayarlar Menusu katmani (alpha harmanlamali)
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -1099,6 +1192,119 @@ void main() {
     bool menu_open = (pc.mode_pad.y > 0.5);
 
     if (menu_open) {
+        uint map_mode = read_hud_byte(493, 951);
+        if (map_mode > 0u) {
+            vec2 p = vec2(pixel);
+            vec2 sz = max(vec2(img_size), vec2(1.0));
+            vec2 uv = (p + 0.5) / sz;
+            vec4 out_c = vec4(0.0);
+
+            if (map_mode == 2u) {
+                // Underground 4x4 lightweight preview backdrop
+                out_c = vec4(sample_world_map_crisp(uv).rgb, 1.0);
+            } else {
+                // Live 3D map backdrop: add wispy atmospheric edge clouds (fog of war frame)
+                vec2 edge_d = abs(uv - 0.5) * 2.0;
+                float edge_m = smoothstep(0.58, 1.08, max(edge_d.x, edge_d.y * 1.12));
+                float cloud_n = map_cloud_fbm(uv * vec2(4.4, 2.8) + vec2(scene.cam_pos_time.w * 0.012, 0.0));
+                float cloud_a = clamp(edge_m * smoothstep(0.28, 0.78, cloud_n) * 0.72, 0.0, 0.76);
+                out_c = vec4(vec3(0.89, 0.92, 0.95), cloud_a);
+
+                // 3D-projected vector pins (row 950)
+                uint pin_count = min(read_hud_byte(96, 950), 16u);
+                for (uint i = 0u; i < pin_count; i++) {
+                    int bx = int(i * 6u);
+                    float px = float(read_hud_byte(bx, 950) | (read_hud_byte(bx + 1, 950) << 8u));
+                    float py = float(read_hud_byte(bx + 2, 950) | (read_hud_byte(bx + 3, 950) << 8u));
+                    uint kind = read_hud_byte(bx + 4, 950);
+                    vec4 pc_col = draw_map_pin_sdf(p, vec2(px, py), kind);
+                    if (pc_col.a > 0.001) {
+                        out_c = blend_over(out_c, pc_col);
+                    }
+                }
+            }
+
+            uint active_layer = read_hud_byte(97, 950);
+            vec3 glass_rgb = vec3(0.14, 0.17, 0.21);
+            vec3 glass_bd = vec3(0.68, 0.76, 0.86);
+
+            // 1. Top-left 3-layer tab pill (x=20..332, y=18..52)
+            float d_tl = sd_round_box(p - vec2(176.0, 35.0), vec2(156.0, 17.0), 10.0);
+            if (d_tl < 1.5) {
+                float a = 1.0 - smoothstep(0.0, 1.5, d_tl);
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_tl) * 0.45);
+                out_c = blend_over(out_c, vec4(col, a * 0.78));
+                // Active tab golden-cream highlight
+                float tab_cx = 20.0 + float(active_layer) * 104.0 + 52.0;
+                float d_act = sd_round_box(p - vec2(tab_cx, 35.0), vec2(49.0, 14.0), 8.0);
+                if (d_act < 1.0) {
+                    out_c = blend_over(out_c, vec4(0.96, 0.90, 0.62, 1.0 - smoothstep(-0.2, 1.0, d_act)));
+                }
+                // Slot 1 crisp 1:1 text (rows 0..28)
+                int lx = int(p.x) - 20;
+                int ly = int(p.y) - 21;
+                if (lx >= 0 && lx < 312 && ly >= 0 && ly < 28) {
+                    uint code = read_hud_byte(lx, ly);
+                    if (code > 0u) {
+                        vec4 tc = decode_gameplay_hud(code);
+                        out_c = blend_over(out_c, tc);
+                    }
+                }
+            }
+
+            // 2. Top-center title pill (center_x, y=35)
+            float cx_mid = sz.x * 0.5;
+            float d_tc = sd_round_box(p - vec2(cx_mid, 35.0), vec2(74.0, 16.0), 10.0);
+            if (d_tc < 1.5) {
+                float a = 1.0 - smoothstep(0.0, 1.5, d_tc);
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_tc) * 0.45);
+                out_c = blend_over(out_c, vec4(col, a * 0.76));
+                int lx = int(p.x - (cx_mid - 58.0));
+                int ly = 32 + (int(p.y) - 21);
+                if (lx >= 0 && lx < 140 && ly >= 32 && ly < 60) {
+                    uint code = read_hud_byte(lx, ly);
+                    if (code > 0u) {
+                        out_c = blend_over(out_c, decode_gameplay_hud(code));
+                    }
+                }
+            }
+
+            // 3. Top-right exploration & FPS pill
+            float tr_cx = sz.x - 100.0;
+            float d_tr = sd_round_box(p - vec2(tr_cx, 35.0), vec2(80.0, 16.0), 10.0);
+            if (d_tr < 1.5) {
+                float a = 1.0 - smoothstep(0.0, 1.5, d_tr);
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_tr) * 0.45);
+                out_c = blend_over(out_c, vec4(col, a * 0.76));
+                int lx = int(p.x - (tr_cx - 66.0));
+                int ly = 64 + (int(p.y) - 21);
+                if (lx >= 0 && lx < 160 && ly >= 64 && ly < 92) {
+                    uint code = read_hud_byte(lx, ly);
+                    if (code > 0u) {
+                        out_c = blend_over(out_c, decode_gameplay_hud(code));
+                    }
+                }
+            }
+
+            // 4. Bottom-center controls hint pill
+            float d_bc = sd_round_box(p - vec2(cx_mid, sz.y - 32.0), vec2(196.0, 15.0), 10.0);
+            if (d_bc < 1.5) {
+                float a = 1.0 - smoothstep(0.0, 1.5, d_bc);
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bc) * 0.45);
+                out_c = blend_over(out_c, vec4(col, a * 0.76));
+                int lx = int(p.x - (cx_mid - 186.0));
+                int ly = 96 + (int(p.y) - int(sz.y - 46.0));
+                if (lx >= 0 && lx < 390 && ly >= 96 && ly < 124) {
+                    uint code = read_hud_byte(lx, ly);
+                    if (code > 0u) {
+                        out_c = blend_over(out_c, decode_gameplay_hud(code));
+                    }
+                }
+            }
+
+            out_color = out_c;
+            return;
+        }
         ivec2 origin = (img_size - ivec2(512, 480)) / 2;
         ivec2 lp = pixel - origin;
 
@@ -1153,8 +1359,11 @@ void main() {
             } else if (code == 15u) {
                 out_color = vec4(0.38, 0.24, 0.14, 1.0);
                 return;
-            } else if (code >= 16u && code <= 35u) {
-                // 2B Dünya Haritası (M tuşu + 4 Aşamalı Oluşum) kartografik & tektonik palet
+            } else if ((code >= 16u && code <= 35u)
+                       || (code >= 64u && code <= 83u)
+                       || (code >= 96u && code <= 115u)
+                       || (code >= 128u && code <= 147u)) {
+                // 2B/2.5D Dünya Haritası (M tuşu + 4 Aşamalı Oluşum) kartografik & tektonik palet
                 const vec3 MAP_PAL[20] = vec3[20](
                     vec3(0.03, 0.11, 0.30), // 16: Derin okyanus
                     vec3(0.06, 0.24, 0.44), // 17: Sığ kıta sahanlığı
@@ -1177,7 +1386,15 @@ void main() {
                     vec3(0.36, 0.42, 0.34), // 34: Kıtasal levha (zeytin-gri)
                     vec3(0.68, 0.26, 0.78)  // 35: Yüksek volkanik / aşırı nem (mor)
                 );
-                out_color = vec4(MAP_PAL[code - 16u], 1.0);
+                if (code >= 128u) {
+                    out_color = vec4(MAP_PAL[code - 128u] * 0.42 + vec3(0.02, 0.02, 0.04), 1.0);
+                } else if (code >= 96u) {
+                    out_color = vec4(MAP_PAL[code - 96u] * 0.70, 1.0);
+                } else if (code >= 64u) {
+                    out_color = vec4(min(MAP_PAL[code - 64u] * 1.26 + vec3(0.04, 0.03, 0.01), vec3(1.0)), 1.0);
+                } else {
+                    out_color = vec4(MAP_PAL[code - 16u], 1.0);
+                }
                 return;
             } else if (code >= 40u && code <= 52u) {
                 // Envanter 12x12 voksel piksel-sanat eşya ikon paleti (MAP_PAL 16..35 ile çakışmaz)
@@ -1553,7 +1770,9 @@ void main() {
         }
 
         // 5b. Sol-Alt Hayatta Kalma Göstergeleri (hud_data y=720..792, x=0..260 -> 260x72)
-        ivec2 vit_orig = ivec2(16, img_size.y - 84);
+        // Dar pencerelerde (< 1060 px) hotbar 1. slotuyla çakışmaması için yukarı kaydırılır.
+        int vit_y = (img_size.x < 1060) ? (img_size.y - 160) : (img_size.y - 84);
+        ivec2 vit_orig = ivec2(16, vit_y);
         ivec2 vp = pixel - vit_orig;
         if (vp.x >= 0 && vp.x < 260 && vp.y >= 0 && vp.y < 72) {
             uint idx = uint((720 + vp.y) * 512 + vp.x);

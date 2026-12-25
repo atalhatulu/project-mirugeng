@@ -1025,7 +1025,7 @@ impl PlayerController {
 
         let eff = self.glide_efficiency.clamp(0.70, 1.25);
         let lift = cos_pitch * cos_pitch * 15.5 * eff;
-        self.glide_vel.y += (-16.5 + lift + self.thermal_updraft_mps2) * dt;
+        self.glide_vel.y += (-16.5 + lift + self.thermal_updraft_mps2 * 1.18) * dt;
         if self.thermal_updraft_mps2 > 0.5 && self.glide_vel.y > 22.0 {
             self.glide_vel.y = 22.0;
         }

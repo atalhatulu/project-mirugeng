@@ -230,7 +230,103 @@ impl MirugengApp {
             self.open_mode_wheel();
             return;
         }
+        if self.world_map.open {
+            match code {
+                KeyCode::KeyM | KeyCode::Escape => {
+                    self.world_map.close();
+                    self.set_cursor_lock(true);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                KeyCode::Digit1 => {
+                    self.world_map.set_layer(crate::world_map::MapLayer::Sky);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                KeyCode::Digit2 => {
+                    self.world_map.set_layer(crate::world_map::MapLayer::Surface);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                KeyCode::Digit3 => {
+                    self.world_map.set_layer(crate::world_map::MapLayer::Underground);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyQ => {
+                    self.world_map.set_layer(self.world_map.layer.prev());
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyE => {
+                    self.world_map.set_layer(self.world_map.layer.next());
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyW | KeyCode::ArrowUp => {
+                    self.world_map.pan(0.0, -1.0);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyS | KeyCode::ArrowDown => {
+                    self.world_map.pan(0.0, 1.0);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyA | KeyCode::ArrowLeft => {
+                    self.world_map.pan(-1.0, 0.0);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyD | KeyCode::ArrowRight => {
+                    self.world_map.pan(1.0, 0.0);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyC | KeyCode::Space => {
+                    self.world_map.reset_pan();
+                    self.menu_dirty = true;
+                }
+                KeyCode::Equal | KeyCode::NumpadAdd => {
+                    self.world_map.zoom_in();
+                    self.menu_dirty = true;
+                }
+                KeyCode::Minus | KeyCode::NumpadSubtract => {
+                    self.world_map.zoom_out();
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyR => {
+                    self.world_map.shift_cave_depth(10.0);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyF => {
+                    if self.world_map.is_3d_camera_active() {
+                        let wp = self
+                            .world_map
+                            .target_world_pos(self.player.feet_position_f32(), self.seed);
+                        let name = format!("ISARET {}", self.chat.waypoints.len() + 1);
+                        self.chat.waypoints.push((name, wp.as_dvec3()));
+                        self.toasts.push("ISARET KONULDU", mirugeng_render::hud::HUD_CYAN);
+                    } else {
+                        self.world_map.shift_cave_depth(-10.0);
+                    }
+                    self.menu_dirty = true;
+                }
+                _ => {}
+            }
+            return;
+        }
         if code == KeyCode::KeyM
+            && !self.menu_open
+            && !self.inventory.open
+            && !self.open_station.is_open()
+            && !self.mode_wheel.open
+        {
+            let pos = self.player.feet_position_f32();
+            let ground_y = mirugeng_voxel::greedy_mesher::sample_landscape_height_m(
+                pos.x, pos.z, self.seed,
+            );
+            self.world_map.open_auto(pos, pos.y < ground_y - 3.0);
+            self.set_cursor_lock(false);
+            self.audio.play(crate::audio::SoundId::UiClick);
+            self.menu_dirty = true;
+            return;
+        }
+        if code == KeyCode::KeyN
             && !self.menu_open
             && !self.inventory.open
             && !self.open_station.is_open()

@@ -65,7 +65,7 @@ float luma_srgb(vec3 c) {
 // kaldırılmış doğal gölgeler + sıcak altın ışıklar + dengeli doygunluk + gece korumalı hafif S-eğrisi
 vec3 apply_stylized_grade(vec3 srgb) {
     float day_t = pc.sun_screen.w;
-    float style_t = (pc.dof.w >= 1.5) ? 1.0 : 0.0;
+    float style_t = step(1.5, mod(pc.dof.w, 4.0));
     float luma = dot(srgb, vec3(0.2126, 0.7152, 0.0722));
     // Aşırı doygun ham RGB uçlarını yumuşatan doğal Lay of the Land canlılığı
     float max_c = max(srgb.r, max(srgb.g, srgb.b));
@@ -205,7 +205,7 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
             }
         }
     }
-    float style_t = (pc.dof.w >= 1.5) ? 1.0 : 0.0;
+    float style_t = step(1.5, mod(pc.dof.w, 4.0));
     vec3 bloom_tinted = bloom_and_rays * mix(vec3(1.0), vec3(1.22, 1.10, 0.64) * 1.72, style_t * pc.sun_screen.w);
     vec3 hdr = src_hdr * exposure + bloom_tinted;
     vec3 srgb = agx_tonemap_srgb(hdr);
@@ -654,13 +654,14 @@ void main() {
     // Tutulan (alpha=10.0) veya bakılan (alpha=30.0) fiziksel bloğun yalnızca DIŞ SİLÜET konturu (iç karıncalanma 0!)
     // LINEAR örnekleyici yerine doğrudan tam piksel `texelFetch` kullanılır:
     // böylece hem FSR/su-altı altında iç yüzey sızıntısı olmaz hem de 30.0 değeri ara değerle 10.0 sanılmaz.
-    ivec2 sil_sz = textureSize(src_tex, 0);
-    ivec2 sil_max_p = sil_sz - ivec2(1);
-    ivec2 sil_p = clamp(ivec2(floor(base_uv * vec2(sil_sz))), ivec2(0), sil_max_p);
-    float a_center = texelFetch(src_tex, sil_p, 0).a;
     float sil_alpha = 0.0;
     vec3 sil_col = vec3(0.86, 0.98, 1.0);
-    if (a_center < 5.0) {
+    if (mod(floor(pc.dof.w * 0.25), 2.0) > 0.5) {
+        ivec2 sil_sz = textureSize(src_tex, 0);
+        ivec2 sil_max_p = sil_sz - ivec2(1);
+        ivec2 sil_p = clamp(ivec2(floor(base_uv * vec2(sil_sz))), ivec2(0), sil_max_p);
+        float a_center = texelFetch(src_tex, sil_p, 0).a;
+        if (a_center < 5.0) {
         const ivec2 SIL_OFFS[12] = ivec2[12](
             ivec2( 1,  0), ivec2(-1,  0), ivec2( 0,  1), ivec2( 0, -1),
             ivec2( 1,  1), ivec2(-1,  1), ivec2( 1, -1), ivec2(-1, -1),
@@ -693,6 +694,7 @@ void main() {
             float hov_pulse = 0.25 + 0.75 * pow(max(0.0, cos(pc.underwater.z * 3.6)), 6.0);
             sil_col = vec3(1.0, 0.86, 0.52);
             sil_alpha = 0.80 * w_hov * hov_pulse;
+        }
         }
     }
 

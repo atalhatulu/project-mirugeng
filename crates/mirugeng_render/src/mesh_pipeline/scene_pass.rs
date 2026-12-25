@@ -1002,7 +1002,14 @@ impl VoxelMeshPipeline {
                     self.debug_cfg.dof_focus_dist,
                     0.06,
                     (if dof_debug_vis { 1.0 } else { 0.0 })
-                        + (if self.debug_cfg.visual_style == 1 { 2.0 } else { 0.0 }),
+                        + (if self.debug_cfg.visual_style == 1 { 2.0 } else { 0.0 })
+                        + (if !self.held_chunk_keys.is_empty()
+                            || !self.hovered_chunk_keys.is_empty()
+                        {
+                            4.0
+                        } else {
+                            0.0
+                        }),
                 ],
             );
 

@@ -1800,12 +1800,24 @@ impl MirugengApp {
         let overlay_open = self.menu_open
             || self.worlds_panel_open
             || self.inventory.open
+            || self.world_map.open
             || self.chat.open
             || self.open_station.is_open()
             || self.chat.show_timer > 0.0;
 
         let t_hud = Instant::now();
-        if self.worlds_panel_open {
+        if self.world_map.open {
+            if self.world_map.is_3d_camera_active() {
+                self.refresh_world_map_panel();
+                self.hud_timer = Instant::now();
+            } else {
+                let map_ready = self.world_map.poll_worker();
+                if self.menu_dirty || map_ready || self.hud_timer.elapsed().as_secs_f32() >= 0.25 {
+                    self.refresh_world_map_panel();
+                    self.hud_timer = Instant::now();
+                }
+            }
+        } else if self.worlds_panel_open {
             if self.menu_dirty || self.hud_timer.elapsed().as_secs_f32() >= 0.25 {
                 self.refresh_worlds_panel();
                 self.hud_timer = Instant::now();
@@ -1846,9 +1858,27 @@ impl MirugengApp {
         }
         let hud_ms = t_hud.elapsed().as_secs_f32() * 1000.0;
 
+        // Explore tracking + optional MIRUGENG_START_MAP env hook for testing
+        if !self.world_map.open && self.total_frames % 15 == 0 {
+            self.world_map.mark_explored(self.player.feet_position_f32());
+        }
+        if self.total_frames == 25
+            && !self.world_map.open
+            && std::env::var("MIRUGENG_START_MAP").ok().as_deref() == Some("1")
+        {
+            self.world_map.open_auto(self.player.feet_position_f32(), false);
+            self.set_cursor_lock(false);
+        }
         let sun_dir = self.sun_direction();
-        let eye_f64 = self.player.eye_position_f64();
-        let eye = eye_f64.as_vec3();
+        let (eye_f64, eye) = if self.world_map.is_3d_camera_active() {
+            let (map_eye, _) =
+                self.world_map
+                    .camera_pose(self.player.feet_position_f32(), self.seed, dt);
+            (map_eye.as_dvec3(), map_eye)
+        } else {
+            let e = self.player.eye_position_f64();
+            (e, e.as_vec3())
+        };
         let light_vps = compute_csm_matrices(eye_f64, sun_dir);
         let elapsed = self.world_time;
         let _ = self.start_time;
@@ -2203,7 +2233,17 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         let ext = state.ctx.swapchain.extent;
         let aspect = ext.width as f32 / ext.height.max(1) as f32;
         let ground_y = mirugeng_voxel::sample_landscape_height_m(eye.x, eye.z, self.seed);
-        let (vp, inv_vp) = self.player.view_proj(aspect, ground_y);
+        let (vp, inv_vp) = if self.world_map.is_3d_camera_active() {
+            let (map_eye, map_pitch) =
+                self.world_map
+                    .camera_pose(self.player.feet_position_f32(), self.seed, 0.0);
+            let mvp = crate::world_map::WorldMapState::map_view_proj(aspect, map_pitch);
+            self.world_map.last_cam_pos = map_eye;
+            self.world_map.last_vp = mvp.0;
+            mvp
+        } else {
+            self.player.view_proj(aspect, ground_y)
+        };
         self.last_vp = vp;
         let (cull_vp, cull_cam) = self.frozen_cull_vp.unwrap_or((vp, eye_f64));
 
@@ -2754,6 +2794,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         let center_overlay_open = self.menu_open
             || self.worlds_panel_open
             || self.inventory.open
+            || self.world_map.open
             || self.open_station.is_open()
             || self.mode_wheel.open;
         let _ = state.pipeline.ensure_extent(&state.ctx);

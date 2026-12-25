@@ -15,6 +15,12 @@ pub const HUD_SURVIVAL_Y: usize = HUD_GAME_TOP_Y + 64;
 pub const HUD_MINIMAP_Y: usize = HUD_SURVIVAL_Y + 72;
 pub const HUD_TOTAL_HEIGHT: usize = HUD_MINIMAP_Y + 160;
 pub const HUD_BYTES: usize = HUD_WIDTH * HUD_TOTAL_HEIGHT;
+/// High-resolution 32-bit RGBA world map texture appended right after `HUD_BYTES` in the HUD SSBO.
+pub const WORLD_MAP_TEX_W: usize = 960;
+pub const WORLD_MAP_TEX_H: usize = 540;
+pub const WORLD_MAP_TEX_PIXELS: usize = WORLD_MAP_TEX_W * WORLD_MAP_TEX_H;
+pub const WORLD_MAP_TEX_BYTES: usize = WORLD_MAP_TEX_PIXELS * 4;
+pub const HUD_BUFFER_TOTAL_BYTES: usize = HUD_BYTES + WORLD_MAP_TEX_BYTES;
 
 pub const HUD_TRANSPARENT: u8 = 0;
 pub const HUD_BG: u8 = 1;

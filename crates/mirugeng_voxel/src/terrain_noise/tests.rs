@@ -187,3 +187,42 @@ fn test_sample_biome_at_matches_elevation_climate() {
         }
     });
 }
+
+#[test]
+fn test_swamp_and_canyon_features_exist_in_infinite_world() {
+    with_cfg(WorldGenConfig::default(), || {
+        let seed = 421337u64;
+        let mut swamp_pos = None;
+        let mut canyon_pos = None;
+        for iz in -80..=80 {
+            for ix in -80..=80 {
+                let wx = ix as f32 * 50.0;
+                let wz = iz as f32 * 50.0;
+                let h = sample_landscape_height_m(wx, wz, seed);
+                if swamp_pos.is_none() && h >= LANDSCAPE_WATER_Y_M - 1.5 && h <= LANDSCAPE_WATER_Y_M + 4.0 {
+                    if sample_biome_at(wx, wz, seed) == crate::biome_gen::BiomeId::Swamp {
+                        swamp_pos = Some((wx, wz, h));
+                    }
+                }
+                if canyon_pos.is_none() && h > LANDSCAPE_WATER_Y_M + 2.0 && h < LANDSCAPE_WATER_Y_M + 80.0 {
+                    let hx = sample_landscape_height_m(wx + 8.0, wz, seed);
+                    let hz = sample_landscape_height_m(wx, wz + 8.0, seed);
+                    let max_d = (hx - h).abs().max((hz - h).abs());
+                    if max_d > 14.0 {
+                        canyon_pos = Some((wx, wz, h, max_d));
+                    }
+                }
+                if swamp_pos.is_some() && canyon_pos.is_some() {
+                    break;
+                }
+            }
+            if swamp_pos.is_some() && canyon_pos.is_some() {
+                break;
+            }
+        }
+        println!("FOUND_SWAMP={swamp_pos:?}");
+        println!("FOUND_CANYON={canyon_pos:?}");
+        assert!(swamp_pos.is_some(), "Swamp coordinate should exist in +/-4km");
+        assert!(canyon_pos.is_some(), "Canyon/steep cliff coordinate should exist in +/-4km");
+    });
+}

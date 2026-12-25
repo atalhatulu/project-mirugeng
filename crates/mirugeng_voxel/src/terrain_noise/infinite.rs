@@ -257,6 +257,26 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             }
         }
     }
+    // 6. Bataklık sığ su birikintileri ve yosunlu tümsekler (sıcak-nemli düz alçak ovalar)
+    if land_mask > 0.22
+        && mtn_env < 0.14
+        && h > LANDSCAPE_WATER_Y_M - 1.0
+        && h < LANDSCAPE_WATER_Y_M + 9.5
+    {
+        let (temp_m, hum_m, _, _) =
+            crate::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
+        if hum_m > 0.62 && temp_m > 0.44 && temp_m < 0.72 {
+            let marsh_t = smoothstep_f32(0.62, 0.74, hum_m)
+                * smoothstep_f32(0.14, 0.04, mtn_env)
+                * smoothstep_f32(9.5, 4.5, h - LANDSCAPE_WATER_Y_M);
+            let pool_n = fbm2(wx * 0.028 + 3.1, wz * 0.028 - 6.4, seed ^ 0x5A49_1001, 2);
+            let marsh_h = LANDSCAPE_WATER_Y_M - 1.15 + pool_n * 2.85;
+            h = h * (1.0 - marsh_t * 0.85) + marsh_h * (marsh_t * 0.85);
+            if h <= LANDSCAPE_WATER_Y_M + 0.3 {
+                river_factor = river_factor.max(marsh_t * 0.5);
+            }
+        }
+    }
     h += sea_off;
 
     let knee_y = LANDSCAPE_WATER_Y_M + 245.0;

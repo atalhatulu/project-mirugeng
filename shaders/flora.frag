@@ -1,4 +1,7 @@
 #version 460
+#ifdef FLORA_OPAQUE_MAIN
+layout(early_fragment_tests) in;
+#endif
 
 layout(location = 0) in vec3 v_rel_pos;
 layout(location = 1) in vec3 v_world_pos;
@@ -171,12 +174,14 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
 }
 
 void main() {
+#ifndef FLORA_OPAQUE_MAIN
     if (scene.screen_hud_params.z < -0.5) {
         vec3 mp_n = scene.mirror_plane.xyz;
         if (dot(mp_n, mp_n) >= 0.25 && dot(v_rel_pos, normalize(mp_n)) < scene.mirror_plane.w - 0.04) {
             discard;
         }
     }
+#endif
     vec3 base_col = v_color;
     float dist_pre = length(v_rel_pos);
     float fol_soft = scene.foliage_params.x;
@@ -207,9 +212,11 @@ void main() {
             float d3 = length(vec2((uv.x - 0.50) * 1.30, (uv.y - 0.78) * 1.55));
             canopy = step(min(min(d0, d1), min(d2, d3)), 0.38 + edge_n);
         }
+#ifndef FLORA_OPAQUE_MAIN
         if (trunk < 0.5 && canopy < 0.5) {
             discard;
         }
+#endif
         if (trunk > 0.5 && canopy < 0.5) {
             float bark_ao = mix(0.72, 1.0, clamp(uv.y / 0.34, 0.0, 1.0));
             base_col = vec3(0.20, 0.13, 0.08) * bark_ao;
