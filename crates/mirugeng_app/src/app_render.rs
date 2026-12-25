@@ -402,6 +402,8 @@ impl MirugengApp {
                         for arrow_pos in self.projectiles.fire_arrow_light_positions() {
                             light_sources.push(arrow_pos);
                         }
+                        self.wildlife.ignore_player =
+                            self.game_mode == crate::chat::GameMode::Creative;
                         hostile_attacks = self.wildlife.update_with_threats(
                             dt,
                             player_pos_wl,
@@ -615,6 +617,74 @@ impl MirugengApp {
                     self.fire_crackle_cd = 0.6;
                 }
             }
+            // Kontrollü voxel ateş fiziği: kamp ateşi ve ateş okları ağaç/bitki tutuşturur,
+            // yağmurda söner, kül/kömür bırakır.
+            let mut burnt_colliders: Vec<[f32; 4]> = Vec::new();
+            {
+                let wind_v = Vec3::new(self.weather.wind.x, 0.0, self.weather.wind.y);
+                let campfire_pos_list: Vec<Vec3> = self
+                    .placed_torches
+                    .iter()
+                    .filter(|t| t.is_campfire)
+                    .map(|t| t.flame_pos)
+                    .collect();
+                for ap in self.projectiles.fire_arrow_light_positions() {
+                    self.fire_system.ignite_near(
+                        ap,
+                        crate::fire_system::FIRE_ARROW_IGNITE_RADIUS_M,
+                        ap,
+                        &self.flora_lists[..],
+                        2,
+                    );
+                }
+                let fire_out = self.fire_system.update(
+                    dt,
+                    self.weather.rain_intensity,
+                    &campfire_pos_list,
+                    &self.flora_lists[..],
+                );
+                for fx_pos in fire_out.fx_positions {
+                    if (fx_pos - eye_now).length_squared() <= 48.0 * 48.0 {
+                        self.debris.spawn_campfire_flame(fx_pos, wind_v);
+                        debris_dirty = true;
+                    }
+                }
+                if !fire_out.burnt_out.is_empty() {
+                    for ev in fire_out.burnt_out {
+                        let wp = Vec3::new(ev.pos_scale[0], ev.pos_scale[1], ev.pos_scale[2]);
+                        if let Some(list) = self.flora_lists.get_mut(ev.species) {
+                            if let Some(idx) = list.iter().position(|inst| {
+                                (inst.pos_scale[0] - ev.pos_scale[0]).abs() < 0.05
+                                    && (inst.pos_scale[1] - ev.pos_scale[1]).abs() < 0.05
+                                    && (inst.pos_scale[2] - ev.pos_scale[2]).abs() < 0.05
+                            }) {
+                                list.swap_remove(idx);
+                            }
+                        }
+                        self.flora_streamer.mark_removed(wp);
+                        burnt_colliders.push(ev.pos_scale);
+                        if let Some(st) = self.render.as_mut() {
+                            st.pipeline.remove_static_flora_instance(ev.species, ev.pos_scale);
+                        }
+                        self.debris.spawn_carve_debris(
+                            &[((wp + Vec3::Y * 0.6).into(), mirugeng_voxel::material::COAL_ORE)],
+                            wp,
+                        );
+                        if ev.is_tree {
+                            self.debris.spawn_item_drop_with_delay(
+                                wp + Vec3::Y * 0.5,
+                                Some(Vec3::new(0.0, 1.8, 0.0)),
+                                mirugeng_voxel::material::COAL_ORE,
+                                crate::catalog::ITEM_COAL,
+                                1,
+                                0.6,
+                            );
+                        }
+                        debris_dirty = true;
+                    }
+                    self.menu_dirty = true;
+                }
+            }
             // Mesafe-sönümlü koyun/inek ortam sesleri (4..9s) ve kurt hırıltısı (2.5..5s)
             if self.creatures_enabled {
                 let mut audio_rng = self
@@ -680,6 +750,9 @@ impl MirugengApp {
                 self.world.is_solid_at_f64(p) || flora_solid_ref.is_solid_point(p)
             }) {
                 debris_dirty = true;
+            }
+            for ps in burnt_colliders {
+                self.static_flora_colliders.remove_at(ps);
             }
             let picked_drops = self.debris.collect_nearby_drops(
                 self.player.feet_position_f32() + Vec3::new(0.0, 0.8, 0.0),
@@ -2340,6 +2413,26 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
             active_pl += 1;
         }
+        // Yanan ağaç/bitki odaklarının sıcak titreşimli nokta ışığı
+        for (fi, pos) in self.fire_system.light_positions(4).into_iter().enumerate() {
+            if (active_pl as usize) >= point_lights_pos_rad.len() {
+                break;
+            }
+            let rel = pos - eye;
+            if rel.length_squared() > 54.0 * 54.0 {
+                continue;
+            }
+            let flicker = 1.0
+                + 0.11 * (elapsed * 12.7 + fi as f32 * 1.9).sin()
+                + 0.06 * (elapsed * 19.3 + fi as f32 * 2.7).cos();
+            let slot = active_pl as usize;
+            let rad = 14.0;
+            point_lights_pos_rad[slot] = [rel.x, rel.y, rel.z, rad];
+            point_lights_col_int[slot] = [1.0, 0.48, 0.12, 3.10 * flicker];
+            point_lights_occ_a[slot] = [rad; 4];
+            point_lights_occ_b[slot] = [rad, rad, 0.0, 0.0];
+            active_pl += 1;
+        }
         // Ateş oklarının (ArrowKind::Fire) sıcak titreşimli nokta ışığı
         for (ai, pos) in self.projectiles.fire_arrow_light_positions().into_iter().enumerate() {
             if (active_pl as usize) >= point_lights_pos_rad.len() {
@@ -2422,7 +2515,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             shadow_params: [
                 52.0,
                 210.0,
-                if self.shadows_enabled && cam_depth < 26.0 {
+                if self.shadows_enabled && cam_depth < 26.0 && !(overhead_cover && cam_depth >= 10.0) {
                     self.mirror_bounces.clamp(1, 4) as f32
                 } else {
                     -(self.mirror_bounces.clamp(1, 4) as f32)
@@ -2598,7 +2691,10 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
 
         let prof = std::env::var("MIRUGENG_PROF").unwrap_or_default();
         let prof_has = |k: &str| prof.split(',').any(|x| x == k);
-        let eff_shadows = shadows_enabled && cam_depth < 26.0 && !prof_has("noshadow");
+        let eff_shadows = shadows_enabled
+            && cam_depth < 26.0
+            && !(overhead_cover && cam_depth >= 10.0)
+            && !prof_has("noshadow");
         let eff_clouds = cloud_mode;
         self.player.camera_feel_enabled = self.camera_feel_enabled;
         self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
@@ -2643,6 +2739,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             creatures_enabled: self.creatures_enabled && !prof_has("nocreatures"),
             water_enabled: self.water_enabled && !prof_has("nowater"),
             suppress_weather_particles: overhead_cover || cam_depth > 2.2 || cam_depth < -0.5,
+            deep_enclosed_cave,
             fsr_mode: if prof_has("fsr1") { 1 } else if prof_has("fsr2") { 2 } else if prof_has("fsr3") { 3 } else { self.fsr_mode },
             bloom_enabled: self.bloom_enabled && !prof_has("nobloom"),
             god_rays_enabled: self.god_rays_enabled && !prof_has("nogod"),

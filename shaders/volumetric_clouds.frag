@@ -515,11 +515,14 @@ void main() {
             }
         } else {
             if (!hit_lo) continue;
-            bool top_down = (cam_y > max_y) || (rd.y < -0.02);
-            float march_len = min(t1_lo - t0_lo, top_down ? 2600.0 : 2800.0);
+            float top_t = max(smoothstep(max_y - 35.0, max_y + 25.0, cam_y), smoothstep(0.04, -0.14, rd.y));
+            float inside_cloud_layer = smoothstep(min_y - 45.0, min_y + 15.0, cam_y)
+                * (1.0 - smoothstep(max_y - 15.0, max_y + 45.0, cam_y));
+            bool top_down = (top_t > 0.5);
+            float march_len = min(t1_lo - t0_lo, mix(2800.0, 2600.0, top_t));
             int max_steps = (mode >= 2) ? 42 : 24;
-            int steps = max(top_down ? 28 : 18, int(ceil(float(max_steps) * clamp(march_len / 1450.0, 0.58, 1.0))));
-            float base_dt = min(march_len / float(steps), top_down ? 64.0 : 120.0);
+            int steps = max(int(mix(18.0, 28.0, top_t)), int(ceil(float(max_steps) * clamp(march_len / 1450.0, 0.58, 1.0))));
+            float base_dt = min(march_len / float(steps), mix(120.0, 64.0, top_t));
             bool fine_det = (mode >= 2);
             float t_curr = t0_lo;
             float t_limit = min(t_scene, t0_lo + march_len);
@@ -559,15 +562,15 @@ void main() {
                         ? sample_cloud_density(pos + light_dir * 55.0, min_y, max_y, time, coverage, overcast, false)
                         : sample_cloud_occ(pos + light_dir * 140.0, min_y, max_y, time, coverage, overcast, false))
                     : occ_near;
-                float sun_occ = top_down
-                    ? (occ_near * 1.45 + occ_far * 1.95)
-                    : (occ_near * 1.10 + occ_far * 1.55);
+                float sun_occ = mix(occ_near * 1.10 + occ_far * 1.55, occ_near * 1.45 + occ_far * 1.95, top_t);
 
                 // Güneşe dönük lob yüzeyi + 3-oktavlı çoklu-saçılım + Beer-Powder kenar parıltısı
-                float sun_face = top_down
-                    ? clamp((dens - occ_near) * 3.4 + 0.30, 0.0, 1.0)
-                    : clamp((dens - occ_near) * 2.5 + 0.38, 0.0, 1.0);
-                float ext_scale = (top_down ? 2.55 : 2.15) + overcast * 0.50;
+                float sun_face = mix(
+                    clamp((dens - occ_near) * 2.5 + 0.38, 0.0, 1.0),
+                    clamp((dens - occ_near) * 3.4 + 0.30, 0.0, 1.0),
+                    top_t
+                );
+                float ext_scale = mix(2.15, 2.55, top_t) + overcast * 0.50;
                 float beer0 = exp(-sun_occ * ext_scale);
                 float beer1 = exp(-sun_occ * ext_scale * 0.42);
                 float beer2 = exp(-sun_occ * ext_scale * 0.16);
@@ -577,16 +580,18 @@ void main() {
                 float e0 = beer0 * (0.45 + 3.10 * phase_ms0) * powder * mix(0.62, 1.28, sun_face);
                 float e1 = beer1 * (0.55 + 1.85 * phase_ms1) * 0.62;
                 float e2 = beer2 * (0.65 + 1.20 * phase_ms2) * 0.34;
-                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2)) * (top_down ? 1.28 : 1.0);
+                vec3 direct = sun_warm * (vec3(e0) + ms_tint * (e1 + e2)) * mix(1.0, 1.28, top_t);
 
                 float h_frac = clamp((pos.y - min_y) / max(max_y - min_y, 1.0), 0.0, 1.0);
                 float light_energy = clamp(beer0 * 0.65 + beer1 * 0.35, 0.0, 1.0);
                 vec3 valley_col = mix(shadow_cool * 0.40, shadow_cool * 0.66, smoothstep(0.0, 0.45, h_frac));
                 vec3 anvil_base = mix(shadow_cool * 0.28, shadow_cool * 0.44, h_frac);
-                vec3 sky_lit = top_down
-                    ? mix(shadow_cool * 0.64, sky_top * 1.18, pow(h_frac, 0.50))
-                    : mix(shadow_cool * 0.66, sky_top * 1.04, pow(h_frac, 0.62));
-                float amb_lit = mix(top_down ? 0.18 : 0.32, 1.0, light_energy);
+                vec3 sky_lit = mix(
+                    mix(shadow_cool * 0.66, sky_top * 1.04, pow(h_frac, 0.62)),
+                    mix(shadow_cool * 0.64, sky_top * 1.18, pow(h_frac, 0.50)),
+                    top_t
+                );
+                float amb_lit = mix(mix(0.32, 0.18, top_t), 1.0, light_energy);
                 vec3 amb = mix(mix(valley_col, anvil_base, overcast), sky_lit, amb_lit * pow(h_frac, 0.48));
                 // Gün doğumu/batımında bulut alt yüzeylerinde sıcak şeftali sekme parıltısı
                 amb += sun_warm * (0.065 * sunset_t * (1.0 - h_frac) * (0.4 + 0.6 * beer2));
@@ -601,10 +606,15 @@ void main() {
                 float near_fade = smoothstep(3.0, 18.0, t);
                 // Dağ sırtlarına değen bulut denizinde keskin kesişim çizgisini önleyen yumuşak temas geçişi
                 float contact_fade = smoothstep(0.0, 24.0, t_scene - t);
-                float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t))
-                    * (top_down ? smoothstep(0.002, 0.026, abs(rd.y)) : smoothstep(0.012, 0.090, abs(rd.y)));
-                float ext_mul = top_down ? 0.175 : 0.024;
-                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, top_down ? 2.25 : 1.45);
+                float hor_ang_fade = mix(
+                    smoothstep(0.010, 0.085, abs(rd.y)),
+                    smoothstep(0.002, 0.026, abs(rd.y)),
+                    top_t
+                );
+                hor_ang_fade = mix(hor_ang_fade, 1.0, inside_cloud_layer);
+                float far_fade = (1.0 - smoothstep(9500.0, 19000.0, t)) * hor_ang_fade;
+                float ext_mul = mix(0.036, 0.145, top_t);
+                float step_ext = min(dens * near_fade * contact_fade * far_fade * dt * ext_mul, mix(1.45, 2.25, top_t));
                 float step_trans = exp(-step_ext);
                 accum_light += transmittance * scatter * (1.0 - step_trans);
                 transmittance *= step_trans;

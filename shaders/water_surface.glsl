@@ -238,7 +238,9 @@
 
     #if WATER_PASS == 1
                 // 1) Düzlemsel Y = SEA_LEVEL_Y su yansıması (zoom ve aşağı bakışta bile ekran dışındaki tüm ağaç/dağları yansıtır!)
-                if (cam_pos.y > SEA_LEVEL_Y + 0.02 && planar_plane_w > 0.01) {
+                // 240 m üstünde planar pass kapatıldığı için donmuş/hayalet izi önlemek adına 195..232 m arasında yumuşakça sıfırlanır.
+                float planar_alt_fade = 1.0 - smoothstep(195.0, 232.0, cam_pos.y);
+                if (cam_pos.y > SEA_LEVEL_Y + 0.02 && planar_plane_w > 0.01 && planar_alt_fade > 0.001) {
                     float refl_perturb = 0.016 * dist_norm_damp / (1.0 + dist * 0.015);
                     vec2 p_uv = clamp(
                         (gl_FragCoord.xy / max(vec2(textureSize(depth_tex, 0)), vec2(1.0))) + wn.xz * refl_perturb,
@@ -246,7 +248,7 @@
                         vec2(0.998)
                     );
                     vec4 pr = texture(planar_refl_tex, p_uv);
-                    refl_col = mix(refl_col, pr.rgb, clamp(pr.a, 0.0, 1.0) * planar_plane_w * 0.96);
+                    refl_col = mix(refl_col, pr.rgb, clamp(pr.a, 0.0, 1.0) * planar_plane_w * planar_alt_fade * 0.96);
                 }
                 // 2) Yüksek dağ gölleri (Y != 64 m) için hafif ekran-uzayı su yansıması (SSR) yedeği (5 adım + 2 ikili arama)
                 if (planar_plane_w < 0.5 && cam_pos.y > v_world_pos.y - 0.1 && dist < 160.0 && refl_curve > 0.08) {
@@ -358,26 +360,27 @@
 
                 // Fiziksel Beer-Lambert soğurma: berrak soğuk dağ sığlığı -> derin Kuzey fiyort mavisi -> koyu arduvaz derinlik
                 float eff_ray_depth = max(ray_depth, vert_depth * 0.85);
-                vec3 beer_k = mix(vec3(0.42, 0.19, 0.14), vec3(2.40, 0.72, 0.45), high_swe_t);
+                vec3 beer_k_sea = mix(vec3(0.42, 0.19, 0.14), vec3(0.30, 0.12, 0.08), style_t);
+                vec3 beer_k = mix(beer_k_sea, vec3(2.40, 0.72, 0.45), high_swe_t);
                 vec3 beer_t = exp(-eff_ray_depth * beer_k);
                 float mid_weight = exp(-vert_depth * 0.085);
                 float shallow_weight = clamp(max(shallow_band, river_t * 0.45), 0.0, 1.0);
 
                 vec3 sea_shallow_col = mix(
-                    mix(vec3(0.008, 0.028, 0.042), vec3(0.038, 0.165, 0.215), day_t),
-                    mix(vec3(0.014, 0.062, 0.092), vec3(0.115, 0.540, 0.600), day_t),
+                    mix(vec3(0.008, 0.028, 0.046), vec3(0.045, 0.220, 0.295), day_t),
+                    mix(vec3(0.014, 0.068, 0.115), vec3(0.085, 0.590, 0.740), day_t),
                     style_t
                 );
                 vec3 swe_shallow_col = mix(vec3(0.010, 0.040, 0.062), vec3(0.055, 0.340, 0.420), day_t);
                 vec3 shallow_col = mix(sea_shallow_col, swe_shallow_col, high_swe_t);
                 vec3 mid_col = mix(
-                    mix(vec3(0.004, 0.016, 0.032), vec3(0.012, 0.082, 0.145), day_t),
-                    mix(vec3(0.008, 0.038, 0.110), vec3(0.065, 0.285, 0.720), day_t),
+                    mix(vec3(0.004, 0.018, 0.038), vec3(0.018, 0.125, 0.245), day_t),
+                    mix(vec3(0.008, 0.042, 0.125), vec3(0.045, 0.365, 0.860), day_t),
                     style_t
                 );
                 vec3 deep_col = mix(
-                    mix(vec3(0.002, 0.008, 0.020), vec3(0.004, 0.022, 0.058), day_t),
-                    mix(vec3(0.004, 0.018, 0.072), vec3(0.024, 0.095, 0.420), day_t),
+                    mix(vec3(0.002, 0.008, 0.024), vec3(0.008, 0.045, 0.115), day_t),
+                    mix(vec3(0.004, 0.020, 0.082), vec3(0.022, 0.165, 0.560), day_t),
                     style_t
                 );
                 vec3 water_col = mix(deep_col, mid_col, clamp(mid_weight + shoal_macro * 0.14, 0.0, 1.0));
@@ -393,7 +396,11 @@
                 float sss_back = pow(max(dot(-view_dir, light_dir), 0.0), 3.2);
                 float sss_graz = pow(1.0 - ndotv, 2.2);
                 float sss_amt = (sss_back * 0.72 + sss_graz * 0.28) * wave_crest_h * shadow * active_int;
-                vec3 water_sss = mix(vec3(0.012, 0.09, 0.12), vec3(0.045, 0.28, 0.34), day_t) * sss_amt * (0.38 + 0.28 * shallow_weight);
+                vec3 water_sss = mix(
+                    vec3(0.012, 0.09, 0.12),
+                    mix(vec3(0.045, 0.28, 0.34), vec3(0.075, 0.44, 0.56), style_t),
+                    day_t
+                ) * sss_amt * (0.38 + 0.28 * shallow_weight);
                 water_body += water_sss;
 
                 // Kırılmış su altı görüntüsü ile su gövdesinin sade, berrak Beer-Lambert birleşimi
@@ -436,7 +443,11 @@
                     float up_cos = max(dot(-wn, view_dir), 0.0);
                     float snell_win = smoothstep(0.24, 0.70, up_cos);
                     float uw_wave_glint = pow(clamp(1.0 - abs((w1 * 26.0 + w2 * 34.0)), 0.0, 1.0), 2.4);
-                    vec3 tir_col = mix(vec3(0.004, 0.022, 0.034), vec3(0.014, 0.165, 0.205), day_t);
+                    vec3 tir_col = mix(
+                        vec3(0.004, 0.022, 0.038),
+                        mix(vec3(0.014, 0.165, 0.205), vec3(0.028, 0.265, 0.440), style_t),
+                        day_t
+                    );
                     tir_col += mix(vec3(0.004, 0.02, 0.03), vec3(0.04, 0.24, 0.28), day_t) * uw_wave_glint * 0.45;
                     vec3 sky_up = sky_gradient(-view_dir + wn * 0.22, light_dir) * mix(0.60, 1.08, day_t) * vec3(0.76, 1.02, 1.05);
                     sky_up += mix(vec3(0.02, 0.06, 0.08), vec3(0.22, 0.52, 0.56), day_t) * uw_wave_glint * snell_win * 0.55;

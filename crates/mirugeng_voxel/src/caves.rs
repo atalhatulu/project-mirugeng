@@ -231,7 +231,7 @@ pub fn column_is_cave_entrance(
     local_water_y: f32,
     seed: u64,
 ) -> bool {
-    surf_h > local_water_y + 4.5 && vnoise2(wx * 0.0085, wz * 0.0085, seed ^ 0xCA7E_0001) > 0.64
+    surf_h > local_water_y + 4.5 && vnoise2(wx * 0.0085, wz * 0.0085, seed ^ 0xCA7E_0001) > 0.68
 }
 
 /// Önceden hesaplanmış `in_entrance_zone` ile hızlı 3B tünel/salon mağara sorgusu.
@@ -259,8 +259,10 @@ pub fn is_cave_air_with_entrance(
         return false;
     }
 
-    // 4. Kıvrımlı tünel (spaghetti) mağara ağı — eşik önce hesaplanır, n2 yalnızca gerekirse örneklenir.
-    let base_thresh = if in_entrance_zone || wy < -30.0 {
+    // 4. Değişken genişlikli, katmanlı/teraslı tünel (spaghetti) ağı (MC 1.18 + Terraria hissi).
+    let base_thresh = if in_entrance_zone && depth < 14.0 {
+        0.015
+    } else if wy < -30.0 {
         0.032
     } else {
         0.024
@@ -271,35 +273,82 @@ pub fn is_cave_air_with_entrance(
         smoothstep(3.5, 11.5, depth)
     };
     let floor_fade = smoothstep(MANTLE_CRUST_TOP_Y_M + 2.5, MANTLE_CRUST_TOP_Y_M + 10.0, wy);
-    let thresh = base_thresh * surface_fade * floor_fade;
-    if thresh > 0.0 {
+    let base_tf = base_thresh * surface_fade * floor_fade;
+    if base_tf > 0.0 {
         let n1 = vnoise3(wx * 0.022, wy * 0.028, wz * 0.022, seed ^ 0x59A6_1101);
         let n1_sq = n1 * n1;
-        if n1_sq < thresh {
-            let n2 = vnoise3(
-                wx * 0.022 + 37.3,
-                wy * 0.028 - 19.1,
-                wz * 0.022 + 53.7,
-                seed ^ 0x59A6_2202,
-            );
-            if n1_sq + n2 * n2 < thresh {
+        // Sıkı üst sınır: 0.048 (sqrt(0.048) ≈ 0.2191 -> box_has_no_caves ile tam uyumlu).
+        if n1_sq < 0.048 {
+            let swell = 0.62 + 0.72 * vnoise2(wx * 0.011 + 5.1, wz * 0.011 - 3.7, seed ^ 0x59A6_5505);
+            let strata = (wy * 0.42
+                + vnoise2(wx * 0.045, wz * 0.045, seed ^ 0x59A6_7707) * 2.5)
+                .sin()
+                * 0.0045;
+            let eff_thresh = (base_tf * swell + strata).clamp(0.0, 0.048);
+            if n1_sq < eff_thresh {
+                let n2 = vnoise3(
+                    wx * 0.022 + 37.3,
+                    wy * 0.028 - 19.1,
+                    wz * 0.022 + 53.7,
+                    seed ^ 0x59A6_2202,
+                );
+                if n1_sq + n2 * n2 < eff_thresh {
+                    return true;
+                }
+            }
+        }
+    }
+
+    // 4.5 Dikey yeraltı yarıkları / kanyon çatlakları (-10 .. -98 m, nadiren bölgelerde).
+    if wy < -10.0 && wy > -98.0 && depth > 10.0 {
+        let f_reg = vnoise2(wx * 0.0042 - 11.3, wz * 0.0042 + 7.9, seed ^ 0xF155_1001);
+        if f_reg > 0.58 {
+            let reg_fade = smoothstep(0.58, 0.74, f_reg);
+            let v_fade = smoothstep(-10.0, -24.0, wy) * smoothstep(-98.0, -82.0, wy);
+            let f_val = vnoise3(wx * 0.015, wy * 0.0045, wz * 0.015, seed ^ 0xF155_2002).abs();
+            let zigzag = (wy * 0.35).sin() * 0.008;
+            let f_thresh = (0.052 + zigzag) * v_fade * reg_fade;
+            if f_val < f_thresh {
                 return true;
             }
         }
     }
 
-    // 5. Geniş derin mağara salonları (cheese caverns) — erken sönümleme ve detay atlama.
-    if wy < -18.0 && depth > 12.0 {
-        let top_fade = 1.0 - smoothstep(-32.0, -18.0, wy);
+    // 5. Sütunlu, teraslı tabanlı geniş mağara salonları (cheese caverns).
+    if wy < -16.0 && depth > 12.0 {
+        let top_fade = 1.0 - smoothstep(-30.0, -16.0, wy);
         let bot_fade = smoothstep(MANTLE_CRUST_TOP_Y_M + 4.0, MANTLE_CRUST_TOP_Y_M + 18.0, wy);
         let fade = top_fade * bot_fade;
-        if fade > 0.56 {
+        if fade > 0.52 {
             let ch = vnoise3(wx * 0.011, wy * 0.016, wz * 0.011, seed ^ 0xC4E5_3303);
-            if (ch + 0.14) * fade > 0.64 {
+            if (ch + 0.205) * fade > 0.62 {
                 let detail =
-                    vnoise3(wx * 0.035, wy * 0.040, wz * 0.035, seed ^ 0xC4E5_4404) * 0.14;
-                if (ch + detail) * fade > 0.64 {
-                    return true;
+                    vnoise3(wx * 0.035, wy * 0.040, wz * 0.035, seed ^ 0xC4E5_4404) * 0.16;
+                let ledge = (wy * 0.32
+                    + vnoise2(wx * 0.025, wz * 0.025, seed ^ 0xC4E5_6606) * 2.0)
+                    .sin()
+                    * 0.045;
+                // Her ~20 m derinlikte düz, yürünebilir kaya taban rafları.
+                let floor_band = ((wy / 20.0).fract() + 1.0).fract();
+                let floor_cut = if floor_band < 0.16 {
+                    0.18 * (1.0 - floor_band / 0.16)
+                } else {
+                    0.0
+                };
+                if (ch + detail + ledge - floor_cut) * fade > 0.62 {
+                    // Doğal taşıyıcı kaya sütunları (boş küre hissini kırar).
+                    let px = wx + (vnoise2(wx * 0.02, wz * 0.02, seed ^ 0x911A_0001) - 0.5) * 6.0;
+                    let pz = wz
+                        + (vnoise2(wx * 0.02 + 13.0, wz * 0.02 - 9.0, seed ^ 0x911A_0002) - 0.5)
+                            * 6.0;
+                    let pillar_n = vnoise2(
+                        px * 0.048 + wy * 0.008,
+                        pz * 0.048 - wy * 0.008,
+                        seed ^ 0x911A_5501,
+                    );
+                    if pillar_n <= 0.76 {
+                        return true;
+                    }
                 }
             }
         }
@@ -308,7 +357,7 @@ pub fn is_cave_air_with_entrance(
     false
 }
 
-/// 3B tünel (spaghetti) + derin salon (cheese) mağara boşluğu sorgusu.
+/// 3B tünel (spaghetti) + dikey yarık + sütunlu salon (cheese) mağara boşluğu sorgusu.
 #[inline]
 pub fn is_cave_air(
     wx: f32,
@@ -324,8 +373,9 @@ pub fn is_cave_air(
 
 #[inline]
 fn box_has_no_caves(cx: f32, cy: f32, cz: f32, half: f32, seed: u64) -> bool {
+    // 1. Tünel (spaghetti) üst sınırı: sqrt(0.048) ≈ 0.2191
     let dn = 3.0 * (0.022 + 0.028 + 0.022) * half;
-    let tunnel_margin = 0.17888544 + dn; // sqrt(0.032) + dn
+    let tunnel_margin = 0.220 + dn;
     let n1 = vnoise3(cx * 0.022, cy * 0.028, cz * 0.022, seed ^ 0x59A6_1101);
     let tunnel_clear = if n1.abs() > tunnel_margin {
         true
@@ -342,12 +392,25 @@ fn box_has_no_caves(cx: f32, cy: f32, cz: f32, half: f32, seed: u64) -> bool {
     if !tunnel_clear {
         return false;
     }
-    if cy - half >= -18.0 {
+    // 2. Dikey yarık (fissure) üst sınırı
+    if cy - half < -10.0 && cy + half > -98.0 {
+        let df_reg = 2.0 * (0.0042 + 0.0042) * half;
+        let f_reg = vnoise2(cx * 0.0042 - 11.3, cz * 0.0042 + 7.9, seed ^ 0xF155_1001);
+        if f_reg + df_reg > 0.58 {
+            let df = 3.0 * (0.015 + 0.0045 + 0.015) * half;
+            let f_val = vnoise3(cx * 0.015, cy * 0.0045, cz * 0.015, seed ^ 0xF155_2002).abs();
+            if f_val <= 0.062 + df {
+                return false;
+            }
+        }
+    }
+    // 3. Geniş salon (cheese) üst sınırı
+    if cy - half >= -16.0 {
         return true;
     }
     let dch = 3.0 * (0.011 + 0.016 + 0.011) * half;
     let ch = vnoise3(cx * 0.011, cy * 0.016, cz * 0.011, seed ^ 0xC4E5_3303);
-    (ch + dch + 0.14) <= 0.64
+    (ch + dch + 0.205) <= 0.62
 }
 
 /// Konservatif Lipschitz mağarasız chunk testi (yalnızca LOD 0..=2).
@@ -437,87 +500,171 @@ pub fn sample_cave_interior_voxel(
         return material::AIR;
     }
 
-    // A. Derin yeraltı su birikintileri / gölleri (-56 .. -46 m)
-    if wy <= -46.0
+    // A. Çok katmanlı doğal yeraltı su birikintileri / gölleri (-56..-46 m ve seyrek -24..-20 m)
+    if (wy <= -46.0
         && wy >= -56.0
-        && vnoise2(wx * 0.009, wz * 0.009, seed ^ 0xA001_F001) > 0.58
+        && vnoise2(wx * 0.009, wz * 0.009, seed ^ 0xA001_F001) > 0.58)
+        || (wy <= -20.0
+            && wy >= -24.0
+            && vnoise2(wx * 0.011 + 14.2, wz * 0.011 - 9.7, seed ^ 0xA001_F002) > 0.68)
     {
         return material::WATER;
     }
 
     let biome = sample_cave_biome(wx, wy, wz, seed);
 
-    // B. Sarkıt ve dikitler (`Dripstone` & `CrystalGrotto`)
+    // B. Bölgesel odaklara toplanmış sarkıt/dikit (`Dripstone`) ve kristal sütunları (`CrystalGrotto`)
     if matches!(biome, CaveBiome::Dripstone | CaveBiome::CrystalGrotto) {
-        let gx = (wx * 0.5).floor() as i32;
-        let gz = (wz * 0.5).floor() as i32;
-        let h_col = hash2_unit(gx, gz, seed ^ 0x5A1A_C717);
-        if h_col > 0.68 {
-            let jx = (hash2_unit(gx, gz, seed ^ 0x1111_2222) - 0.5) * 0.9;
-            let jz = (hash2_unit(gx, gz, seed ^ 0x3333_4444) - 0.5) * 0.9;
-            let cx = (gx as f32 + 0.5) * 2.0 + jx;
-            let cz = (gz as f32 + 0.5) * 2.0 + jz;
-            let dist_xz = ((wx - cx) * (wx - cx) + (wz - cz) * (wz - cz)).sqrt();
-            if dist_xz <= 0.45 {
-                // Tavandan sarkan sarkıt
-                let max_len_top = 1.4 + (h_col - 0.68) * 5.0;
-                for step in 1..=6 {
-                    let d_ceil = step as f32 * 0.5;
-                    if d_ceil > max_len_top {
-                        break;
-                    }
-                    if !is_cave_air(wx, wy + d_ceil, wz, surf_h, local_water_y, seed) {
-                        let t = 1.0 - (d_ceil / max_len_top);
-                        let rad = 0.08 + 0.34 * t * t;
-                        if dist_xz <= rad {
-                            return if biome == CaveBiome::CrystalGrotto && t < 0.45 {
-                                material::CRYSTAL_ORE
-                            } else {
-                                material::DRIPSTONE
-                            };
+        let in_pocket = if biome == CaveBiome::CrystalGrotto {
+            vnoise2(wx * 0.028 - 4.1, wz * 0.028 + 9.3, seed ^ 0xC115_C001) > 0.54
+        } else {
+            vnoise2(wx * 0.032, wz * 0.032, seed ^ 0x5A1A_C001) > 0.56
+        };
+        if in_pocket {
+            let gx = (wx * 0.5).floor() as i32;
+            let gz = (wz * 0.5).floor() as i32;
+            let h_col = hash2_unit(gx, gz, seed ^ 0x5A1A_C717);
+            if h_col > 0.64 {
+                let is_crystal = biome == CaveBiome::CrystalGrotto;
+                let jx = (hash2_unit(gx, gz, seed ^ 0x1111_2222) - 0.5) * 0.9;
+                let jz = (hash2_unit(gx, gz, seed ^ 0x3333_4444) - 0.5) * 0.9;
+                let cx = (gx as f32 + 0.5) * 2.0 + jx;
+                let cz = (gz as f32 + 0.5) * 2.0 + jz;
+                let dist_xz = ((wx - cx) * (wx - cx) + (wz - cz) * (wz - cz)).sqrt();
+                let max_rad = if is_crystal { 0.52 } else { 0.45 };
+                if dist_xz <= max_rad {
+                    // Tavandan sarkan sarkıt / kristal
+                    let max_len_top = if is_crystal {
+                        1.6 + (h_col - 0.64) * 3.4
+                    } else {
+                        1.4 + (h_col - 0.64) * 4.6
+                    };
+                    for step in 1..=6 {
+                        let d_ceil = step as f32 * 0.5;
+                        if d_ceil > max_len_top {
+                            break;
                         }
-                        break;
-                    }
-                }
-                // Tabandan yükselen dikit
-                let max_len_bot = 1.1 + (h_col - 0.68) * 4.2;
-                for step in 1..=5 {
-                    let d_floor = step as f32 * 0.5;
-                    if d_floor > max_len_bot {
-                        break;
-                    }
-                    if !is_cave_air(wx, wy - d_floor, wz, surf_h, local_water_y, seed) {
-                        let t = 1.0 - (d_floor / max_len_bot);
-                        let rad = 0.09 + 0.36 * t * t;
-                        if dist_xz <= rad {
-                            return if biome == CaveBiome::CrystalGrotto && t < 0.40 {
-                                material::CRYSTAL_ORE
+                        if !is_cave_air(wx, wy + d_ceil, wz, surf_h, local_water_y, seed) {
+                            let t = 1.0 - (d_ceil / max_len_top);
+                            let rad = if is_crystal {
+                                0.12 + 0.40 * t * t
                             } else {
-                                material::DRIPSTONE
+                                0.08 + 0.34 * t * t
                             };
+                            if dist_xz <= rad {
+                                return if is_crystal {
+                                    if t < 0.45 {
+                                        material::CRYSTAL_ORE
+                                    } else {
+                                        material::CRYSTAL
+                                    }
+                                } else {
+                                    material::DRIPSTONE
+                                };
+                            }
+                            break;
                         }
-                        break;
+                    }
+                    // Tabandan yükselen dikit / kristal
+                    let max_len_bot = if is_crystal {
+                        1.4 + (h_col - 0.64) * 3.2
+                    } else {
+                        1.1 + (h_col - 0.64) * 4.0
+                    };
+                    for step in 1..=6 {
+                        let d_floor = step as f32 * 0.5;
+                        if d_floor > max_len_bot {
+                            break;
+                        }
+                        if !is_cave_air(wx, wy - d_floor, wz, surf_h, local_water_y, seed) {
+                            let t = 1.0 - (d_floor / max_len_bot);
+                            let rad = if is_crystal {
+                                0.12 + 0.40 * t * t
+                            } else {
+                                0.09 + 0.36 * t * t
+                            };
+                            if dist_xz <= rad {
+                                return if is_crystal {
+                                    if t < 0.45 {
+                                        material::CRYSTAL_ORE
+                                    } else {
+                                        material::CRYSTAL
+                                    }
+                                } else {
+                                    material::DRIPSTONE
+                                };
+                            }
+                            break;
+                        }
                     }
                 }
             }
         }
     }
 
-    // C. Biyolüminesans mağara mantarı ve sarkık yosun (`LushGlow`)
+    // C. Doğal odaklara toplanmış şapkalı parlayan mantarlar ve sarkan yosun perdeleri (`LushGlow`)
     if biome == CaveBiome::LushGlow {
-        if !is_cave_air(wx, wy - 0.45, wz, surf_h, local_water_y, seed)
-            && vnoise2(wx * 0.55, wz * 0.55, seed ^ 0x6100_4054) > 0.78
-        {
-            return material::GLOW_MUSHROOM;
+        // C1. Gövdeli + şapkalı parlayan mantar koruları (~%20-25 cepler)
+        let grove_n = vnoise2(wx * 0.030 + 7.2, wz * 0.030 - 3.9, seed ^ 0x6100_C001);
+        if grove_n > 0.54 {
+            let gx = (wx * 0.4).floor() as i32;
+            let gz = (wz * 0.4).floor() as i32;
+            let h_col = hash2_unit(gx, gz, seed ^ 0x6100_4054);
+            if h_col > 0.62 {
+                let jx = (hash2_unit(gx, gz, seed ^ 0x6100_1111) - 0.5) * 1.1;
+                let jz = (hash2_unit(gx, gz, seed ^ 0x6100_2222) - 0.5) * 1.1;
+                let cx = (gx as f32 + 0.5) * 2.5 + jx;
+                let cz = (gz as f32 + 0.5) * 2.5 + jz;
+                let dist_xz = ((wx - cx) * (wx - cx) + (wz - cz) * (wz - cz)).sqrt();
+                let mh = 0.65 + (h_col - 0.62) * 2.2;
+                let cap_r = 0.34 + (h_col - 0.62) * 0.85;
+                if dist_xz <= cap_r {
+                    for step in 1..=6 {
+                        let d_floor = step as f32 * 0.25;
+                        if d_floor > mh {
+                            break;
+                        }
+                        if !is_cave_air(wx, wy - d_floor, wz, surf_h, local_water_y, seed) {
+                            if d_floor < mh - 0.28 {
+                                if dist_xz <= 0.14 {
+                                    return material::WOOD;
+                                }
+                            } else {
+                                return material::GLOW_MUSHROOM;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
         }
-        if !is_cave_air(wx, wy + 0.45, wz, surf_h, local_water_y, seed)
-            && vnoise2(wx * 0.45 + 11.1, wz * 0.45 - 7.3, seed ^ 0x6100_CE11) > 0.76
-        {
-            return if vnoise2(wx * 1.1, wz * 1.1, seed ^ 0x6100_9900) > 0.65 {
-                material::GLOW_MUSHROOM
-            } else {
-                material::MOSS_TURF
-            };
+        // C2. Seyrek tavan yosun/sarmaşık perdeleri
+        let vine_pocket = vnoise2(wx * 0.038 - 8.1, wz * 0.038 + 5.4, seed ^ 0x6100_C002);
+        if vine_pocket > 0.60 {
+            let vx = (wx / 1.5).floor() as i32;
+            let vz = (wz / 1.5).floor() as i32;
+            let h_v = hash2_unit(vx, vz, seed ^ 0x6100_CE11);
+            if h_v > 0.70 {
+                let cx = (vx as f32 + 0.5) * 1.5;
+                let cz = (vz as f32 + 0.5) * 1.5;
+                let dist_xz = ((wx - cx) * (wx - cx) + (wz - cz) * (wz - cz)).sqrt();
+                if dist_xz <= 0.14 {
+                    let max_v = 1.2 + (h_v - 0.70) * 7.5;
+                    for step in 1..=7 {
+                        let d_ceil = step as f32 * 0.5;
+                        if d_ceil > max_v {
+                            break;
+                        }
+                        if !is_cave_air(wx, wy + d_ceil, wz, surf_h, local_water_y, seed) {
+                            return if d_ceil > max_v - 0.30 && h_v > 0.88 {
+                                material::GLOW_MUSHROOM
+                            } else {
+                                material::MOSS_TURF
+                            };
+                        }
+                    }
+                }
+            }
         }
     }
 

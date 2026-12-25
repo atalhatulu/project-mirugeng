@@ -200,12 +200,21 @@ pub(super) fn is_parent_covered_fast(
     covered: &HashSet<ChunkKey>,
     col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
     sky_col_bounds: &HashMap<(u8, i32, i32), (i32, i32)>,
+    col_clip_mask: &HashMap<(u8, i32, i32), u8>,
     key: ChunkKey,
 ) -> bool {
     let (lod, cx, cy, cz) = key;
     if lod == 0 {
         return false;
     }
+    let parent_in_ground = col_bounds
+        .get(&(lod, cx, cz))
+        .is_some_and(|&(pmin, pmax)| cy >= pmin && cy <= pmax);
+    let parent_in_sky = sky_col_bounds
+        .get(&(lod, cx, cz))
+        .is_some_and(|&(smin, smax)| cy >= smin && cy <= smax);
+    let mut any_ground_checked = false;
+    let mut any_sky_checked = false;
     let child_lod = lod - 1;
     for dz in 0..2 {
         let chz = cz * 2 + dz;
@@ -216,10 +225,33 @@ pub(super) fn is_parent_covered_fast(
             if ground_b.is_none() && sky_b.is_none() {
                 return false;
             }
+            if parent_in_ground && ground_b.is_none() {
+                return false;
+            }
+            let clip = col_clip_mask
+                .get(&(child_lod, chx, chz))
+                .copied()
+                .unwrap_or(0);
             for dy in 0..2 {
                 let chy = cy * 2 + dy;
+                if lod <= 3 && parent_in_ground {
+                    if let Some((c_min, c_max)) = ground_b {
+                        if (clip & 1) != 0 && chy < c_min {
+                            return false;
+                        }
+                        if (clip & 2) != 0 && chy > c_max {
+                            return false;
+                        }
+                    }
+                }
                 let in_ground = ground_b.is_some_and(|(c_min, c_max)| chy >= c_min && chy <= c_max);
                 let in_sky = sky_b.is_some_and(|(s_min, s_max)| chy >= s_min && chy <= s_max);
+                if in_ground {
+                    any_ground_checked = true;
+                }
+                if in_sky {
+                    any_sky_checked = true;
+                }
                 if in_ground || in_sky {
                     let child_key = (child_lod, chx, chy, chz);
                     if !loaded.contains(&child_key) && !covered.contains(&child_key) {
@@ -228,6 +260,12 @@ pub(super) fn is_parent_covered_fast(
                 }
             }
         }
+    }
+    if parent_in_ground && !any_ground_checked {
+        return false;
+    }
+    if parent_in_sky && !any_sky_checked {
+        return false;
     }
     true
 }
@@ -282,15 +320,18 @@ pub(super) fn is_parent_covered(
 pub(super) fn has_visible_ancestor(
     loaded: &HashSet<ChunkKey>,
     hidden: &HashSet<ChunkKey>,
+    empty_cache: &HashSet<ChunkKey>,
+    max_anc_lod: u8,
     key: ChunkKey,
 ) -> bool {
     let (lod, mut ax, mut ay, mut az) = key;
-    for p_lod in (lod + 1)..(LOD_COUNT as u8) {
+    let top_lod = max_anc_lod.min((LOD_COUNT - 1) as u8);
+    for p_lod in (lod + 1)..=top_lod {
         ax = ax.div_euclid(2);
         ay = ay.div_euclid(2);
         az = az.div_euclid(2);
         let anc = (p_lod, ax, ay, az);
-        if loaded.contains(&anc) && !hidden.contains(&anc) {
+        if loaded.contains(&anc) && !hidden.contains(&anc) && !empty_cache.contains(&anc) {
             return true;
         }
     }

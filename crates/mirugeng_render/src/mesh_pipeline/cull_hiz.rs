@@ -79,6 +79,7 @@ pub(super) struct HizCullResources {
     last_built_slot: usize,
     bound_hiz_slot: [usize; FRAMES_IN_FLIGHT],
     slot_cull_vp: [Option<glam::Mat4>; FRAMES_IN_FLIGHT],
+    slot_cam_pos: [Option<glam::DVec3>; FRAMES_IN_FLIGHT],
     prev_frustum_frozen: bool,
 }
 
@@ -510,6 +511,7 @@ impl HizCullResources {
             last_built_slot: 0,
             bound_hiz_slot: std::array::from_fn(|fi| (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT),
             slot_cull_vp: [None; FRAMES_IN_FLIGHT],
+            slot_cam_pos: [None; FRAMES_IN_FLIGHT],
             prev_frustum_frozen: false,
         };
         this.rebuild_hiz_sets(ctx, depth_view)?;
@@ -599,6 +601,7 @@ impl HizCullResources {
         self.bound_hiz_slot =
             std::array::from_fn(|fi| (fi + FRAMES_IN_FLIGHT - 1) % FRAMES_IN_FLIGHT);
         self.slot_cull_vp = [None; FRAMES_IN_FLIGHT];
+        self.slot_cam_pos = [None; FRAMES_IN_FLIGHT];
         self.prev_frustum_frozen = false;
 
         self.rebuild_hiz_sets(ctx, depth_view)?;
@@ -625,6 +628,7 @@ impl HizCullResources {
             pyr.hiz_valid = false;
         }
         self.slot_cull_vp = [None; FRAMES_IN_FLIGHT];
+        self.slot_cam_pos = [None; FRAMES_IN_FLIGHT];
     }
 
     pub(super) fn dispatch_cull(
@@ -641,6 +645,7 @@ impl HizCullResources {
         flora_meta_base: u32,
         indirect_buf: vk::Buffer,
         cull_vp: glam::Mat4,
+        cull_cam_pos: glam::DVec3,
         wireframe: bool,
         frustum_frozen: bool,
         hiz_cull_enabled: bool,
@@ -685,12 +690,15 @@ impl HizCullResources {
                     max_diff = d;
                 }
             }
-            max_diff > 0.04
+            let translated = self.slot_cam_pos[src_slot]
+                .map_or(true, |prev_cam| prev_cam.distance_squared(cull_cam_pos) > 0.18 * 0.18);
+            max_diff > 0.04 || translated
         } else {
             true
         };
         if !frustum_frozen && !wireframe {
             self.slot_cull_vp[frame_slot] = Some(cull_vp);
+            self.slot_cam_pos[frame_slot] = Some(cull_cam_pos);
         }
         if self.bound_hiz_slot[frame_slot] != src_slot {
             let hiz_info = vk::DescriptorImageInfo::default()

@@ -948,8 +948,8 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                     let coral_patch =
                         smooth_noise2(wx * 0.055 - 9.2, wz * 0.055 + 4.8, seed ^ 0xC04A);
                     if depth <= 6.0 {
-                        // Sığ kuşak (0.85..6.0 m): kıyı yosunları + kısa deniz çayırı + renkli mercan resifleri
-                        if kelp_patch > 0.52 && r1 < 0.72 {
+                        // Sığ kuşak (0.85..6.0 m): yemyeşil kıyı yosunları + kısa deniz çayırı + renkli mercan resifleri
+                        if kelp_patch > 0.44 && r1 < 0.78 {
                             let max_scale = ((depth - 0.35) / 1.25).clamp(0.7, 2.3);
                             let k_scale = (0.9 + r0 * 1.4).min(max_scale);
                             out.entries.push((
@@ -958,13 +958,13 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                                     pos_scale: [wx, h - 0.0625, wz, k_scale],
                                     rot_color: [
                                         yaw,
-                                        0.72 + r1 * 0.22,
-                                        0.94 + r0 * 0.18,
-                                        0.68 + r1 * 0.18,
+                                        0.32 + r1 * 0.18,
+                                        1.05 + r0 * 0.18,
+                                        0.48 + r1 * 0.16,
                                     ],
                                 },
                             ));
-                        } else if seagrass_patch > 0.50 && r1 < 0.65 {
+                        } else if seagrass_patch > 0.42 && r1 < 0.76 {
                             let sg_scale = 0.24 + r0 * 0.26;
                             out.entries.push((
                                 SPECIES_KELP,
@@ -972,9 +972,9 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                                     pos_scale: [wx, h - 0.0625, wz, sg_scale],
                                     rot_color: [
                                         yaw,
-                                        0.66 + r1 * 0.24,
-                                        0.98 + r0 * 0.20,
-                                        0.58 + r1 * 0.18,
+                                        0.28 + r1 * 0.18,
+                                        1.12 + r0 * 0.18,
+                                        0.42 + r1 * 0.16,
                                     ],
                                 },
                             ));
@@ -1012,8 +1012,8 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                             }
                         }
                     } else if depth <= 18.0 {
-                        // Orta derinlik (6..18 m): çok gövdeli uzun kelp kümeleri + sünger/kaya odakları
-                        if kelp_patch > 0.50 && r1 < 0.68 {
+                        // Orta derinlik (6..18 m): çok gövdeli uzun zümrüt kelp kümeleri + sünger/kaya odakları
+                        if kelp_patch > 0.44 && r1 < 0.74 {
                             let stems = 2 + (((h0 >> 18) as usize) % 3); // 2..4 gövde
                             let max_sc = ((depth - 1.2) / 1.375).max(1.2);
                             for si in 0..stems {
@@ -1032,9 +1032,9 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                                         pos_scale: [sx, sh - 0.0625, sz, k_scale],
                                         rot_color: [
                                             s_ang,
-                                            0.58 + r1 * 0.18,
-                                            0.82 + r0 * 0.16,
-                                            0.56 + r1 * 0.16,
+                                            0.24 + r1 * 0.16,
+                                            0.98 + r0 * 0.20,
+                                            0.46 + r1 * 0.16,
                                         ],
                                     },
                                 ));

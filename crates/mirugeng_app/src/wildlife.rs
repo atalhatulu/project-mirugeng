@@ -441,6 +441,7 @@ pub struct WildlifeSystem {
     last_seed: Option<u64>,
     pub surface_hibernated: bool,
     surface_hibernate_time_s: f64,
+    pub ignore_player: bool,
 }
 
 impl WildlifeSystem {
@@ -455,6 +456,7 @@ impl WildlifeSystem {
             last_seed: None,
             surface_hibernated: false,
             surface_hibernate_time_s: 0.0,
+            ignore_player: false,
         }
     }
 
@@ -1319,6 +1321,14 @@ impl WildlifeSystem {
                         e.yaw += rand_yaw;
                         e.timer = rand_timer;
                     }
+                } else if self.ignore_player {
+                    e.windup_t = 0.0;
+                    e.fleeing = false;
+                    move_speed = e.kind.walk_speed();
+                    if turn_now {
+                        e.yaw += rand_yaw;
+                        e.timer = rand_timer;
+                    }
                 } else if dist_xz <= e.kind.aggro_range_m() {
                     let blocked_by_fire = fears_light && player_near_light;
                     if blocked_by_fire && dist_xz < LIGHT_FEAR_RADIUS_M {
@@ -1409,10 +1419,10 @@ impl WildlifeSystem {
                     | WildlifeKind::CaveCrawler
                     | WildlifeKind::CrystalGolem => 0.0,
                 };
-                if dist_sq < spook_r * spook_r && dist_sq > 0.0001 {
+                if !self.ignore_player && dist_sq < spook_r * spook_r && dist_sq > 0.0001 {
                     e.fleeing = true;
                     e.timer = 3.5;
-                } else if e.fleeing && e.timer <= 0.0 {
+                } else if e.fleeing && (self.ignore_player || e.timer <= 0.0) {
                     e.fleeing = false;
                 }
 

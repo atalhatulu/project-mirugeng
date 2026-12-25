@@ -911,12 +911,21 @@ void main() {
     // Kamera su altına girerken yumuşak geçiş (sığda kristal turkuaz, derinde zengin safir-teal su altı görüşü)
     if (sub_t > 0.001) {
         float cam_depth = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 30.0, 0.0, 1.0);
-        vec3 shallow_fog = mix(vec3(0.005, 0.028, 0.042), vec3(0.020, 0.275, 0.325), day_t);
-        vec3 deep_fog = mix(vec3(0.002, 0.010, 0.026), vec3(0.005, 0.062, 0.155), day_t);
+        float uw_style = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
+        vec3 shallow_fog = mix(
+            mix(vec3(0.005, 0.028, 0.048), vec3(0.022, 0.300, 0.410), day_t),
+            mix(vec3(0.008, 0.042, 0.095), vec3(0.038, 0.385, 0.640), day_t),
+            uw_style
+        );
+        vec3 deep_fog = mix(
+            mix(vec3(0.002, 0.012, 0.032), vec3(0.008, 0.088, 0.215), day_t),
+            mix(vec3(0.004, 0.020, 0.068), vec3(0.014, 0.165, 0.420), day_t),
+            uw_style
+        );
         vec3 uw_col = mix(shallow_fog, deep_fog, smoothstep(0.0, 1.0, cam_depth));
         float uw_sun = pow(max(dot(-view_dir, light_dir), 0.0), 3.0) * (is_day ? 1.0 : 0.18);
         uw_col += vec3(0.05, 0.30, 0.32) * uw_sun * (1.0 - cam_depth * 0.50) * 0.65;
-        vec3 ext_uw = mix(vec3(0.030, 0.0082, 0.0070), vec3(0.044, 0.0150, 0.0115), cam_depth);
+        vec3 ext_uw = mix(vec3(0.030, 0.0082, 0.0070), vec3(0.044, 0.0150, 0.0115), cam_depth) * mix(1.0, 0.76, uw_style);
         float fog_dist_uw = max(dist - 1.5, 0.0);
         vec3 transmittance_uw = exp(-fog_dist_uw * ext_uw);
         vec3 uw_lit = lit * transmittance_uw + uw_col * (vec3(1.0) - transmittance_uw);

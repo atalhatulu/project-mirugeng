@@ -705,21 +705,46 @@ void main() {
         vec3 light_col = is_day ? sun_col : moon_col;
         lit += eff_col * light_col * caustic_pattern * vis * active_int * sun_elev * leaf_catch * depth_att * 0.95;
 
-        // Beer-Lambert su altı renk soğurması (sığ mercanlar canlı, derin yosunlar koyu zeytin/turkuaz-zümrüt)
-        vec3 absorb = exp(-depth_under * vec3(0.042, 0.012, 0.010));
-        lit *= mix(vec3(1.0), absorb, 0.68);
-        lit = mix(lit, lit * vec3(0.36, 0.82, 0.80), uw_d * 0.48);
+        // Beer-Lambert su altı renk soğurması (sığ mercanlar ve zümrüt yosunlar canlı kalsın)
+        float uw_style_f = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
+        vec3 absorb = exp(-depth_under * mix(vec3(0.042, 0.012, 0.010), vec3(0.028, 0.006, 0.007), uw_style_f));
+        lit *= mix(vec3(1.0), absorb, mix(0.62, 0.40, uw_style_f));
+        vec3 uw_flora_tint = mix(vec3(0.38, 0.88, 0.82), vec3(0.46, 1.12, 0.86), uw_style_f);
+        lit = mix(lit, lit * uw_flora_tint, uw_d * mix(0.42, 0.34, uw_style_f));
+        float uw_night = smoothstep(0.32, 0.02, day_t);
+        if (uw_night > 0.005 && v_uv_kind.z >= 0.5) {
+            vec2 bio_cell = floor(v_world_pos.xz * 0.28);
+            float bio_hash = fract(sin(dot(bio_cell, vec2(127.1, 311.7))) * 43758.5453);
+            bool is_coral_bio = is_petal_surface || (eff_col.r + eff_col.b > eff_col.g * 1.35);
+            float bio_mask = is_coral_bio ? 0.85 : (bio_hash > 0.88 ? 0.45 : 0.0);
+            if (bio_mask > 0.001) {
+                float pulse = 0.78 + 0.22 * sin(t_uw * 1.9 + v_world_pos.x * 0.45 + v_world_pos.z * 0.38);
+                vec3 bio_tint = is_coral_bio
+                    ? (eff_col * 1.25 + vec3(0.06, 0.14, 0.24))
+                    : vec3(0.14, 0.88, 0.82);
+                lit += bio_tint * uw_night * pulse * bio_mask * (0.38 + 0.24 * uw_style_f) * (1.0 - uw_d * 0.45);
+            }
+        }
     }
     // Kamera su altındayken flora/mercan/balıklar için araziyle (voxel_mesh.frag) %100 senkron su altı sisi!
     float uw_sub_f = cam_in_water ? 1.0 : 0.0;
     if (uw_sub_f > 0.001) {
         float cam_d_f = clamp(max(-scene.planet_seed_params.w - 1.0, 0.0) / 30.0, 0.0, 1.0);
-        vec3 shallow_fog_f = mix(vec3(0.005, 0.028, 0.042), vec3(0.020, 0.275, 0.325), day_t);
-        vec3 deep_fog_f = mix(vec3(0.002, 0.010, 0.026), vec3(0.005, 0.062, 0.155), day_t);
+        float uw_style_f = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
+        vec3 shallow_fog_f = mix(
+            mix(vec3(0.005, 0.028, 0.048), vec3(0.022, 0.300, 0.410), day_t),
+            mix(vec3(0.008, 0.042, 0.095), vec3(0.038, 0.385, 0.640), day_t),
+            uw_style_f
+        );
+        vec3 deep_fog_f = mix(
+            mix(vec3(0.002, 0.012, 0.032), vec3(0.008, 0.088, 0.215), day_t),
+            mix(vec3(0.004, 0.020, 0.068), vec3(0.014, 0.165, 0.420), day_t),
+            uw_style_f
+        );
         vec3 uw_col_f = mix(shallow_fog_f, deep_fog_f, smoothstep(0.0, 1.0, cam_d_f));
         float uw_sun_f = pow(max(dot(rd, light_dir), 0.0), 3.0) * (is_day ? 1.0 : 0.18);
         uw_col_f += vec3(0.05, 0.30, 0.32) * uw_sun_f * (1.0 - cam_d_f * 0.50) * 0.65;
-        vec3 ext_uw_f = mix(vec3(0.030, 0.0082, 0.0070), vec3(0.044, 0.0150, 0.0115), cam_d_f);
+        vec3 ext_uw_f = mix(vec3(0.030, 0.0082, 0.0070), vec3(0.044, 0.0150, 0.0115), cam_d_f) * mix(1.0, 0.76, uw_style_f);
         vec3 tr_uw_f = exp(-max(dist - 1.5, 0.0) * ext_uw_f);
         lit = lit * tr_uw_f + uw_col_f * (vec3(1.0) - tr_uw_f);
     }

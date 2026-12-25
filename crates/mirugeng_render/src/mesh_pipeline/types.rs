@@ -37,6 +37,8 @@ pub struct RenderDebugConfig {
     pub dof_focus_dist: f32,
     /// Görsel stil önayarı (`0 = DOGAL`, `1 = MASALSI`).
     pub visual_style: u8,
+    /// Kapalı derin mağara içindeyken uzak yüzey LOD 4..7 chunk çizimlerini atlar.
+    pub deep_enclosed_cave: bool,
 }
 
 impl Default for RenderDebugConfig {
@@ -63,6 +65,7 @@ impl Default for RenderDebugConfig {
             dof_strength: 0.35,
             dof_focus_dist: 42.0,
             visual_style: 0,
+            deep_enclosed_cave: false,
         }
     }
 }

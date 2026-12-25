@@ -126,7 +126,8 @@ void main() {
         float base_hor_end = 3.85 / max(base_sigma, 0.00010);
         float high_alt_hor = smoothstep(900.0, 2600.0, cam_y);
         float hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
-        float fog_cutoff = hor_end * 0.96;
+        float night_cull = smoothstep(0.02, -0.18, scene.sun_dir_intensity.y);
+        float fog_cutoff = hor_end * mix(0.96, 0.68, night_cull);
         vec2 closest_xz = clamp(vec2(0.0), bmin.xz, bmax.xz);
         if (length(closest_xz) > fog_cutoff) {
             cmds[cmd_idx].instanceCount = 0u;

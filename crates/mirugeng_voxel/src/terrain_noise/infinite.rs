@@ -144,7 +144,7 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
 
         let broad_mass = fbm2(rw_x * 0.0018 - 1.4, rw_z * 0.0018 + 3.2, seed ^ 0xA1D5, 4);
         let ridge_macro = ridged_fbm2(rw_x * 0.0019 + 2.3, rw_z * 0.0019 - 4.1, seed ^ 0xA1D9, 5);
-        let spine_sharp = ridge_macro.powf(1.20);
+        let spine_sharp = ridge_macro.powf(1.30);
         let ridge_spur = ridged_fbm2(rot_x * 0.0068 - 6.1, rot_z * 0.0068 + 1.9, seed ^ 0xA1DA, 4);
         let buttress = ridge_spur.powf(1.55);
         let ridge_crag = ridged_fbm2(
@@ -164,7 +164,7 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             * (1.0 - smoothstep_f32(0.85, 1.18, mtn_env) * 0.55);
 
         let spine = 0.30 + 0.32 * broad_mass + 0.38 * spine_sharp;
-        let main_mass = peak_curve * spine * 215.0;
+        let main_mass = peak_curve * spine * 248.0;
         let spurs = buttress * 42.0 * mtn_env.powf(0.95);
         let crag_spires = ridge_crag.powf(1.6) * (6.0 * high_env + 9.0 * spire_env);
         let gully_carve = gully_cut * 18.0 * flank_mask;
@@ -236,6 +236,27 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
     }
 
     let sea_off = cfg.terrain_sea_offset_m();
+    // 5. Kanyon Yarığı (iç kesim yüksek platolarda dar, kademeli kayalık boğazlar)
+    if land_mask > 0.52 && inner_mask > 0.22 && mtn_env < 0.45 && h > LANDSCAPE_WATER_Y_M + 14.0 {
+        let cw_x = (fbm2(wx * 0.0018 + 6.7, wz * 0.0018 - 4.3, seed ^ 0xCA90_0001, 2) - 0.5) * 180.0;
+        let cw_z = (fbm2(wx * 0.0018 - 5.1, wz * 0.0018 + 8.9, seed ^ 0xCA90_0002, 2) - 0.5) * 180.0;
+        let canyon_r = ridged_fbm2(
+            (wx + cw_x) * 0.0014 + 19.1,
+            (wz + cw_z) * 0.0014 - 13.7,
+            seed ^ 0xCA90_1001,
+            3,
+        );
+        if canyon_r > 0.84 {
+            let gorge_t = smoothstep_f32(0.84, 0.94, canyon_r);
+            let cut_depth = 22.0 + 16.0 * smoothstep_f32(0.84, 0.98, canyon_r);
+            let canyon_floor = (h - cut_depth).max(LANDSCAPE_WATER_Y_M - 2.5);
+            let terraced = smooth_terrace(canyon_floor / 40.0, 5.0, 0.28) * 40.0;
+            h = h * (1.0 - gorge_t) + terraced * gorge_t;
+            if h <= LANDSCAPE_WATER_Y_M + 1.0 {
+                river_factor = river_factor.max(gorge_t * 0.65);
+            }
+        }
+    }
     h += sea_off;
 
     let knee_y = LANDSCAPE_WATER_Y_M + 245.0;

@@ -279,6 +279,9 @@ impl VoxelMeshPipeline {
         let mut visible_ancestors: HashSet<(u8, i32, i32, i32)> = HashSet::new();
         for c in &self.chunks {
             if !c.disabled && c.key.0 >= 1 && c.key.1 > -900_000 {
+                if self.debug_cfg.deep_enclosed_cave && c.key.0 >= 4 {
+                    continue;
+                }
                 if !(covered_parents.contains(&c.key) && !not_ready_parents.contains(&c.key)) {
                     visible_ancestors.insert(c.key);
                 }
@@ -286,6 +289,9 @@ impl VoxelMeshPipeline {
         }
         for dch in self.dynamic_chunks.values() {
             if dch.gpu_ready && dch.key.0 >= 1 && dch.key.1 > -900_000 {
+                if self.debug_cfg.deep_enclosed_cave && dch.key.0 >= 4 {
+                    continue;
+                }
                 if !(covered_parents.contains(&dch.key) && !not_ready_parents.contains(&dch.key)) {
                     visible_ancestors.insert(dch.key);
                 }
@@ -586,6 +592,10 @@ impl VoxelMeshPipeline {
                 if is_hidden_main(dch.key) {
                     continue;
                 }
+                if self.debug_cfg.deep_enclosed_cave && dch.key.0 >= 4 && dch.key.1 > -900_000 {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
                 let (rmin, rmax) = rel_aabb(dch.aabb_min, dch.aabb_max, cull_cam_pos);
                 let (cmin, cmax) = curved_cull_aabb(rmin, rmax);
                 if !aabb_in_frustum(&planes, cmin, cmax) {
@@ -802,10 +812,12 @@ impl VoxelMeshPipeline {
                         // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 10/60 m eşikleriyle tam senkron!)
                         let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
                         let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
+                        let below_drop = (-cmax[1] - 70.0).clamp(0.0, 140.0) / 140.0;
+                        let far_tree_max = 600.0 - below_drop * 260.0;
                         let keep_lod = match tree_lod_idx {
                             0 => d_near < 8.5 * zs0 + 2.5,
                             1 => d_far >= 6.5 && d_near < 32.0 * zs1 + 4.0,
-                            _ => d_far >= 28.0 && d_near < 600.0,
+                            _ => d_far >= 28.0 && d_near < far_tree_max,
                         };
                         if !keep_lod {
                             continue;
@@ -1184,6 +1196,7 @@ impl VoxelMeshPipeline {
             flora_meta_base,
             indirect_buf,
             view_proj,
+            cull_cam_pos,
             wireframe,
             frustum_frozen,
             self.debug_cfg.hiz_cull_enabled,

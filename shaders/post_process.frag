@@ -175,6 +175,8 @@ float dof_fg_factor(float z_lin, float focus_d) {
     return far_focus * vm_guard * near_curve;
 }
 
+float g_cached_focus_d = 120.0;
+
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 src_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
     if (any(isnan(src_hdr)) || any(isinf(src_hdr))) {
@@ -183,7 +185,7 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     if (pc.dof.x > 0.001 && pc.underwater.w < 0.5) {
         float raw_z = texture(depth_tex, uv).r;
         float raw_lin = dof_linear_z(raw_z, pc.dof.z);
-        float focus_d = dof_effective_focus(pc.dof);
+        float focus_d = g_cached_focus_d;
         float near_gate = dof_near_gate(focus_d);
         float bg_f = dof_bg_factor(raw_lin, focus_d) * near_gate;
         float fg_f = dof_fg_factor(raw_lin, focus_d) * 0.85;
@@ -623,10 +625,11 @@ void main() {
     if (uw_sub > 0.001) {
         float aspect = ts.y / max(ts.x, 1e-6);
         float day_t = pc.sun_screen.w;
-        // Beer-Lambert derinlik soğurması: yüzeyde berrak soğuk Alp mavisi -> derinde koyu fiyort derinliği
-        vec3 shallow_tint = vec3(0.84, 0.96, 1.00);
+        // Beer-Lambert derinlik soğurması: yüzeyde berrak soğuk Alp/masmavi -> derinde zengin safir
+        float uw_style = step(1.5, mod(pc.dof.w, 4.0));
+        vec3 shallow_tint = mix(vec3(0.84, 0.96, 1.00), vec3(0.82, 0.96, 1.06), uw_style);
         vec3 deep_absorb = exp(-max(uw_depth, 0.5) * vec3(0.042, 0.012, 0.009));
-        vec3 deep_tint = max(deep_absorb, vec3(0.12, 0.38, 0.58));
+        vec3 deep_tint = max(deep_absorb, mix(vec3(0.12, 0.38, 0.58), vec3(0.14, 0.46, 0.74), uw_style));
         vec3 target_tint = mix(shallow_tint, deep_tint, smoothstep(0.0, 24.0, uw_depth));
         uw_tint = mix(vec3(1.0), target_tint, uw_sub * 0.42);
 
@@ -637,11 +640,16 @@ void main() {
         float d2_uw = dot(dv_uw, dv_uw);
         float depth_frac = clamp(uw_depth / 30.0, 0.0, 1.0);
         uw_vig_mix = clamp(d2_uw * (0.34 + 0.34 * depth_frac) * uw_sub, 0.0, 0.28);
-        uw_vig_col = mix(vec3(0.006, 0.028, 0.052), vec3(0.014, 0.088, 0.145), day_t * (1.0 - depth_frac * 0.55));
+        uw_vig_col = mix(
+            vec3(0.006, 0.028, 0.052),
+            mix(vec3(0.014, 0.088, 0.145), vec3(0.018, 0.135, 0.255), uw_style),
+            day_t * (1.0 - depth_frac * 0.55)
+        );
     }
 
     vec2 dv = v_uv - vec2(0.5);
     float vig = 1.0 - dot(dv, dv) * pc.texel_fxaa.w;
+    g_cached_focus_d = (pc.dof.x > 0.001 && uw_sub < 0.5) ? dof_effective_focus(pc.dof) : 120.0;
 
     // Tutulan (alpha=10.0) veya bakılan (alpha=30.0) fiziksel bloğun yalnızca DIŞ SİLÜET konturu (iç karıncalanma 0!)
     // LINEAR örnekleyici yerine doğrudan tam piksel `texelFetch` kullanılır:
