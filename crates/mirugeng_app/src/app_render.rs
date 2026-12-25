@@ -2227,12 +2227,12 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         if cam_depth > 4.0 {
             let cave_fog_t = ((cam_depth - 4.0) / 16.0).clamp(0.0, 1.0);
             let cave_fog_col = if eye.y < -95.0 {
-                Vec3::new(0.028, 0.014, 0.014)
+                Vec3::new(0.042, 0.022, 0.024)
             } else {
                 match mirugeng_voxel::sample_cave_biome(eye.x, eye.y, eye.z, self.seed) {
-                    mirugeng_voxel::CaveBiome::LushGlow => Vec3::new(0.010, 0.026, 0.024),
-                    mirugeng_voxel::CaveBiome::CrystalGrotto => Vec3::new(0.010, 0.022, 0.036),
-                    mirugeng_voxel::CaveBiome::Dripstone => Vec3::new(0.016, 0.020, 0.026),
+                    mirugeng_voxel::CaveBiome::LushGlow => Vec3::new(0.018, 0.042, 0.040),
+                    mirugeng_voxel::CaveBiome::CrystalGrotto => Vec3::new(0.018, 0.036, 0.062),
+                    mirugeng_voxel::CaveBiome::Dripstone => Vec3::new(0.026, 0.032, 0.044),
                 }
             };
             fog_rgb = fog_rgb.lerp(cave_fog_col, cave_fog_t);

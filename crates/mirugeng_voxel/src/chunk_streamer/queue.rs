@@ -444,18 +444,26 @@ pub(super) fn make_stream_job(
 
     let _ = inside_lod0_fully;
     let tier = if caves_allowed {
-        if lod == 0 && d2 < 24.0 * 24.0 {
+        if lod == 0 && d2 < 8.0 * 8.0 {
             0
-        } else if cone == 0 && lod <= 3 {
-            1 + lod
+        } else if cone == 0 && (lod == 2 || lod == 3) {
+            if underground != 0 {
+                1 + (3 - lod)
+            } else {
+                3 + (3 - lod)
+            }
+        } else if cone == 0 && lod == 1 {
+            5
+        } else if cone == 0 && lod == 0 {
+            6
         } else if cone == 0 && is_shield {
-            5 + lod
+            7 + lod
         } else if cone == 1 && lod <= 3 {
-            14 + lod
+            14 + (3 - lod)
         } else if cone == 1 && is_shield {
             18 + lod.min(3)
         } else if cone == 2 && lod <= 3 {
-            26 + lod
+            26 + (3 - lod)
         } else if is_shield {
             30 + lod.min(3)
         } else {

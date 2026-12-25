@@ -265,6 +265,11 @@ void main() {
         out_color = vec4(0.0);
         return;
     }
+    float cave_cloud_fade = 1.0 - smoothstep(10.0, 24.0, scene.planet_seed_params.w);
+    if (cave_cloud_fade <= 0.001) {
+        out_color = vec4(0.0);
+        return;
+    }
 
     vec2 ndc = v_uv * 2.0 - 1.0;
     vec3 cam_pos = scene.cam_pos_time.xyz;
@@ -696,5 +701,5 @@ void main() {
 
     vec3 combined_light = accum_light + god_rays * (0.45 + 0.55 * transmittance);
     // Ön-çarpımlı (premultiplied) lineer HDR çıkış: yarım çözünürlüklü bilinear büyütmede sıfır kenar halesi!
-    out_color = vec4(max(combined_light, vec3(0.0)), total_alpha);
+    out_color = vec4(max(combined_light, vec3(0.0)) * cave_cloud_fade, total_alpha * cave_cloud_fade);
 }

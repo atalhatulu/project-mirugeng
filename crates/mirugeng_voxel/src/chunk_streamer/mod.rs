@@ -823,6 +823,8 @@ impl InfiniteChunkStreamer {
                 let last_centers_ro = self.last_centers;
                 let enq_budget_ms = if self.initialized && !cfg!(test) { 2.0f32 } else { f32::MAX };
                 let mut enq_lod_done = [true; LOD_COUNT];
+                let player_ground_y = sample_landscape_height_m(player_pos.x, player_pos.z, seed);
+                let player_below_ground = (player_ground_y - player_pos.y) > 8.0;
                 let mut enqueue_box = |lod: usize,
                                        center: (i32, i32, i32),
                                        q_use: u8,
@@ -950,29 +952,49 @@ impl InfiniteChunkStreamer {
                                 // Yumuşak 3B dikey pencere: oyuncu kazarken veya mağaradayken
                                 // `player_cy` ile birlikte kesintisiz kayar; ikili yeraltı/yüzey eşiği yok.
                                 if lod == 0 {
-                                    let top = (((col_max_h + 1.0) / span).floor() as i32)
+                                    let surf_top = (((col_max_h + 1.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
+                                    let top = if player_below_ground {
+                                        surf_top.min(player_cy + 10).clamp(min_world_cy, max_world_cy)
+                                    } else {
+                                        surf_top
+                                    };
                                     let surf_bot = (((col_min_h - 4.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = surf_bot.min(player_cy - 6).clamp(min_world_cy, top);
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 1 {
-                                    let top = (((col_max_h + 1.5) / span).floor() as i32)
+                                    let surf_top = (((col_max_h + 1.5) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
+                                    let top = if player_below_ground {
+                                        surf_top.min(player_cy + 8).clamp(min_world_cy, max_world_cy)
+                                    } else {
+                                        surf_top
+                                    };
                                     let surf_bot = (((col_min_h - 4.5) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = surf_bot.min(player_cy - 4).clamp(min_world_cy, top);
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 2 {
-                                    let top = (((col_max_h + 2.5) / span).floor() as i32)
+                                    let surf_top = (((col_max_h + 2.5) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
+                                    let top = if player_below_ground {
+                                        surf_top.min(player_cy + 6).clamp(min_world_cy, max_world_cy)
+                                    } else {
+                                        surf_top
+                                    };
                                     let surf_bot = (((col_min_h - 6.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = surf_bot.min(player_cy - 3).clamp(min_world_cy, top);
                                     (bot, top, col_min_h, col_max_h)
                                 } else if lod == 3 {
-                                    let top = (((col_max_h + 4.0) / span).floor() as i32)
+                                    let surf_top = (((col_max_h + 4.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
+                                    let top = if player_below_ground {
+                                        surf_top.min(player_cy + 5).clamp(min_world_cy, max_world_cy)
+                                    } else {
+                                        surf_top
+                                    };
                                     let surf_bot = (((col_min_h - 8.0) / span).floor() as i32)
                                         .clamp(min_world_cy, top);
                                     let bot = surf_bot.min(player_cy - 2).clamp(min_world_cy, top);
@@ -1023,6 +1045,15 @@ impl InfiniteChunkStreamer {
                             }
 
                             if let Some((s_min, s_max)) = sky_y_bounds {
+                                let sky_lod_allowed = match lod {
+                                    0 => player_pos.y >= s_min - 48.0,
+                                    1 => player_pos.y >= s_min - 96.0,
+                                    2 => player_pos.y >= s_min - 180.0,
+                                    _ => true,
+                                };
+                                if !sky_lod_allowed {
+                                    continue;
+                                }
                                 let s_cy_min = ((s_min - vox_m_sky) / span).floor() as i32;
                                 let s_cy_max = ((s_max + vox_m_sky) / span).floor() as i32;
                                 sky_col_bounds.insert((lod as u8, cx, cz), (s_cy_min, s_cy_max));

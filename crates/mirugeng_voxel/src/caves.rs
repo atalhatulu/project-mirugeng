@@ -177,7 +177,7 @@ pub fn column_is_cave_entrance(
     local_water_y: f32,
     seed: u64,
 ) -> bool {
-    surf_h > local_water_y + 4.5 && vnoise2(wx * 0.0085, wz * 0.0085, seed ^ 0xCA7E_0001) > 0.72
+    surf_h > local_water_y + 4.5 && vnoise2(wx * 0.0085, wz * 0.0085, seed ^ 0xCA7E_0001) > 0.64
 }
 
 /// Önceden hesaplanmış `in_entrance_zone` ile hızlı 3B tünel/salon mağara sorgusu.

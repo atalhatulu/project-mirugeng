@@ -318,6 +318,18 @@ impl MirugengApp {
         let wireframe = std::env::var("MIRUGENG_WIREFRAME").is_ok();
         let random_face_colors = std::env::var("MIRUGENG_RANDOM_COLORS").is_ok();
         let far_fly = std::env::var("MIRUGENG_FAR_FLY").is_ok();
+        let cam_override: Option<(f32, f32, f32, Option<(f32, f32)>)> =
+            std::env::var("MIRUGENG_CAM").ok().and_then(|raw| {
+                let parts: Vec<f32> = raw
+                    .split(',')
+                    .filter_map(|p| p.trim().parse::<f32>().ok())
+                    .collect();
+                match parts.as_slice() {
+                    [x, y, z] => Some((*x, *y, *z, None)),
+                    [x, y, z, yaw, pitch] => Some((*x, *y, *z, Some((*yaw, *pitch)))),
+                    _ => None,
+                }
+            });
         let cfg = settings::load_settings();
         let window_res_idx = match std::env::var("MIRUGENG_RES")
             .unwrap_or_default()
@@ -371,13 +383,16 @@ impl MirugengApp {
         if let Some(s) = &save_data {
             feet = s.feet.as_vec3();
         }
+        if let Some((cx, cy, cz, _)) = cam_override {
+            feet = Vec3::new(cx, cy, cz);
+        }
 
         let t0 = Instant::now();
         let mut built = build_landscape_parallel(seed, feet);
         let near_chunks = std::mem::take(&mut built.near_chunks);
         let initial_keys = std::mem::take(&mut built.initial_keys);
         let mut world = EditableMicroWorld::new_from_chunks(seed, near_chunks);
-        if !far_fly && save_data.is_none() {
+        if !far_fly && save_data.is_none() && cam_override.is_none() {
             feet = ensure_safe_spawn_above_world(&world, feet);
         }
         let mut startup_uploads: std::collections::VecDeque<(
@@ -434,9 +449,13 @@ impl MirugengApp {
             scenic_target
         };
         let mut player = PlayerController::new(feet, target);
+        if let Some((_, _, _, Some((yaw_deg, pitch_deg)))) = cam_override {
+            player.yaw = yaw_deg.to_radians();
+            player.pitch = pitch_deg.to_radians().clamp(-1.48, 1.48);
+        }
         let init_vm_yaw = player.yaw;
         let init_vm_pitch = player.pitch;
-        player.fly_mode = wireframe || far_fly;
+        player.fly_mode = wireframe || far_fly || cam_override.is_some();
 
         let now = Instant::now();
         let mut app = Self {

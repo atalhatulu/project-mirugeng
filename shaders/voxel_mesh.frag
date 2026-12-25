@@ -719,11 +719,11 @@ void main() {
         ambient += gi_bounce * (0.08 + 0.92 * gi_corner_ao) * (0.45 + 0.55 * ao_lin);
         // Derin mağara rahat görüş tabanı: tavan/duvar/damla taşı zifiri siyaha gömülmez, meşale sıcaklığı öne çıkmaya devam eder.
         if (cave_dark > 0.01) {
-            float cave_dist_fill = clamp(1.0 - dist / 46.0, 0.0, 1.0);
+            float cave_dist_fill = clamp(1.0 - dist / 58.0, 0.0, 1.0);
             float cave_ndv = 0.42 + 0.58 * max(dot(n_lit, view_dir), 0.0);
             float cave_ao_w = 0.45 + 0.55 * ao_lin;
-            vec3 cavern_base = vec3(0.048, 0.062, 0.095) * cave_ao_w;
-            vec3 miner_fill = vec3(0.16, 0.19, 0.24) * (cave_dist_fill * cave_dist_fill * cave_ndv * cave_ao_w);
+            vec3 cavern_base = vec3(0.072, 0.092, 0.135) * cave_ao_w * (0.78 + 0.22 * n_lit.y);
+            vec3 miner_fill = vec3(0.22, 0.25, 0.30) * (cave_dist_fill * cave_dist_fill * cave_ndv * cave_ao_w);
             ambient += (cavern_base + miner_fill) * cave_dark;
         }
         if (fol_soft > 0.001) {
