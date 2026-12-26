@@ -346,6 +346,7 @@ void main() {
         n = -n;
     }
     bool is_ground_foliage = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 0.5 && v_uv_kind.z < 1.5);
+    bool is_ground_stem = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= -0.05 && v_uv_kind.z < 0.5);
     bool is_atomic_tree_leaf = is_atomic_tree_f && v_translucency > 0.20;
     bool is_petal_surface = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 1.5 && v_uv_kind.z < 2.5);
     bool is_foliage_surface = is_ground_foliage || is_atomic_tree_leaf || (!is_petal_surface && v_uv_kind.z >= -0.05 && v_uv_kind.z < 1.5);
@@ -364,7 +365,9 @@ void main() {
     }
     // Çimen ve eğrelti aydınlatma normalini zemin normaline (0,1,0) doğru yumuşat:
     // böylece yer örtüsü zeminin ışığı ve gölgesiyle tek parça gibi kaynaşır (yapıştırılmış kutu gibi durmaz!).
-    vec3 n_lit = is_ground_foliage ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft))) : n;
+    vec3 n_lit = (is_ground_foliage || is_ground_stem)
+        ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft)))
+        : (is_petal_surface ? normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.38)) : n);
     if (is_foliage_surface && fol_soft > 0.001) {
         // Sert dik yaprak yüzü normallerini aşırıya kaçmadan taç normaline doğru yumuşat.
         n_lit = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.45, n_lit.y + 0.55, n_lit.z * 0.45)), 0.22 * fol_soft));
@@ -446,6 +449,9 @@ void main() {
         float fol_up = clamp(n_lit.y * 0.5 + 0.70, 0.40, 1.0);
         hemi_amb += (fol_bounce * (0.55 + 0.45 * overcast_f) + hemi_amb * 0.10) * fol_soft_mask * fol_up;
     }
+    if (is_ground_stem) {
+        hemi_amb += mix(vec3(0.03, 0.04, 0.025), vec3(0.11, 0.14, 0.08), day_t);
+    }
 
     bool is_placed_solid = (v_uv_kind.z > 3.5 && v_uv_kind.z < 4.5);
     bool is_placed_emissive = (v_uv_kind.z > 4.5 && v_uv_kind.z < 5.5);
@@ -526,6 +532,8 @@ void main() {
         grounded_col = mix(terrain_col * 0.94, tinted_blade, smoothstep(0.0, 0.52, root_h));
         float base_ao_f = mix(0.54, 0.42, day_t);
         root_ao = mix(base_ao_f, 1.0, smoothstep(0.0, 0.55, root_h)) * max(v_ao, 0.40);
+    } else if (is_ground_stem && !in_underwater_flora) {
+        root_ao = max(v_ao, 0.58);
     } else if (is_solid_prop_f && !in_underwater_flora) {
         // Kaya ve devrik kütüklerde zemine temas eden alt kenarda yumuşak toprak/yosun gölgesi (havada/yapıştırılmış hissi biter)
         float prop_h = clamp(v_local_vox.y / 3.5, 0.0, 1.0);

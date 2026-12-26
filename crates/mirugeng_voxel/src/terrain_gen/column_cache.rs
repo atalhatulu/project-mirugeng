@@ -158,9 +158,9 @@ pub(super) fn compute_column_map(
 
     let step: usize = if voxel_m <= 0.08 {
         8 // 6.25 cm -> 50 cm düğüm aralığı (L1 12.5 cm ile birebir aynı dünya düğümleri, 2.5x daha hızlı!)
-    } else if voxel_m <= 0.15 {
+    } else if voxel_m <= 0.15 || voxel_m >= 7.0 {
         4
-    } else if voxel_m <= 0.30 {
+    } else if voxel_m <= 0.30 || voxel_m >= 1.8 {
         2
     } else {
         1
