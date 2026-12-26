@@ -260,7 +260,7 @@ pub fn compute_csm_matrices(eye: DVec3, sun_dir: Vec3) -> [Mat4; 2] {
 
     // Yakın kademe (56 m, keskin detay) + Uzak kademe (220 m: 3.6x daha az gölge chunk yükü ve ~2x daha keskin gölge!)
     [
-        make_cascade(56.0, 620.0, 1500.0),
-        make_cascade(220.0, 1100.0, 2400.0),
+        make_cascade(68.0, 420.0, 900.0),
+        make_cascade(320.0, 560.0, 1100.0),
     ]
 }

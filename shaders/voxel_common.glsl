@@ -107,31 +107,36 @@ vec2 hash22(vec2 p) {
 float voronoi_caustic_layer(vec2 p, float t) {
     vec2 cell = floor(p);
     vec2 f = fract(p);
-    float md = 8.0;
+    float d1 = 8.0;
+    float d2 = 8.0;
     for (int j = -1; j <= 1; ++j) {
         for (int i = -1; i <= 1; ++i) {
             vec2 g = vec2(float(i), float(j));
             vec2 o = hash22(cell + g);
             o = 0.5 + 0.42 * sin(t + 6.2831853 * o);
             vec2 r = g + o - f;
-            md = min(md, dot(r, r));
+            float d = dot(r, r);
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+            } else if (d < d2) {
+                d2 = d;
+            }
         }
     }
-    return sqrt(md);
+    // Soft F2 - F1 cell-border caustic ribbons
+    return exp(-4.6 * (sqrt(d2) - sqrt(d1)));
 }
 
-// Çift katmanlı Voronoi + girişim su altı kostik ağı (kromatik ayrışma için 2 kanal döndürür)
+// Çift katmanlı Voronoi F2-F1 su altı kostik ağı (kromatik ayrışma için 2 kanal döndürür)
 vec2 dual_voronoi_caustics(vec2 uv, float t) {
-    vec2 uv1 = uv * 0.58 + vec2(t * 0.18, -t * 0.12);
-    vec2 uv2 = mat2(0.80, -0.60, 0.60, 0.80) * (uv * 0.84) + vec2(-t * 0.15, t * 0.21);
+    vec2 uv1 = uv * 0.44 + vec2(t * 0.16, -t * 0.11);
+    vec2 uv2 = mat2(0.80, -0.60, 0.60, 0.80) * (uv * 0.62) + vec2(-t * 0.14, t * 0.19);
     float c1 = voronoi_caustic_layer(uv1, t * 1.15);
     float c2 = voronoi_caustic_layer(uv2, t * 1.38 + 2.35);
-    float web_a = mix(min(c1, c2) * 1.42, (c1 + c2) * 0.56, 0.45);
-    float web_b = mix(min(c1, c2) * 1.32, (c1 * 0.45 + c2 * 0.65), 0.52);
-    return vec2(
-        pow(clamp(web_a * 1.48, 0.0, 1.0), 3.05),
-        pow(clamp(web_b * 1.45, 0.0, 1.0), 3.25)
-    );
+    float web_a = clamp(c1 * 0.65 + c2 * 0.52 + c1 * c2 * 0.35, 0.0, 1.15);
+    float web_b = clamp(c2 * 0.65 + c1 * 0.52 + c1 * c2 * 0.30, 0.0, 1.15);
+    return vec2(web_a, web_b);
 }
 
 // Bulut katmanının arazi ve su yüzeyine düşürdüğü hareketli gölge (volumetric_clouds.frag ile %100 senkron)
@@ -162,8 +167,8 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float eff_cov = clamp(scene.cloud_params.w + overcast * 0.16, 0.05, 0.96);
     float th = (1.0 - eff_cov * 0.82) - overcast * 0.12;
     float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
-    // Belirgin parçalı bulut gölgesi (dağ yamaçları ve ormanda güneş ışığını yumuşak kenarla %76 kısar)
-    return mix(1.0, 0.24, cover);
+    // Parçalı bulut gölgesi (dağ yamaçları ve ormanda güneş ışığını yumuşak kenarla kısar)
+    return mix(1.0, 0.44, cover);
 }
 
 float hash31f(vec3 p) {
@@ -229,11 +234,11 @@ vec3 sky_gradient(vec3 rd, vec3 light_dir) {
 
     vec3 col = mix(horizon, zenith, pow(up_t, 0.50));
     col = mix(col, max(col, rayleigh_col), day_t * 0.55);
-    col += mix(vec3(1.08, 0.88, 0.40), vec3(1.08, 0.32, 0.36), sunset_t)
+    col += mix(vec3(0.94, 0.98, 1.05), vec3(1.08, 0.32, 0.36), sunset_t)
          * clamp(hg_mie * 0.16, 0.0, 1.2) * day_t * (1.0 - overcast * 0.80);
 
     float sdot = max(dot(rd, light_dir), 0.0);
-    vec3 glint_col = mix(vec3(0.34, 0.28, 0.68), mix(vec3(1.06, 0.88, 0.42), vec3(1.06, 0.34, 0.38), sunset_t), day_t);
+    vec3 glint_col = mix(vec3(0.34, 0.28, 0.68), mix(vec3(0.94, 0.98, 1.05), vec3(1.06, 0.34, 0.38), sunset_t), day_t);
     col += glint_col * pow(sdot, 24.0) * mix(0.14, 0.55, day_t) * (1.0 - overcast * 0.78);
     col = mix(col, mix(vec3(0.018, 0.022, 0.034), vec3(0.22, 0.25, 0.30), day_t), overcast * 0.65);
     col += vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.75;
@@ -266,16 +271,17 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
     float cascade_span = (ci == 0) ? max(scene.shadow_params.x * 2.0, 64.0) : max(scene.shadow_params.y * 2.0, 256.0);
     float texel_world = cascade_span * scene.shadow_params.w;
-    float vox_bias = min(v_voxel_m * 0.34, (ci == 0) ? 0.14 : 0.48);
+    float vox_bias = min(v_voxel_m * 0.36, (ci == 0) ? 0.14 : 0.42);
     float ug_tight = mix(1.0, 0.58, smoothstep(2.0, 10.0, scene.planet_seed_params.w));
-    // Mikro-voksel çukurlarında normal ötelemesini 1-1.4 texel bandında tut (karşı duvara taşmaz),
-    // eğik yüzlerdeki çapraz gölge aknesi (shadow acne) çizgilerini slope-tabanlı derinlik bias'ı ile temizle.
-    float n_bias = max(texel_world * 0.85, vox_bias) * (0.62 + 0.85 * sun_slope) * ug_tight;
-    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.32);
+    // Eğime duyarlı (slope^2) akıllı bias: düz zeminde ağaç gölgesi zeminden kopmaz,
+    // dik/eğik kayalıklardaki beyaz nokta gölge aknesi %100 temizlenir.
+    float n_bias = max(texel_world * (0.95 + 1.25 * sun_slope), vox_bias) * ug_tight;
+    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.25);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    float d_bias = ((ci == 0) ? 0.00058 : 0.00125) * (1.0 + 2.80 * sun_slope) + min(v_voxel_m, 2.0) * 0.00032;
+    float slope2 = sun_slope * sun_slope;
+    float d_bias = ((ci == 0) ? 0.00032 : 0.00046) * (0.65 + 2.85 * slope2) + min(v_voxel_m, 2.0) * 0.00018;
     float depth = proj.z - d_bias;
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || depth <= 0.0 || depth >= 1.0) {
         return 1.0;
@@ -285,27 +291,23 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
         return texture(shadow_map, vec4(uv, float(ci), depth));
     }
 
-    // Yumuşak ve titreşimsiz donanım PCF: Cascade 0'da 3x3 (9-tap) geniş tent, Cascade 1'de 2x2 kutu
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.65 : 1.55);
-    if (ci == 1) {
-        vec2 o = vec2(texel * 0.5);
-        float s = texture(shadow_map, vec4(uv + vec2(-o.x, -o.y), 1.0, depth))
-                + texture(shadow_map, vec4(uv + vec2( o.x, -o.y), 1.0, depth))
-                + texture(shadow_map, vec4(uv + vec2(-o.x,  o.y), 1.0, depth))
-                + texture(shadow_map, vec4(uv + vec2( o.x,  o.y), 1.0, depth));
-        return s * 0.25;
-    }
+    // Per-pixel IGN-rotated Poisson PCF: eliminates stepped/banded shadow edges
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    float cs = cos(ang);
+    float sn = sin(ang);
+    mat2 rot = mat2(cs, -sn, sn, cs);
+    float texel = scene.shadow_params.w * ((ci == 0) ? 1.20 : 1.35);
+    const vec2 P8[8] = vec2[8](
+        vec2(-0.70, -0.22), vec2(-0.18, -0.78),
+        vec2( 0.56, -0.52), vec2( 0.80,  0.14),
+        vec2( 0.34,  0.76), vec2(-0.42,  0.68),
+        vec2(-0.82,  0.34), vec2( 0.08, -0.06)
+    );
     float sum = 0.0;
-    sum += texture(shadow_map, vec4(uv + vec2(-texel, -texel), 0.0, depth)) * 1.0;
-    sum += texture(shadow_map, vec4(uv + vec2(   0.0, -texel), 0.0, depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv + vec2( texel, -texel), 0.0, depth)) * 1.0;
-    sum += texture(shadow_map, vec4(uv + vec2(-texel,    0.0), 0.0, depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv,                        0.0, depth)) * 4.0;
-    sum += texture(shadow_map, vec4(uv + vec2( texel,    0.0), 0.0, depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv + vec2(-texel,  texel), 0.0, depth)) * 1.0;
-    sum += texture(shadow_map, vec4(uv + vec2(   0.0,  texel), 0.0, depth)) * 2.0;
-    sum += texture(shadow_map, vec4(uv + vec2( texel,  texel), 0.0, depth)) * 1.0;
-    return sum * (1.0 / 16.0);
+    for (int k = 0; k < 8; ++k) {
+        sum += texture(shadow_map, vec4(uv + (rot * P8[k]) * texel, float(ci), depth));
+    }
+    return sum * 0.125;
 }
 
 float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, float dist, bool is_water) {

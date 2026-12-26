@@ -121,6 +121,7 @@ pub mod material {
     pub const CRYSTAL_ORE: u8 = 56;
     pub const DRIPSTONE: u8 = 57;
     pub const GLOW_MUSHROOM: u8 = 58;
+    pub const LAVA: u8 = 59;
 
     /// Her voksel malzemesinin fiziksel özellikleri (kütle, sertlik, darbe dayanımı).
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -190,6 +191,11 @@ pub mod material {
                 density_kg_m3: 450.0,
                 hardness: 1.5,
                 toughness: 0.5,
+            },
+            LAVA => MaterialProps {
+                density_kg_m3: 2800.0,
+                hardness: 4.0,
+                toughness: 2.0,
             },
             RED_SANDSTONE => MaterialProps {
                 density_kg_m3: 2250.0,
@@ -346,6 +352,7 @@ pub mod material {
             CRYSTAL_ORE => "KRISTAL",
             DRIPSTONE => "SARKIT TASI",
             GLOW_MUSHROOM => "PARLAYAN MANTAR",
+            LAVA => "LAV",
             BASALT => "BAZALT",
             RED_SANDSTONE => "KUMTASI",
             SAND | VOLCANIC_SAND => "KUM",
@@ -428,6 +435,7 @@ pub mod material {
             CRYSTAL_ORE => "CRYSTAL_ORE",
             DRIPSTONE => "DRIPSTONE",
             GLOW_MUSHROOM => "GLOW_MUSHROOM",
+            LAVA => "LAVA",
             _ => "UNKNOWN",
         }
     }

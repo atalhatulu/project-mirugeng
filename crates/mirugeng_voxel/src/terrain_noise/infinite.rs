@@ -236,8 +236,60 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
     }
 
     let sea_off = cfg.terrain_sea_offset_m();
-    // 5. Kanyon Yarığı (iç kesim yüksek platolarda dar, kademeli kayalık boğazlar)
-    if land_mask > 0.52 && inner_mask > 0.22 && mtn_env < 0.45 && h > LANDSCAPE_WATER_Y_M + 14.0 {
+    // 4b. Kanyon / Badlands Mesa Platoları: nehir dışında kalan yüksek arazileri düz tepeli, dik basamaklı mesalara çevir.
+    let is_badlands_area = cfg.biome_idx == 5 || {
+        if land_mask > 0.30 && h > LANDSCAPE_WATER_Y_M + 7.0 {
+            let (temp_b, hum_b, abs_lat_b, _) =
+                crate::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
+            matches!(
+                crate::biome_gen::classify_biome(abs_lat_b, temp_b, hum_b),
+                crate::biome_gen::BiomeId::Badlands
+            )
+        } else {
+            false
+        }
+    };
+    if is_badlands_area && h > LANDSCAPE_WATER_Y_M + 7.0 {
+        let river_keep = 1.0 - smoothstep_f32(0.15, 0.55, river_factor);
+        if river_keep > 0.001 {
+            let rel = (h - (LANDSCAPE_WATER_Y_M + 7.0)).max(0.0);
+            let terraced = LANDSCAPE_WATER_Y_M + 7.0 + smooth_terrace(rel / 22.0, 1.0, 0.14) * 22.0;
+            h = h * (1.0 - river_keep * 0.92) + terraced * (river_keep * 0.92);
+        }
+    }
+    // 4c. Volkanik Bazalt Terasları ve Kaldera Krater Çanakları
+    let is_volcanic_area = cfg.biome_idx == 6 || {
+        if land_mask > 0.30 && h > LANDSCAPE_WATER_Y_M + 10.0 {
+            let (temp_v, hum_v, abs_lat_v, _) =
+                crate::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
+            matches!(
+                crate::biome_gen::classify_biome(abs_lat_v, temp_v, hum_v),
+                crate::biome_gen::BiomeId::Volcanic
+            )
+        } else {
+            false
+        }
+    };
+    if is_volcanic_area && h > LANDSCAPE_WATER_Y_M + 14.0 {
+        let rel = (h - (LANDSCAPE_WATER_Y_M + 14.0)).max(0.0);
+        let basalt_step =
+            LANDSCAPE_WATER_Y_M + 14.0 + smooth_terrace(rel / 18.0, 1.0, 0.22) * 18.0;
+        h = h * 0.55 + basalt_step * 0.45;
+        if h > LANDSCAPE_WATER_Y_M + 48.0 {
+            let cr = ridged_fbm2(wx * 0.0034 + 9.1, wz * 0.0034 - 5.7, seed ^ 0xF01C_A011, 2);
+            if cr > 0.62 {
+                let bowl_t = smoothstep_f32(0.62, 0.92, cr);
+                let dip = 14.0 + 12.0 * bowl_t;
+                h = (h - dip * bowl_t).max(LANDSCAPE_WATER_Y_M + 34.0);
+            }
+        }
+    }
+    // 5. Kanyon Yarığı (yumuşak smoothstep zarflı dar, kademeli kayalık boğazlar — sert duvar artefaktı yok)
+    let canyon_env = smoothstep_f32(0.46, 0.60, land_mask)
+        * smoothstep_f32(0.16, 0.32, inner_mask)
+        * smoothstep_f32(0.52, 0.36, mtn_env)
+        * smoothstep_f32(LANDSCAPE_WATER_Y_M + 10.0, LANDSCAPE_WATER_Y_M + 26.0, h);
+    if canyon_env > 0.001 {
         let cw_x = (fbm2(wx * 0.0018 + 6.7, wz * 0.0018 - 4.3, seed ^ 0xCA90_0001, 2) - 0.5) * 180.0;
         let cw_z = (fbm2(wx * 0.0018 - 5.1, wz * 0.0018 + 8.9, seed ^ 0xCA90_0002, 2) - 0.5) * 180.0;
         let canyon_r = ridged_fbm2(
@@ -247,7 +299,7 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
             3,
         );
         if canyon_r > 0.84 {
-            let gorge_t = smoothstep_f32(0.84, 0.94, canyon_r);
+            let gorge_t = smoothstep_f32(0.84, 0.94, canyon_r) * canyon_env;
             let cut_depth = 22.0 + 16.0 * smoothstep_f32(0.84, 0.98, canyon_r);
             let canyon_floor = (h - cut_depth).max(LANDSCAPE_WATER_Y_M - 2.5);
             let terraced = smooth_terrace(canyon_floor / 40.0, 5.0, 0.28) * 40.0;

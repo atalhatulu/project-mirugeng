@@ -25,6 +25,9 @@ enum WorldBiomeMode {
     TaigaSnow,
     DesertSavanna,
     Jungle,
+    Badlands,
+    Volcanic,
+    Tundra,
 }
 
 impl WorldBiomeMode {
@@ -35,6 +38,9 @@ impl WorldBiomeMode {
             2 => Self::TaigaSnow,
             3 => Self::DesertSavanna,
             4 => Self::Jungle,
+            5 => Self::Badlands,
+            6 => Self::Volcanic,
+            7 => Self::Tundra,
             _ => Self::AllBiomes,
         }
     }
@@ -54,23 +60,26 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
             }
         }
         WorldBiomeMode::Jungle => return BiomeId::Jungle,
+        WorldBiomeMode::Badlands => return BiomeId::Badlands,
+        WorldBiomeMode::Volcanic => return BiomeId::Volcanic,
+        WorldBiomeMode::Tundra => return BiomeId::Tundra,
         WorldBiomeMode::AllBiomes => {}
     }
-    if abs_lat > 0.955 || temp < 0.24 {
+    if abs_lat > 0.955 || temp < 0.22 {
         BiomeId::Tundra
-    } else if temp < 0.44 {
+    } else if temp < 0.40 {
         BiomeId::Taiga
-    } else if moisture < 0.14 && temp > 0.76 {
+    } else if moisture < 0.26 && temp > 0.72 {
         BiomeId::Volcanic
-    } else if (abs_lat > 0.44 || temp < 0.72) && moisture < 0.18 && temp > 0.64 {
+    } else if moisture < 0.28 && temp > 0.60 {
         BiomeId::Badlands
-    } else if moisture < 0.44 && temp > 0.64 {
+    } else if moisture < 0.46 && temp > 0.66 {
         BiomeId::Desert
-    } else if moisture < 0.28 && temp > 0.56 {
+    } else if moisture < 0.44 && temp > 0.50 {
         BiomeId::Savanna
-    } else if moisture > 0.70 && temp > 0.68 {
+    } else if moisture > 0.64 && temp > 0.62 {
         BiomeId::Jungle
-    } else if moisture > 0.78 {
+    } else if moisture > 0.70 {
         BiomeId::Swamp
     } else if moisture < 0.52 {
         BiomeId::Plains

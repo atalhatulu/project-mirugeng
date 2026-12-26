@@ -734,7 +734,7 @@ impl VoxelMeshPipeline {
             planar_refl_fs,
             color_format,
             depth_format,
-            vk::CullModeFlags::BACK,
+            vk::CullModeFlags::NONE,
         )?;
         let weather_pipeline = build_weather_pipeline(
             ctx,

@@ -1469,6 +1469,7 @@ pub struct WorldManagerState {
     pub new_world_name: String,
     pub new_world_seed: String,
     pub new_world_mode: GameMode,
+    pub new_world_biome_idx: u8,
     pub status_msg: String,
 }
 
@@ -1481,6 +1482,7 @@ impl Default for WorldManagerState {
             new_world_name: "YENI DUNYA".to_string(),
             new_world_seed: "216701546".to_string(),
             new_world_mode: GameMode::Survival,
+            new_world_biome_idx: 0,
             status_msg: String::new(),
         }
     }
@@ -1506,6 +1508,7 @@ pub enum WorldUiHit {
     ConfirmDeleteBtn,
     CancelDeleteBtn,
     ModeToggleBtn,
+    BiomeCycleBtn,
     SeedCycleBtn,
     NameBox,
     SeedBox,
@@ -1550,6 +1553,7 @@ struct WorldsPanelLayout {
     seed_box: UiRect,
     seed_cycle_btn: UiRect,
     mode_toggle_btn: UiRect,
+    biome_cycle_btn: UiRect,
     create_btn: UiRect,
     confirming_delete: bool,
 }
@@ -1569,8 +1573,9 @@ impl WorldsPanelLayout {
             name_box: UiRect::new(24, 304, 464, 28),
             seed_box: UiRect::new(24, 340, 318, 28),
             seed_cycle_btn: UiRect::new(350, 340, 138, 28),
-            mode_toggle_btn: UiRect::new(24, 376, 226, 30),
-            create_btn: UiRect::new(262, 376, 226, 30),
+            mode_toggle_btn: UiRect::new(24, 376, 150, 30),
+            biome_cycle_btn: UiRect::new(180, 376, 156, 30),
+            create_btn: UiRect::new(342, 376, 146, 30),
             confirming_delete,
         }
     }
@@ -1609,6 +1614,9 @@ impl WorldsPanelLayout {
         }
         if self.mode_toggle_btn.contains(lx, ly) {
             return Some(WorldUiHit::ModeToggleBtn);
+        }
+        if self.biome_cycle_btn.contains(lx, ly) {
+            return Some(WorldUiHit::BiomeCycleBtn);
         }
         if self.create_btn.contains(lx, ly) {
             return Some(WorldUiHit::CreateBtn);
@@ -1840,6 +1848,24 @@ pub fn draw_worlds_panel(
         hover == Some(WorldUiHit::ModeToggleBtn),
         mode_col,
         mode_col,
+    );
+    let biome_lbl = match state.new_world_biome_idx {
+        1 => "BIYOM: ORMAN",
+        2 => "BIYOM: TAYGA",
+        3 => "BIYOM: COL",
+        4 => "BIYOM: YAGMUR",
+        5 => "BIYOM: KANYON",
+        6 => "BIYOM: VOLKAN",
+        7 => "BIYOM: TUNDRA",
+        _ => "BIYOM: TUMU",
+    };
+    draw_small_button(
+        canvas,
+        layout.biome_cycle_btn,
+        biome_lbl,
+        hover == Some(WorldUiHit::BiomeCycleBtn),
+        HUD_CYAN,
+        HUD_WHITE,
     );
     draw_small_button(
         canvas,

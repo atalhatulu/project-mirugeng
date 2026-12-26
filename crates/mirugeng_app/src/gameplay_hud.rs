@@ -1401,16 +1401,16 @@ impl MinimapCache {
 pub fn biome_short_label(b: mirugeng_voxel::biome_gen::BiomeId) -> &'static str {
     use mirugeng_voxel::biome_gen::BiomeId;
     match b {
-        BiomeId::Taiga => "SOGUK ORMAN",
-        BiomeId::Tundra => "KAR",
+        BiomeId::Taiga => "TAYGA",
+        BiomeId::Tundra => "KUTUP TUNDRA",
         BiomeId::Desert => "COL",
-        BiomeId::Plains => "CAYIR",
-        BiomeId::TemperateForest => "ORMAN",
+        BiomeId::Plains => "OVA",
+        BiomeId::TemperateForest => "ILIMAN ORMAN",
         BiomeId::Swamp => "BATAKLIK",
-        BiomeId::Jungle => "TROPIK",
+        BiomeId::Jungle => "YAGMUR ORMANI",
         BiomeId::Savanna => "SAVAN",
-        BiomeId::Badlands => "KANYON",
-        BiomeId::Volcanic => "VOLKAN",
+        BiomeId::Badlands => "KIZIL KANYON",
+        BiomeId::Volcanic => "VOLKANIK",
     }
 }
 

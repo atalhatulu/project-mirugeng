@@ -36,6 +36,7 @@ pub struct SkyIslandSample {
     pub theme: SkyIslandTheme,
     pub water_y: Option<f32>,
     pub waterfall_y_range: Option<(f32, f32)>,
+    pub vine_y_range: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -260,6 +261,7 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             theme: body.theme,
             water_y: None,
             waterfall_y_range: Some(wf),
+            vine_y_range: None,
         });
     }
 
@@ -291,6 +293,7 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             theme: body.theme,
             water_y: None,
             waterfall_y_range: Some(wf),
+            vine_y_range: None,
         });
     }
 
@@ -361,6 +364,11 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         }
     };
 
+    let spike_raw =
+        (fbm2_simple(wx * 0.11 + 14.3, wz * 0.11 - 9.7, body.seed_salt ^ 0x208) - 0.56).max(0.0);
+    let stal_spike = spike_raw.powf(1.65) * (body.depth * 1.15) * (0.35 + 0.65 * edge_t);
+    let bottom_y = bottom_y - stal_spike;
+
     let orig_top_y = top_y;
     let mut water_y: Option<f32> = None;
     if has_water_feature {
@@ -407,7 +415,34 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
             theme: body.theme,
             water_y: None,
             waterfall_y_range: Some(wf),
+            vine_y_range: None,
         });
+    }
+
+    let mut vine_y_range: Option<(f32, f32)> = None;
+    if body.theme != SkyIslandTheme::AlpineSnow && (0.52..0.995).contains(&r01) {
+        const VINE_CELL: f32 = 5.5;
+        let vgx = (wx / VINE_CELL).floor() as i32;
+        let vgz = (wz / VINE_CELL).floor() as i32;
+        let vh = cell_hash(vgx, vgz, body.seed_salt ^ 0x71E1);
+        if vh < 0.56 {
+            let vjx = cell_hash(vgx, vgz, body.seed_salt ^ 0x71E2);
+            let vjz = cell_hash(vgx, vgz, body.seed_salt ^ 0x71E3);
+            let vcx = (vgx as f32 + 0.18 + vjx * 0.64) * VINE_CELL;
+            let vcz = (vgz as f32 + 0.18 + vjz * 0.64) * VINE_CELL;
+            let v_rad = 0.72 + cell_hash(vgx, vgz, body.seed_salt ^ 0x71E4) * 0.48;
+            let vd2 = (wx - vcx) * (wx - vcx) + (wz - vcz) * (wz - vcz);
+            if vd2 <= v_rad * v_rad {
+                let len_scale = (body.radius / 38.0).clamp(0.45, 1.35);
+                let v_len =
+                    (7.0 + cell_hash(vgx, vgz, body.seed_salt ^ 0x71E5) * 16.0) * len_scale;
+                let v_top = bottom_y + 0.75;
+                let v_bot = (bottom_y - v_len).max(LANDSCAPE_WATER_Y_M + 20.0);
+                if v_top > v_bot + 1.0 {
+                    vine_y_range = Some((v_bot, v_top));
+                }
+            }
+        }
     }
 
     let is_core = body.is_main && r01 < 0.22;
@@ -420,6 +455,7 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
         theme: body.theme,
         water_y,
         waterfall_y_range,
+        vine_y_range,
     })
 }
 
@@ -500,6 +536,10 @@ pub fn sample_sky_island_at(wx: f32, wz: f32, seed: u64) -> Option<SkyIslandSamp
                         (Some((a0, a1)), Some((b0, b1))) => Some((a0.min(b0), a1.max(b1))),
                         (a, b) => a.or(b),
                     };
+                    let vine_y_range = match (prev.vine_y_range, s.vine_y_range) {
+                        (Some((a0, a1)), Some((b0, b1))) => Some((a0.min(b0), a1.max(b1))),
+                        (a, b) => a.or(b),
+                    };
                     Some(SkyIslandSample {
                         has_solid,
                         bottom_y,
@@ -509,6 +549,7 @@ pub fn sample_sky_island_at(wx: f32, wz: f32, seed: u64) -> Option<SkyIslandSamp
                         theme,
                         water_y,
                         waterfall_y_range,
+                        vine_y_range,
                     })
                 }
             };
@@ -543,7 +584,7 @@ pub fn sky_island_column_y_bounds(wx0: f32, wz0: f32, span: f32, seed: u64) -> O
                     && wz1 >= b.cz - pad
                     && wz0 <= b.cz + pad
                 {
-                    let b_min = b.base_y - b.depth * 1.45 - 16.0;
+                    let b_min = b.base_y - b.depth * 1.65 - 26.0;
                     let b_max = b.base_y + b.top_dome + 8.0;
                     if b_min < out_min {
                         out_min = b_min;

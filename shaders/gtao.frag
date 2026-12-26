@@ -53,7 +53,7 @@ void main() {
     float view_dist = length(P);
 
     // 78 m ötesinde temas gölgesini tamamen söndür (GPU bant genişliğinden büyük tasarruf + uzak dağlarda 0 hale)
-    if (view_dist > 78.0) {
+    if (view_dist > 185.0) {
         out_ao_dist = vec4(1.0, min(view_dist, 60000.0), 0.0, 1.0);
         return;
     }
@@ -175,7 +175,7 @@ void main() {
     float ao = clamp(visibility / float(SLICES), 0.0, 1.0);
     // Belirgin temas gölgesi eğrisi + hızlı 78 m sönümü
     ao = pow(ao, 1.42);
-    float dist_fade = 1.0 - smoothstep(48.0, 76.0, view_dist);
+    float dist_fade = 1.0 - smoothstep(135.0, 182.0, view_dist);
     ao = mix(1.0, mix(0.32, 1.0, ao), dist_fade);
 
     out_ao_dist = vec4(ao, min(view_dist, 60000.0), 0.0, 1.0);

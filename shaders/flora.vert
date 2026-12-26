@@ -483,9 +483,10 @@ void main() {
         float tg = inst_rot_color.z;
         float tb = inst_rot_color.w;
         bool is_dead_tree = (tr > 0.65 && tr < 0.91 && tb < 0.85 && abs(tr - tb) < 0.09 && abs(tr - tg) < 0.06);
+        bool is_charred = (tr < 0.48 && tg < 0.48 && tb < 0.48);
         bool is_swamp_dark = (tg < 0.56 && tr < 0.56 && tb < 0.58);
         bool is_sky_island = (root_w.y >= 235.0);
-        if (!is_dead_tree && (is_sky_island || root_w.y < 126.0)) {
+        if (!is_dead_tree && !is_charred && (is_sky_island || root_w.y < 126.0)) {
             float t_h1 = fract(sin(dot(floor(root_w.xz * 0.5), vec2(127.1, 311.7))) * 43758.5453);
             float t_h2 = fract(sin(dot(floor(root_w.xz * 0.5), vec2(269.5, 183.3))) * 43758.5453);
             float lum_v = dot(v_color, vec3(0.299, 0.587, 0.114));
@@ -504,18 +505,16 @@ void main() {
                 // Koyu bataklık ağaçları: derin yosunlu turkuaz-zümrüt
                 chosen = mix(vec3(0.14, 0.48, 0.42), vec3(0.22, 0.58, 0.40), t_h2) * (0.65 + lum_v * 0.85);
             } else {
+                bool is_jungle = (tg > tr * 1.35 && tg > tb * 1.25);
                 bool is_taiga = (tg > tr * 1.05 && tb > tr * 1.01);
                 bool is_savanna = (tr > tb * 1.16 && tr >= tg * 0.99);
                 bool is_plains = (tg > tb * 1.18 && tg > tr * 1.02);
-                if (is_taiga) {
-                    // Soğuk orman: ağırlıklı koyu zümrüt çam + nadir altın karaçam / bakır
-                    if (t_h1 > 0.92) {
-                        chosen = vec3(0.78, 0.40, 0.14) * (0.58 + lum_v * 0.88);
-                    } else if (t_h1 > 0.78) {
-                        chosen = vec3(0.92, 0.74, 0.18) * (0.58 + lum_v * 0.88);
-                    } else {
-                        chosen = vec3(0.16, 0.48, 0.34) * (0.62 + lum_v * 0.98);
-                    }
+                if (is_jungle) {
+                    // Yağmur ormanı: yalnızca canlı tropikal zümrüt / derin yeşil tonları
+                    chosen = mix(vec3(0.10, 0.52, 0.22), vec3(0.26, 0.72, 0.24), t_h2) * (0.62 + lum_v * 0.92);
+                } else if (is_taiga) {
+                    // Tayga: yalnızca koyu soğuk çam / ladin yeşili (sonbahar rengi yok)
+                    chosen = mix(vec3(0.12, 0.42, 0.30), vec3(0.18, 0.52, 0.38), t_h2) * (0.62 + lum_v * 0.96);
                 } else if (is_savanna) {
                     // Savan: sıcak altın, yanık turuncu ve zeytin
                     if (t_h1 > 0.66) {

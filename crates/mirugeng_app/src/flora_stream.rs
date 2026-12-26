@@ -192,15 +192,26 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             }
 
             let true_biome = sample_biome_at(wx, wz, seed);
-            let biome = if matches!(true_biome, BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic) {
+            let biome = if matches!(
+                true_biome,
+                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic | BiomeId::Tundra
+            ) {
                 true_biome
             } else {
                 sample_biome_soft_for_flora(wx, wz, h0, seed)
             };
-            if matches!(
-                biome,
-                BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
-            ) {
+            if matches!(biome, BiomeId::Desert) {
+                continue;
+            }
+            if matches!(biome, BiomeId::Volcanic)
+                && (slope > 0.45 || h <= LANDSCAPE_WATER_Y_M + 2.5)
+            {
+                continue;
+            }
+            if matches!(biome, BiomeId::Badlands)
+                && (slope > 0.42
+                    || (h >= LANDSCAPE_WATER_Y_M + 8.5 && h <= LANDSCAPE_WATER_Y_M + 16.0))
+            {
                 continue;
             }
 
@@ -214,9 +225,10 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 BiomeId::Swamp => 0.46,
                 BiomeId::Jungle => 0.28,
                 BiomeId::Savanna => 0.58,
-                BiomeId::Tundra => 0.48,
+                BiomeId::Tundra => 0.40,
                 BiomeId::Desert => 0.32,
-                BiomeId::Badlands | BiomeId::Volcanic => 1.0,
+                BiomeId::Badlands => 0.70,
+                BiomeId::Volcanic => 0.72,
             };
             let min_density = if h < LANDSCAPE_WATER_Y_M + 3.0 {
                 if matches!(biome, BiomeId::Desert) {
@@ -246,7 +258,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             let tint_b = 0.88 + (((h1 >> 56) & 0xFF) as f32 / 255.0) * 0.18;
 
             let variant_idx = match biome {
-                BiomeId::Plains | BiomeId::Savanna => r_var % 3,
+                BiomeId::Plains | BiomeId::Savanna | BiomeId::Badlands => r_var % 3,
                 BiomeId::Taiga => {
                     if r_kind < 0.14 {
                         7
@@ -259,22 +271,27 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                     }
                 }
                 BiomeId::Tundra => {
-                    if r_kind < 0.12 {
+                    if r_kind < 0.14 {
                         7
-                    } else if r_kind < 0.37 {
+                    } else if r_kind < 0.42 {
                         6
-                    } else if r_kind < 0.49 {
-                        8
                     } else {
                         3 + (r_var % 3)
                     }
                 }
-                BiomeId::Swamp => 8 + (((h0 >> 48) as usize) % 2),
+                BiomeId::Swamp => 8,
                 BiomeId::Jungle => {
                     if r_kind < 0.45 {
                         r_var % 3
                     } else {
-                        8 + (((h0 >> 48) as usize) % 2)
+                        8
+                    }
+                }
+                BiomeId::Volcanic => {
+                    if r_kind < 0.65 {
+                        9
+                    } else {
+                        7
                     }
                 }
                 _ => {
@@ -286,21 +303,25 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 }
             };
             let (tint_r, tint_g, tint_b) = if matches!(biome, BiomeId::Tundra) {
-                if variant_idx == 7 {
-                    (0.84 + r_fine * 0.10, 0.88 + r_fine * 0.10, 0.94 + r_fine * 0.10)
+                if variant_idx == 7 || r_kind < 0.30 {
+                    (0.84, 0.92, 1.22)
                 } else {
-                    (1.10, 1.16, 1.44 + r_fine * 0.08)
+                    (1.05, 1.14, 1.40 + r_fine * 0.08)
                 }
+            } else if matches!(biome, BiomeId::Volcanic) {
+                (0.32 + r_fine * 0.12, 0.30 + r_fine * 0.10, 0.30 + r_fine * 0.10)
             } else if variant_idx == 7 {
                 (0.76 + r_fine * 0.14, 0.74 + r_fine * 0.12, 0.72 + r_fine * 0.12)
             } else if variant_idx == 9 {
                 (0.42 + r_fine * 0.12, 0.41 + r_fine * 0.12, 0.44 + r_fine * 0.12)
-            } else if matches!(biome, BiomeId::Savanna) {
-                (tint_r * 1.05, tint_g * 0.98, tint_b * 0.82)
+            } else if matches!(biome, BiomeId::Savanna | BiomeId::Badlands) {
+                (tint_r * 1.06, tint_g * 0.88, tint_b * 0.46)
             } else if matches!(biome, BiomeId::Plains) {
                 (tint_r * 1.06, tint_g * 1.12, tint_b * 0.86)
+            } else if matches!(biome, BiomeId::Jungle) {
+                (0.62, 1.04, 0.68)
             } else if matches!(biome, BiomeId::Taiga) {
-                (tint_r * 0.86, tint_g * 0.96, tint_b * 0.94)
+                (0.82, 0.96, 0.94)
             } else {
                 (tint_r, tint_g, tint_b)
             };
@@ -367,7 +388,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 let true_g_biome = sample_biome_at(gcx, gcz, seed);
                 let g_biome = if matches!(
                     true_g_biome,
-                    BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic
+                    BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic | BiomeId::Tundra
                 ) {
                     true_g_biome
                 } else {
@@ -415,11 +436,25 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                             }
                             let variant_idx = match g_biome {
                                 BiomeId::Plains | BiomeId::Savanna => ((ht >> 48) as usize) % 3,
-                                BiomeId::Swamp => 8 + (((ht >> 48) as usize) % 2),
+                                BiomeId::Swamp => 8,
+                                BiomeId::Jungle => {
+                                    if ((ht >> 40) as usize) % 4 == 0 {
+                                        8
+                                    } else {
+                                        ((ht >> 48) as usize) % 3
+                                    }
+                                }
+                                BiomeId::Volcanic => {
+                                    if ((ht >> 40) as usize) % 3 == 0 {
+                                        7
+                                    } else {
+                                        9
+                                    }
+                                }
                                 BiomeId::Taiga | BiomeId::Tundra => match ((ht >> 40) as usize) % 8 {
                                     0 => 7,
                                     1 | 2 => 6,
-                                    3 => 8,
+                                    3 => 6,
                                     _ => 3 + (((ht >> 48) as usize) % 3),
                                 },
                                 _ => ((ht >> 48) as usize) % 3,
@@ -450,7 +485,13 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                             let yaw = (((ht >> 16) & 0xFFFF) as f32 / 65535.0)
                                 * std::f32::consts::TAU;
                             let (gr, gg, gb) = if matches!(g_biome, BiomeId::Tundra) {
-                                (1.10, 1.16, 1.42 + (((ht >> 40) & 0xFF) as f32 / 255.0) * 0.08)
+                                (1.05, 1.14, 1.40 + (((ht >> 40) & 0xFF) as f32 / 255.0) * 0.08)
+                            } else if matches!(g_biome, BiomeId::Volcanic) {
+                                (0.34, 0.32, 0.32)
+                            } else if matches!(g_biome, BiomeId::Jungle) {
+                                (0.62, 1.04, 0.68)
+                            } else if matches!(g_biome, BiomeId::Swamp) {
+                                (0.46, 0.54, 0.48)
                             } else if variant_idx == 7 {
                                 (0.80, 0.78, 0.76)
                             } else if variant_idx == 9 {
@@ -621,22 +662,36 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Çöl: doğal kümelenmiş 6.25 cm kaktüsler (gereksiz çakıl/kaya yığını yok).
+            // Çöl / Kanyon: doğal kümelenmiş kaktüsler ve kuru çöl çalıları.
             if matches!(biome, BiomeId::Desert | BiomeId::Badlands) {
                 let cactus_grove =
                     smooth_noise2(wx * 0.018 + 7.4, wz * 0.018 - 13.2, seed ^ 0xCAC7);
                 let cactus_thresh = if cactus_grove > 0.56 { 0.44 } else { 0.88 };
-                if matches!(biome, BiomeId::Desert)
-                    && h > LANDSCAPE_WATER_Y_M + 2.0
-                    && slope < 0.52
-                    && r1 > cactus_thresh
-                {
+                if h > LANDSCAPE_WATER_Y_M + 2.0 && slope < 0.52 && r1 > cactus_thresh {
                     let c_vi = ((h0 >> 20) as usize) % 2;
                     out.entries.push((
                         SPECIES_PROP_CACTUS_BASE + c_vi,
                         FloraInstance {
                             pos_scale: [wx, h - 0.0625, wz, 1.0],
                             rot_color: [yaw, 0.88 + r1 * 0.18, 0.92 + r0 * 0.16, 0.84 + r1 * 0.14],
+                        },
+                    ));
+                } else if matches!(biome, BiomeId::Badlands)
+                    && h > LANDSCAPE_WATER_Y_M + 1.5
+                    && slope < 0.55
+                    && r1 > 0.48
+                    && r1 <= cactus_thresh
+                {
+                    let (br, bg, bb) = if r0 > 0.5 {
+                        (1.02, 0.82, 0.42)
+                    } else {
+                        (0.84, 0.78, 0.44)
+                    };
+                    out.entries.push((
+                        SPECIES_BUSH,
+                        FloraInstance {
+                            pos_scale: [wx, h - 0.0625, wz, 1.0],
+                            rot_color: [yaw, br, bg, bb],
                         },
                     ));
                 }
@@ -756,7 +811,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
         .is_some()
     {
         use mirugeng_voxel::sky_islands::{sample_sky_island_at, SkyIslandTheme};
-        const SKY_TREE_STRIDE: f32 = 7.6;
+        const SKY_TREE_STRIDE: f32 = 5.8;
         let sgx0 = (x0 / SKY_TREE_STRIDE).floor() as i32;
         let sgx1 = (x1 / SKY_TREE_STRIDE).ceil() as i32;
         let sgz0 = (z0 / SKY_TREE_STRIDE).floor() as i32;
@@ -774,11 +829,11 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 let Some(sky) = sample_sky_island_at(wx, wz, seed) else {
                     continue;
                 };
-                if !sky.has_solid || sky.water_y.is_some() || sky.center_dist01 >= 0.84 {
+                if !sky.has_solid || sky.water_y.is_some() || sky.center_dist01 >= 0.88 {
                     continue;
                 }
                 let r_sel = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
-                if r_sel > 0.62 {
+                if r_sel > 0.74 {
                     continue;
                 }
                 let sx = sample_sky_island_at(wx + 2.0, wz, seed)
@@ -793,7 +848,7 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                     continue;
                 }
                 let yaw = (((h0 >> 48) & 0xFF) as f32 / 255.0) * std::f32::consts::TAU;
-                let scale = 0.78 + (((h0 >> 56) & 0xFF) as f32 / 255.0) * 0.36;
+                let scale = 0.85 + (((h0 >> 56) & 0xFF) as f32 / 255.0) * 0.50;
                 let (variant_idx, tint) = match sky.theme {
                     SkyIslandTheme::EmeraldMeadow => (((h0 >> 40) as usize) % 3, [0.90, 1.06, 0.90]),
                     SkyIslandTheme::AlpineSnow => (

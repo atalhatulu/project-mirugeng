@@ -19,28 +19,38 @@ float atmo_noise2(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Nordik Aurora Borealis: kuzeyde (-Z) yüksekte, yavaşça dalgalanan, saydam zümrüt-turkuaz -> mor-mavi şerit
+// Nordik Aurora Borealis: gökyüzünde çift katmanlı, dalgalanan zümrüt-turkuaz -> mor-eflatun ışık perdeleri
 vec3 aurora_ribbon(vec3 rd, float time) {
-    if (rd.y < 0.04) {
+    if (rd.y < 0.03) {
         return vec3(0.0);
     }
-    float t = 1.0 / (rd.y + 0.18);
+    float t = 1.0 / (rd.y + 0.16);
     vec2 q = rd.xz * t;
-    float wave = sin(q.x * 0.55 + time * 0.07) * 0.55 + sin(q.x * 1.30 - time * 0.11) * 0.22
-               + (atmo_noise2(vec2(q.x * 0.35 + time * 0.03, 1.7)) - 0.5) * 0.9;
-    float d = q.y + 2.3 + wave;
-    float band = exp(-d * d * 0.85);
-    float rays = 0.55 + 0.45 * atmo_noise2(vec2(q.x * 3.4 + time * 0.05, d * 0.7));
-    float h_t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
-    vec3 col = mix(vec3(0.10, 0.95, 0.62), vec3(0.12, 0.62, 0.85), smoothstep(0.0, 0.55, h_t));
-    col = mix(col, vec3(0.45, 0.38, 0.95), smoothstep(0.55, 1.0, h_t));
-    float fade = smoothstep(0.04, 0.30, rd.y) * (1.0 - smoothstep(0.78, 1.0, rd.y));
-    float pulse = 0.82 + 0.18 * sin(time * 0.23 + q.x * 0.4);
-    return col * band * rays * fade * pulse * 0.075;
+
+    float wave1 = sin(q.x * 0.52 + time * 0.08) * 0.62 + sin(q.x * 1.28 - time * 0.12) * 0.28
+                + (atmo_noise2(vec2(q.x * 0.34 + time * 0.03, 1.7)) - 0.5) * 1.05;
+    float d1 = q.y + 2.0 + wave1;
+    float band1 = exp(-d1 * d1 * 0.72);
+    float rays1 = 0.45 + 0.55 * atmo_noise2(vec2(q.x * 4.2 + time * 0.06, d1 * 0.55));
+    float h1 = clamp(d1 * 0.48 + 0.5, 0.0, 1.0);
+    vec3 col1 = mix(vec3(0.12, 1.00, 0.58), vec3(0.14, 0.72, 0.92), smoothstep(0.0, 0.52, h1));
+    col1 = mix(col1, vec3(0.58, 0.28, 0.96), smoothstep(0.52, 1.0, h1));
+
+    float wave2 = sin(q.x * 0.38 - time * 0.06 + 1.9) * 0.75 + cos(q.x * 0.95 + time * 0.09) * 0.24;
+    float d2 = q.y + 0.45 + wave2;
+    float band2 = exp(-d2 * d2 * 0.62);
+    float rays2 = 0.42 + 0.58 * atmo_noise2(vec2(q.x * 3.6 - time * 0.04, d2 * 0.6 + 3.1));
+    float h2 = clamp(d2 * 0.48 + 0.5, 0.0, 1.0);
+    vec3 col2 = mix(vec3(0.10, 0.92, 0.68), vec3(0.32, 0.48, 0.98), smoothstep(0.1, 0.75, h2));
+    col2 = mix(col2, vec3(0.66, 0.24, 0.94), smoothstep(0.65, 1.0, h2));
+
+    float fade = smoothstep(0.03, 0.24, rd.y) * (1.0 - smoothstep(0.82, 1.0, rd.y));
+    float pulse = 0.85 + 0.15 * sin(time * 0.25 + q.x * 0.42);
+    return (col1 * band1 * rays1 + col2 * band2 * rays2 * 0.68) * fade * pulse * 0.38;
 }
 
 // Fiziksel Rayleigh + Mie atmosfer saçılımı (lineer HDR çıkış; sky.frag & water_mesh.frag paylaşır)
-vec3 compute_rayleigh_mie_sky(
+vec3 compute_rayleigh_mie_sky_ex(
     vec3 rd,
     vec3 sun_dir,
     vec3 fog_lin,
@@ -49,10 +59,11 @@ vec3 compute_rayleigh_mie_sky(
     float twilight_t,
     float atmo_vis,
     float precip_overcast,
-    float lightning
+    float lightning,
+    float warm_scale
 ) {
-    const vec3 TAU_R = vec3(0.055, 0.130, 0.310);
-    const float TAU_M = 0.042;
+    const vec3 TAU_R = vec3(0.048, 0.125, 0.345);
+    const float TAU_M = 0.014;
     const float G_MIE = 0.76;
 
     float up_t = clamp(rd.y, 0.0, 1.0);
@@ -72,9 +83,10 @@ vec3 compute_rayleigh_mie_sky(
     phase_M = min(phase_M, 0.95);
 
     vec3 scatter_coeff = (TAU_R * phase_R + vec3(TAU_M * phase_M)) / ext_total;
-    vec3 single_scatter = 20.0 * T_sun * (1.0 - T_view) * scatter_coeff;
+    vec3 single_scatter = 7.5 * T_sun * (1.0 - T_view) * scatter_coeff;
 
-    vec3 multi_day = mix(vec3(0.42, 0.36, 0.21), vec3(0.048, 0.165, 0.44), pow(up_t, 0.52));
+    vec3 multi_day_hor = vec3(0.11, 0.34, 0.80);
+    vec3 multi_day = mix(multi_day_hor, vec3(0.012, 0.11, 0.62), pow(up_t, 0.42));
     vec3 multi_twilight = mix(vec3(0.30, 0.09, 0.18), vec3(0.045, 0.028, 0.125), pow(up_t, 0.48));
     vec3 multi_night = mix(vec3(0.022, 0.018, 0.062), vec3(0.009, 0.014, 0.046), pow(up_t, 0.55));
 
@@ -92,11 +104,12 @@ vec3 compute_rayleigh_mie_sky(
         atmo += ss_col * ss_band * sunset_t * 0.48;
     }
     float day_warm = day_t * (1.0 - sunset_t) * (1.0 - precip_overcast * 0.75);
-    atmo += vec3(0.24, 0.19, 0.045) * exp(-up_t * 4.5) * (0.55 + 0.45 * smoothstep(-0.2, 0.9, mu)) * day_warm;
+    float sun_dir_warm = pow(max(mu, 0.0), 8.0);
+    atmo += vec3(0.28, 0.20, 0.08) * warm_scale * exp(-up_t * 4.5) * sun_dir_warm * day_warm;
     atmo += vec3(0.48, 0.16, 0.36) * venus_band * 0.65;
     atmo = mix(atmo, vec3(0.026, 0.018, 0.072), earth_shadow * 0.55);
 
-    float hor_blend = pow(1.0 - up_t, 6.0) * mix(0.28, 0.45, day_t);
+    float hor_blend = pow(1.0 - up_t, 8.0) * mix(0.08, 0.12, day_t);
     atmo = mix(atmo, fog_lin * mix(1.0, 0.85, sunset_t), hor_blend) * atmo_vis;
 
     if (rd.y < 0.0) {
@@ -111,6 +124,22 @@ vec3 compute_rayleigh_mie_sky(
         atmo += vec3(0.55, 0.72, 1.0) * lightning * 0.95 * atmo_vis;
     }
     return max(atmo, vec3(0.0));
+}
+
+vec3 compute_rayleigh_mie_sky(
+    vec3 rd,
+    vec3 sun_dir,
+    vec3 fog_lin,
+    float day_t,
+    float sunset_t,
+    float twilight_t,
+    float atmo_vis,
+    float precip_overcast,
+    float lightning
+) {
+    return compute_rayleigh_mie_sky_ex(
+        rd, sun_dir, fog_lin, day_t, sunset_t, twilight_t, atmo_vis, precip_overcast, lightning, 1.0
+    );
 }
 
 #endif

@@ -361,12 +361,17 @@ impl VoxelMeshPipeline {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.sky_pipeline,
                 );
+                static VISUAL_ISOLATE_SKY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let visual_isolate_sky = *VISUAL_ISOLATE_SKY.get_or_init(|| {
+                    std::env::var("MIRUGENG_VISUAL_ISOLATE").ok().as_deref() == Some("1")
+                });
                 let mut sky_push = MeshPushConstants::default();
                 sky_push.origin_scale[1] = if cloud_mode > 0 && self.debug_cfg.cirrus_enabled {
                     1.0
                 } else {
                     0.0
                 };
+                sky_push.origin_scale[2] = if visual_isolate_sky { 1.0 } else { 0.0 };
                 ctx.device.cmd_push_constants(
                     cmd,
                     self.pipeline_layout,
@@ -683,6 +688,16 @@ impl VoxelMeshPipeline {
             if below_clouds {
                 run_clouds_and_rays(cmd);
             }
+            if self.debug_cfg.god_rays_enabled && !wireframe {
+                self.volumetric_fog.dispatch(
+                    ctx,
+                    cmd,
+                    frame_slot,
+                    scene_ext,
+                    self.color_target.image,
+                    color_sub,
+                );
+            }
 
             if water_count > 0 && !wireframe && self.debug_cfg.water_enabled {
             // Gökyüzü + Bulutlar + Arazi + Ağaçlar çizildikten SONRA kırılma hedefini (`water_refract_target`) kopyala
@@ -923,16 +938,6 @@ impl VoxelMeshPipeline {
             if !frustum_frozen && !wireframe {
                 self.hiz_cull.dispatch_build_hiz(ctx, cmd, frame_slot);
             }
-            if self.debug_cfg.god_rays_enabled && !wireframe {
-                self.volumetric_fog.dispatch(
-                    ctx,
-                    cmd,
-                    frame_slot,
-                    scene_ext,
-                    self.color_target.image,
-                    color_sub,
-                );
-            }
             if self.timestamp_pool != vk::QueryPool::null() {
                 ctx.device.cmd_write_timestamp2(
                     cmd,
@@ -999,14 +1004,27 @@ impl VoxelMeshPipeline {
                 self.debug_cfg.soft_voxels,
                 [
                     if wireframe { 0.0 } else { self.debug_cfg.dof_strength },
-                    self.debug_cfg.dof_focus_dist,
-                    0.06,
+                    if self.debug_cfg.sky_map_ground_blur {
+                        cam_pos.y as f32
+                    } else {
+                        self.debug_cfg.dof_focus_dist
+                    },
+                    if self.debug_cfg.sky_map_ground_blur {
+                        1.5
+                    } else {
+                        0.06
+                    },
                     (if dof_debug_vis { 1.0 } else { 0.0 })
                         + (if self.debug_cfg.visual_style == 1 { 2.0 } else { 0.0 })
                         + (if !self.held_chunk_keys.is_empty()
                             || !self.hovered_chunk_keys.is_empty()
                         {
                             4.0
+                        } else {
+                            0.0
+                        })
+                        + (if self.debug_cfg.sky_map_ground_blur {
+                            8.0
                         } else {
                             0.0
                         }),

@@ -520,6 +520,10 @@ impl VoxelMeshPipeline {
                 if ch.disabled || is_hidden_main(ch.key) {
                     continue;
                 }
+                if self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 195.0 {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
                 let (rmin, rmax) = rel_aabb(ch.aabb_min, ch.aabb_max, cull_cam_pos);
                 let (cmin, cmax) = curved_cull_aabb(rmin, rmax);
                 if !aabb_in_frustum(&planes, cmin, cmax) {
@@ -593,6 +597,13 @@ impl VoxelMeshPipeline {
                     continue;
                 }
                 if self.debug_cfg.deep_enclosed_cave && dch.key.0 >= 4 && dch.key.1 > -900_000 {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
+                if self.debug_cfg.hide_sky_islands
+                    && dch.key.1 > -900_000
+                    && dch.aabb_min[1] >= 195.0
+                {
                     stats.culled_chunks += 1;
                     continue;
                 }
@@ -783,6 +794,9 @@ impl VoxelMeshPipeline {
                 };
                 let start = flora_cmds.len() as u32;
                 for cell in &self.flora_static_cells[sp] {
+                    if self.debug_cfg.hide_sky_islands && cell.aabb_min[1] >= 210.0 {
+                        continue;
+                    }
                     if flora_cmds.len() >= MAX_MDI_DRAWS || chunk_metas.len() >= MAX_MDI_DRAWS * 2
                     {
                         break;

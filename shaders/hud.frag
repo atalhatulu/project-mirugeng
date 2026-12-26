@@ -1199,16 +1199,13 @@ void main() {
             vec2 uv = (p + 0.5) / sz;
             vec4 out_c = vec4(0.0);
 
+            uint active_layer = read_hud_byte(97, 950);
             if (map_mode == 2u) {
                 // Underground 4x4 lightweight preview backdrop
                 out_c = vec4(sample_world_map_crisp(uv).rgb, 1.0);
             } else {
-                // Live 3D map backdrop: add wispy atmospheric edge clouds (fog of war frame)
-                vec2 edge_d = abs(uv - 0.5) * 2.0;
-                float edge_m = smoothstep(0.58, 1.08, max(edge_d.x, edge_d.y * 1.12));
-                float cloud_n = map_cloud_fbm(uv * vec2(4.4, 2.8) + vec2(scene.cam_pos_time.w * 0.012, 0.0));
-                float cloud_a = clamp(edge_m * smoothstep(0.28, 0.78, cloud_n) * 0.72, 0.0, 0.76);
-                out_c = vec4(vec3(0.89, 0.92, 0.95), cloud_a);
+                // Live 3D map backdrop: no clouds anywhere on the map (clean overview)
+                out_c = vec4(0.0);
 
                 // 3D-projected vector pins (row 950)
                 uint pin_count = min(read_hud_byte(96, 950), 16u);
@@ -1224,7 +1221,6 @@ void main() {
                 }
             }
 
-            uint active_layer = read_hud_byte(97, 950);
             vec3 glass_rgb = vec3(0.14, 0.17, 0.21);
             vec3 glass_bd = vec3(0.68, 0.76, 0.86);
 
@@ -1287,17 +1283,51 @@ void main() {
             }
 
             // 4. Bottom-center controls hint pill
-            float d_bc = sd_round_box(p - vec2(cx_mid, sz.y - 32.0), vec2(196.0, 15.0), 10.0);
+            float d_bc = sd_round_box(p - vec2(cx_mid, sz.y - 32.0), vec2(245.0, 15.0), 10.0);
             if (d_bc < 1.5) {
                 float a = 1.0 - smoothstep(0.0, 1.5, d_bc);
                 vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bc) * 0.45);
                 out_c = blend_over(out_c, vec4(col, a * 0.76));
-                int lx = int(p.x - (cx_mid - 186.0));
+                int lx = int(p.x - (cx_mid - 236.0));
                 int ly = 96 + (int(p.y) - int(sz.y - 46.0));
-                if (lx >= 0 && lx < 390 && ly >= 96 && ly < 124) {
+                if (lx >= 0 && lx < 480 && ly >= 96 && ly < 124) {
                     uint code = read_hud_byte(lx, ly);
                     if (code > 0u) {
                         out_c = blend_over(out_c, decode_gameplay_hud(code));
+                    }
+                }
+            }
+
+            // 5. Left Biome Finder panel (hud_canvas y=140..600, x=0..320)
+            uint biome_panel_open = read_hud_byte(98, 950);
+            if (biome_panel_open == 1u) {
+                float d_bp = sd_round_box(p - vec2(180.0, 296.0), vec2(160.0, 230.0), 12.0);
+                if (d_bp < 1.5) {
+                    float a = 1.0 - smoothstep(0.0, 1.5, d_bp);
+                    vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bp) * 0.42);
+                    out_c = blend_over(out_c, vec4(col, a * 0.80));
+                    int lx = int(p.x) - 20;
+                    int ly = 140 + (int(p.y) - 66);
+                    if (lx >= 0 && lx < 320 && ly >= 140 && ly < 600) {
+                        uint code = read_hud_byte(lx, ly);
+                        if (code > 0u) {
+                            out_c = blend_over(out_c, decode_gameplay_hud(code));
+                        }
+                    }
+                }
+            } else {
+                float d_bt = sd_round_box(p - vec2(88.0, 80.0), vec2(68.0, 14.0), 9.0);
+                if (d_bt < 1.5) {
+                    float a = 1.0 - smoothstep(0.0, 1.5, d_bt);
+                    vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bt) * 0.45);
+                    out_c = blend_over(out_c, vec4(col, a * 0.78));
+                    int lx = int(p.x) - 20;
+                    int ly = 140 + (int(p.y) - 66);
+                    if (lx >= 0 && lx < 136 && ly >= 140 && ly < 168) {
+                        uint code = read_hud_byte(lx, ly);
+                        if (code > 0u) {
+                            out_c = blend_over(out_c, decode_gameplay_hud(code));
+                        }
                     }
                 }
             }

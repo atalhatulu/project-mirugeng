@@ -2179,15 +2179,23 @@ impl MirugengApp {
             return;
         }
         // En yakın LOD0 -> LOD1 -> ... önceliğiyle sırala; kuyruk birikirse bütçeyi esnet.
-        let eye = self.player.eye_position_f64().as_vec3();
+        let map_3d_active = self.world_map.is_3d_camera_active();
+        let eye = if map_3d_active {
+            self.world_map.last_cam_pos
+        } else {
+            self.player.eye_position_f64().as_vec3()
+        };
         let qlen = self.pending_gpu_chunk_uploads.len();
-        let max_uploads_per_frame = if qlen > 200 {
+        let mut max_uploads_per_frame = if qlen > 200 {
             72
         } else if qlen > 64 {
             44
         } else {
             24
         };
+        if map_3d_active {
+            max_uploads_per_frame = max_uploads_per_frame.max(72);
+        }
         let mut order: Vec<(u8, i64, ChunkKey)> = Vec::with_capacity(qlen);
         for (&key, &(origin, vox_m, _)) in &self.pending_gpu_chunk_uploads {
             let half = 16.0 * vox_m;
@@ -2197,7 +2205,11 @@ impl MirugengApp {
             let d2 = (dx * dx + dy * dy + dz * dz) as i64;
             order.push((key.0, d2, key));
         }
-        order.sort_unstable_by_key(|&(lod, d2, _)| (lod, d2));
+        if map_3d_active {
+            order.sort_unstable_by_key(|&(lod, d2, _)| (u8::MAX - lod, d2));
+        } else {
+            order.sort_unstable_by_key(|&(lod, d2, _)| (lod, d2));
+        }
         if let Some(state) = self.render.as_mut() {
             let mut batch: Vec<(ChunkKey, [f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)> =
                 Vec::with_capacity(max_uploads_per_frame);
@@ -2359,11 +2371,27 @@ impl MirugengApp {
                 }
             }
         }
+        let map_3d_active = self.world_map.is_3d_camera_active();
+        let (stream_focus, stream_fwd, drain_budget) = if map_3d_active {
+            let tgt = self.world_map.target_world_pos(feet_p, self.seed);
+            if let Some(gt) = self.world_map.glide_target_world_pos(feet_p, self.seed) {
+                if zoom_foci.iter().all(|&e| e.distance_squared(gt) >= 64.0 * 64.0) {
+                    zoom_foci.push(gt);
+                }
+            }
+            (
+                Vec3::new(tgt.x, tgt.y + self.world_map.target_altitude.max(60.0), tgt.z),
+                Vec3::new(0.0, 0.0, -1.0),
+                self.chunk_drain_per_frame.max(48),
+            )
+        } else {
+            (feet_p, forward, self.chunk_drain_per_frame)
+        };
         let tick = self.streamer.update_with_zoom_foci(
-            feet_p,
-            forward,
+            stream_focus,
+            stream_fwd,
             &zoom_foci,
-            self.chunk_drain_per_frame,
+            drain_budget,
             overhead_cover,
         );
         if let Some(cp) = tick.covered_parents {

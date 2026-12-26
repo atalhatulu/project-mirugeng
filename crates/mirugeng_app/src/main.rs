@@ -351,6 +351,25 @@ impl MirugengApp {
             cfg.windowed_mode
         };
         mirugeng_voxel::greedy_mesher::set_greedy_meshing_enabled(cfg.greedy_meshing_enabled);
+        if let Ok(raw) = std::env::var("MIRUGENG_BIOME") {
+            let trimmed = raw.trim().to_ascii_lowercase();
+            let b_idx = match trimmed.as_str() {
+                "1" | "orman" | "forest" => Some(1),
+                "2" | "tayga" | "taiga" | "kar" => Some(2),
+                "3" | "col" | "desert" | "savan" => Some(3),
+                "4" | "jungle" | "yagmur" => Some(4),
+                "5" | "kanyon" | "badlands" | "mesa" => Some(5),
+                "6" | "volkan" | "volkanik" | "volcanic" => Some(6),
+                "7" | "kutup" | "tundra" | "snow" => Some(7),
+                "0" | "all" | "tumu" => Some(0),
+                _ => None,
+            };
+            if let Some(idx) = b_idx {
+                let mut wcfg = mirugeng_voxel::terrain_noise::active_world_gen_config();
+                wcfg.biome_idx = idx;
+                mirugeng_voxel::terrain_noise::set_active_world_gen_config(wcfg);
+            }
+        }
         let seed = if let Some(s) = &save_data {
             s.seed
         } else {
@@ -459,7 +478,12 @@ impl MirugengApp {
         }
         let init_vm_yaw = player.yaw;
         let init_vm_pitch = player.pitch;
-        player.fly_mode = wireframe || far_fly || cam_override.is_some();
+        let save_in_air = save_data.as_ref().is_some_and(|s| {
+            let ground_y = sample_landscape_height_m(s.feet.x as f32, s.feet.z as f32, seed)
+                .max(LANDSCAPE_WATER_Y_M);
+            (s.feet.y as f32) > ground_y + 2.5
+        });
+        player.fly_mode = wireframe || far_fly || cam_override.is_some() || save_in_air;
 
         let now = Instant::now();
         let mut app = Self {
@@ -687,7 +711,9 @@ impl MirugengApp {
             app.player.grounded = false;
             app.inventory = s.inventory;
             app.game_mode = s.game_mode;
-            app.sun_angle = s.sun_angle;
+            if std::env::var_os("MIRUGENG_HOUR").is_none() {
+                app.sun_angle = s.sun_angle;
+            }
             app.auto_sun = s.auto_sun;
             app.time_scale = s.time_scale;
             app.world_time = s.world_time;

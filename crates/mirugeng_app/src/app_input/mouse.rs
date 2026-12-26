@@ -145,16 +145,52 @@ impl MirugengApp {
             return;
         }
         if self.world_map.open {
-            if button == MouseButton::Left {
+            if matches!(button, MouseButton::Left | MouseButton::Right) {
                 if state == ElementState::Pressed {
                     let px = self.cursor_pos.0;
                     let py = self.cursor_pos.1;
-                    if self.world_map.handle_screen_click(px, py) {
-                        self.menu_dirty = true;
-                    } else {
-                        self.world_map.begin_drag(px, py);
+                    let (win_w, win_h) = self
+                        .render
+                        .as_ref()
+                        .map(|s| {
+                            (
+                                s.ctx.swapchain.extent.width as f32,
+                                s.ctx.swapchain.extent.height as f32,
+                            )
+                        })
+                        .unwrap_or((1920.0, 1080.0));
+                    let right_click = button == MouseButton::Right;
+                    match self.world_map.handle_map_click(
+                        px,
+                        py,
+                        right_click,
+                        self.player.feet_position_f32(),
+                        self.seed,
+                        win_w,
+                        win_h,
+                    ) {
+                        crate::world_map::MapClickAction::Handled => {
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                            self.menu_dirty = true;
+                        }
+                        crate::world_map::MapClickAction::Teleport(pos) => {
+                            self.player.feet_pos = pos.as_dvec3();
+                            self.player.vel_y = 0.0;
+                            self.player.glide_vel = glam::Vec3::ZERO;
+                            self.player.grounded = false;
+                            self.world_map.close();
+                            self.set_cursor_lock(true);
+                            self.toasts.push("ISINLANDI", mirugeng_render::hud::HUD_GREEN);
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                            self.menu_dirty = true;
+                        }
+                        crate::world_map::MapClickAction::None => {
+                            if !right_click {
+                                self.world_map.begin_drag(px, py);
+                            }
+                        }
                     }
-                } else {
+                } else if button == MouseButton::Left {
                     self.world_map.end_drag();
                 }
             }

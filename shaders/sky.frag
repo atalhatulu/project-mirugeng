@@ -188,7 +188,8 @@ void main() {
 
         vec3 fog_lin = clamp(scene.fog_color_density.xyz, 0.0, 1.0);
         float precip_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-        vec3 col = compute_rayleigh_mie_sky(
+        float warm_scale = (pc.mode_pad.z > 0.5) ? 0.15 : 1.0;
+        vec3 col = compute_rayleigh_mie_sky_ex(
             rd,
             sun_dir,
             fog_lin,
@@ -197,8 +198,18 @@ void main() {
             twilight_t,
             atmo_vis,
             precip_overcast,
-            scene.wind_params.w
+            scene.wind_params.w,
+            warm_scale
         );
+        // Biyom atmosfer tonlaması: Volkanik bölgelerde dumanlı kızıl-koyu gökyüzü
+        float volc_t = clamp((fog_lin.r / max(fog_lin.b, 0.05) - 1.28) * 1.4, 0.0, 1.0);
+        if (volc_t > 0.01) {
+            col = mix(
+                col,
+                col * vec3(0.72, 0.42, 0.36) + vec3(0.06, 0.018, 0.012) * day_t,
+                volc_t * 0.65
+            );
+        }
         // Altın saat (16:00–18:00): ufukta yumuşak amber-altın parıltı + üst gökte serin kuzey arduvaz mavisi dengesi.
         if (golden_t > 0.001) {
             float gh_clear = golden_t * (1.0 - precip_overcast * 0.72);
@@ -296,7 +307,7 @@ void main() {
         if (pc.mode_pad.y > 0.5 && cam_y < 28000.0) {
             float hi_vis = 1.0 - smoothstep(14000.0, 28000.0, cam_y);
             float sun_fwd = clamp(dot(rd, sun_dir) * 0.5 + 0.5, 0.0, 1.0);
-            vec3 cirrus_mid = mix(vec3(0.90, 0.86, 0.84), vec3(1.0, 0.97, 0.92), sun_fwd);
+            vec3 cirrus_mid = mix(vec3(0.94, 0.97, 1.02), vec3(1.0, 0.99, 0.97), sun_fwd);
             vec3 cirrus_gold = mix(vec3(0.76, 0.44, 0.48), vec3(1.0, 0.64, 0.34), pow(sun_fwd, 1.4));
             vec3 cirrus_day = mix(cirrus_mid, cirrus_gold, sunset_t);
             cirrus_day = mix(cirrus_day, mix(vec3(0.92, 0.78, 0.66), vec3(1.02, 0.80, 0.50), pow(sun_fwd, 1.2)), golden_t * 0.28);
@@ -312,7 +323,7 @@ void main() {
                     float cl1 = fbm_cloud(c_uv1);
                     float dist_fade1 = exp(-t_c1 * 0.000022);
                     float mask1 = smoothstep(0.48, 0.78, cl1) * smoothstep(0.03, 0.18, abs(rd.y)) * dist_fade1;
-                    col = mix(col, cloud_col, mask1 * mix(0.32, 0.68, day_t) * hi_vis);
+                    col = mix(col, cloud_col, mask1 * mix(0.10, 0.18, day_t) * hi_vis);
                 }
             }
             // Katman 2: 10,600 m yüksek jet-stream sirüs şeritleri
@@ -324,7 +335,7 @@ void main() {
                     float cl2 = fbm_cloud(c_uv2);
                     float dist_fade2 = exp(-t_c2 * 0.000018);
                     float mask2 = smoothstep(0.52, 0.80, cl2) * smoothstep(0.03, 0.20, abs(rd.y)) * dist_fade2;
-                    col = mix(col, cloud_col * 1.04, mask2 * mix(0.14, 0.30, day_t) * hi_vis);
+                    col = mix(col, cloud_col * 1.04, mask2 * mix(0.06, 0.12, day_t) * hi_vis);
                 }
             }
         }

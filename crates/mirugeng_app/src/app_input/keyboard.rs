@@ -261,22 +261,6 @@ impl MirugengApp {
                     self.world_map.set_layer(self.world_map.layer.next());
                     self.menu_dirty = true;
                 }
-                KeyCode::KeyW | KeyCode::ArrowUp => {
-                    self.world_map.pan(0.0, -1.0);
-                    self.menu_dirty = true;
-                }
-                KeyCode::KeyS | KeyCode::ArrowDown => {
-                    self.world_map.pan(0.0, 1.0);
-                    self.menu_dirty = true;
-                }
-                KeyCode::KeyA | KeyCode::ArrowLeft => {
-                    self.world_map.pan(-1.0, 0.0);
-                    self.menu_dirty = true;
-                }
-                KeyCode::KeyD | KeyCode::ArrowRight => {
-                    self.world_map.pan(1.0, 0.0);
-                    self.menu_dirty = true;
-                }
                 KeyCode::KeyC | KeyCode::Space => {
                     self.world_map.reset_pan();
                     self.menu_dirty = true;
@@ -287,6 +271,37 @@ impl MirugengApp {
                 }
                 KeyCode::Minus | KeyCode::NumpadSubtract => {
                     self.world_map.zoom_out();
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyW
+                | KeyCode::KeyA
+                | KeyCode::KeyS
+                | KeyCode::KeyD
+                | KeyCode::ArrowUp
+                | KeyCode::ArrowDown
+                | KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::ShiftLeft
+                | KeyCode::ShiftRight => {
+                    self.pressed_keys.insert(code);
+                }
+                KeyCode::KeyB => {
+                    self.world_map.biome_panel_open = !self.world_map.biome_panel_open;
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyT => {
+                    let wp = self
+                        .world_map
+                        .target_world_pos(self.player.feet_position_f32(), self.seed);
+                    self.player.feet_pos = wp.as_dvec3() + glam::DVec3::Y * 1.5;
+                    self.player.vel_y = 0.0;
+                    self.player.glide_vel = glam::Vec3::ZERO;
+                    self.player.grounded = false;
+                    self.world_map.close();
+                    self.set_cursor_lock(true);
+                    self.toasts.push("ISINLANDI", mirugeng_render::hud::HUD_GREEN);
+                    self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyR => {

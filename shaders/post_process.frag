@@ -71,28 +71,29 @@ vec3 apply_stylized_grade(vec3 srgb) {
     float max_c = max(srgb.r, max(srgb.g, srgb.b));
     float min_c = min(srgb.r, min(srgb.g, srgb.b));
     float sat = max_c - min_c;
-    float nat_sat = mix(1.04, 0.88, smoothstep(0.32, 0.76, sat));
-    float fan_sat = mix(1.38, 1.12, smoothstep(0.48, 0.90, sat));
+    float nat_sat = mix(1.28, 1.15, smoothstep(0.45, 0.88, sat));
+    float fan_sat = mix(1.22, 1.10, smoothstep(0.48, 0.92, sat));
     float sat_scale = mix(nat_sat, fan_sat, style_t);
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
     // Gölgeler ve ışıklar: DOGAL'de nötr-serin, MASALSI'da sıcak altın ışık + soğuk safir/mor gölge
     float sh_w = (1.0 - smoothstep(0.04, 0.48, luma)) * day_t;
     float hi_w = smoothstep(0.50, 0.92, luma) * day_t;
-    vec3 nat_sh = vec3(0.95, 0.985, 1.05);
-    vec3 fan_sh = vec3(0.84, 0.91, 1.18);
-    vec3 nat_hi = vec3(0.98, 1.00, 1.03);
-    vec3 fan_hi = vec3(1.18, 1.10, 0.68);
-    c *= mix(vec3(1.0), mix(nat_sh, fan_sh, style_t), sh_w * mix(0.36, 0.68, style_t));
-    c *= mix(vec3(1.0), mix(nat_hi, fan_hi, style_t), hi_w * mix(0.24, 0.68, style_t));
+    vec3 nat_sh = vec3(0.93, 0.97, 1.05);
+    vec3 fan_sh = vec3(0.94, 0.98, 1.04);
+    vec3 nat_hi = vec3(1.02, 1.01, 0.99);
+    vec3 fan_hi = vec3(1.03, 1.01, 0.98);
+    c *= mix(vec3(1.0), mix(nat_sh, fan_sh, style_t), sh_w * 0.42);
+    c *= mix(vec3(1.0), mix(nat_hi, fan_hi, style_t), hi_w * mix(0.24, 0.28, style_t));
 
-    // MASALSI'da gölgelere çok hafif mavi-mor atmosfer lifti (derinlik ezilmeden okunur kalır)
-    c += vec3(0.012, 0.016, 0.042) * sh_w * style_t;
+    // Gündüz siyah noktasını temiz oturtan hafif toe sıkılaştırması (gece görünürlüğüne dokunmaz)
+    float toe_cut = 0.020 * day_t;
+    c = max(c - vec3(toe_cut), vec3(0.0)) / max(1.0 - toe_cut, 0.1);
 
     // Çok hafif filmik S-eğrisi (kaldırılmış gölgeleri ezmeden derinlik korur)
     vec3 cc = clamp(c, 0.0, 1.0);
     vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
-    float s_amt = mix(mix(0.018, 0.065, day_t), mix(0.06, 0.22, day_t), style_t);
+    float s_amt = mix(mix(0.05, 0.36, day_t), mix(0.08, 0.36, day_t), style_t);
     return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
 }
 
@@ -182,18 +183,29 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     if (any(isnan(src_hdr)) || any(isinf(src_hdr))) {
         src_hdr = vec3(0.0);
     }
+    bool sky_ground_blur = (pc.dof.x > 0.001 && pc.underwater.w < 0.5 && mod(pc.dof.w, 16.0) >= 7.5);
+    float sky_ground_t = 0.0;
     if (pc.dof.x > 0.001 && pc.underwater.w < 0.5) {
         float raw_z = texture(depth_tex, uv).r;
         float raw_lin = dof_linear_z(raw_z, pc.dof.z);
-        float focus_d = g_cached_focus_d;
-        float near_gate = dof_near_gate(focus_d);
-        float bg_f = dof_bg_factor(raw_lin, focus_d) * near_gate;
-        float fg_f = dof_fg_factor(raw_lin, focus_d) * 0.85;
-        float coc_f = max(bg_f, fg_f);
-        float z_grad = max(abs(dFdx(raw_z)), abs(dFdy(raw_z)));
-        float edge_guard = 1.0 - smoothstep(0.0008, 0.0032, z_grad);
-        float eff_edge = mix(edge_guard, 1.0, smoothstep(0.05, 0.35, fg_f) * 0.55);
-        float blend_w = clamp(coc_f * clamp(pc.dof.x, 0.0, 1.0) * eff_edge, 0.0, 0.60);
+        float blend_w = 0.0;
+        if (sky_ground_blur) {
+            float ndc_y = 1.0 - 2.0 * uv.y;
+            float ray_y = -0.717356 + ndc_y * 0.362683;
+            float world_y = pc.dof.y + raw_lin * ray_y;
+            sky_ground_t = (raw_z < 0.999995) ? (1.0 - smoothstep(185.0, 225.0, world_y)) : 1.0;
+            blend_w = clamp(sky_ground_t * 0.45, 0.0, 0.48);
+        } else {
+            float focus_d = g_cached_focus_d;
+            float near_gate = dof_near_gate(focus_d);
+            float bg_f = dof_bg_factor(raw_lin, focus_d) * near_gate;
+            float fg_f = dof_fg_factor(raw_lin, focus_d) * 0.85;
+            float coc_f = max(bg_f, fg_f);
+            float z_grad = max(abs(dFdx(raw_z)), abs(dFdy(raw_z)));
+            float edge_guard = 1.0 - smoothstep(0.0008, 0.0032, z_grad);
+            float eff_edge = mix(edge_guard, 1.0, smoothstep(0.05, 0.35, fg_f) * 0.55);
+            blend_w = clamp(coc_f * clamp(pc.dof.x, 0.0, 1.0) * eff_edge, 0.0, 0.60);
+        }
         bool dof_vis = (fract(pc.dof.w * 0.5) > 0.25);
         if (dof_vis) {
             return mix(vec3(0.05, 0.08, 0.14), vec3(1.0, 0.35, 0.10), blend_w);
@@ -206,10 +218,15 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
         }
     }
     float style_t = step(1.5, mod(pc.dof.w, 4.0));
-    vec3 bloom_tinted = bloom_and_rays * mix(vec3(1.0), vec3(1.22, 1.10, 0.64) * 1.72, style_t * pc.sun_screen.w);
+    vec3 bloom_tinted = bloom_and_rays * mix(vec3(1.0), vec3(1.10, 1.04, 0.86) * 1.12, style_t * pc.sun_screen.w);
     vec3 hdr = src_hdr * exposure + bloom_tinted;
     vec3 srgb = agx_tonemap_srgb(hdr);
-    return apply_stylized_grade(srgb);
+    vec3 graded = apply_stylized_grade(srgb);
+    if (sky_ground_blur && sky_ground_t > 0.001) {
+        float g_lum = dot(graded, vec3(0.299, 0.587, 0.114));
+        graded = mix(graded, vec3(g_lum * 0.94), sky_ground_t * 0.98);
+    }
+    return graded;
 }
 
 float uw_hash21(vec2 p) {
@@ -561,8 +578,8 @@ void main() {
         // 1/4 çözünürlüklü yumuşak düşük-eşikli Bloom ön-filtreleme (4 bilinear örnek + geniş yumuşak diz):
         // Çimen uçları, su parıltısı, ufuk ve bulutlarda kör edici neon lekeler olmadan rüya gibi ılık güneş halesi
         float exposure = pc.params.y;
-        float thresh = max(pc.params.w * 0.56, 0.42);
-        const float knee = 0.55;
+        float thresh = max(pc.params.w * 1.15, 1.35);
+        const float knee = 0.22;
 
         vec3 c0 = min(max(texture(src_tex, v_uv + vec2(-1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(10.0));
         vec3 c1 = min(max(texture(src_tex, v_uv + vec2( 1.0, -1.0) * ts).rgb, vec3(0.0)), vec3(10.0));
@@ -840,7 +857,7 @@ void main() {
 
     float subpixC = clamp(abs((subpixA * (1.0 / 12.0)) - lumaM) * subpixRcpRange, 0.0, 1.0);
     float subpixD = ((-2.0 * subpixC) + 3.0) * (subpixC * subpixC);
-    float subpixBlend = subpixD * subpixD * 0.46;
+    float subpixBlend = subpixD * subpixD * 0.38;
 
     vec2 posB = base_uv;
     if (!horzSpan) posB.x += lengthSign * 0.5;
@@ -898,7 +915,12 @@ void main() {
     vec3 aa_col = (uw_sub > 0.001)
         ? sample_ldr_uw(finalUv, bloom_val, exposure, uw_tint, uw_add, uw_sub)
         : sample_ldr(finalUv, bloom_and_rays, exposure);
-    vec3 c_final = aa_col * vig;
+    vec3 cas_min = min(aa_col, min(min(rgbN, rgbS), min(rgbW, rgbE)));
+    vec3 cas_max = max(aa_col, max(max(rgbN, rgbS), max(rgbW, rgbE)));
+    vec3 cas_amp = clamp(min(cas_min, 1.0 - cas_max) / max(cas_max, vec3(1e-4)), 0.0, 1.0);
+    float w_cas = -0.07 * dot(cas_amp, vec3(0.3333));
+    vec3 aa_sharp = clamp((aa_col + (rgbN + rgbS + rgbW + rgbE) * w_cas) / (1.0 + 4.0 * w_cas), 0.0, 1.0);
+    vec3 c_final = aa_sharp * vig;
     if (uw_vig_mix > 0.001) c_final = mix(c_final, uw_vig_col, uw_vig_mix);
     if (sil_alpha > 0.001) c_final = mix(c_final, sil_col, sil_alpha);
     out_color = vec4(c_final, 1.0);

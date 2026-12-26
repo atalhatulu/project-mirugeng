@@ -10,11 +10,13 @@ use std::sync::{mpsc, Arc};
 
 use glam::{Mat4, Vec3, Vec4};
 use mirugeng_render::hud::{
-    DebugHudCanvas, HUD_CYAN, HUD_GREEN, HUD_SHADOW, HUD_WHITE, WORLD_MAP_TEX_BYTES,
-    WORLD_MAP_TEX_H, WORLD_MAP_TEX_W,
+    DebugHudCanvas, HUD_CYAN, HUD_GOLD, HUD_GREEN, HUD_MUTED, HUD_SHADOW, HUD_WHITE,
+    WORLD_MAP_TEX_BYTES, WORLD_MAP_TEX_H, WORLD_MAP_TEX_W,
 };
+use mirugeng_voxel::biome_gen::BiomeId;
 use mirugeng_voxel::caves::is_cave_air;
 use mirugeng_voxel::greedy_mesher::{sample_landscape_height_m, LANDSCAPE_WATER_Y_M};
+use mirugeng_voxel::terrain_noise::{active_world_gen_config, sample_biome_at};
 
 pub const MAP_W: usize = WORLD_MAP_TEX_W;
 pub const MAP_H: usize = WORLD_MAP_TEX_H;
@@ -23,6 +25,99 @@ const CAVE_STEP: usize = 4;
 /// Row in `hud_canvas` carrying packed 3D-projected pins (`x=0..96`) + metadata (`x=96..98`).
 pub const PIN_ROW_Y: usize = 950;
 pub const MAX_PROJECTED_PINS: usize = 16;
+
+const SEARCH_BIOME_COUNT: usize = 10;
+const SEARCH_BIOMES: [(BiomeId, &str, u8); SEARCH_BIOME_COUNT] = [
+    (BiomeId::Badlands, "KIZIL KANYON", 0),
+    (BiomeId::Volcanic, "VOLKANIK", 1),
+    (BiomeId::Tundra, "KUTUP TUNDRA", 2),
+    (BiomeId::Desert, "COL", 3),
+    (BiomeId::Jungle, "YAGMUR ORMANI", 4),
+    (BiomeId::TemperateForest, "ILIMAN ORMAN", 5),
+    (BiomeId::Taiga, "TAYGA", 6),
+    (BiomeId::Savanna, "SAVAN", 7),
+    (BiomeId::Swamp, "BATAKLIK", 8),
+    (BiomeId::Plains, "OVA", 9),
+];
+
+#[derive(Clone, Copy, Debug)]
+pub struct BiomeHit {
+    pub wx: f32,
+    pub wz: f32,
+    pub dist_km: f32,
+    pub dir: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MapClickAction {
+    None,
+    Handled,
+    Teleport(Vec3),
+}
+
+type BiomeSearchResults = [[Option<BiomeHit>; 2]; SEARCH_BIOME_COUNT];
+type BiomeSearchMsg = (BiomeSearchResults, (f32, f32), u64, u64);
+
+fn compass_dir_tr(dx: f32, dz: f32) -> &'static str {
+    // -Z is North ("K"), +X is East ("D")
+    let angle = dx.atan2(-dz);
+    let oct = ((angle + std::f32::consts::PI / 8.0).rem_euclid(std::f32::consts::TAU)
+        / (std::f32::consts::FRAC_PI_4)) as usize;
+    const DIRS: [&str; 8] = ["K", "KD", "D", "GD", "G", "GB", "B", "KB"];
+    DIRS[oct.min(7)]
+}
+
+fn search_nearest_biomes(origin_x: f32, origin_z: f32, seed: u64) -> BiomeSearchResults {
+    let mut results: BiomeSearchResults = [[None; 2]; SEARCH_BIOME_COUNT];
+    const RINGS: usize = 22;
+    const ANGLES: usize = 64;
+    let min_r = 160.0f32;
+    let max_r = 24_000.0f32;
+    let ratio = (max_r / min_r).powf(1.0 / (RINGS.saturating_sub(1)) as f32);
+
+    let mut r = min_r;
+    for _ring in 0..RINGS {
+        for ai in 0..ANGLES {
+            let theta = (ai as f32) * (std::f32::consts::TAU / ANGLES as f32);
+            let wx = origin_x + theta.cos() * r;
+            let wz = origin_z + theta.sin() * r;
+            let h = sample_landscape_height_m(wx, wz, seed);
+            if h <= LANDSCAPE_WATER_Y_M + 0.5 {
+                continue;
+            }
+            let biome = sample_biome_at(wx, wz, seed);
+            let Some(pos) = SEARCH_BIOMES.iter().position(|(b, _, _)| *b == biome) else {
+                continue;
+            };
+            let slot = &mut results[pos];
+            if slot[0].is_some() && slot[1].is_some() {
+                continue;
+            }
+            let dx = wx - origin_x;
+            let dz = wz - origin_z;
+            let dist_m = (dx * dx + dz * dz).sqrt();
+            if let Some(first) = slot[0] {
+                let d2 = ((wx - first.wx).powi(2) + (wz - first.wz).powi(2)).sqrt();
+                if d2 < 800.0 {
+                    continue;
+                }
+            }
+            let hit = BiomeHit {
+                wx,
+                wz,
+                dist_km: dist_m / 1000.0,
+                dir: compass_dir_tr(dx, dz),
+            };
+            if slot[0].is_none() {
+                slot[0] = Some(hit);
+            } else {
+                slot[1] = Some(hit);
+            }
+        }
+        r *= ratio;
+    }
+    results
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapLayer {
@@ -234,6 +329,14 @@ pub struct WorldMapState {
     drag_last_cursor: (f32, f32),
     // Exploration progress
     explored_cells: HashSet<(i32, i32)>,
+    // Biome search & smooth glide
+    pub biome_panel_open: bool,
+    biome_hits: BiomeSearchResults,
+    biome_search_origin: Option<(f32, f32)>,
+    biome_search_seed: u64,
+    biome_search_cfg_bits: u64,
+    biome_search_rx: Option<mpsc::Receiver<BiomeSearchMsg>>,
+    glide_target: Option<(f32, f32)>,
     // Underground async worker state
     rgba: Vec<u8>,
     last_seed: u64,
@@ -273,6 +376,13 @@ impl WorldMapState {
             dragging: false,
             drag_last_cursor: (0.0, 0.0),
             explored_cells: HashSet::new(),
+            biome_panel_open: true,
+            biome_hits: [[None; 2]; SEARCH_BIOME_COUNT],
+            biome_search_origin: None,
+            biome_search_seed: u64::MAX,
+            biome_search_cfg_bits: u64::MAX,
+            biome_search_rx: None,
+            glide_target: None,
             rgba: vec![0u8; WORLD_MAP_TEX_BYTES],
             last_seed: u64::MAX,
             last_zoom_idx: usize::MAX,
@@ -326,17 +436,43 @@ impl WorldMapState {
         Vec3::new(tx, gy + 1.0, tz)
     }
 
+    pub fn glide_target_world_pos(&self, player_pos: Vec3, seed: u64) -> Option<Vec3> {
+        let (gx, gz) = self.glide_target?;
+        let wx = player_pos.x + gx;
+        let wz = player_pos.z + gz;
+        let gy = sample_landscape_height_m(wx, wz, seed).max(LANDSCAPE_WATER_Y_M);
+        Some(Vec3::new(wx, gy + 1.0, wz))
+    }
+
     pub fn camera_pose(&mut self, player_pos: Vec3, seed: u64, dt: f32) -> (Vec3, f32) {
+        if let Some((gx, gz)) = self.glide_target {
+            let dx = gx - self.pan_offset.0;
+            let dz = gz - self.pan_offset.1;
+            if dx * dx + dz * dz <= 4.0 {
+                self.pan_offset = (gx, gz);
+                self.glide_target = None;
+            } else {
+                let g_alpha = (1.0 - (-dt * 3.8).exp()).clamp(0.02, 0.35);
+                self.pan_offset.0 += dx * g_alpha;
+                self.pan_offset.1 += dz * g_alpha;
+            }
+            self.last_center_snap = (i32::MAX, i32::MAX);
+        }
         let tx = player_pos.x + self.pan_offset.0;
         let tz = player_pos.z + self.pan_offset.1;
         let gy = sample_landscape_height_m(tx, tz, seed).max(LANDSCAPE_WATER_Y_M);
         let alt = match self.layer {
-            MapLayer::Sky => self.target_altitude.clamp(240.0, 620.0),
-            _ => self.target_altitude.clamp(75.0, 460.0),
+            MapLayer::Sky => self.target_altitude.clamp(160.0, 3600.0),
+            _ => self.target_altitude.clamp(75.0, 3200.0),
         };
         let target_pitch = Self::DEFAULT_PITCH_RAD;
         let back_dist = alt / (-target_pitch).tan();
-        let target_pos = Vec3::new(tx, gy + alt, tz + back_dist);
+        let base_y = if self.layer == MapLayer::Sky {
+            285.0
+        } else {
+            gy
+        };
+        let target_pos = Vec3::new(tx, base_y + alt, tz + back_dist);
 
         if !self.cam_initialized {
             self.cur_cam_pos = target_pos;
@@ -353,7 +489,7 @@ impl WorldMapState {
     pub fn map_view_proj(aspect: f32, pitch_rad: f32) -> (Mat4, Mat4) {
         let fwd = Vec3::new(0.0, pitch_rad.sin(), -pitch_rad.cos()).normalize();
         let view = Mat4::look_to_rh(Vec3::ZERO, fwd, Vec3::Y);
-        let mut proj = Mat4::perspective_rh(55.0f32.to_radians(), aspect.max(0.1), 1.5, 12_000.0);
+        let mut proj = Mat4::perspective_rh(55.0f32.to_radians(), aspect.max(0.1), 1.5, 18_000.0);
         proj.y_axis.y *= -1.0; // Vulkan NDC Y-down
         let vp = proj * view;
         (vp, vp.inverse())
@@ -362,14 +498,15 @@ impl WorldMapState {
     pub fn zoom_3d(&mut self, zoom_in: bool) {
         let factor = if zoom_in { 0.84 } else { 1.19 };
         let (lo, hi) = if self.layer == MapLayer::Sky {
-            (240.0, 620.0)
+            (160.0, 3600.0)
         } else {
-            (75.0, 460.0)
+            (75.0, 3200.0)
         };
         self.target_altitude = (self.target_altitude * factor).clamp(lo, hi);
     }
 
     pub fn begin_drag(&mut self, cx: f32, cy: f32) {
+        self.glide_target = None;
         self.dragging = true;
         self.drag_last_cursor = (cx, cy);
     }
@@ -447,7 +584,7 @@ impl WorldMapState {
         self.mark_explored(player_pos);
         if player_pos.y > 175.0 {
             self.layer = MapLayer::Sky;
-            self.target_altitude = 320.0;
+            self.target_altitude = 260.0;
         } else if underground {
             self.layer = MapLayer::Underground;
             self.cave_slice_y = player_pos.y.clamp(-118.0, -8.0);
@@ -469,9 +606,9 @@ impl WorldMapState {
             self.layer = layer;
             self.dragging = false;
             if layer == MapLayer::Sky {
-                self.target_altitude = self.target_altitude.max(300.0);
+                self.target_altitude = self.target_altitude.clamp(220.0, 3600.0);
             } else if layer == MapLayer::Surface {
-                self.target_altitude = self.target_altitude.clamp(75.0, 320.0);
+                self.target_altitude = self.target_altitude.clamp(75.0, 3200.0);
             }
             self.last_center_snap = (i32::MAX, i32::MAX);
         }
@@ -505,6 +642,7 @@ impl WorldMapState {
         }
     }
 
+    #[cfg(test)]
     pub fn pan(&mut self, dx_cells: f32, dz_cells: f32) {
         let step = if self.is_3d_camera_active() {
             (self.target_altitude * 0.35).max(32.0)
@@ -517,9 +655,211 @@ impl WorldMapState {
         self.last_center_snap = (i32::MAX, i32::MAX);
     }
 
+    pub fn pan_continuous(&mut self, dir_x: f32, dir_z: f32, dt: f32, boost: bool) {
+        let len = (dir_x * dir_x + dir_z * dir_z).sqrt();
+        if len < 0.001 {
+            return;
+        }
+        let nx = dir_x / len;
+        let nz = dir_z / len;
+        let mult = if boost { 2.0 } else { 1.0 };
+        let speed = if self.is_3d_camera_active() {
+            (self.target_altitude * 1.15).max(85.0) * mult
+        } else {
+            let m_per_px = Self::ZOOM_M_PER_PX[self.zoom_idx.min(Self::ZOOM_M_PER_PX.len() - 1)];
+            m_per_px * 260.0 * mult
+        };
+        self.glide_target = None;
+        self.pan_offset.0 += nx * speed * dt;
+        self.pan_offset.1 += nz * speed * dt;
+        self.last_center_snap = (i32::MAX, i32::MAX);
+    }
+
     pub fn reset_pan(&mut self) {
+        self.glide_target = None;
         self.pan_offset = (0.0, 0.0);
         self.last_center_snap = (i32::MAX, i32::MAX);
+    }
+
+    pub fn fly_to_world_pos(&mut self, wx: f32, wz: f32, player_pos: Vec3) {
+        self.glide_target = Some((wx - player_pos.x, wz - player_pos.z));
+        if self.layer == MapLayer::Underground {
+            self.layer = MapLayer::Surface;
+            self.target_altitude = self.target_altitude.clamp(75.0, 320.0);
+        }
+        self.last_center_snap = (i32::MAX, i32::MAX);
+    }
+
+    fn poll_biome_search(&mut self) {
+        let Some(rx) = self.biome_search_rx.as_ref() else {
+            return;
+        };
+        let mut latest: Option<BiomeSearchMsg> = None;
+        while let Ok(msg) = rx.try_recv() {
+            latest = Some(msg);
+        }
+        if let Some((hits, origin, seed, cfg_bits)) = latest {
+            self.biome_hits = hits;
+            self.biome_search_origin = Some(origin);
+            self.biome_search_seed = seed;
+            self.biome_search_cfg_bits = cfg_bits;
+            self.biome_search_rx = None;
+        }
+    }
+
+    fn force_biome_search(&mut self, origin_x: f32, origin_z: f32, seed: u64) {
+        let cfg_bits = active_world_gen_config().pack();
+        let (tx, rx) = mpsc::channel::<BiomeSearchMsg>();
+        self.biome_search_origin = Some((origin_x, origin_z));
+        self.biome_search_seed = seed;
+        self.biome_search_cfg_bits = cfg_bits;
+        self.biome_search_rx = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("mirugeng_biome_search".into())
+            .spawn(move || {
+                let hits = search_nearest_biomes(origin_x, origin_z, seed);
+                let _ = tx.send((hits, (origin_x, origin_z), seed, cfg_bits));
+            });
+    }
+
+    fn ensure_biome_search(&mut self, origin_x: f32, origin_z: f32, seed: u64) {
+        self.poll_biome_search();
+        if self.biome_search_rx.is_some() {
+            return;
+        }
+        let cfg_bits = active_world_gen_config().pack();
+        let needs_refresh = match self.biome_search_origin {
+            None => true,
+            Some((ox, oz)) => {
+                self.biome_search_seed != seed
+                    || self.biome_search_cfg_bits != cfg_bits
+                    || (origin_x - ox).hypot(origin_z - oz) > 600.0
+            }
+        };
+        if needs_refresh {
+            self.force_biome_search(origin_x, origin_z, seed);
+        }
+    }
+
+    pub fn screen_to_world_ground(
+        &self,
+        px: f32,
+        py: f32,
+        win_w: f32,
+        win_h: f32,
+        seed: u64,
+    ) -> Option<Vec3> {
+        let w = win_w.max(1.0);
+        let h = win_h.max(1.0);
+        let ndc_x = (px / w) * 2.0 - 1.0;
+        let ndc_y = (py / h) * 2.0 - 1.0;
+        let inv_vp = self.last_vp.inverse();
+        let p_near = inv_vp * Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+        let p_far = inv_vp * Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        if p_near.w.abs() < 1e-5 || p_far.w.abs() < 1e-5 {
+            return None;
+        }
+        let dir = (p_far.truncate() / p_far.w - p_near.truncate() / p_near.w).normalize_or_zero();
+        if dir.length_squared() < 0.5 {
+            return None;
+        }
+        let cam = self.last_cam_pos;
+        let mut t_prev = 0.0f32;
+        let mut t = 12.0f32;
+        while t <= 14_000.0 {
+            let p = cam + dir * t;
+            let gh = sample_landscape_height_m(p.x, p.z, seed).max(LANDSCAPE_WATER_Y_M);
+            if p.y <= gh {
+                let mut lo = t_prev;
+                let mut hi = t;
+                let mut best = Vec3::new(p.x, gh, p.z);
+                for _ in 0..6 {
+                    let mid = 0.5 * (lo + hi);
+                    let pm = cam + dir * mid;
+                    let ghm = sample_landscape_height_m(pm.x, pm.z, seed).max(LANDSCAPE_WATER_Y_M);
+                    if pm.y <= ghm {
+                        hi = mid;
+                        best = Vec3::new(pm.x, ghm, pm.z);
+                    } else {
+                        lo = mid;
+                    }
+                }
+                return Some(best + Vec3::Y * 2.0);
+            }
+            t_prev = t;
+            t += (t * 0.05).clamp(16.0, 120.0);
+        }
+        None
+    }
+
+    pub fn handle_map_click(
+        &mut self,
+        px: f32,
+        py: f32,
+        right_click: bool,
+        player_pos: Vec3,
+        seed: u64,
+        win_w: f32,
+        win_h: f32,
+    ) -> MapClickAction {
+        if !right_click && (18.0..=52.0).contains(&py) && (20.0..=332.0).contains(&px) {
+            self.handle_screen_click(px, py);
+            return MapClickAction::Handled;
+        }
+        if self.biome_panel_open {
+            if (20.0..=340.0).contains(&px) && (66.0..=526.0).contains(&py) {
+                if !right_click && (72.0..=90.0).contains(&py) {
+                    if (312.0..=334.0).contains(&px) {
+                        self.biome_panel_open = false;
+                        return MapClickAction::Handled;
+                    }
+                    if (264.0..=308.0).contains(&px) {
+                        let cx = player_pos.x + self.pan_offset.0;
+                        let cz = player_pos.z + self.pan_offset.1;
+                        self.force_biome_search(cx, cz, seed);
+                        return MapClickAction::Handled;
+                    }
+                }
+                for i in 0..SEARCH_BIOME_COUNT {
+                    let row_y = 98.0 + (i as f32) * 40.0;
+                    if py >= row_y + 14.0 && py <= row_y + 34.0 {
+                        let chip_idx = if px >= 28.0 && px <= 178.0 {
+                            Some(0usize)
+                        } else if px >= 184.0 && px <= 332.0 {
+                            Some(1usize)
+                        } else {
+                            None
+                        };
+                        if let Some(ci) = chip_idx {
+                            if let Some(hit) = self.biome_hits[i][ci] {
+                                if right_click {
+                                    let gy = sample_landscape_height_m(hit.wx, hit.wz, seed)
+                                        .max(LANDSCAPE_WATER_Y_M);
+                                    return MapClickAction::Teleport(Vec3::new(
+                                        hit.wx,
+                                        gy + 2.5,
+                                        hit.wz,
+                                    ));
+                                } else {
+                                    self.fly_to_world_pos(hit.wx, hit.wz, player_pos);
+                                    return MapClickAction::Handled;
+                                }
+                            }
+                        }
+                    }
+                }
+                return MapClickAction::Handled;
+            }
+        } else if !right_click && (20.0..=156.0).contains(&px) && (66.0..=94.0).contains(&py) {
+            self.biome_panel_open = true;
+            return MapClickAction::Handled;
+        }
+        if right_click && self.is_3d_camera_active() {
+            if let Some(pos) = self.screen_to_world_ground(px, py, win_w, win_h, seed) {
+                return MapClickAction::Teleport(pos);
+            }
+        }
+        MapClickAction::None
     }
 
     pub fn shift_cave_depth(&mut self, delta_m: f32) {
@@ -631,9 +971,40 @@ impl WorldMapState {
                 cave_y_i, self.last_pass2_ms
             )
         } else {
-            "[Fare] Yakinlastir/Kaydir  |  [F] Isaret Koy  |  [M] Kapat".to_string()
+            "[WASD/Fare] Gez | [Sag Tik/T] Isinlan | [B] Biyom | [M] Kapat".to_string()
         };
         canvas.draw_text_at(10, 106, &hint, HUD_WHITE, 1);
+
+        // Biome search panel (hud_canvas y=140..600, x=0..320)
+        self.ensure_biome_search(center_x, center_z, seed);
+        if self.biome_panel_open {
+            let py0 = 140usize;
+            canvas.draw_text_at(10, py0 + 11, "BIYOM ARAMA", HUD_GOLD, 1);
+            canvas.draw_text_at(246, py0 + 11, "[ARA]", HUD_CYAN, 1);
+            canvas.draw_text_at(294, py0 + 11, "[X]", HUD_WHITE, 1);
+            for (i, (_, label, _)) in SEARCH_BIOMES.iter().enumerate() {
+                let ry = py0 + 32 + i * 40;
+                canvas.draw_text_at(10, ry + 2, label, HUD_WHITE, 1);
+                for ci in 0..2 {
+                    let cx = if ci == 0 { 10 } else { 166 };
+                    if let Some(hit) = self.biome_hits[i][ci] {
+                        let txt = format!("#{} {:.1}KM {}", ci + 1, hit.dist_km, hit.dir);
+                        let col = if ci == 0 { HUD_GREEN } else { HUD_CYAN };
+                        canvas.draw_text_at(cx + 4, ry + 18, &txt, col, 1);
+                    } else {
+                        let txt = if self.biome_search_rx.is_some() {
+                            "ARANIYOR"
+                        } else {
+                            "---"
+                        };
+                        canvas.draw_text_at(cx + 4, ry + 18, txt, HUD_MUTED, 1);
+                    }
+                }
+            }
+            canvas.draw_text_at(10, py0 + 440, "SOL:GIT  SAG:ISINLAN", HUD_MUTED, 1);
+        } else {
+            canvas.draw_text_at(10, 150, "BIYOMLER [B]", HUD_CYAN, 1);
+        }
 
         // Pack 3D-projected pins into row 950
         let mut pin_count: usize = 0;
@@ -668,6 +1039,7 @@ impl WorldMapState {
         }
         canvas.set_pixel(96, PIN_ROW_Y, pin_count as u8);
         canvas.set_pixel(97, PIN_ROW_Y, self.layer.id());
+        canvas.set_pixel(98, PIN_ROW_Y, self.biome_panel_open as u8);
     }
 }
 
@@ -738,5 +1110,37 @@ mod tests {
             1080,
         );
         assert!(m.explored_percent() >= 1);
+    }
+
+    #[test]
+    fn test_biome_search_and_smooth_glide() {
+        let hits = search_nearest_biomes(0.0, 0.0, 373006237);
+        let found_any = hits.iter().any(|row| row[0].is_some());
+        assert!(found_any);
+        for row in &hits {
+            if let (Some(a), Some(b)) = (row[0], row[1]) {
+                assert!(a.dist_km.is_finite() && b.dist_km.is_finite());
+                assert!((a.wx - b.wx).hypot(a.wz - b.wz) >= 800.0);
+            }
+        }
+        let mut m = WorldMapState::new();
+        m.open_auto(Vec3::new(0.0, 72.0, 0.0), false);
+        m.fly_to_world_pos(500.0, -300.0, Vec3::ZERO);
+        let _ = m.camera_pose(Vec3::ZERO, 373006237, 0.05);
+        assert!(m.pan_offset.0 > 0.0 && m.pan_offset.1 < 0.0);
+        m.begin_drag(10.0, 10.0);
+        assert!(m.glide_target.is_none());
+    }
+
+    #[test]
+    fn test_screen_to_world_ground_raycast() {
+        let mut m = WorldMapState::new();
+        m.open_auto(Vec3::new(0.0, 72.0, 0.0), false);
+        let (cam, pitch) = m.camera_pose(Vec3::new(0.0, 72.0, 0.0), 373006237, 0.016);
+        let (vp, _) = WorldMapState::map_view_proj(16.0 / 9.0, pitch);
+        m.last_cam_pos = cam;
+        m.last_vp = vp;
+        let hit = m.screen_to_world_ground(960.0, 540.0, 1920.0, 1080.0, 373006237);
+        assert!(hit.is_some());
     }
 }

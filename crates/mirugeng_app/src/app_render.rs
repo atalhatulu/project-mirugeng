@@ -66,6 +66,7 @@ impl MirugengApp {
         let ui_blocking = self.menu_open
             || self.worlds_panel_open
             || self.inventory.open
+            || self.world_map.open
             || self.chat.open
             || self.open_station.is_open();
         let can_sprint = self.game_mode == crate::chat::GameMode::Creative
@@ -812,11 +813,18 @@ impl MirugengApp {
                     static FLORA_GPU_PENDING: Cell<bool> = const { Cell::new(false) };
                 }
                 let t_fl = Instant::now();
-                let feet_fl = self.player.feet_position_f32();
-                let deep_cave_fl = is_deep_enclosed_cave(
-                    sample_landscape_height_m(feet_fl.x, feet_fl.z, self.seed) - feet_fl.y,
-                    self.world.has_overhead_cover(self.player.eye_position(), 48.0),
-                );
+                let player_feet_fl = self.player.feet_position_f32();
+                let map_3d_fl = self.world_map.is_3d_camera_active();
+                let feet_fl = if map_3d_fl {
+                    self.world_map.target_world_pos(player_feet_fl, self.seed)
+                } else {
+                    player_feet_fl
+                };
+                let deep_cave_fl = !map_3d_fl
+                    && is_deep_enclosed_cave(
+                        sample_landscape_height_m(feet_fl.x, feet_fl.z, self.seed) - feet_fl.y,
+                        self.world.has_overhead_cover(self.player.eye_position(), 48.0),
+                    );
                 let updated = !deep_cave_fl
                     && (self.trees_enabled || self.plants_enabled || self.props_enabled)
                     && self
@@ -1271,9 +1279,12 @@ impl MirugengApp {
                 }
             }
         }
-        let frame_overhead_cover = self
-            .world
-            .has_overhead_cover(self.player.eye_position(), 48.0);
+        let frame_overhead_cover = if self.world_map.is_3d_camera_active() {
+            false
+        } else {
+            self.world
+                .has_overhead_cover(self.player.eye_position(), 48.0)
+        };
         let t_stream = Instant::now();
         let (stream_uploads, stream_evicts) = self.pump_infinite_streaming(frame_overhead_cover);
         let stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
@@ -1862,12 +1873,40 @@ impl MirugengApp {
         if !self.world_map.open && self.total_frames % 15 == 0 {
             self.world_map.mark_explored(self.player.feet_position_f32());
         }
-        if self.total_frames == 25
-            && !self.world_map.open
-            && std::env::var("MIRUGENG_START_MAP").ok().as_deref() == Some("1")
-        {
+        let start_map_env = std::env::var("MIRUGENG_START_MAP").ok();
+        let should_open_start_map = start_map_env.as_deref() == Some("1")
+            || (start_map_env.as_deref() != Some("0") && self.screenshot_path.is_none());
+        if self.total_frames == 25 && !self.world_map.open && should_open_start_map {
             self.world_map.open_auto(self.player.feet_position_f32(), false);
             self.set_cursor_lock(false);
+            self.menu_dirty = true;
+        }
+        if self.world_map.open {
+            let mut dx = 0.0f32;
+            let mut dz = 0.0f32;
+            if self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyA)
+                || self.pressed_keys.contains(&winit::keyboard::KeyCode::ArrowLeft)
+            {
+                dx -= 1.0;
+            }
+            if self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyD)
+                || self.pressed_keys.contains(&winit::keyboard::KeyCode::ArrowRight)
+            {
+                dx += 1.0;
+            }
+            if self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyW)
+                || self.pressed_keys.contains(&winit::keyboard::KeyCode::ArrowUp)
+            {
+                dz -= 1.0;
+            }
+            if self.pressed_keys.contains(&winit::keyboard::KeyCode::KeyS)
+                || self.pressed_keys.contains(&winit::keyboard::KeyCode::ArrowDown)
+            {
+                dz += 1.0;
+            }
+            let boost = self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+                || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
+            self.world_map.pan_continuous(dx, dz, dt, boost);
         }
         let sun_dir = self.sun_direction();
         let (eye_f64, eye) = if self.world_map.is_3d_camera_active() {
@@ -2254,7 +2293,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (`weather.rs` içinde yumuşak ara değerli)
         let biome_fog_tint = self.weather.fog_tint;
         let biome_fog_mult = self.weather.fog_density_mult;
-        let fog_day = Vec3::new(0.84, 0.77, 0.56) * biome_fog_tint;
+        let fog_day = Vec3::new(0.72, 0.80, 0.90) * biome_fog_tint;
         let fog_sunset = Vec3::new(0.96, 0.36, 0.44);
         let fog_night = Vec3::new(0.024, 0.022, 0.072);
         let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t);
@@ -2270,9 +2309,9 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             1.0
         };
         let base_lod_fog = match self.lod_quality {
-            0 => 0.00038,
-            1 => 0.00030,
-            _ => 0.00022, // Berrak Alp atmosferi (uzak dağları griye boğmadan derinlik verir)
+            0 => 0.00032,
+            1 => 0.00025,
+            _ => 0.00019, // Berrak Alp atmosferi (uzak ufukta temiz hava perspektifi)
         };
         let chunk_fog = if self.render_chunks < 256 {
             let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
@@ -2553,8 +2592,8 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 if wireframe { 1.0 } else { 0.0 },
             ],
             shadow_params: [
-                52.0,
-                210.0,
+                64.0,
+                310.0,
                 if self.shadows_enabled && cam_depth < 26.0 && !(overhead_cover && cam_depth >= 10.0) {
                     self.mirror_bounces.clamp(1, 4) as f32
                 } else {
@@ -2659,12 +2698,18 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 }
                 None => [0.0; 4],
             },
-            ghost_box_meta: [
-                self.build.ghost_plans.len().min(32) as f32,
-                if self.visual_style == 1 { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
-            ],
+            ghost_box_meta: {
+                static VISUAL_ISOLATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                let visual_isolate = *VISUAL_ISOLATE.get_or_init(|| {
+                    std::env::var("MIRUGENG_VISUAL_ISOLATE").ok().as_deref() == Some("1")
+                });
+                [
+                    self.build.ghost_plans.len().min(32) as f32,
+                    if self.visual_style == 1 { 1.0 } else { 0.0 },
+                    if visual_isolate { 1.0 } else { 0.0 },
+                    0.0,
+                ]
+            },
             ghost_box_centers: {
                 let mut arr = [[0.0f32; 4]; 32];
                 for (i, p) in self.build.ghost_plans.iter().take(32).enumerate() {
@@ -2735,7 +2780,11 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             && cam_depth < 26.0
             && !(overhead_cover && cam_depth >= 10.0)
             && !prof_has("noshadow");
-        let eff_clouds = cloud_mode;
+        let map_surface_layer = self.world_map.open
+            && self.world_map.layer == crate::world_map::MapLayer::Surface;
+        let map_sky_layer = self.world_map.open
+            && self.world_map.layer == crate::world_map::MapLayer::Sky;
+        let eff_clouds = if self.world_map.open { 0 } else { cloud_mode };
         self.player.camera_feel_enabled = self.camera_feel_enabled;
         self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
             || self.tool_mode == crate::build_mode::ToolMode::Build;
@@ -2744,10 +2793,25 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         let max_focus_step = 45.0 * dt;
         let focus_delta = ((target_focus - self.dof_focus_dist) * focus_alpha).clamp(-max_focus_step, max_focus_step);
         self.dof_focus_dist = (self.dof_focus_dist + focus_delta).clamp(0.6, 120.0);
-        let dof_strength = match self.dof_mode {
-            1 => 0.36,
-            2 => 0.56,
-            _ => 0.0,
+        static VISUAL_ISOLATE_PP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let visual_isolate_pp = *VISUAL_ISOLATE_PP.get_or_init(|| {
+            std::env::var("MIRUGENG_VISUAL_ISOLATE").ok().as_deref() == Some("1")
+        });
+        let dof_strength = if visual_isolate_pp {
+            0.0
+        } else if map_sky_layer {
+            0.85
+        } else {
+            match self.dof_mode {
+                1 => 0.12,
+                2 => 0.56,
+                _ => 0.0,
+            }
+        };
+        let eff_dof_focus_dist = if map_sky_layer {
+            ((eye.y - 220.0).max(40.0) / 0.717).clamp(55.0, 5000.0)
+        } else {
+            self.dof_focus_dist
         };
         {
             use std::sync::atomic::{AtomicU8, Ordering};
@@ -2772,7 +2836,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             cloud_max_y: self.cloud_max_y,
             cloud_coverage: self.cloud_coverage,
             hiz_cull_enabled: self.hiz_cull_enabled,
-            cirrus_enabled: self.cirrus_enabled,
+            cirrus_enabled: self.cirrus_enabled && !self.world_map.open,
             trees_enabled: self.trees_enabled && !prof_has("notrees") && !deep_enclosed_cave,
             plants_enabled: self.plants_enabled && !prof_has("noplants") && !deep_enclosed_cave,
             props_enabled: self.props_enabled && !prof_has("noprops") && !deep_enclosed_cave,
@@ -2781,15 +2845,17 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             suppress_weather_particles: overhead_cover || cam_depth > 2.2 || cam_depth < -0.5,
             deep_enclosed_cave,
             fsr_mode: if prof_has("fsr1") { 1 } else if prof_has("fsr2") { 2 } else if prof_has("fsr3") { 3 } else { self.fsr_mode },
-            bloom_enabled: self.bloom_enabled && !prof_has("nobloom"),
+            bloom_enabled: !visual_isolate_pp && self.bloom_enabled && !prof_has("nobloom"),
             god_rays_enabled: self.god_rays_enabled && !prof_has("nogod"),
             auto_exposure_enabled: self.auto_exposure_enabled,
             mirror_bounces: self.mirror_bounces,
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
             dof_strength,
-            dof_focus_dist: self.dof_focus_dist,
+            dof_focus_dist: eff_dof_focus_dist,
             visual_style: self.visual_style,
+            hide_sky_islands: map_surface_layer,
+            sky_map_ground_blur: map_sky_layer,
         });
         let center_overlay_open = self.menu_open
             || self.worlds_panel_open

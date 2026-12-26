@@ -1184,6 +1184,12 @@ impl MirugengApp {
                     crate::chat::GameMode::Creative => crate::chat::GameMode::Survival,
                 };
             }
+            WorldUiHit::BiomeCycleBtn => {
+                self.world_text_focus = 0;
+                let n = mirugeng_voxel::terrain_noise::WorldGenConfig::BIOME_COUNT;
+                self.world_manager.new_world_biome_idx =
+                    (self.world_manager.new_world_biome_idx + 1) % n;
+            }
             WorldUiHit::LoadBtn => {
                 self.world_text_focus = 0;
                 if let Some(w) = self
@@ -1251,6 +1257,9 @@ impl MirugengApp {
                 let name = self.world_manager.new_world_name.clone();
                 let seed_raw = self.world_manager.new_world_seed.clone();
                 let mode = self.world_manager.new_world_mode;
+                let mut wcfg = mirugeng_voxel::terrain_noise::active_world_gen_config();
+                wcfg.biome_idx = self.world_manager.new_world_biome_idx;
+                mirugeng_voxel::terrain_noise::set_active_world_gen_config(wcfg);
                 match self.create_and_switch_world(&name, &seed_raw, mode) {
                     Ok(_) => {
                         self.refresh_world_list();

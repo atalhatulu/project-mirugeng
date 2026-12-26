@@ -47,6 +47,7 @@ pub struct WeatherSystem {
     pub lightning_flash: f32,
     pub fog_tint: Vec3,
     pub fog_density_mult: f32,
+    pub ash_intensity: f32,
     auto_clock: f32,
     storm_flash_cooldown: f32,
     thunder_delay: f32,
@@ -67,6 +68,7 @@ impl Default for WeatherSystem {
             lightning_flash: 0.0,
             fog_tint: Vec3::ONE,
             fog_density_mult: 1.0,
+            ash_intensity: 0.0,
             auto_clock: 0.0,
             storm_flash_cooldown: 4.5,
             thunder_delay: -1.0,
@@ -222,17 +224,19 @@ impl WeatherSystem {
 
         // Biyom bazlı atmosferik sis tonu ve yoğunluk çarpanı yumuşak geçişi
         let (target_tint, target_density) = match biome {
-            BiomeId::Desert => (Vec3::new(1.16, 1.00, 0.78), 1.04f32),
-            BiomeId::Badlands => (Vec3::new(1.14, 0.92, 0.78), 1.00f32),
+            BiomeId::Desert => (Vec3::new(1.12, 0.94, 0.78), 1.04f32),
+            BiomeId::Badlands => (Vec3::new(1.12, 0.92, 0.78), 1.00f32),
             BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
-            BiomeId::Tundra => (Vec3::new(0.86, 0.95, 1.12), 1.14f32),
+            BiomeId::Tundra => (Vec3::new(0.82, 0.94, 1.15), 1.14f32),
             BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.04), 1.12f32),
             BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
             BiomeId::Swamp => (Vec3::new(0.84, 0.94, 0.86), 1.24f32),
             BiomeId::Plains => (Vec3::new(1.02, 1.03, 0.95), 0.85f32),
-            BiomeId::Volcanic => (Vec3::new(0.92, 0.76, 0.70), 1.22f32),
+            BiomeId::Volcanic => (Vec3::new(0.88, 0.48, 0.40), 1.48f32),
             BiomeId::TemperateForest => (Vec3::new(0.98, 1.00, 0.96), 1.08f32),
         };
+        let target_ash = if biome == BiomeId::Volcanic { 0.75 } else { 0.0 };
+        self.ash_intensity += (target_ash - self.ash_intensity) * (dt * 0.75).min(1.0);
         let fog_blend = (dt * 0.75).min(1.0);
         self.fog_tint = self.fog_tint.lerp(target_tint, fog_blend);
         self.fog_density_mult += (target_density - self.fog_density_mult) * fog_blend;
@@ -280,9 +284,13 @@ impl WeatherSystem {
         ]
     }
 
-    /// Uçan polen/toz/yaprak zerrecikleri devre dışı (temiz atmosfer görünümü).
+    /// Uçan kül/atmosfer zerrecikleri (yalnızca Volkanik biyomda aktif).
     pub fn ambient_params(&self) -> [f32; 4] {
-        [0.0; 4]
+        if self.ash_intensity > 0.02 {
+            [self.ash_intensity, 0.0, 1.0, 1.0]
+        } else {
+            [0.0; 4]
+        }
     }
 }
 

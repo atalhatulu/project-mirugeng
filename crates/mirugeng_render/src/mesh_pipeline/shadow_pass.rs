@@ -141,7 +141,7 @@ impl VoxelMeshPipeline {
                     }
                     // Mikro-voksel çalı/ağaç/kaya CSM gölgesi (C0: 80 m, C1: 165 m; yaratıklar gölge atmaz)
                     if cam_pos.y <= 1650.0 {
-                        let cascade_flora_max = if ci == 0 { 64.0f32 } else { 128.0f32 };
+                        let cascade_flora_max = if ci == 0 { 82.0f32 } else { 320.0f32 };
                         ctx.device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,
@@ -194,10 +194,7 @@ impl VoxelMeshPipeline {
                                 let rel = sp - SPECIES_TREE_BASE;
                                 let kind_base = SPECIES_TREE_BASE + (rel / TREE_LOD_COUNT) * TREE_LOD_COUNT;
                                 let lod_idx = rel % TREE_LOD_COUNT;
-                                if ci == 0 && lod_idx != 1 {
-                                    continue;
-                                }
-                                if ci == 1 && lod_idx != TREE_LOD_COUNT - 1 {
+                                if lod_idx != 1 {
                                     continue;
                                 }
                                 self.flora_ranges[kind_base + lod_idx]

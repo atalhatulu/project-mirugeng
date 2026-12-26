@@ -39,6 +39,10 @@ pub struct RenderDebugConfig {
     pub visual_style: u8,
     /// Kapalı derin mağara içindeyken uzak yüzey LOD 4..7 chunk çizimlerini atlar.
     pub deep_enclosed_cave: bool,
+    /// Harita yeryüzü katmanında uçan adaları (ve üzerlerindeki florayı) gizler.
+    pub hide_sky_islands: bool,
+    /// Harita gökyüzü katmanında yeryüzünü bulanıklaştırıp uçan adaları odakta tutar.
+    pub sky_map_ground_blur: bool,
 }
 
 impl Default for RenderDebugConfig {
@@ -62,10 +66,12 @@ impl Default for RenderDebugConfig {
             mirror_bounces: 4,
             path_tracing: false,
             soft_voxels: false,
-            dof_strength: 0.35,
+            dof_strength: 0.12,
             dof_focus_dist: 42.0,
             visual_style: 0,
             deep_enclosed_cave: false,
+            hide_sky_islands: false,
+            sky_map_ground_blur: false,
         }
     }
 }
@@ -124,7 +130,7 @@ impl RenderDebugConfig {
 }
 
 /// Gölge haritası çözünürlüğü (1536×1536 × 2 kademe, donanımsal PCF, 18 MB VRAM — 2048'e göre %44 daha hızlı).
-pub const SHADOW_MAP_RES: u32 = 1536;
+pub const SHADOW_MAP_RES: u32 = 2048;
 
 /// `voxel_mesh.vert/frag`, `shadow_depth.vert`, `volumetric_clouds.frag` ve `sky_hud.frag` `SceneUBO` (`binding = 0`).
 #[repr(C)]

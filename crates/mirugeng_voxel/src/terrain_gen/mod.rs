@@ -9,7 +9,7 @@ use column_cache::{compute_column_map, COL_HEIGHT_CACHE};
 use crate::biome_gen::BiomeId;
 use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
 use crate::material;
-use crate::terrain_noise::{hash2_seed, sample_planet_climate, vnoise2};
+use crate::terrain_noise::{fbm2, hash2_seed, sample_planet_climate, vnoise2};
 
 #[inline]
 fn smooth_noise_2d(x: f32, z: f32, seed: u64) -> f32 {
@@ -398,19 +398,6 @@ fn generate_landscape_chunk_impl(
                     false
                 };
                 let col_deepslate_y = crate::caves::column_deepslate_y(wx, wz, seed);
-                let volcanic_fissure = if biome_c == BiomeId::Volcanic {
-                    let vf_warp_x = vnoise2(wx * 0.035, wz * 0.035, seed ^ 0x5F17) * 2.0 - 1.0;
-                    let vf_warp_z =
-                        vnoise2(wx * 0.035 + 17.3, wz * 0.035 - 11.9, seed ^ 0x5F18) * 2.0 - 1.0;
-                    vnoise2(
-                        wx * 0.095 + vf_warp_x * 2.4,
-                        wz * 0.095 + vf_warp_z * 2.4,
-                        seed ^ 0x5F19,
-                    ) * 2.0
-                        - 1.0
-                } else {
-                    1.0
-                };
                 let (
                     island_slope_thresh,
                     island_grass_max_h,
@@ -490,12 +477,36 @@ fn generate_landscape_chunk_impl(
                                 material::WET_GRAVEL
                             }
                         } else if biome_c == BiomeId::Tundra
-                            && surf_h >= local_water_y - 0.25
-                            && surf_h <= local_water_y + 0.95
-                            && slope < 0.72
+                            && surf_h >= local_water_y - 0.30
+                            && surf_h <= local_water_y + 1.40
+                            && slope < 0.85
                             && depth < 1.2
                         {
                             material::PACKED_ICE
+                        } else if biome_c == BiomeId::Tundra
+                            && slope < 1.25
+                            && depth < surf_thick.max(2.4)
+                        {
+                            material::SNOW
+                        } else if biome_c == BiomeId::Tundra
+                            && slope >= 1.25
+                            && slope < 2.15
+                            && surf_h > local_water_y + 20.0
+                            && depth < 2.4
+                        {
+                            let gl_c = (vnoise2(
+                                wx * 0.016 + 2.3,
+                                wz * 0.016 - 4.1,
+                                seed ^ 0x61AC_1E01,
+                            ) - 0.5)
+                                .abs();
+                            if gl_c < 0.016 {
+                                material::ICE_CORE
+                            } else if gl_c < 0.048 {
+                                material::PACKED_ICE
+                            } else {
+                                material::STONE
+                            }
                         } else if biome_c == BiomeId::Tundra
                             && slope >= if voxel_m >= 0.5 { 1.65 } else { 1.45 }
                             && depth < surf_thick.max(2.6)
@@ -571,14 +582,55 @@ fn generate_landscape_chunk_impl(
                                 material::STONE
                             }
                         } else if biome_c == BiomeId::Volcanic {
-                            // Geniş yapay kor şeritleri yerine yalnızca çok dik yarık diplerinde nadir ince çatlak koru
-                            let vein_band = ((wy * 0.35 + wx * 0.09 - wz * 0.08).sin()).abs();
-                            if slope > 1.35
-                                && depth < 1.2
-                                && volcanic_fissure.abs() < 0.028
-                                && vein_band > 0.88
-                            {
-                                material::CAMPFIRE_EMBER
+                            let lw_x = (fbm2(
+                                wx * 0.008 + 3.1,
+                                wz * 0.008 - 5.4,
+                                seed ^ 0x1A7A_0001,
+                                2,
+                            ) - 0.5)
+                                * 42.0;
+                            let lw_z = (fbm2(
+                                wx * 0.008 - 4.7,
+                                wz * 0.008 + 6.2,
+                                seed ^ 0x1A7A_0002,
+                                2,
+                            ) - 0.5)
+                                * 42.0;
+                            let river_contour = (fbm2(
+                                (wx + lw_x) * 0.0052,
+                                (wz + lw_z) * 0.0052,
+                                seed ^ 0x1A7A_1001,
+                                2,
+                            ) - 0.5)
+                                .abs();
+                            let in_lava_river = river_contour < 0.024
+                                && depth < 1.8
+                                && surf_h > local_water_y - 0.2;
+                            let in_caldera_pool = surf_h > local_water_y + 32.0
+                                && slope < 0.45
+                                && river_contour < 0.085
+                                && depth < 1.8;
+                            let in_lowland_lake = surf_h > local_water_y + 1.0
+                                && surf_h < local_water_y + 6.0
+                                && slope < 0.35
+                                && river_contour < 0.055
+                                && depth < 1.8;
+                            if in_lava_river || in_caldera_pool || in_lowland_lake {
+                                if voxel_m <= 0.5 && surf_h > local_water_y + 0.8 {
+                                    if depth < 0.55 {
+                                        material::AIR
+                                    } else if depth < 1.35 {
+                                        material::LAVA
+                                    } else {
+                                        material::DEEPSLATE
+                                    }
+                                } else if depth < 1.0 {
+                                    material::LAVA
+                                } else {
+                                    material::DEEPSLATE
+                                }
+                            } else if river_contour < 0.055 && depth < 1.8 {
+                                material::DEEPSLATE
                             } else if depth < surf_thick
                                 && slope < 1.05
                                 && (is_coastal_beach_raw
@@ -606,6 +658,14 @@ fn generate_landscape_chunk_impl(
                                 material::WET_GRAVEL
                             } else if biome_c == BiomeId::Desert && slope >= 1.05 {
                                 material::RED_SANDSTONE
+                            } else if biome_c == BiomeId::Badlands {
+                                if rock_moss_patch > 0.22 {
+                                    material::SAND
+                                } else if rock_moss_patch < -0.18 {
+                                    material::DIRT
+                                } else {
+                                    material::RED_SANDSTONE
+                                }
                             } else {
                                 material::SAND
                             }
@@ -701,14 +761,19 @@ fn generate_landscape_chunk_impl(
                                 if (biome_c == BiomeId::Badlands && surf_h < 420.0 && depth < 24.0)
                                     || is_canyon_wall
                                 {
-                                    let band = (wy * 0.34 + (wx * 0.014 + wz * 0.014).sin() * 1.1).sin()
-                                        * 2.4
-                                        + (wy * 0.11).cos() * 1.4;
-                                    if band > 2.6 {
+                                    let band_y =
+                                        wy * 0.42 + (wx * 0.012 + wz * 0.012).sin() * 1.4;
+                                    let band = band_y.sin() * 2.2 + (wy * 0.13).cos() * 1.2;
+                                    if band > 2.45 {
                                         material::BASALT
-                                    } else if band < -1.8 {
+                                    } else if band > 1.70 {
+                                        material::SAND
+                                    } else if band < -1.35 {
                                         material::DIRT
-                                    } else if band < 0.2 && is_canyon_wall && biome_c != BiomeId::Badlands {
+                                    } else if band < 0.2
+                                        && is_canyon_wall
+                                        && biome_c != BiomeId::Badlands
+                                    {
                                         material::STONE
                                     } else {
                                         material::RED_SANDSTONE
@@ -816,7 +881,17 @@ fn generate_landscape_chunk_impl(
                                     }
                                 }
                                 BiomeId::Desert => material::SAND,
-                                BiomeId::Badlands => material::RED_SANDSTONE,
+                                BiomeId::Badlands => {
+                                    if slope < 0.70 && surf_h > local_water_y + 16.0 {
+                                        if rock_moss_patch > 0.28 {
+                                            material::SAVANNA_GRASS
+                                        } else {
+                                            material::SAND
+                                        }
+                                    } else {
+                                        material::RED_SANDSTONE
+                                    }
+                                }
                                 BiomeId::Tundra => material::TUNDRA_GROUND,
                                 BiomeId::Volcanic => material::BASALT,
                             }
@@ -866,7 +941,29 @@ fn generate_landscape_chunk_impl(
                         };
                         chunk.set(lx, ly, lz, mat);
                     } else if wy <= local_water_y {
-                        if is_polar_ice_c && wy > local_water_y - 1.2 {
+                        if biome_c == BiomeId::Tundra && surf_h < local_water_y - 0.6 {
+                            let floe_n =
+                                vnoise2(wx * 0.038 + 5.1, wz * 0.038 - 3.7, seed ^ 0x1CE0_F10E);
+                            let lead = (fbm2(
+                                wx * 0.011 + 3.7,
+                                wz * 0.011 - 2.9,
+                                seed ^ 0x1CE0_C4AC,
+                                2,
+                            ) - 0.5)
+                                .abs();
+                            if floe_n > 0.74 && wy > local_water_y - 1.4 {
+                                let ice_mat = if wy > local_water_y - 0.35 {
+                                    material::SNOW
+                                } else {
+                                    material::PACKED_ICE
+                                };
+                                chunk.set(lx, ly, lz, ice_mat);
+                            } else if lead > 0.062 && wy > local_water_y - 0.65 {
+                                chunk.set(lx, ly, lz, material::PACKED_ICE);
+                            } else {
+                                chunk.set(lx, ly, lz, material::WATER);
+                            }
+                        } else if is_polar_ice_c && wy > local_water_y - 1.2 {
                             let ice_mat = if wy > local_water_y - 0.35 {
                                 material::SNOW
                             } else {
@@ -875,6 +972,23 @@ fn generate_landscape_chunk_impl(
                             chunk.set(lx, ly, lz, ice_mat);
                         } else {
                             chunk.set(lx, ly, lz, material::WATER);
+                        }
+                    } else if biome_c == BiomeId::Tundra
+                        && surf_h < local_water_y - 0.6
+                        && wy <= local_water_y + 6.0
+                    {
+                        let floe_n =
+                            vnoise2(wx * 0.038 + 5.1, wz * 0.038 - 3.7, seed ^ 0x1CE0_F10E);
+                        if floe_n > 0.80 {
+                            let ice_top = local_water_y + 0.35 + ((floe_n - 0.80) * 28.0).min(5.5);
+                            if wy <= ice_top {
+                                let ice_mat = if wy > ice_top - 0.45 {
+                                    material::SNOW
+                                } else {
+                                    material::PACKED_ICE
+                                };
+                                chunk.set(lx, ly, lz, ice_mat);
+                            }
                         }
                     }
                 }
@@ -938,7 +1052,7 @@ fn generate_landscape_chunk_impl(
                             if wy < sky.bottom_y + 4.5 && vein > 0.84 {
                                 material::CRYSTAL_ORE
                             } else {
-                                material::CRYSTAL
+                                material::STONE
                             }
                         } else if sky.is_core
                             && !is_pond_bed
@@ -980,10 +1094,10 @@ fn generate_landscape_chunk_impl(
                             && vein > 0.72
                         {
                             material::WOOD
-                        } else if depth_top < 7.5
+                        } else if depth_top < 9.5
                             && sky.center_dist01 > 0.55
                             && sky.theme != crate::sky_islands::SkyIslandTheme::AlpineSnow
-                            && vein > 0.48
+                            && vein > 0.42
                         {
                             material::MOSS_STONE
                         } else if strata > 0.45 {
@@ -1024,6 +1138,26 @@ fn generate_landscape_chunk_impl(
                             let wy = base_y + (ly as f32 - 0.5) * voxel_m;
                             if wy >= fbot && wy <= ftop && chunk.get(lx, ly, lz) == material::AIR {
                                 chunk.set(lx, ly, lz, material::WATER);
+                            }
+                        }
+                    }
+                }
+                if let Some((vbot, vtop)) = sky.vine_y_range {
+                    if base_y + chunk_m + voxel_m >= vbot && base_y - voxel_m <= vtop {
+                        let ly_min = (((vbot - base_y) / voxel_m + 0.5).floor() as isize)
+                            .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                        let ly_max = (((vtop - base_y) / voxel_m + 0.5).ceil() as isize)
+                            .clamp(0, PADDED_SIZE as isize - 1) as usize;
+                        let vmid = 0.5 * (vbot + vtop);
+                        for ly in ly_min..=ly_max {
+                            let wy = base_y + (ly as f32 - 0.5) * voxel_m;
+                            if wy >= vbot && wy <= vtop && chunk.get(lx, ly, lz) == material::AIR {
+                                let v_mat = if wy < vmid {
+                                    material::TREE_WILLOW_LEAF_A
+                                } else {
+                                    material::LEAVES
+                                };
+                                chunk.set(lx, ly, lz, v_mat);
                             }
                         }
                     }
