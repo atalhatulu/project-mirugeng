@@ -441,7 +441,7 @@ pub(super) fn make_stream_job(
     // ebeveynleri tamamlanır ki üst LOD 4, LOD 0'ı gizlemesin.
     // Tamamen LOD 0 kutusunun içinde kalan ara LOD'lar (LOD 1..3) artık kalkan olarak öne geçmez;
     // özyinelemeli kapsama sayesinde doğrudan LOD 0 yüklenir.
-    let inside_lod0_fully = if lod >= 1 && lod <= 3 {
+    let inside_lod0_fully = if lod >= 1 && lod <= 2 {
         let x0 = cx as f32 * span;
         let z0 = cz as f32 * span;
         let y0 = cy as f32 * span;
@@ -454,6 +454,14 @@ pub(super) fn make_stream_job(
     } else {
         false
     };
+    let in_player_l3_cell = lod == 0
+        && lod0_bounds[0] < lod0_bounds[1]
+        && wx >= lod0_bounds[0]
+        && wx <= lod0_bounds[1]
+        && wz >= lod0_bounds[2]
+        && wz <= lod0_bounds[3]
+        && cx.div_euclid(8) == (player_pos.x / 16.0).floor() as i32
+        && cz.div_euclid(8) == (player_pos.z / 16.0).floor() as i32;
     let is_shield = if lod >= 1 && (lod as usize) + 1 < LOD_COUNT && !inside_lod0_fully {
         let p_span = span * 2.0;
         let px0 = cx.div_euclid(2) as f32 * p_span;
@@ -516,6 +524,12 @@ pub(super) fn make_stream_job(
     } else if in_zoom_focus {
         // Zoom odağına (Z tuşu) yakın LOD 0..=5 chunk'larını çevre chunk'lardan öne çek
         lod.min(5)
+    } else if is_shield {
+        // Kalkan kardeşler tüm konilerde (yan/arka dahil) üst LOD 4..7'yi anında açabilmek için öne alınır;
+        // StreamJob::cmp aynı tier içinde behind == 0 olanı behind == 1 öncesinde tutar.
+        1
+    } else if in_player_l3_cell {
+        2
     } else if underground != 0 && lod >= 1 && !is_shield {
         // Yüzeyde ara LOD'ların derin tabanları en sona; LOD 0'ın yamaç altları üstte normal sırada kalır
         50 + cone * 10 + lod
@@ -523,11 +537,9 @@ pub(super) fn make_stream_job(
         40 + lod
     } else if cone == 0 {
         // 2. Öncelik: Kameranın baktığı ön huni —
-        //    (a) Burnunun dibi (< 20 m LOD 0) ve kalkan hemen keskinleşir (yakında dev küp duvar kalmaz),
+        //    (a) Burnunun dibi (< 20 m LOD 0) hemen keskinleşir,
         //    (b) Ardından uzak ufuk iskeleti (LOD 7 -> 4) ve orta/kalan ince detay (LOD 3 -> 0) akar.
-        if is_shield {
-            1
-        } else if lod == 0 && d2 < 20.0 * 20.0 {
+        if lod == 0 && d2 < 20.0 * 20.0 {
             2
         } else if lod >= 4 {
             3 + (7 - lod) // 3..=6 (LOD 7 -> LOD 4)
@@ -537,25 +549,21 @@ pub(super) fn make_stream_job(
             10
         }
     } else if cone == 1 {
-        // 3. Öncelik: Çevre yan halkası (tier 14..=22 -> kesinlikle cone == 0 sonrası, cone == 2 öncesi)
+        // 3. Öncelik: Çevre yan halkası (tier 14..=21 -> kesinlikle cone == 0 sonrası, cone == 2 öncesi)
         if lod >= 4 {
             14 + (7 - lod) // 14..=17
-        } else if is_shield {
-            18
         } else if lod >= 1 {
-            19 + (3 - lod) // 19..=21
+            18 + (3 - lod) // 18..=20
         } else {
-            22
+            21
         }
     } else if lod >= 4 {
-        // 4. Öncelik: Kamera arkası çevre (tier 28..=36)
+        // 4. Öncelik: Kamera arkası çevre (tier 28..=35)
         28 + (7 - lod) // 28..=31
-    } else if is_shield {
-        32
     } else if lod >= 1 {
-        33 + (3 - lod) // 33..=35
+        32 + (3 - lod) // 32..=34
     } else {
-        36
+        35
     };
     let cone_w = if cone == 0 {
         (1.15 - 0.55 * dot_f.max(0.0)).max(0.45)

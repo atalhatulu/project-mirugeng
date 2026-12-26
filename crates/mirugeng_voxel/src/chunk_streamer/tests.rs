@@ -986,3 +986,63 @@ fn test_visible_cone_chunks_strictly_outrank_side_and_behind_across_all_lods() {
         );
     }
 }
+
+#[test]
+fn test_shield_siblings_behind_player_outrank_front_lod7() {
+    let seed = 42u64;
+    let pos = Vec3::new(8.0, 90.0, 8.0);
+    let fwd = Vec3::Z;
+    let empty_cov = HashSet::new();
+    let lod0_bounds = [-6.0, 22.0, -6.0, 22.0, 74.0, 106.0];
+    // (6, 0, 0, -1): p_span = 256 m, pz0 = -256 m, pz0 + p_span = 0.0 > -6.0 -> overlaps lod0_bounds (is_shield)
+    let behind_shield_lod6 = make_stream_job(
+        seed,
+        (6, 0, 0, -1),
+        0,
+        false,
+        pos,
+        fwd,
+        &[],
+        lod0_bounds,
+        &empty_cov,
+        Some(false),
+    );
+    let front_lod7 = make_stream_job(
+        seed,
+        (7, 0, 0, 2),
+        0,
+        false,
+        pos,
+        fwd,
+        &[],
+        lod0_bounds,
+        &empty_cov,
+        Some(false),
+    );
+    assert!(
+        behind_shield_lod6 > front_lod7,
+        "arkadaki kalkan LOD 6 (tier {}) ondeki LOD 7 (tier {}) oncesinde olmali",
+        behind_shield_lod6.tier,
+        front_lod7.tier
+    );
+
+    // Oyuncunun kendi 16x16 m LOD 3 hucresindeki (cx in 0..8, cz in 0..8) arkadaki LOD 0 chunk'i (> 6 m)
+    let behind_player_l3_lod0 = make_stream_job(
+        seed,
+        (0, 4, 45, 0),
+        0,
+        false,
+        pos,
+        fwd,
+        &[],
+        lod0_bounds,
+        &empty_cov,
+        Some(false),
+    );
+    assert!(
+        behind_player_l3_lod0 > front_lod7,
+        "oyuncu LOD 3 hucresindeki arkadaki LOD 0 (tier {}) ondeki LOD 7 (tier {}) oncesinde olmali",
+        behind_player_l3_lod0.tier,
+        front_lod7.tier
+    );
+}
