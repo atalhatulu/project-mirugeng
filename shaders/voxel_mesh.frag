@@ -539,25 +539,25 @@ void main() {
         float rb = hash31(vox_cell + f_off + ivec3(167, 211, 31)) * 0.5 + 0.5;
         albedo_srgb = vec3(0.14 + 0.80 * rr, 0.14 + 0.80 * rg, 0.14 + 0.80 * rb);
     } else if (dbg_view == 1) {
-        // VOKSEL + LOD + AKTİF YÜKLENME DEBUG MODU (`V` tuşu):
-        // Her LOD kademesi farklı renkte, her voksel küpü ince kenarlıklı, yeni yüklenenler ise PARLAK PEMBE!
+        // VOKSEL + LOD DEBUG MODU (`V` tuşu veya `MIRUGENG_LOD_COLORS=1`):
+        // hud.frag kutuları ve MIRUGENG_CHUNK_FLASH ile birebir aynı 8 farklı LOD rengi.
         vec3 lod_col;
-        if (v_voxel_m < 0.18) {
-            lod_col = vec3(0.16, 0.90, 0.42); // LOD 0 (12.5 cm): Parlak Zümrüt Yeşili
-        } else if (v_voxel_m < 0.36) {
-            lod_col = vec3(0.12, 0.86, 0.96); // LOD 1 (25 cm): Camgöbeği
+        if (v_voxel_m < 0.09) {
+            lod_col = vec3(1.00, 0.14, 0.14); // LOD 0 (6.25 cm / 2m): Kırmızı
+        } else if (v_voxel_m < 0.18) {
+            lod_col = vec3(1.00, 0.52, 0.08); // LOD 1 (12.5 cm / 4m): Turuncu
+        } else if (v_voxel_m < 0.35) {
+            lod_col = vec3(1.00, 0.92, 0.12); // LOD 2 (25 cm / 8m): Sarı
         } else if (v_voxel_m < 0.75) {
-            lod_col = vec3(0.98, 0.88, 0.16); // LOD 2 (50 cm): Parlak Sarı
-        } else if (v_voxel_m < 1.5) {
-            lod_col = vec3(0.98, 0.52, 0.12); // LOD 3 (1 m): Turuncu
-        } else if (v_voxel_m < 3.0) {
-            lod_col = vec3(0.94, 0.24, 0.24); // LOD 4 (2 m): Kırmızı
-        } else if (v_voxel_m < 6.0) {
-            lod_col = vec3(0.68, 0.26, 0.96); // LOD 5 (4 m): Mor
-        } else if (v_voxel_m < 12.0) {
-            lod_col = vec3(0.24, 0.44, 0.98); // LOD 6 (8 m): Çivit Mavisi
+            lod_col = vec3(0.14, 0.95, 0.30); // LOD 3 (50 cm / 16m): Yeşil
+        } else if (v_voxel_m < 1.50) {
+            lod_col = vec3(0.10, 0.88, 0.96); // LOD 4 (1.0 m / 32m): Camgöbeği
+        } else if (v_voxel_m < 3.00) {
+            lod_col = vec3(0.28, 0.56, 1.00); // LOD 5 (2.0 m / 64m): Mavi
+        } else if (v_voxel_m < 6.00) {
+            lod_col = vec3(0.58, 0.30, 1.00); // LOD 6 (4.0 m / 128m): Mor
         } else {
-            lod_col = vec3(0.45, 0.52, 0.66); // LOD 7..9 (16..64 m): Gri-Mavi
+            lod_col = vec3(0.95, 0.45, 1.00); // LOD 7 (8.0 m / 256m): Pembe
         }
         // LOD rengi (flaşsız, temiz görünüm)
         // Her voksel hücresini net görebilmek için hafif voksel-içi ton + ince kenar çizgisi
@@ -1612,10 +1612,26 @@ void main() {
         }
     }
 
-    // Yeni yüklenen chunk'ların kısa süre pembe parlayıp gerçek dokusuna yumuşakça geçmesi.
+    // Yeni yüklenen chunk'ların LOD seviyesine göre renkli parlayıp gerçek dokusuna yumuşakça geçmesi.
     if (v_flash > 0.005) {
         float pf = smoothstep(0.0, 1.0, v_flash);
-        col = mix(col, vec3(1.0, 0.18, 0.68) * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.85);
+        vec3 lod_col = vec3(0.95, 0.45, 1.00); // LOD 7 (8m / 256m): Pembe
+        if (v_voxel_m < 0.09) {
+            lod_col = vec3(1.00, 0.14, 0.14);  // LOD 0 (2m): Kırmızı
+        } else if (v_voxel_m < 0.18) {
+            lod_col = vec3(1.00, 0.52, 0.08);  // LOD 1 (4m): Turuncu
+        } else if (v_voxel_m < 0.35) {
+            lod_col = vec3(1.00, 0.92, 0.12);  // LOD 2 (8m): Sarı
+        } else if (v_voxel_m < 0.75) {
+            lod_col = vec3(0.14, 0.95, 0.30);  // LOD 3 (16m): Yeşil
+        } else if (v_voxel_m < 1.50) {
+            lod_col = vec3(0.10, 0.88, 0.96);  // LOD 4 (32m): Camgöbeği
+        } else if (v_voxel_m < 3.00) {
+            lod_col = vec3(0.28, 0.56, 1.00);  // LOD 5 (64m): Mavi
+        } else if (v_voxel_m < 6.00) {
+            lod_col = vec3(0.58, 0.30, 1.00);  // LOD 6 (128m): Mor
+        }
+        col = mix(col, lod_col * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.88);
     }
 
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)

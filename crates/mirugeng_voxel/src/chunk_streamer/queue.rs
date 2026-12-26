@@ -428,7 +428,7 @@ pub(super) fn make_stream_job(
     // 6 m içi tam çevre (360°): ayak altındaki LOD 3 karesinin arkada kalan yarısı
     // asla bekletilmez, en yakın kare tek seferde 64/64 açılır!
     let immediate_bubble = lod == 0 && d2 < 6.0 * 6.0;
-    let cone = if immediate_bubble || d2 < span * span * 2.5 || dot_f > 0.45 {
+    let cone = if immediate_bubble || (lod <= 1 && d2 < span * span * 2.5) || dot_f > 0.45 {
         0u8
     } else if dot_f > -0.10 {
         1u8
@@ -522,37 +522,47 @@ pub(super) fn make_stream_job(
     } else if ridge_occluded {
         40 + lod
     } else if cone == 0 {
-        // 2. Öncelik: Kameranın baktığı yön — önce yakın LOD 0, hemen ardından yedek LOD 1..3, sonra uzak ufuk LOD 4..7
-        if lod == 0 {
+        // 2. Öncelik: Kameranın baktığı ön huni —
+        //    (a) Burnunun dibi (< 20 m LOD 0) ve kalkan hemen keskinleşir (yakında dev küp duvar kalmaz),
+        //    (b) Ardından uzak ufuk iskeleti (LOD 7 -> 4) ve orta/kalan ince detay (LOD 3 -> 0) akar.
+        if is_shield {
             1
-        } else if is_shield {
-            2 + lod.min(3) // 3..=5
+        } else if lod == 0 && d2 < 20.0 * 20.0 {
+            2
+        } else if lod >= 4 {
+            3 + (7 - lod) // 3..=6 (LOD 7 -> LOD 4)
+        } else if lod >= 1 {
+            7 + (3 - lod) // 7..=9 (LOD 3 -> LOD 1)
         } else {
-            6 + lod // 7..=13 (yakından uzağa: LOD 1 -> LOD 7)
+            10
         }
     } else if cone == 1 {
-        // 3. Öncelik: Çevre yan halkası (tier 16..=25 -> kesinlikle cone == 2'den önce!)
-        if lod == 0 {
-            16
+        // 3. Öncelik: Çevre yan halkası (tier 14..=22 -> kesinlikle cone == 0 sonrası, cone == 2 öncesi)
+        if lod >= 4 {
+            14 + (7 - lod) // 14..=17
         } else if is_shield {
-            17 + lod.min(2) // 17..=19
+            18
+        } else if lod >= 1 {
+            19 + (3 - lod) // 19..=21
         } else {
-            18 + lod // 19..=25
+            22
         }
-    } else if lod == 0 {
-        // 4. Öncelik: Kamera arkası çevre (tier 30..=39)
-        30
+    } else if lod >= 4 {
+        // 4. Öncelik: Kamera arkası çevre (tier 28..=36)
+        28 + (7 - lod) // 28..=31
     } else if is_shield {
-        31 + lod.min(2) // 31..=33
+        32
+    } else if lod >= 1 {
+        33 + (3 - lod) // 33..=35
     } else {
-        32 + lod // 33..=39
+        36
     };
     let cone_w = if cone == 0 {
         (1.15 - 0.55 * dot_f.max(0.0)).max(0.45)
     } else {
         1.0
     };
-    let eff_d2 = if lod <= 1 && cone >= 1 && zoom_foci.is_empty() {
+    let eff_d2 = if lod <= 1 && zoom_foci.is_empty() {
         // LOD 3 (16×16 m) ebeveyn hücresi bazlı gruplama: dağınık sıralamak yerine
         // en yakın LOD 3 hücresinin tüm çocuklarını (64/64) arka arkaya bitirip yakından uzağa açar!
         let shift = 3 - lod;

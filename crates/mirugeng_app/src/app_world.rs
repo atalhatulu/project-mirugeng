@@ -202,6 +202,61 @@ impl MirugengApp {
         Ok(path)
     }
 
+    /// Harita (`M`) hata ayıklama modunda (`R`) tüm yüklü arazi chunk'larını GPU ve akış kuyruğundan
+    /// boşaltıp sıfırdan (aynı seed ve ayarlarla) yeniden yüklemeye başlatır.
+    pub(crate) fn reload_all_chunks_for_stream_debug(&mut self) {
+        let saved_radii = self.streamer.lod_radii();
+        let saved_max_lod = self.streamer.max_active_lod();
+        self.covered_parents = std::sync::Arc::new(std::collections::HashSet::new());
+        self.pending_coarse_lod0.clear();
+        self.pending_coarse_tasks.clear();
+        self.pending_lod0_remesh.clear();
+        self.pending_impact_remeshes.clear();
+        self.pending_cluster_extracts.clear();
+        self.pending_gpu_chunk_uploads.clear();
+        self.stream_pending = 0;
+        self.stream_visible_pending = 0;
+        self.stream_unseen_pending = 0;
+        self.stream_bench_start = Some(std::time::Instant::now());
+        self.stream_bench_start_frame = self.total_frames;
+        self.stream_bench_peak_total = 0;
+        self.stream_bench_milestones = 0;
+        self.stream_bench_loaded = 0;
+        self.stream_bench_has_lod5 = false;
+        self.stream_bench_lod_counts = [0; mirugeng_voxel::LOD_COUNT];
+        eprintln!(
+            "[STREAM BENCH] BASLADI frame={} seed={} lod_quality={} render_chunks={} max_lod={}",
+            self.total_frames, self.seed, self.lod_quality, self.render_chunks, saved_max_lod
+        );
+
+        let mut fresh = InfiniteChunkStreamer::new(self.seed, std::collections::HashSet::new());
+        fresh.set_lod_quality(self.lod_quality);
+        fresh.set_forward_shift_ratio(self.forward_shift_ratio);
+        if self.render_chunks < 256 {
+            fresh.set_render_chunks(self.render_chunks);
+        }
+        fresh.set_max_active_lod(saved_max_lod);
+        for (lod, &r) in saved_radii.iter().enumerate() {
+            fresh.set_lod_radius(lod, r);
+        }
+        self.streamer = fresh;
+
+        if let Some(state) = self.render.as_mut() {
+            if let Err(e) = state
+                .pipeline
+                .replace_world_buffers(&state.ctx, &[], &[], Vec::new())
+            {
+                eprintln!("[Mirugeng] Chunk sifirlama hatasi: {e}");
+            }
+            if self.trees_enabled || self.plants_enabled || self.props_enabled {
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
+            }
+        }
+        self.menu_dirty = true;
+    }
+
     /// Yeni ada üretildiğinde (`R`) önceki dünyaya ait fizik gövdelerini, kuyrukları ve inşa geçmişini sıfırlar.
     pub(crate) fn reset_world_state(&mut self, new_seed: u64) {
         self.covered_parents = std::sync::Arc::new(std::collections::HashSet::new());
@@ -2179,42 +2234,70 @@ impl MirugengApp {
             return;
         }
         // En yakın LOD0 -> LOD1 -> ... önceliğiyle sırala; kuyruk birikirse bütçeyi esnet.
-        let map_3d_active = self.world_map.is_3d_camera_active();
+        let map_3d_active =
+            self.world_map.is_3d_camera_active() && !self.world_map.player_view_stream_debug;
         let eye = if map_3d_active {
             self.world_map.last_cam_pos
         } else {
             self.player.eye_position_f64().as_vec3()
         };
+        let (fwd, _, _) = self.player.basis();
+        let fwd_xz = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
         let qlen = self.pending_gpu_chunk_uploads.len();
         let mut max_uploads_per_frame = if qlen > 200 {
-            72
+            128
         } else if qlen > 64 {
-            44
+            72
         } else {
-            24
+            32
         };
         if map_3d_active {
-            max_uploads_per_frame = max_uploads_per_frame.max(72);
+            max_uploads_per_frame = max_uploads_per_frame.max(96);
         }
-        let mut order: Vec<(u8, i64, ChunkKey)> = Vec::with_capacity(qlen);
+        let mut order: Vec<(u8, u8, i64, ChunkKey)> = Vec::with_capacity(qlen);
         for (&key, &(origin, vox_m, _)) in &self.pending_gpu_chunk_uploads {
             let half = 16.0 * vox_m;
             let dx = origin[0] + half - eye.x;
             let dy = origin[1] + half - eye.y;
             let dz = origin[2] + half - eye.z;
-            let d2 = (dx * dx + dy * dy + dz * dz) as i64;
-            order.push((key.0, d2, key));
+            let d2_f = dx * dx + dy * dy + dz * dz;
+            let d2 = d2_f as i64;
+            let (cone, sub_rank) = if map_3d_active {
+                (0u8, u8::MAX - key.0)
+            } else {
+                let dir_xz = Vec3::new(dx, 0.0, dz).normalize_or_zero();
+                let dot_f = dir_xz.dot(fwd_xz);
+                let span = 32.0 * vox_m;
+                let c = if (key.0 <= 1 && d2_f < span * span * 2.5) || dot_f > 0.45 {
+                    0u8
+                } else if dot_f > -0.10 {
+                    1u8
+                } else {
+                    2u8
+                };
+                let rank = if c == 0 && key.0 == 0 && d2_f < 20.0 * 20.0 {
+                    0u8
+                } else if key.0 >= 4 {
+                    1 + (7 - key.0)
+                } else if key.0 >= 1 {
+                    5 + (3 - key.0)
+                } else {
+                    8
+                };
+                (c, rank)
+            };
+            order.push((cone, sub_rank, d2, key));
         }
         if map_3d_active {
-            order.sort_unstable_by_key(|&(lod, d2, _)| (u8::MAX - lod, d2));
+            order.sort_unstable_by_key(|&(_, inv_lod, d2, _)| (inv_lod, d2));
         } else {
-            order.sort_unstable_by_key(|&(lod, d2, _)| (lod, d2));
+            order.sort_unstable_by_key(|&(cone, sub_rank, d2, _)| (cone, sub_rank, d2));
         }
         if let Some(state) = self.render.as_mut() {
             let mut batch: Vec<(ChunkKey, [f32; 3], f32, mirugeng_voxel::GreedyChunkMesh)> =
                 Vec::with_capacity(max_uploads_per_frame);
             let mut evicts = Vec::new();
-            for (_, _, key) in order {
+            for (_, _, _, key) in order {
                 if batch.len() >= max_uploads_per_frame {
                     break;
                 }
@@ -2371,7 +2454,8 @@ impl MirugengApp {
                 }
             }
         }
-        let map_3d_active = self.world_map.is_3d_camera_active();
+        let map_3d_active =
+            self.world_map.is_3d_camera_active() && !self.world_map.player_view_stream_debug;
         let (stream_focus, stream_fwd, drain_budget) = if map_3d_active {
             let tgt = self.world_map.target_world_pos(feet_p, self.seed);
             if let Some(gt) = self.world_map.glide_target_world_pos(feet_p, self.seed) {
@@ -2400,6 +2484,7 @@ impl MirugengApp {
         self.stream_pending = tick.pending_count;
         self.stream_visible_pending = tick.visible_pending_count;
         self.stream_unseen_pending = tick.unseen_pending_count;
+        self.stream_bench_loaded = tick.loaded_count;
 
         let evict_count = tick.evicted.len();
         if !tick.evicted.is_empty() {
@@ -2461,6 +2546,12 @@ impl MirugengApp {
 
         for res in tick.added {
             let (lod, cx, cy, cz) = res.key;
+            if (lod as usize) < self.stream_bench_lod_counts.len() {
+                self.stream_bench_lod_counts[lod as usize] += 1;
+            }
+            if lod >= 5 {
+                self.stream_bench_has_lod5 = true;
+            }
             if lod == 0 && self.world.is_edited_lod0((cx, cy, cz)) {
                 if sync_remesh_count < MAX_SYNC_REMESH_PER_FRAME {
                     sync_remesh_count += 1;

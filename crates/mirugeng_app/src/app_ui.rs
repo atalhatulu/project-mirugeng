@@ -890,9 +890,14 @@ impl MirugengApp {
             .as_ref()
             .map(|s| (s.ctx.swapchain.extent.width, s.ctx.swapchain.extent.height))
             .unwrap_or((1920, 1080));
+        let lod_bounds = self.streamer.debug_lod_xz_bounds(player_pos);
+        let max_active_lod = self.streamer.max_active_lod();
         self.world_map.draw_overlay(
             &mut self.hud_canvas,
             player_pos,
+            (self.player.yaw.cos(), self.player.yaw.sin()),
+            lod_bounds,
+            max_active_lod,
             self.seed,
             &campfires,
             &waypoints_f32,

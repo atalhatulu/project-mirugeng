@@ -194,7 +194,7 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
             float ray_y = -0.717356 + ndc_y * 0.362683;
             float world_y = pc.dof.y + raw_lin * ray_y;
             sky_ground_t = (raw_z < 0.999995) ? (1.0 - smoothstep(185.0, 225.0, world_y)) : 1.0;
-            blend_w = clamp(sky_ground_t * 0.45, 0.0, 0.48);
+            blend_w = clamp(sky_ground_t * 0.78, 0.0, 0.82);
         } else {
             float focus_d = g_cached_focus_d;
             float near_gate = dof_near_gate(focus_d);
@@ -224,7 +224,8 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 graded = apply_stylized_grade(srgb);
     if (sky_ground_blur && sky_ground_t > 0.001) {
         float g_lum = dot(graded, vec3(0.299, 0.587, 0.114));
-        graded = mix(graded, vec3(g_lum * 0.94), sky_ground_t * 0.98);
+        vec3 dark_mono = vec3(pow(clamp(g_lum, 0.0, 1.0), 1.18) * 0.78);
+        graded = mix(graded, dark_mono, sky_ground_t * 0.98);
     }
     return graded;
 }

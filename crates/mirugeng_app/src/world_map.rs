@@ -24,6 +24,7 @@ const CAVE_STEP: usize = 4;
 
 /// Row in `hud_canvas` carrying packed 3D-projected pins (`x=0..96`) + metadata (`x=96..98`).
 pub const PIN_ROW_Y: usize = 950;
+pub const CONE_ROW_Y: usize = 949;
 pub const MAX_PROJECTED_PINS: usize = 16;
 
 const SEARCH_BIOME_COUNT: usize = 10;
@@ -331,6 +332,7 @@ pub struct WorldMapState {
     explored_cells: HashSet<(i32, i32)>,
     // Biome search & smooth glide
     pub biome_panel_open: bool,
+    pub player_view_stream_debug: bool,
     biome_hits: BiomeSearchResults,
     biome_search_origin: Option<(f32, f32)>,
     biome_search_seed: u64,
@@ -377,6 +379,7 @@ impl WorldMapState {
             drag_last_cursor: (0.0, 0.0),
             explored_cells: HashSet::new(),
             biome_panel_open: true,
+            player_view_stream_debug: false,
             biome_hits: [[None; 2]; SEARCH_BIOME_COUNT],
             biome_search_origin: None,
             biome_search_seed: u64::MAX,
@@ -599,6 +602,7 @@ impl WorldMapState {
     pub fn close(&mut self) {
         self.open = false;
         self.dragging = false;
+        self.player_view_stream_debug = false;
     }
 
     pub fn set_layer(&mut self, layer: MapLayer) {
@@ -914,6 +918,9 @@ impl WorldMapState {
         &mut self,
         canvas: &mut DebugHudCanvas,
         player_pos: Vec3,
+        player_fwd_xz: (f32, f32),
+        lod_bounds: [(f32, f32, f32, f32); 8],
+        max_active_lod: u8,
         seed: u64,
         campfires: &[Vec3],
         waypoints: &[(String, Vec3)],
@@ -970,8 +977,10 @@ impl WorldMapState {
                 "YERALTI Y:{}M [R/F]  |  P:{:.0}MS  |  [M] KAPAT",
                 cave_y_i, self.last_pass2_ms
             )
+        } else if self.player_view_stream_debug {
+            "[R] Harita | [Shift+R] Tekrar Sifirla | [WASD/Fare] Gez | [M] Kapat".to_string()
         } else {
-            "[WASD/Fare] Gez | [Sag Tik/T] Isinlan | [B] Biyom | [M] Kapat".to_string()
+            "[R] Sifirla+Oyuncu Hunisi | [WASD/Fare] Gez | [T] Isinlan | [M] Kapat".to_string()
         };
         canvas.draw_text_at(10, 106, &hint, HUD_WHITE, 1);
 
@@ -1040,6 +1049,48 @@ impl WorldMapState {
         canvas.set_pixel(96, PIN_ROW_Y, pin_count as u8);
         canvas.set_pixel(97, PIN_ROW_Y, self.layer.id());
         canvas.set_pixel(98, PIN_ROW_Y, self.biome_panel_open as u8);
+
+        // Pack exact IEEE-754 streaming funnel & real LOD 0..7 world XZ bounds into row 949
+        let write_f32 = |c: &mut DebugHudCanvas, bx: usize, val: f32| {
+            let b = val.to_le_bytes();
+            c.set_pixel(bx, CONE_ROW_Y, b[0]);
+            c.set_pixel(bx + 1, CONE_ROW_Y, b[1]);
+            c.set_pixel(bx + 2, CONE_ROW_Y, b[2]);
+            c.set_pixel(bx + 3, CONE_ROW_Y, b[3]);
+        };
+        if self.is_3d_camera_active() && self.player_view_stream_debug {
+            let flen = (player_fwd_xz.0 * player_fwd_xz.0 + player_fwd_xz.1 * player_fwd_xz.1)
+                .sqrt()
+                .max(1e-4);
+            let fx = player_fwd_xz.0 / flen;
+            let fz = player_fwd_xz.1 / flen;
+            let outer_idx = (max_active_lod as usize).min(7);
+            let (ox0, ox1, oz0, oz1) = lod_bounds[outer_idx];
+            let max_r = (player_pos.x - ox0)
+                .abs()
+                .max((ox1 - player_pos.x).abs())
+                .max((player_pos.z - oz0).abs())
+                .max((oz1 - player_pos.z).abs())
+                .max(64.0);
+            write_f32(canvas, 0, player_pos.x);
+            write_f32(canvas, 4, player_pos.y);
+            write_f32(canvas, 8, player_pos.z);
+            write_f32(canvas, 12, fx);
+            write_f32(canvas, 16, fz);
+            write_f32(canvas, 20, max_r);
+            write_f32(canvas, 24, 6.0);
+            canvas.set_pixel(28, CONE_ROW_Y, 1);
+            canvas.set_pixel(29, CONE_ROW_Y, (outer_idx + 1) as u8);
+            for (li, &(lx0, lx1, lz0, lz1)) in lod_bounds.iter().enumerate() {
+                let bx = 32 + li * 16;
+                write_f32(canvas, bx, lx0);
+                write_f32(canvas, bx + 4, lx1);
+                write_f32(canvas, bx + 8, lz0);
+                write_f32(canvas, bx + 12, lz1);
+            }
+        } else {
+            canvas.set_pixel(28, CONE_ROW_Y, 0);
+        }
     }
 }
 
@@ -1102,6 +1153,9 @@ mod tests {
         m.draw_overlay(
             &mut canvas,
             Vec3::new(0.0, 72.0, 0.0),
+            (1.0, 0.0),
+            [(0.0, 0.0, 0.0, 0.0); 8],
+            7,
             421337,
             &[],
             &[],

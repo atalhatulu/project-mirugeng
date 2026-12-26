@@ -1288,6 +1288,65 @@ impl MirugengApp {
         let t_stream = Instant::now();
         let (stream_uploads, stream_evicts) = self.pump_infinite_streaming(frame_overhead_cover);
         let stream_ms = t_stream.elapsed().as_secs_f32() * 1000.0;
+        if let Some(t0) = self.stream_bench_start {
+            let loaded = self.stream_bench_loaded;
+            let pend = self.stream_pending;
+            let gpu_q = self.pending_gpu_chunk_uploads.len();
+            let total = loaded + pend + gpu_q;
+            if total > self.stream_bench_peak_total {
+                self.stream_bench_peak_total = total;
+            }
+            let peak = self.stream_bench_peak_total.max(1);
+            let elapsed_s = t0.elapsed().as_secs_f32();
+            let frames_el = self.total_frames.saturating_sub(self.stream_bench_start_frame);
+            if self.stream_bench_has_lod5 && (self.stream_bench_milestones & 1) == 0 {
+                self.stream_bench_milestones |= 1;
+                eprintln!(
+                    "[STREAM BENCH] ILK_LOD5+  t={elapsed_s:.2}s frame={frames_el} loaded={loaded} pend={pend} gpu_q={gpu_q} lods={:?}",
+                    self.stream_bench_lod_counts
+                );
+            }
+            if loaded >= 500 && (self.stream_bench_milestones & 2) == 0 {
+                self.stream_bench_milestones |= 2;
+                eprintln!(
+                    "[STREAM BENCH] 500_CHUNK  t={elapsed_s:.2}s frame={frames_el} loaded={loaded} pend={pend} gpu_q={gpu_q} lods={:?}",
+                    self.stream_bench_lod_counts
+                );
+            }
+            if peak > 200 && loaded * 4 >= peak && (self.stream_bench_milestones & 4) == 0 {
+                self.stream_bench_milestones |= 4;
+                eprintln!(
+                    "[STREAM BENCH] %25        t={elapsed_s:.2}s frame={frames_el} loaded={loaded}/{peak} pend={pend} gpu_q={gpu_q}"
+                );
+            }
+            if peak > 200 && loaded * 2 >= peak && (self.stream_bench_milestones & 8) == 0 {
+                self.stream_bench_milestones |= 8;
+                eprintln!(
+                    "[STREAM BENCH] %50        t={elapsed_s:.2}s frame={frames_el} loaded={loaded}/{peak} pend={pend} gpu_q={gpu_q}"
+                );
+            }
+            if peak > 200 && loaded * 4 >= peak * 3 && (self.stream_bench_milestones & 16) == 0 {
+                self.stream_bench_milestones |= 16;
+                eprintln!(
+                    "[STREAM BENCH] %75        t={elapsed_s:.2}s frame={frames_el} loaded={loaded}/{peak} pend={pend} gpu_q={gpu_q}"
+                );
+            }
+            if frames_el == 95 && (self.stream_bench_milestones & 64) == 0 {
+                self.stream_bench_milestones |= 64;
+                eprintln!(
+                    "[STREAM BENCH] KARE_95    t={elapsed_s:.2}s loaded={loaded}/{peak} ({:.1}%) pend={pend} gpu_q={gpu_q} lods={:?}",
+                    loaded as f32 * 100.0 / peak as f32,
+                    self.stream_bench_lod_counts
+                );
+            }
+            if frames_el > 10 && pend == 0 && gpu_q == 0 {
+                eprintln!(
+                    "[STREAM BENCH] TAMAMLANDI t={elapsed_s:.2}s frame={frames_el} loaded={loaded} peak={peak} lods={:?}",
+                    self.stream_bench_lod_counts
+                );
+                self.stream_bench_start = None;
+            }
+        }
 
         // Güneş açısı: modül sabitindeki 48 dakikalık gün-gece döngüsü (SUN_RAD_PER_SEC)
         if !ui_blocking {
@@ -1874,10 +1933,15 @@ impl MirugengApp {
             self.world_map.mark_explored(self.player.feet_position_f32());
         }
         let start_map_env = std::env::var("MIRUGENG_START_MAP").ok();
-        let should_open_start_map = start_map_env.as_deref() == Some("1")
+        let should_open_start_map = matches!(start_map_env.as_deref(), Some("1") | Some("r"))
             || (start_map_env.as_deref() != Some("0") && self.screenshot_path.is_none());
         if self.total_frames == 25 && !self.world_map.open && should_open_start_map {
             self.world_map.open_auto(self.player.feet_position_f32(), false);
+            if start_map_env.as_deref() == Some("r") {
+                self.world_map.target_altitude = 900.0;
+                self.world_map.player_view_stream_debug = true;
+                self.reload_all_chunks_for_stream_debug();
+            }
             self.set_cursor_lock(false);
             self.menu_dirty = true;
         }

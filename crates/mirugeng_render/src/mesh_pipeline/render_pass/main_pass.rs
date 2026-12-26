@@ -79,7 +79,7 @@ impl VoxelMeshPipeline {
         let fade_dt = self.last_fade_instant.elapsed().as_secs_f32().min(0.05);
         self.last_fade_instant = Instant::now();
         self.chunk_flash.retain(|_, v| {
-            *v -= fade_dt * 1.15;
+            *v -= fade_dt * 0.45;
             *v > 0.0
         });
 

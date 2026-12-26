@@ -304,8 +304,41 @@ impl MirugengApp {
                     self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                 }
+                KeyCode::KeyV => {
+                    self.debug_lod_colors = !self.debug_lod_colors;
+                    self.toasts.push(
+                        if self.debug_lod_colors {
+                            "LOD RENKLERI ACIK (L0..L7)"
+                        } else {
+                            "LOD RENKLERI KAPALI"
+                        },
+                        mirugeng_render::hud::HUD_CYAN,
+                    );
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
                 KeyCode::KeyR => {
-                    self.world_map.shift_cave_depth(10.0);
+                    if self.world_map.is_3d_camera_active() {
+                        let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
+                            || self.pressed_keys.contains(&KeyCode::ShiftRight);
+                        if shift_held || !self.world_map.player_view_stream_debug {
+                            self.world_map.player_view_stream_debug = true;
+                            self.reload_all_chunks_for_stream_debug();
+                            self.toasts.push(
+                                "SIFIRDAN YUKLENIYOR (OYUNCU BAKISI)",
+                                mirugeng_render::hud::HUD_GOLD,
+                            );
+                        } else {
+                            self.world_map.player_view_stream_debug = false;
+                            self.toasts.push(
+                                "AKIS: HARITA KAMERASI",
+                                mirugeng_render::hud::HUD_CYAN,
+                            );
+                        }
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    } else {
+                        self.world_map.shift_cave_depth(10.0);
+                    }
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyF => {
@@ -711,6 +744,9 @@ impl MirugengApp {
                                     && self.tool_mode == crate::build_mode::ToolMode::Build
                                 {
                                     self.toggle_build_blueprint();
+                                } else if !ctrl_held {
+                                    self.debug_lod_colors = !self.debug_lod_colors;
+                                    self.menu_dirty = true;
                                 }
                             }
                             KeyCode::KeyZ => {

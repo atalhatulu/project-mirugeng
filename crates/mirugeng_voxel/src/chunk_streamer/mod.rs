@@ -129,7 +129,7 @@ impl InfiniteChunkStreamer {
         ));
         let (res_tx, res_rx) = mpsc::channel::<StreamedChunkResult>();
         let worker_count = thread::available_parallelism()
-            .map(|n| (n.get().saturating_sub(2)).clamp(3, 8))
+            .map(|n| (n.get().saturating_sub(1)).clamp(3, 12))
             .unwrap_or(3);
 
         let mut workers = Vec::with_capacity(worker_count);
@@ -376,6 +376,35 @@ impl InfiniteChunkStreamer {
 
     pub fn lod_radii(&self) -> [i32; LOD_COUNT] {
         self.lod_radii
+    }
+
+    pub fn max_active_lod(&self) -> u8 {
+        self.max_active_lod
+    }
+
+    /// Hata ayıklama hunisi için her LOD katmanının dünya-uzayı `(min_x, max_x, min_z, max_z)` sınırlarını döndürür.
+    pub fn debug_lod_xz_bounds(&self, player_pos: Vec3) -> [(f32, f32, f32, f32); LOD_COUNT] {
+        let shift_dir = self.smoothed_fwd_xz;
+        let mut out = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); LOD_COUNT];
+        for lod in 0..LOD_COUNT {
+            let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
+            let (rx0_0, rx1_0) = lod_aligned_xz_range_r(lod, 0, self.lod_radii[lod]);
+            let half_span_m = ((rx1_0 - rx0_0 + 1) as f32 * 0.5) * span;
+            let forward_shift_m = half_span_m * self.forward_shift_ratio;
+            let cx_pos = player_pos.x + shift_dir.x * forward_shift_m;
+            let cz_pos = player_pos.z + shift_dir.z * forward_shift_m;
+            let ccx = (cx_pos / span).floor() as i32;
+            let ccz = (cz_pos / span).floor() as i32;
+            let (rx0, rx1) = lod_aligned_xz_range_r(lod, ccx, self.lod_radii[lod]);
+            let (rz0, rz1) = lod_aligned_xz_range_r(lod, ccz, self.lod_radii[lod]);
+            out[lod] = (
+                rx0 as f32 * span,
+                (rx1 + 1) as f32 * span,
+                rz0 as f32 * span,
+                (rz1 + 1) as f32 * span,
+            );
+        }
+        out
     }
 
     pub fn set_lod_radius(&mut self, lod: usize, radius: i32) {

@@ -1,8 +1,12 @@
+use std::sync::{Arc, Mutex, OnceLock};
+
 use crate::greedy_mesher::{GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
 use crate::terrain_noise::{sample_landscape_full_m, sample_landscape_height_m};
 
+pub(super) type ColCacheKey = (u64, u64, i32, i32, u32);
+
 pub(super) struct CachedColumnMap {
-    pub(super) key: (u64, u64, i32, i32, u32),
+    pub(super) key: ColCacheKey,
     pub(super) heights: [f32; PADDED_SIZE * PADDED_SIZE],
     pub(super) slopes: [f32; PADDED_SIZE * PADDED_SIZE],
     pub(super) river_factors: [f32; PADDED_SIZE * PADDED_SIZE],
@@ -31,27 +35,72 @@ impl CachedColumnMap {
     }
 }
 
-pub(super) struct ColumnCacheRing {
-    pub(super) slots: Vec<CachedColumnMap>,
-    pub(super) next_evict: usize,
+const CACHE_SHARDS: usize = 16;
+const SLOTS_PER_SHARD: usize = 32; // 512 paylaşımlı sütun (~9.5 MB RAM): cy=0..5 tüm worker'lar ortak kullanır
+
+struct SharedColShard {
+    slots: Vec<(ColCacheKey, Arc<CachedColumnMap>)>,
+    next_evict: usize,
 }
 
-impl ColumnCacheRing {
-    pub(super) fn new() -> Self {
-        let mut slots = Vec::with_capacity(16);
-        for _ in 0..16 {
-            slots.push(CachedColumnMap::empty());
-        }
+impl SharedColShard {
+    fn new() -> Self {
         Self {
-            slots,
+            slots: Vec::with_capacity(SLOTS_PER_SHARD),
             next_evict: 0,
         }
     }
 }
 
-thread_local! {
-    pub(super) static COL_HEIGHT_CACHE: std::cell::RefCell<ColumnCacheRing> =
-        std::cell::RefCell::new(ColumnCacheRing::new());
+#[inline]
+fn col_shard_index(key: ColCacheKey) -> usize {
+    let mut h = key.0 ^ key.1.rotate_left(17);
+    h ^= (key.2 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    h ^= (key.3 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= (key.4 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((h ^ (h >> 30)) as usize) & (CACHE_SHARDS - 1)
+}
+
+fn shared_col_cache() -> &'static [Mutex<SharedColShard>; CACHE_SHARDS] {
+    static CACHE: OnceLock<[Mutex<SharedColShard>; CACHE_SHARDS]> = OnceLock::new();
+    CACHE.get_or_init(|| std::array::from_fn(|_| Mutex::new(SharedColShard::new())))
+}
+
+/// Tüm worker thread'ler arasında paylaşımlı sütun haritasını döndürür (hesaplama kilit dışındadır).
+/// Aynı `(cx, cz, lod)` sütununun tüm dikey katmanları (`cy = 0, 1, 2, ...`) `1,224` gürültü örneğini
+/// yalnızca bir kez hesaplar ve sıfır kopya (`Arc::clone`) ile paylaşır.
+pub(super) fn get_or_compute_column_map(
+    cx: i32,
+    cz: i32,
+    voxel_m: f32,
+    seed: u64,
+) -> Arc<CachedColumnMap> {
+    let wgen_pack = crate::terrain_noise::active_world_gen_config().pack();
+    let key: ColCacheKey = (seed, wgen_pack, cx, cz, voxel_m.to_bits());
+    let shard = &shared_col_cache()[col_shard_index(key)];
+    {
+        let guard = shard.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, entry)) = guard.slots.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(entry);
+        }
+    }
+    let mut map = CachedColumnMap::empty();
+    compute_column_map(&mut map, cx, cz, voxel_m, seed);
+    let arc = Arc::new(map);
+    {
+        let mut guard = shard.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, entry)) = guard.slots.iter().find(|(k, _)| *k == key) {
+            return Arc::clone(entry);
+        }
+        if guard.slots.len() < SLOTS_PER_SHARD {
+            guard.slots.push((key, Arc::clone(&arc)));
+        } else {
+            let idx = guard.next_evict;
+            guard.next_evict = (idx + 1) % SLOTS_PER_SHARD;
+            guard.slots[idx] = (key, Arc::clone(&arc));
+        }
+    }
+    arc
 }
 
 /// Dünya hizalı kaba ızgaradan ayrılabilir kübik (Catmull-Rom) yukarı-örnekleme (`LOD 0`: step=4 -> 11x11, `LOD 1`: step=2 -> 19x19).

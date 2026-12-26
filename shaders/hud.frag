@@ -1185,6 +1185,14 @@ vec4 blend_over(vec4 dst, vec4 src) {
     return vec4(rgb, a);
 }
 
+float read_hud_f32(int bx, int y) {
+    uint bits = read_hud_byte(bx, y)
+        | (read_hud_byte(bx + 1, y) << 8u)
+        | (read_hud_byte(bx + 2, y) << 16u)
+        | (read_hud_byte(bx + 3, y) << 24u);
+    return uintBitsToFloat(bits);
+}
+
 void main() {
     // HUD + Nisangah veya ESC Duraklatma/Ayarlar Menusu katmani (alpha harmanlamali)
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -1206,6 +1214,112 @@ void main() {
             } else {
                 // Live 3D map backdrop: no clouds anywhere on the map (clean overview)
                 out_c = vec4(0.0);
+
+                // Terrain- & void-projected EXACT streaming funnel + real LOD 0..7 boxes (row 949)
+                uint cone_active = read_hud_byte(28, 949);
+                if (cone_active == 1u) {
+                    vec3 p_pos = vec3(
+                        read_hud_f32(0, 949),
+                        read_hud_f32(4, 949),
+                        read_hud_f32(8, 949)
+                    );
+                    vec2 fwd_xz = normalize(vec2(read_hud_f32(12, 949), read_hud_f32(16, 949)));
+                    vec2 right_xz = vec2(-fwd_xz.y, fwd_xz.x);
+                    float max_r = read_hud_f32(20, 949);
+                    float bubble_r = read_hud_f32(24, 949);
+                    uint lod_cnt = min(read_hud_byte(29, 949), 8u);
+
+                    vec2 ndc = v_uv * 2.0 - 1.0;
+                    vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
+                    vec3 rd = normalize(p_far.xyz / p_far.w);
+                    float raw_depth = texture(depth_tex, v_uv).r;
+                    bool has_hit = false;
+                    vec3 w_pos = vec3(0.0);
+                    if (raw_depth < 0.9999995) {
+                        vec4 sp = scene.inv_view_proj * vec4(ndc, raw_depth, 1.0);
+                        w_pos = scene.cam_pos_time.xyz + sp.xyz / sp.w;
+                        has_hit = true;
+                    } else if (rd.y < -0.002) {
+                        float tp = (p_pos.y - scene.cam_pos_time.y) / rd.y;
+                        if (tp > 0.0 && tp < 30000.0) {
+                            w_pos = scene.cam_pos_time.xyz + rd * tp;
+                            has_hit = true;
+                        }
+                    }
+
+                    if (has_hit) {
+                        vec2 d = w_pos.xz - p_pos.xz;
+                        float dist = length(d);
+                        vec2 dir = d / max(dist, 1e-4);
+                        float along = dot(d, fwd_xz);
+                        float perp = dot(d, right_xz);
+                        float dot_f = dot(dir, fwd_xz);
+
+                        float fwd_w = max(length(vec2(dFdx(dot_f), dFdy(dot_f))), 1e-4);
+                        float p_w = max(length(vec2(dFdx(perp), dFdy(perp))), 1e-4);
+                        float bub_w = max(length(vec2(dFdx(dist), dFdy(dist))), 1e-4);
+
+                        // Subtle cone sector fills matching queue.rs (cone 0: dot > 0.45, cone 1: dot > -0.10, cone 2: behind)
+                        if (dist <= max_r) {
+                            if (dot_f > 0.45) {
+                                out_c = blend_over(out_c, vec4(0.10, 0.92, 0.58, 0.11));
+                            } else if (dot_f > -0.10) {
+                                out_c = blend_over(out_c, vec4(1.00, 0.62, 0.12, 0.06));
+                            } else {
+                                out_c = blend_over(out_c, vec4(0.55, 0.28, 0.96, 0.04));
+                            }
+                        }
+
+                        // Real cone 0 (±63.26°, dot = 0.45) & cone 1 (±95.74°, dot = -0.10) boundary rays
+                        if (dist > 2.0 && dist <= max_r * 1.02) {
+                            float b0_px = abs(dot_f - 0.45) / fwd_w;
+                            float b1_px = abs(dot_f + 0.10) / fwd_w;
+                            float la0 = (1.0 - smoothstep(0.9, 2.3, b0_px)) * 0.94;
+                            float la1 = (1.0 - smoothstep(0.9, 2.2, b1_px)) * 0.86;
+                            if (la0 > 0.001) out_c = blend_over(out_c, vec4(0.15, 1.00, 0.65, la0));
+                            if (la1 > 0.001) out_c = blend_over(out_c, vec4(1.00, 0.46, 0.14, la1));
+
+                            // Exact 0° center ray (gold)
+                            if (along > 0.0) {
+                                float c_px = abs(perp) / p_w;
+                                float lac = (1.0 - smoothstep(0.8, 2.2, c_px)) * 0.95;
+                                if (lac > 0.001) out_c = blend_over(out_c, vec4(1.00, 0.92, 0.24, lac));
+                            }
+                        }
+
+                        // Exact 6 m 360° immediate_bubble circle
+                        float d_bub = dist - bubble_r;
+                        float lab = (1.0 - smoothstep(0.9, 2.2, abs(d_bub) / bub_w)) * 0.95;
+                        if (lab > 0.001) out_c = blend_over(out_c, vec4(1.00, 0.24, 0.24, lab));
+
+                        // Exact LOD 0..7 world-space aligned chunk boxes (same color coding as MIRUGENG_CHUNK_FLASH)
+                        const vec3 LOD_BOX_COL[8] = vec3[8](
+                            vec3(1.00, 0.14, 0.14), // LOD 0 (2m)
+                            vec3(1.00, 0.52, 0.08), // LOD 1 (4m)
+                            vec3(1.00, 0.92, 0.12), // LOD 2 (8m)
+                            vec3(0.14, 0.95, 0.30), // LOD 3 (16m)
+                            vec3(0.10, 0.88, 0.96), // LOD 4 (32m)
+                            vec3(0.28, 0.56, 1.00), // LOD 5 (64m)
+                            vec3(0.58, 0.30, 1.00), // LOD 6 (128m)
+                            vec3(0.95, 0.45, 1.00)  // LOD 7 (256m)
+                        );
+                        for (uint li = 0u; li < lod_cnt; li++) {
+                            int lbx = 32 + int(li * 16u);
+                            float lx0 = read_hud_f32(lbx, 949);
+                            float lx1 = read_hud_f32(lbx + 4, 949);
+                            float lz0 = read_hud_f32(lbx + 8, 949);
+                            float lz1 = read_hud_f32(lbx + 12, 949);
+                            float dx_b = max(lx0 - w_pos.x, w_pos.x - lx1);
+                            float dz_b = max(lz0 - w_pos.z, w_pos.z - lz1);
+                            float db = max(dx_b, dz_b);
+                            float db_w = max(length(vec2(dFdx(db), dFdy(db))), 1e-4);
+                            float la_box = (1.0 - smoothstep(0.75, 1.85, abs(db) / db_w)) * 0.88;
+                            if (la_box > 0.001) {
+                                out_c = blend_over(out_c, vec4(LOD_BOX_COL[li], la_box));
+                            }
+                        }
+                    }
+                }
 
                 // 3D-projected vector pins (row 950)
                 uint pin_count = min(read_hud_byte(96, 950), 16u);

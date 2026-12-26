@@ -959,7 +959,7 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
             canvas.draw_text_at(
                 px + 8,
                 ly,
-                "LOD0=YESIL L1=CAMGOBI L2=SARI L3=TURUNCU L4=KIRMIZI",
+                "L0:KIR L1:TUR L2:SAR L3:YES L4:CAM L5:MAV L6:MOR L7:PMB",
                 HUD_WHITE,
                 1,
             );

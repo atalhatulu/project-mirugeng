@@ -4,7 +4,7 @@ mod column_cache;
 #[cfg(test)]
 mod tests;
 
-use column_cache::{compute_column_map, COL_HEIGHT_CACHE};
+use column_cache::get_or_compute_column_map;
 
 use crate::biome_gen::BiomeId;
 use crate::greedy_mesher::{PaddedChunk, GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M, PADDED_SIZE};
@@ -142,37 +142,20 @@ fn generate_landscape_chunk_impl(
     let base_y = cy as f32 * chunk_m;
     let base_z = cz as f32 * chunk_m;
 
-    // 1. Önce 34x34 yükseklik, nehir ve yerel su haritasını önbellekten al (veya kaba ızgaradan yukarı-örnekle);
-    // tamamen hava veya yeraltı chunk'larını erken atla!
-    let wgen_pack = crate::terrain_noise::active_world_gen_config().pack();
-    let col_key = (seed, wgen_pack, cx, cz, voxel_m.to_bits());
-    let mut heights = [0.0f32; PADDED_SIZE * PADDED_SIZE];
-    let mut slopes = [0.0f32; PADDED_SIZE * PADDED_SIZE];
-    let mut river_factors = [0.0f32; PADDED_SIZE * PADDED_SIZE];
-    let mut water_ys = [LANDSCAPE_WATER_Y_M; PADDED_SIZE * PADDED_SIZE];
-    let (max_h, min_h, nbr_min_h, max_water_y, min_water_y) = COL_HEIGHT_CACHE.with(|cell| {
-        let mut ring = cell.borrow_mut();
-        let slot_idx = if let Some(pos) = ring.slots.iter().position(|s| s.key == col_key) {
-            pos
-        } else {
-            let idx = ring.next_evict;
-            ring.next_evict = (ring.next_evict + 1) % ring.slots.len();
-            compute_column_map(&mut ring.slots[idx], cx, cz, voxel_m, seed);
-            idx
-        };
-        let slot = &ring.slots[slot_idx];
-        heights.copy_from_slice(&slot.heights);
-        slopes.copy_from_slice(&slot.slopes);
-        river_factors.copy_from_slice(&slot.river_factors);
-        water_ys.copy_from_slice(&slot.water_ys);
-        (
-            slot.max_h,
-            slot.min_h,
-            slot.nbr_min_h,
-            slot.max_water_y,
-            slot.min_water_y,
-        )
-    });
+    // 1. Önce 34x34 yükseklik, nehir ve yerel su haritasını tüm worker'lar arasında paylaşımlı
+    // önbellekten sıfır kopya (`Arc`) ile al; tamamen hava veya yeraltı chunk'larını erken atla!
+    let col = get_or_compute_column_map(cx, cz, voxel_m, seed);
+    let heights = &col.heights;
+    let slopes = &col.slopes;
+    let river_factors = &col.river_factors;
+    let water_ys = &col.water_ys;
+    let (max_h, min_h, nbr_min_h, max_water_y, min_water_y) = (
+        col.max_h,
+        col.min_h,
+        col.nbr_min_h,
+        col.max_water_y,
+        col.min_water_y,
+    );
 
     let sky_margin = voxel_m * 2.0;
     let sky_bounds = crate::sky_islands::sky_island_column_y_bounds(
@@ -252,6 +235,22 @@ fn generate_landscape_chunk_impl(
         } else {
             [(0.0, 0.0, 0.0); 9]
         };
+        // LOD 6/7 (4 m / 8 m): 34x34 = 1,156 yerine dünya-hizalı 6x6 = 36 düğüm (8 hücre adımlı)
+        // iklim örneklemesi + aynı yükseklik soğutması (32x daha az iklim gürültüsü, sıfır dikiş).
+        let coarse_clim = if !use_corner_climate {
+            let mut grid = [(0.0f32, 0.0f32, 0.0f32); 36];
+            for gz in 0..6 {
+                let wz_k = base_z + ((gz as f32) * 8.0 - 7.5) * voxel_m;
+                for gx in 0..6 {
+                    let wx_k = base_x + ((gx as f32) * 8.0 - 7.5) * voxel_m;
+                    let c = sample_planet_climate(wx_k, wz_k, LANDSCAPE_WATER_Y_M, seed);
+                    grid[gx + gz * 6] = (c.0, c.1, c.2);
+                }
+            }
+            grid
+        } else {
+            [(0.0, 0.0, 0.0); 36]
+        };
         let inv_chunk_cells = 1.0 / GREEDY_CHUNK_SIZE as f32;
 
         for lz in 0..PADDED_SIZE {
@@ -260,6 +259,12 @@ fn generate_landscape_chunk_impl(
                 (0usize, (GREEDY_CHUNK_SIZE - 1) as f32 * inv_chunk_cells)
             } else {
                 (1usize, (lz - 1) as f32 * inv_chunk_cells)
+            };
+            let (cz_co, tz_co) = if lz == 0 {
+                (0usize, 7.0f32 / 8.0)
+            } else {
+                let rel = lz - 1;
+                (1 + (rel / 8).min(3), if rel >= 32 { 1.0 } else { (rel % 8) as f32 * 0.125 })
             };
             for lx in 0..PADDED_SIZE {
                 let wx = base_x + (lx as f32 - 0.5) * voxel_m;
@@ -290,7 +295,7 @@ fn generate_landscape_chunk_impl(
                 // Yerel eğim (sınır dahil tam dünya-hizalı eğim: dik uçurumlarda çimen yerine katmanlı kaya çıkar!)
                 let slope = slopes[col_idx];
 
-                let (abs_lat_c, temp_c, moist_c) = if use_corner_climate {
+                let (lat_base, tb, moist) = if use_corner_climate {
                     let (cx_cell, tx_c) = if lx == 0 {
                         (0usize, (GREEDY_CHUNK_SIZE - 1) as f32 * inv_chunk_cells)
                     } else {
@@ -304,35 +309,52 @@ fn generate_landscape_chunk_impl(
                     let lat0 = c00.0 + (c10.0 - c00.0) * tx_c;
                     let lat1 = c01.0 + (c11.0 - c01.0) * tx_c;
                     let lat_base = (lat0 + (lat1 - lat0) * tz_c).clamp(0.0, 1.0);
-
                     let tb0 = c00.1 + (c10.1 - c00.1) * tx_c;
                     let tb1 = c01.1 + (c11.1 - c01.1) * tx_c;
                     let tb = tb0 + (tb1 - tb0) * tz_c;
-
-                    let (lat, temp) = if !is_island_mode && surf_h > 105.0 {
-                        let alt_cool = ((surf_h - 105.0) / 150.0).clamp(0.0, 0.32);
-                        let r = wx.hypot(wz);
-                        let spawn_damp = if r < 180.0 {
-                            let s = ((r - 180.0) / (90.0 - 180.0)).clamp(0.0, 1.0);
-                            1.0 - s * s * (3.0 - 2.0 * s)
-                        } else {
-                            1.0
-                        };
-                        let t_cooled = (tb - alt_cool * spawn_damp).clamp(0.02, 0.96);
-                        let l_cooled = (lat_base + (tb - t_cooled)).clamp(0.04, 0.96);
-                        (l_cooled, t_cooled)
-                    } else {
-                        (lat_base, tb)
-                    };
-
                     let m0 = c00.2 + (c10.2 - c00.2) * tx_c;
                     let m1 = c01.2 + (c11.2 - c01.2) * tx_c;
                     let moist = (m0 + (m1 - m0) * tz_c).clamp(0.0, 1.0);
-                    (lat, temp, moist)
+                    (lat_base, tb, moist)
                 } else {
-                    let (a, t, m, _) = sample_planet_climate(wx, wz, surf_h, seed);
-                    (a, t, m)
+                    let (cx_co, tx_co) = if lx == 0 {
+                        (0usize, 7.0f32 / 8.0)
+                    } else {
+                        let rel = lx - 1;
+                        (1 + (rel / 8).min(3), if rel >= 32 { 1.0 } else { (rel % 8) as f32 * 0.125 })
+                    };
+                    let c00 = coarse_clim[cx_co + cz_co * 6];
+                    let c10 = coarse_clim[(cx_co + 1) + cz_co * 6];
+                    let c01 = coarse_clim[cx_co + (cz_co + 1) * 6];
+                    let c11 = coarse_clim[(cx_co + 1) + (cz_co + 1) * 6];
+
+                    let lat0 = c00.0 + (c10.0 - c00.0) * tx_co;
+                    let lat1 = c01.0 + (c11.0 - c01.0) * tx_co;
+                    let lat_base = (lat0 + (lat1 - lat0) * tz_co).clamp(0.0, 1.0);
+                    let tb0 = c00.1 + (c10.1 - c00.1) * tx_co;
+                    let tb1 = c01.1 + (c11.1 - c01.1) * tx_co;
+                    let tb = tb0 + (tb1 - tb0) * tz_co;
+                    let m0 = c00.2 + (c10.2 - c00.2) * tx_co;
+                    let m1 = c01.2 + (c11.2 - c01.2) * tx_co;
+                    let moist = (m0 + (m1 - m0) * tz_co).clamp(0.0, 1.0);
+                    (lat_base, tb, moist)
                 };
+                let (abs_lat_c, temp_c) = if !is_island_mode && surf_h > 105.0 {
+                    let alt_cool = ((surf_h - 105.0) / 150.0).clamp(0.0, 0.32);
+                    let r = wx.hypot(wz);
+                    let spawn_damp = if r < 180.0 {
+                        let s = ((r - 180.0) / (90.0 - 180.0)).clamp(0.0, 1.0);
+                        1.0 - s * s * (3.0 - 2.0 * s)
+                    } else {
+                        1.0
+                    };
+                    let t_cooled = (tb - alt_cool * spawn_damp).clamp(0.02, 0.96);
+                    let l_cooled = (lat_base + (tb - t_cooled)).clamp(0.04, 0.96);
+                    (l_cooled, t_cooled)
+                } else {
+                    (lat_base, tb)
+                };
+                let moist_c = moist;
                 let biome_c =
                     crate::biome_gen::classify_biome_dithered(abs_lat_c, temp_c, moist_c, wx, wz, seed);
                 let btw = crate::biome_gen::biome_transition_weights(abs_lat_c, temp_c, moist_c);
