@@ -437,13 +437,18 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     let mut vine_y_range: Option<(f32, f32)> = None;
     if !matches!(
         body.theme,
-        SkyIslandTheme::AlpineSnow | SkyIslandTheme::DesertMesa | SkyIslandTheme::VolcanicAsh
+        SkyIslandTheme::AlpineSnow | SkyIslandTheme::VolcanicAsh
     ) && (0.52..0.995).contains(&r01) {
         const VINE_CELL: f32 = 5.5;
         let vgx = (wx / VINE_CELL).floor() as i32;
         let vgz = (wz / VINE_CELL).floor() as i32;
         let vh = cell_hash(vgx, vgz, body.seed_salt ^ 0x71E1);
-        if vh < 0.56 {
+        let vine_thresh = if matches!(body.theme, SkyIslandTheme::DesertMesa) {
+            0.38
+        } else {
+            0.56
+        };
+        if vh < vine_thresh {
             let vjx = cell_hash(vgx, vgz, body.seed_salt ^ 0x71E2);
             let vjz = cell_hash(vgx, vgz, body.seed_salt ^ 0x71E3);
             let vcx = (vgx as f32 + 0.18 + vjx * 0.64) * VINE_CELL;

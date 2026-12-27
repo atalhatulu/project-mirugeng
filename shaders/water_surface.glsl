@@ -223,18 +223,9 @@
                     float t_rc = clamp(max(r_mid_y - v_world_pos.y, 120.0) / max(refl_dir_cloud.y, 0.14), 120.0, 2600.0);
                     const vec2 r_wind = vec2(22.0, 10.0);
                     vec2 r_xz = v_world_pos.xz + refl_dir_cloud.xz * t_rc + r_wind * time;
-                    vec2 rw = vec2(
-                        noise2(r_xz * 0.00095 + vec2(5.2, -3.7)) - 0.5,
-                        noise2(r_xz * 0.00095 + vec2(-8.1, 6.4)) - 0.5
-                    ) * 110.0;
-                    vec2 rp_c = r_xz + rw;
-                    float r_macro = noise2(rp_c * 0.00078 + vec2(3.1, -7.4)) * 0.56
-                                  + noise2(rp_c * 0.00185 + vec2(17.3, -9.1)) * 0.28
-                                  + noise2(rp_c * 0.00460 + vec2(-5.4, 23.7)) * 0.16;
                     float r_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-                    float r_cov = clamp(scene.cloud_params.w + r_overcast * 0.16, 0.05, 0.96);
-                    float r_th = (1.0 - r_cov * 0.82) - r_overcast * 0.12;
-                    float r_cl = smoothstep(r_th - 0.08, r_th + 0.28, r_macro) * smoothstep(0.02, 0.18, refl_dir_cloud.y);
+                    float r_cl = cloud_macro_cover(r_xz, scene.cloud_params.w, r_overcast)
+                               * smoothstep(0.02, 0.18, refl_dir_cloud.y);
                     vec3 r_cl_col = mix(vec3(0.03, 0.04, 0.09), mix(vec3(0.95, 0.88, 0.78), vec3(1.0, 0.62, 0.36), sunset_t), day_t);
                     r_cl_col = mix(r_cl_col, vec3(0.32, 0.36, 0.44) * mix(0.12, 1.0, day_t), r_overcast * 0.60)
                              + vec3(0.55, 0.72, 1.0) * scene.wind_params.w * 0.55;
@@ -354,8 +345,9 @@
                 float r_tight = mix(0.015, 0.036, r_dist);
                 float r_micro = mix(0.055, 0.125, r_dist);
                 vec3 wn_glint = normalize(vec3(wn_spec.x * mix(1.0, 1.45, desert_w), wn_spec.y, wn_spec.z * mix(1.0, 1.45, desert_w)));
-                float sun_glint_tight = ggx_spec(wn_glint, view_dir, light_dir, r_tight, 0.02) * active_int * shadow * mix(1.55, 4.2, desert_w);
-                float sun_glint_micro = ggx_spec(wn_glint, view_dir, light_dir, r_micro, 0.02) * active_int * shadow * mix(0.18, 0.72, desert_w);
+                float b_spec_m = (scene.biome_cloud_col.w > 0.01) ? scene.biome_cloud_col.w : 1.0;
+                float sun_glint_tight = ggx_spec(wn_glint, view_dir, light_dir, r_tight, 0.02) * active_int * shadow * 1.55 * b_spec_m;
+                float sun_glint_micro = ggx_spec(wn_glint, view_dir, light_dir, r_micro, 0.02) * active_int * shadow * 0.18 * (1.0 + (b_spec_m - 1.0) * 1.4);
                 vec3 sun_glint_col = mix(light_col, vec3(1.0, 0.96, 0.86), 0.72);
                 vec3 sun_glint_rgb = max(sun_glint_col * (sun_glint_tight + sun_glint_micro), vec3(0.0));
                 sun_glint_rgb = sun_glint_rgb / (1.0 + sun_glint_rgb * 0.12);
@@ -376,13 +368,13 @@
 
                 // Kıyıya yakınlık: gerçek derinlik + organik kıyı gürültüsü (tüm LOD'larda tutarlı!)
                 float coast_n = noise2(wp * 0.52) * 0.62 + noise2(wp * 1.85) * 0.38;
-                float shallow_far = mix(8.5, 3.6, desert_w);
+                float shallow_far = (scene.biome_water_mid.w > 0.1) ? scene.biome_water_mid.w : 8.5;
                 float shallow_band = 1.0 - smoothstep(0.25, shallow_far, vert_depth + (coast_n - 0.5) * 0.85);
                 float shoal_macro = noise2(wp * 0.008) * 0.65 + noise2(wp * 0.025) * 0.35;
 
                 // Fiziksel Beer-Lambert soğurma: sığda cam gibi kum -> canlı turkuaz -> derinde zengin safir-lacivert
                 float eff_ray_depth = mix(vert_depth, ray_depth, 0.15);
-                vec3 beer_k_sea = mix(vec3(0.48, 0.17, 0.14), vec3(0.62, 0.20, 0.16), desert_w);
+                vec3 beer_k_sea = mix(vec3(0.48, 0.17, 0.14), vec3(0.42, 0.18, 0.15), desert_w);
                 vec3 beer_k = mix(beer_k_sea, vec3(2.40, 0.72, 0.45), high_swe_t);
                 vec3 beer_t = exp(-eff_ray_depth * beer_k);
                 float deep_opacity = smoothstep(3.8, 8.5, vert_depth) * 0.78 * (1.0 - high_swe_t);
@@ -390,14 +382,15 @@
                 float mid_weight = exp(-vert_depth * mix(0.18, 0.34, desert_w));
                 float shallow_weight = clamp(max(shallow_band, river_t * 0.45), 0.0, 1.0);
 
+                float b_w_ov = clamp(scene.biome_water_shallow.w, 0.0, 1.0);
                 vec3 sea_shallow_col = mix(vec3(0.012, 0.048, 0.072), vec3(0.055, 0.320, 0.295), day_t);
-                sea_shallow_col = mix(sea_shallow_col, mix(vec3(0.014, 0.058, 0.068), vec3(0.045, 0.28, 0.30), day_t), desert_w);
+                sea_shallow_col = mix(sea_shallow_col, mix(vec3(0.014, 0.058, 0.068), scene.biome_water_shallow.rgb, day_t), b_w_ov);
                 vec3 swe_shallow_col = mix(vec3(0.010, 0.040, 0.062), vec3(0.055, 0.340, 0.420), day_t);
                 vec3 shallow_col = mix(sea_shallow_col, swe_shallow_col, high_swe_t);
                 vec3 mid_col = mix(vec3(0.006, 0.028, 0.065), vec3(0.018, 0.105, 0.125), day_t);
-                mid_col = mix(mid_col, mix(vec3(0.008, 0.036, 0.056), vec3(0.014, 0.135, 0.205), day_t), desert_w);
+                mid_col = mix(mid_col, mix(vec3(0.008, 0.036, 0.056), scene.biome_water_mid.rgb, day_t), b_w_ov);
                 vec3 deep_col = mix(vec3(0.003, 0.014, 0.038), vec3(0.008, 0.042, 0.062), day_t);
-                deep_col = mix(deep_col, mix(vec3(0.004, 0.020, 0.038), vec3(0.006, 0.055, 0.115), day_t), desert_w);
+                deep_col = mix(deep_col, mix(vec3(0.004, 0.020, 0.038), scene.biome_water_deep.rgb, day_t), b_w_ov);
                 vec3 water_col = mix(deep_col, mid_col, clamp(mid_weight + shoal_macro * 0.14, 0.0, 1.0));
                 water_col = mix(water_col, shallow_col, clamp(shallow_band * 0.90, 0.0, 1.0));
                 float wave_shade = clamp(0.88 + wave_h_sum * 0.28 * dist_norm_damp, 0.78, 1.12);
@@ -450,7 +443,7 @@
                     max(0.32, smoothstep(0.0, 0.25, vert_depth)),
                     high_swe_t
                 );
-                float shallow_refl = mix(0.35, 1.0, smoothstep(0.4, 3.5, vert_depth));
+                float shallow_refl = mix(0.62, 1.0, smoothstep(0.25, 2.8, vert_depth));
                 vec3 surf_lit = mix(refr_lit, refl_col, clamp(refl_curve * edge_fade * shallow_refl, 0.0, 0.86));
                 surf_lit += sun_glint_rgb * edge_fade * shore_stab;
                 surf_lit = mix(surf_lit, foam_col, foam_mask * 0.85);

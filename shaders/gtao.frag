@@ -174,9 +174,45 @@ void main() {
 
     float ao = clamp(visibility / float(SLICES), 0.0, 1.0);
     // Belirgin temas gölgesi eğrisi + hızlı 78 m sönümü
-    ao = pow(ao, 1.68);
-    float dist_fade = 1.0 - smoothstep(135.0, 182.0, view_dist);
-    ao = mix(1.0, mix(0.24, 1.0, ao), dist_fade);
+    ao = pow(ao, 1.25);
+    float dist_fade = 1.0 - smoothstep(55.0, 95.0, view_dist);
+    ao = mix(1.0, mix(0.58, 1.0, ao), dist_fade);
+
+    // Screen-Space Contact Shadows (6 adım, 0.85..2.2 m): çimen, kaktüs, ince gövde ve voksel basamak diplerinde temas gölgesi
+    vec3 sun_L = normalize(scene.sun_dir_intensity.xyz);
+    float ndotl_cs = dot(N, sun_L);
+    if (scene.shadow_params.z > 0.5 && sun_L.y > 0.08 && view_dist < 42.0 && ndotl_cs > 0.04) {
+        float cs_len = mix(0.85, 2.20, smoothstep(4.0, 38.0, view_dist));
+        float thickness = 0.26 + view_dist * 0.014;
+        vec3 ray_origin = P + N * (0.025 + view_dist * 0.002);
+        float cs_occ = 0.0;
+        const int CS_STEPS = 6;
+        for (int st = 0; st < CS_STEPS; ++st) {
+            float t = (float(st) + 0.35 + 0.60 * noise_s) / float(CS_STEPS);
+            vec3 sp = ray_origin + sun_L * (t * cs_len);
+            vec4 clip = scene.view_proj * vec4(sp, 1.0);
+            if (clip.w <= 1e-4) {
+                continue;
+            }
+            vec2 suv = (clip.xy / clip.w) * 0.5 + 0.5;
+            if (suv.x <= 0.002 || suv.x >= 0.998 || suv.y <= 0.002 || suv.y >= 0.998) {
+                continue;
+            }
+            float sd = texture(depth_tex, suv).r;
+            if (sd >= 0.9999995) {
+                continue;
+            }
+            vec3 hit_p = pos_rel_from_depth(suv, sd);
+            float diff = length(sp) - length(hit_p);
+            if (diff > 0.025 && diff < thickness) {
+                cs_occ = max(cs_occ, 1.0 - t * 0.55);
+            }
+        }
+        float cs_fade = (1.0 - smoothstep(26.0, 42.0, view_dist))
+                      * smoothstep(0.08, 0.18, sun_L.y)
+                      * smoothstep(0.04, 0.20, ndotl_cs);
+        ao *= mix(1.0, 0.50, cs_occ * cs_fade);
+    }
 
     out_ao_dist = vec4(ao, min(view_dist, 60000.0), 0.0, 1.0);
 }

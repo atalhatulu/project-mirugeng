@@ -1,5 +1,7 @@
 //! Kare-başı güncelleme, Vulkan sahne uniformları ve ekran görüntüsü alma (`MirugengApp`).
 
+mod atmosphere_ubo;
+
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -1987,12 +1989,7 @@ impl MirugengApp {
                 || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
             self.world_map.pan_continuous(dx, dz, dt, boost);
         }
-        let mut sun_dir = self.sun_direction();
-        if self.weather.desert_t > 0.01 && sun_dir.y > 0.18 {
-            let target_y = sun_dir.y.min(0.30);
-            sun_dir.y = sun_dir.y + (target_y - sun_dir.y) * self.weather.desert_t;
-            sun_dir = sun_dir.normalize();
-        }
+        let sun_dir = atmosphere_ubo::clamp_sun_elevation(self.sun_direction(), self.weather.atmo.sun_max_elev);
         let (eye_f64, eye) = if self.world_map.is_3d_camera_active() {
             let (map_eye, _) =
                 self.world_map
@@ -2381,49 +2378,20 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         let (cull_vp, cull_cam) = self.frozen_cull_vp.unwrap_or((vp, eye_f64));
 
         let overcast = self.weather.overcast();
-        let day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
-        let sunset_t = ((sun_dir.y + 0.16) / 0.24).clamp(0.0, 1.0)
+        let _day_t = ((sun_dir.y + 0.10) / 0.34).clamp(0.0, 1.0);
+        let _sunset_t = ((sun_dir.y + 0.16) / 0.24).clamp(0.0, 1.0)
             * (1.0 - ((sun_dir.y - 0.14) / 0.32).clamp(0.0, 1.0));
-        // Biyom-duyarlı adaptif sis rengi ve yoğunluk çarpanı (`weather.rs` içinde yumuşak ara değerli)
-        let biome_fog_tint = self.weather.fog_tint;
-        let biome_fog_mult = self.weather.fog_density_mult;
-        let fog_day = Vec3::new(0.72, 0.80, 0.90) * biome_fog_tint;
-        let fog_sunset = Vec3::new(0.96, 0.36, 0.44);
-        let fog_night = Vec3::new(0.024, 0.022, 0.072);
-        let base_fog = fog_night.lerp(fog_day.lerp(fog_sunset, sunset_t), day_t);
-        let storm_fog = Vec3::new(0.008, 0.012, 0.020).lerp(Vec3::new(0.16, 0.19, 0.24), day_t);
-        let mut fog_rgb = base_fog
-            .lerp(storm_fog, overcast * 0.65)
-            .clamp(Vec3::ZERO, Vec3::ONE);
-        // Adaptive Fog: kullanıcı ayarı (KAPALI=0, DUSUK=0.45, ORTA=1.35, YUKSEK=3.20) + orman/vadi pusu + biyom
-        let alt_factor = (1.0 - ((eye.y - 120.0) / 700.0).clamp(0.0, 0.65)).clamp(0.35, 1.0);
-        let low_alt_mist = if eye.y < 320.0 {
-            0.25 + 0.75 * self.forest_mist_mult
-        } else {
-            1.0
-        };
-        let base_lod_fog = match self.lod_quality {
-            0 => 0.00032,
-            1 => 0.00025,
-            _ => 0.00019, // Berrak Alp atmosferi (uzak ufukta temiz hava perspektifi)
-        };
-        let chunk_fog = if self.render_chunks < 256 {
-            let view_m = (self.render_chunks as f32 * 16.0).max(32.0);
-            (2.2 / view_m).clamp(0.00088, 0.045)
-        } else {
-            base_lod_fog
-        };
-        let adaptive_fog_density = if self.fog_density_mult <= 0.001 {
-            0.0
-        } else {
-            let time_fog_mult = 1.0 + sunset_t * 0.25 + overcast * 0.35 - (day_t * (1.0 - sunset_t)) * 0.10;
-            chunk_fog
-                * biome_fog_mult
-                * alt_factor
-                * low_alt_mist
-                * self.fog_density_mult
-                * time_fog_mult
-        };
+        let (mut fog_rgb, adaptive_fog_density) = atmosphere_ubo::compute_adaptive_fog(
+            sun_dir,
+            eye.y,
+            overcast,
+            self.weather.fog_tint,
+            self.weather.fog_density_mult,
+            self.forest_mist_mult,
+            self.fog_density_mult,
+            self.lod_quality,
+            self.render_chunks as usize,
+        );
 
         let cam_surf_y = sample_landscape_height_m(eye.x, eye.z, self.seed);
         let cam_in_water_exact = self.world.is_water_at(eye);
@@ -2694,9 +2662,18 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 if wireframe { 1.0 } else { 0.0 },
             ],
             shadow_params: [
-                64.0,
+                39.0,
                 310.0,
-                if self.shadows_enabled && cam_depth < 26.0 && !(overhead_cover && cam_depth >= 10.0) {
+                if self.shadows_enabled
+                    && !wireframe
+                    && eye.y <= 14_500.0
+                    && cam_depth < 26.0
+                    && !(overhead_cover && cam_depth >= 10.0)
+                    && !std::env::var("MIRUGENG_PROF")
+                        .unwrap_or_default()
+                        .split(',')
+                        .any(|x| x == "noshadow")
+                {
                     self.mirror_bounces.clamp(1, 4) as f32
                 } else {
                     -(self.mirror_bounces.clamp(1, 4) as f32)
@@ -2733,7 +2710,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 self.cloud_mode as f32,
                 self.cloud_min_y,
                 self.cloud_max_y,
-                self.cloud_coverage * (1.0 - 0.24 * self.weather.desert_t),
+                self.cloud_coverage * self.weather.atmo.cloud_cov_mult,
             ],
             gi_origin_cell,
             mirror_plane,
@@ -2828,6 +2805,66 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 }
                 arr
             },
+            biome_sky_hor: [
+                self.weather.atmo.sky_hor_sun[0],
+                self.weather.atmo.sky_hor_sun[1],
+                self.weather.atmo.sky_hor_sun[2],
+                self.weather.atmo.sky_override,
+            ],
+            biome_sky_zen: [
+                self.weather.atmo.sky_zen_sun[0],
+                self.weather.atmo.sky_zen_sun[1],
+                self.weather.atmo.sky_zen_sun[2],
+                self.weather.atmo.cloud_ext_mult,
+            ],
+            biome_sky_anti: [
+                self.weather.atmo.sky_zen_anti[0],
+                self.weather.atmo.sky_zen_anti[1],
+                self.weather.atmo.sky_zen_anti[2],
+                self.weather.atmo.cloud_shadow_weight,
+            ],
+            biome_sun_amb: [
+                self.weather.atmo.sun_tint[0],
+                self.weather.atmo.sun_tint[1],
+                self.weather.atmo.sun_tint[2],
+                self.weather.atmo.sun_tint_weight,
+            ],
+            biome_light_fog: [
+                self.weather.atmo.sun_int_mult,
+                self.weather.atmo.ambient_mult,
+                self.weather.atmo.fog_cap,
+                self.weather.atmo.vol_fog_mult,
+            ],
+            biome_fog_col: [
+                self.weather.atmo.fog_far_col[0],
+                self.weather.atmo.fog_far_col[1],
+                self.weather.atmo.fog_far_col[2],
+                self.weather.atmo.fog_far_weight,
+            ],
+            biome_cloud_col: [
+                self.weather.atmo.cloud_shadow_col[0],
+                self.weather.atmo.cloud_shadow_col[1],
+                self.weather.atmo.cloud_shadow_col[2],
+                self.weather.atmo.water_spec_mult,
+            ],
+            biome_water_shallow: [
+                self.weather.atmo.water_shallow[0],
+                self.weather.atmo.water_shallow[1],
+                self.weather.atmo.water_shallow[2],
+                self.weather.atmo.water_override,
+            ],
+            biome_water_mid: [
+                self.weather.atmo.water_mid[0],
+                self.weather.atmo.water_mid[1],
+                self.weather.atmo.water_mid[2],
+                self.weather.atmo.water_shallow_far,
+            ],
+            biome_water_deep: [
+                self.weather.atmo.water_deep[0],
+                self.weather.atmo.water_deep[1],
+                self.weather.atmo.water_deep[2],
+                0.0,
+            ],
         };
         let t_upd_scene = Instant::now();
         state.pipeline.update_scene(&state.ctx, &ubo);
@@ -2875,6 +2912,21 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                     ap
                 }
             });
+            let atmo_g = &self.weather.atmo;
+            state.pipeline.set_biome_grade(
+                [
+                    atmo_g.grade_shadow[0],
+                    atmo_g.grade_shadow[1],
+                    atmo_g.grade_shadow[2],
+                    atmo_g.grade_saturation,
+                ],
+                [
+                    atmo_g.grade_highlight[0],
+                    atmo_g.grade_highlight[1],
+                    atmo_g.grade_highlight[2],
+                    atmo_g.grade_strength,
+                ],
+            );
 
         let prof = std::env::var("MIRUGENG_PROF").unwrap_or_default();
         let prof_has = |k: &str| prof.split(',').any(|x| x == k);
@@ -2936,7 +2988,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
-            cloud_coverage: self.cloud_coverage * (1.0 - 0.24 * self.weather.desert_t),
+            cloud_coverage: self.cloud_coverage * self.weather.atmo.cloud_cov_mult,
             hiz_cull_enabled: self.hiz_cull_enabled,
             cirrus_enabled: self.cirrus_enabled && !self.world_map.open,
             trees_enabled: self.trees_enabled && !prof_has("notrees") && !deep_enclosed_cave,
@@ -3193,7 +3245,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 if let Some(state) = self.render.as_ref() {
                     match state.pipeline.readback_rgba(&state.ctx) {
                         Ok((w, h, rgba)) => {
-                            if let Err(e) = save_rgba_as_ppm(out_path, w, h, &rgba) {
+                            if let Err(e) = atmosphere_ubo::save_rgba_as_ppm(out_path, w, h, &rgba) {
                                 eprintln!("[Mirugeng] Ekran goruntusu hatasi: {e}");
                             } else {
                                 println!(
@@ -3241,24 +3293,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
     }
 }
 
-fn save_rgba_as_ppm(path: &str, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(parent) = std::path::Path::new(path).parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    let mut file = std::fs::File::create(path)?;
-    write!(file, "P6\n{} {}\n255\n", width, height)?;
-    let mut rgb = Vec::with_capacity((width * height * 3) as usize);
-    for px in rgba.chunks_exact(4) {
-        rgb.push(px[0]);
-        rgb.push(px[1]);
-        rgb.push(px[2]);
-    }
-    file.write_all(&rgb)?;
-    Ok(())
-}
+
 
 #[cfg(test)]
 mod tests {

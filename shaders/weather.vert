@@ -100,7 +100,11 @@ void main() {
         v_kind = 1u;
         v_tint = vec4(far_layer ? 0.75 : 1.0, r4, 0.0, t * (0.8 + r3 * 1.2) + r0 * 6.28);
     } else {
-        // Ortam parçacıkları: rüzgarla süzülen polen, toz, buz zerresi ve düşen yapraklar
+        // Ortam parçacıkları: biyoma göre polen/yaprak, toz, köz/kül, ateşböceği veya buz kristali
+        float special_mode = pc.origin_scale.w;
+        bool is_ember_mode = (special_mode < -0.5);
+        bool is_firefly_mode = (special_mode < -0.1 && !is_ember_mode);
+        bool is_frost_mode = (special_mode > 0.5);
         is_leaf = (r4 < pc.origin_scale.y * 0.42);
         if (is_leaf) {
             float flutter_x = sin(t * (1.8 + r3 * 1.4) + r0 * 24.0) * 0.65;
@@ -108,31 +112,43 @@ void main() {
             float flutter_y = sin(t * 2.4 + r4 * 18.0) * 0.14;
             vel = vec3(wind.x * 0.85 + flutter_x, -0.52 - r3 * 0.35 + flutter_y, wind.y * 0.85 + flutter_z);
             v_kind = 3u;
-            // Soğuk Kuzey ladin iğnesi ve ince dal parçaları (sıcak sonbahar yerine serin orman paleti)
-            vec3 pine_needle = vec3(0.12, 0.24, 0.18);
-            vec3 twig_bark = vec3(0.22, 0.19, 0.17);
-            v_tint = vec4(mix(pine_needle, twig_bark, step(0.55, r3)), r4);
+            vec3 leaf_a = is_frost_mode ? vec3(0.12, 0.24, 0.18) : vec3(0.24, 0.42, 0.16);
+            vec3 leaf_b = is_frost_mode ? vec3(0.22, 0.19, 0.17) : vec3(0.56, 0.46, 0.18);
+            v_tint = vec4(mix(leaf_a, leaf_b, step(0.55, r3)), r4);
         } else {
             float drift_x = sin(t * (0.7 + r3 * 0.6) + r0 * 19.0) * 0.32;
             float drift_z = cos(t * (0.65 + r2 * 0.5) + r1 * 19.0) * 0.32;
             float lift_y = sin(t * (0.55 + r4 * 0.5) + r2 * 15.0) * 0.18 + 0.06;
             vel = vec3(wind.x * 0.52 + drift_x, lift_y, wind.y * 0.52 + drift_z);
-            // Soğuk orman: çok yavaş süzülen buz/kırağı zerresi; yüksek sırtlar (y > 126 m): rüzgarla savrulan kar tozu
-            float alp = pc.origin_scale.w * smoothstep(118.0, 128.0, cam_pos.y);
-            if (pc.origin_scale.w > 0.5) {
+            if (is_ember_mode) {
+                if (r4 < 0.48) {
+                    vel = vec3(wind.x * 0.38 + drift_x * 1.4, 0.65 + r3 * 1.15, wind.y * 0.38 + drift_z * 1.4);
+                    v_kind = 4u;
+                    v_tint = vec4(1.0, 0.42 + 0.28 * r3, 0.08, r3);
+                } else {
+                    vel = vec3(wind.x * 0.45 + drift_x, 0.18 + lift_y, wind.y * 0.45 + drift_z);
+                    v_kind = 2u;
+                    v_tint = vec4(0.22, 0.20, 0.20, r3);
+                }
+            } else if (is_firefly_mode) {
+                vel = vec3(drift_x * 0.65, lift_y * 0.65, drift_z * 0.65);
+                v_kind = 5u;
+                v_tint = vec4(0.82, 1.0, 0.28, r3);
+            } else if (is_frost_mode) {
+                float alp = special_mode * smoothstep(118.0, 128.0, cam_pos.y);
                 vec2 wd = (length(wind) > 0.05) ? normalize(wind) : normalize(vec2(1.0, 0.35));
                 float gust = 0.5 + 0.5 * sin(t * 0.45 + r0 * 3.0 + dot(base_pos.xz, wd) * 0.05);
                 vec3 slow_v = vec3(drift_x * 0.45 + wind.x * 0.12, lift_y * 0.35 - 0.03, drift_z * 0.45 + wind.y * 0.12);
                 vec3 spin_v = vec3(wd.x * (2.4 + 3.0 * gust) + drift_x, -0.10 + lift_y * 0.3, wd.y * (2.4 + 3.0 * gust) + drift_z);
                 vel = mix(slow_v, spin_v, alp);
+                v_kind = 2u;
+                v_tint = vec4(0.36, 0.48, 0.62, r3);
+            } else {
+                v_kind = 2u;
+                vec3 pollen_col = vec3(0.46, 0.40, 0.16);
+                vec3 dust_col = vec3(0.52, 0.40, 0.22);
+                v_tint = vec4(mix(pollen_col, dust_col, pc.origin_scale.z), r3);
             }
-            v_kind = 2u;
-            vec3 pollen_col = vec3(0.46, 0.40, 0.16);
-            vec3 dust_col = vec3(0.38, 0.30, 0.18);
-            vec3 frost_col = vec3(0.36, 0.48, 0.62);
-            vec3 mote_col = mix(pollen_col, dust_col, pc.origin_scale.z);
-            mote_col = mix(mote_col, frost_col, pc.origin_scale.w);
-            v_tint = vec4(mote_col, r3);
         }
     }
 
@@ -215,12 +231,18 @@ void main() {
     float near_cut = far_layer ? smoothstep(5.5, 9.5, dist) : smoothstep(1.15, 2.4, dist);
     float dist_fade = (1.0 - smoothstep(start_fade_d, max_fade_d, dist)) * near_cut;
     v_alpha = dist_fade * clamp(intensity, 0.0, 1.0) * alt_fade;
-    if (kind == 2u && v_kind == 2u && pc.origin_scale.w > 0.5) {
+    if (kind == 2u && v_kind == 5u) {
+        float pulse = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(t * (2.4 + r2 * 2.2) + r0 * 40.0), 2.0);
+        v_alpha *= pulse;
+    } else if (kind == 2u && v_kind == 2u && pc.origin_scale.w > 0.5) {
         // Kırağı zerreleri seyrek ve yumuşakça parıldar; kar tozu daha soluk, rüzgar esintisiyle belirir
         float alp_a = smoothstep(118.0, 128.0, cam_pos.y);
         float twinkle = 0.55 + 0.45 * sin(t * (0.9 + r2 * 1.3) + r0 * 40.0);
         v_alpha *= mix(twinkle, 0.55 + 0.45 * twinkle, alp_a);
         v_tint.rgb = mix(v_tint.rgb, vec3(0.62, 0.68, 0.76), alp_a);
+    } else if (kind == 2u && v_kind == 2u && pc.origin_scale.z > 0.5 && pc.origin_scale.w >= -0.1) {
+        float dust_twinkle = 0.65 + 0.35 * sin(t * (1.2 + r2 * 1.4) + r0 * 35.0);
+        v_alpha *= dust_twinkle;
     }
 
     gl_Position = scene.view_proj * vec4(v_rel, 1.0);

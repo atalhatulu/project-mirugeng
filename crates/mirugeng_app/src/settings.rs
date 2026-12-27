@@ -174,7 +174,7 @@ pub fn load_settings_from(path: &Path) -> AppSettings {
             }
             "cloud_mode" => {
                 if let Ok(n) = val.parse::<u32>() {
-                    s.cloud_mode = n.min(3);
+                    s.cloud_mode = n.min(2);
                 }
             }
             "god_rays_enabled" => {
@@ -413,7 +413,7 @@ mod tests {
             fsr_mode: 2,
             shadows_enabled: false,
             gi_quality: 1,
-            cloud_mode: 3,
+            cloud_mode: 2,
             god_rays_enabled: false,
             bloom_enabled: false,
             auto_exposure_enabled: false,

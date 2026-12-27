@@ -49,6 +49,8 @@ pub struct WeatherSystem {
     pub fog_density_mult: f32,
     pub ash_intensity: f32,
     pub desert_t: f32,
+    pub atmo: crate::biomes::BiomeAtmosphereProfile,
+    initialized_biome: bool,
     auto_clock: f32,
     storm_flash_cooldown: f32,
     thunder_delay: f32,
@@ -71,6 +73,8 @@ impl Default for WeatherSystem {
             fog_density_mult: 1.0,
             ash_intensity: 0.0,
             desert_t: 0.0,
+            atmo: crate::biomes::BiomeAtmosphereProfile::default_neutral(),
+            initialized_biome: false,
             auto_clock: 0.0,
             storm_flash_cooldown: 4.5,
             thunder_delay: -1.0,
@@ -107,9 +111,12 @@ impl WeatherSystem {
         let (abs_lat, temp, moisture, _) = sample_planet_climate(world_x, world_z, world_y, seed);
         let biome = classify_biome_dithered(abs_lat, temp, moisture, world_x, world_z, seed);
         self.active_biome = biome;
-        let is_cold = matches!(biome, BiomeId::Tundra | BiomeId::Taiga)
+        let is_cold = !matches!(
+            biome,
+            BiomeId::Desert | BiomeId::Badlands | BiomeId::Volcanic | BiomeId::Jungle | BiomeId::Swamp
+        ) && (matches!(biome, BiomeId::Tundra | BiomeId::Taiga)
             || temp < 0.28
-            || (world_y > 220.0 && temp < 0.38);
+            || (world_y > 220.0 && temp < 0.38));
 
         let (mut target_rain, mut target_snow, target_wind, storm_active) = match self.mode {
             WeatherMode::Clear => (0.0, 0.0, Vec2::new(1.4, 0.5), false),
@@ -133,12 +140,12 @@ impl WeatherSystem {
                         (0.0, s, w, false)
                     }
                     BiomeId::Taiga => {
-                        let s = ((moisture * 0.30 + cycle * 0.72 - 0.62) * 1.45).clamp(0.0, 0.78);
+                        let s = ((moisture * 0.30 + cycle * 0.72 - 0.46) * 1.45).clamp(0.0, 0.88);
                         (0.0, s, Vec2::new(2.6, 1.2), false)
                     }
                     BiomeId::Jungle => {
-                        let r = ((moisture * 0.35 + cycle * 0.85 - 0.54) * 1.45).clamp(0.0, 1.0);
-                        let storm = r > 0.78;
+                        let r = ((moisture * 0.35 + cycle * 0.85 - 0.36) * 1.45).clamp(0.0, 1.0);
+                        let storm = r > 0.74;
                         let w = if storm {
                             Vec2::new(6.8, 2.9)
                         } else {
@@ -147,7 +154,7 @@ impl WeatherSystem {
                         (r, 0.0, w, storm)
                     }
                     BiomeId::Swamp => {
-                        let r = ((moisture * 0.42 + cycle * 0.68 - 0.50) * 1.40).clamp(0.0, 0.90);
+                        let r = ((moisture * 0.42 + cycle * 0.68 - 0.54) * 1.40).clamp(0.0, 0.85);
                         let storm = r > 0.80;
                         let w = if storm {
                             Vec2::new(4.8, 2.0)
@@ -230,35 +237,23 @@ impl WeatherSystem {
             self.snow_cover = (self.snow_cover - dt * melt_rate).max(0.0);
         }
 
-        // Biyom bazlı atmosferik sis tonu ve yoğunluk çarpanı yumuşak geçişi
-        let (target_tint, target_density) = match biome {
-            BiomeId::Desert => (Vec3::new(1.34, 1.08, 0.74), 1.48f32),
-            BiomeId::Badlands => (Vec3::new(1.12, 0.92, 0.78), 1.00f32),
-            BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
-            BiomeId::Tundra => (Vec3::new(0.82, 0.94, 1.15), 1.14f32),
-            BiomeId::Taiga => (Vec3::new(0.90, 0.96, 1.04), 1.12f32),
-            BiomeId::Jungle => (Vec3::new(0.88, 1.02, 0.94), 1.18f32),
-            BiomeId::Swamp => (Vec3::new(0.84, 0.94, 0.86), 1.24f32),
-            BiomeId::Plains => (Vec3::new(1.02, 1.03, 0.95), 0.85f32),
-            BiomeId::Volcanic => (Vec3::new(0.88, 0.48, 0.40), 1.48f32),
-            BiomeId::TemperateForest => (Vec3::new(0.98, 1.00, 0.96), 1.08f32),
-            BiomeId::Mediterranean => (Vec3::new(1.08, 1.05, 1.02), 0.88f32),
-            BiomeId::AutumnBamboo => (Vec3::new(1.12, 0.98, 0.84), 1.12f32),
-            BiomeId::Cappadocia => (Vec3::new(1.14, 0.98, 0.82), 1.02f32),
-        };
-        let target_ash = if biome == BiomeId::Volcanic { 0.75 } else { 0.0 };
-        self.ash_intensity += (target_ash - self.ash_intensity) * (dt * 0.75).min(1.0);
+        // Biyom bazlı atmosfer, ışık, bulut ve su profili yumuşak geçişi
+        let target_atmo = crate::biomes::profile_for_biome(biome);
+        let target_ash = if biome == BiomeId::Volcanic { 0.85 } else { 0.0 };
         let target_desert = if biome == BiomeId::Desert { 1.0 } else { 0.0 };
-        if self.fog_tint == Vec3::ONE && self.desert_t == 0.0 {
+        if !self.initialized_biome {
+            self.initialized_biome = true;
+            self.atmo = target_atmo;
+            self.ash_intensity = target_ash;
             self.desert_t = target_desert;
-            self.fog_tint = target_tint;
-            self.fog_density_mult = target_density;
         } else {
-            self.desert_t += (target_desert - self.desert_t) * (dt * 0.85).min(1.0);
             let fog_blend = (dt * 0.75).min(1.0);
-            self.fog_tint = self.fog_tint.lerp(target_tint, fog_blend);
-            self.fog_density_mult += (target_density - self.fog_density_mult) * fog_blend;
+            self.atmo = self.atmo.lerp(&target_atmo, fog_blend);
+            self.ash_intensity += (target_ash - self.ash_intensity) * fog_blend;
+            self.desert_t += (target_desert - self.desert_t) * (dt * 0.85).min(1.0);
         }
+        self.fog_tint = Vec3::from_array(self.atmo.fog_tint);
+        self.fog_density_mult = self.atmo.fog_density_mult;
 
         // Fırtına şimşek parlaması + gerçekçi ses gecikmeli gök gürültüsü tetiklemesi
         self.lightning_flash = (self.lightning_flash - dt * 4.2).max(0.0);
@@ -303,12 +298,17 @@ impl WeatherSystem {
         ]
     }
 
-    /// Uçan kül/atmosfer zerrecikleri (yalnızca Volkanik biyomda aktif).
+    /// Biyom bazlı ortam zerrecikleri: `[intensity, leaf_ratio, dust_ratio, special_mode]`.
+    /// `special_mode`: `-1.0` = köz/kül (Volkanik), `-0.35` = ateşböceği (Bataklık), `0.0` = polen/toz, `>0.5` = buz kristali.
     pub fn ambient_params(&self) -> [f32; 4] {
-        if self.ash_intensity > 0.02 {
-            [self.ash_intensity, 0.0, 1.0, 1.0]
-        } else {
-            [0.0; 4]
+        let clear_mul = (1.0 - self.overcast() * 0.75).clamp(0.15, 1.0);
+        match self.active_biome {
+            BiomeId::Volcanic => [self.ash_intensity.max(0.68) * clear_mul, 0.0, 0.85, -1.0],
+            BiomeId::Swamp => [0.46 * clear_mul, 0.0, 0.15, -0.35],
+            BiomeId::Desert | BiomeId::Badlands => [0.40 * clear_mul, 0.0, 1.0, 0.0],
+            BiomeId::Tundra => [0.44 * clear_mul, 0.0, 0.0, 0.90],
+            BiomeId::Taiga => [0.40 * clear_mul, 0.18, 0.0, 0.80],
+            _ => [0.34 * clear_mul, 0.28, 0.0, 0.0],
         }
     }
 }

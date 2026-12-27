@@ -29,6 +29,10 @@ pub(in crate::mesh_pipeline) struct PostPushConstants {
     sun_screen: [f32; 4],
     /// `x`: DoF gücü (0..1), `y`: odak mesafesi (m), `z`: z_near (m), `w`: reserved
     dof: [f32; 4],
+    /// `xyz`: biyom gölge tonu, `w`: doygunluk çarpanı (1.0 = nötr)
+    grade_shadow: [f32; 4],
+    /// `xyz`: biyom ışık tonu, `w`: tonlama gücü (0..1)
+    grade_highlight: [f32; 4],
 }
 
 pub(in crate::mesh_pipeline) struct PostProcessResources {
@@ -529,7 +533,7 @@ impl PostProcessResources {
             let day_t = ((sun_y + 0.10) / 0.34).clamp(0.0, 1.0);
             let sunset_t = ((sun_y + 0.16) / 0.24).clamp(0.0, 1.0)
                 * (1.0 - ((sun_y - 0.14) / 0.32).clamp(0.0, 1.0));
-            let mut exp_t = 1.56 * (1.0 - day_t) + 0.88 * day_t + sunset_t * 0.16 + overcast * 0.10 * day_t;
+            let mut exp_t = 1.56 * (1.0 - day_t) + 0.68 * day_t + sunset_t * 0.08 + overcast * 0.08 * day_t;
 
             if cam_depth > 0.5 {
                 let cave_s = smoothstep01((cam_depth - 2.0) / 16.0);
@@ -544,7 +548,7 @@ impl PostProcessResources {
             exp_t
         };
 
-        let target = target.clamp(0.78, 1.52);
+        let target = target.clamp(0.60, 1.52);
         if !self.exposure_initialized {
             self.smoothed_exposure = target;
             self.exposure_initialized = true;
@@ -554,7 +558,7 @@ impl PostProcessResources {
             let alpha = 1.0 - (-dt * rate).exp();
             let max_step = 0.28 * dt;
             let delta = ((target - self.smoothed_exposure) * alpha).clamp(-max_step, max_step);
-            self.smoothed_exposure = (self.smoothed_exposure + delta).clamp(0.78, 1.52);
+            self.smoothed_exposure = (self.smoothed_exposure + delta).clamp(0.60, 1.52);
         }
         self.smoothed_exposure
     }

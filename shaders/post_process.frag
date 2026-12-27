@@ -13,6 +13,8 @@ layout(push_constant) uniform PostPush {
     vec4 underwater; // x: cam_depth (< -0.5 su altı), y: water_depth_m, z: time, w: submerge_t (0..1)
     vec4 sun_screen; // xy: kırılmış güneş ekran UV, z: güneş görünürlüğü (0..1), w: day_t (0..1)
     vec4 dof;        // x: dof_strength (0..1), y: focus_dist_m, z: z_near (m), w: bit0=dof_vis, bit1=visual_style (0=DOGAL, 1=MASALSI)
+    vec4 grade_shadow;    // xyz: biyom gölge tonu, w: doygunluk çarpanı
+    vec4 grade_highlight; // xyz: biyom ışık tonu, w: tonlama gücü
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -47,8 +49,8 @@ vec3 agx_tonemap_srgb(vec3 hdr) {
     const float min_ev = -12.47393;
     const float max_ev = 4.026069;
 
-    // ACES'ten AgX'e geçişte orta ton parlaklığını dengeli tutan hafif pozlama uyumu
-    vec3 val = max(hdr, vec3(0.0)) * 1.22;
+    // AgX filmik ton haritalama pozlama dengesi (aşırı parlaklığı önler)
+    vec3 val = max(hdr, vec3(0.0)) * 1.04;
     val = agx_mat * val;
     val = clamp(log2(max(val, vec3(1e-10))), min_ev, max_ev);
     val = (val - min_ev) / (max_ev - min_ev);
@@ -71,29 +73,31 @@ vec3 apply_stylized_grade(vec3 srgb) {
     float max_c = max(srgb.r, max(srgb.g, srgb.b));
     float min_c = min(srgb.r, min(srgb.g, srgb.b));
     float sat = max_c - min_c;
-    float nat_sat = mix(1.28, 1.15, smoothstep(0.45, 0.88, sat));
-    float fan_sat = mix(1.22, 1.10, smoothstep(0.48, 0.92, sat));
+    float nat_sat = mix(1.13, 1.04, smoothstep(0.42, 0.86, sat));
+    float fan_sat = mix(1.10, 1.02, smoothstep(0.45, 0.90, sat));
     float sat_scale = mix(nat_sat, fan_sat, style_t);
+    sat_scale *= (pc.grade_shadow.w > 0.05) ? pc.grade_shadow.w : 1.0;
     vec3 c = max(mix(vec3(luma), srgb, sat_scale), vec3(0.0));
 
-    // Gölgeler ve ışıklar: DOGAL'de nötr-serin, MASALSI'da sıcak altın ışık + soğuk safir/mor gölge
+    // Gölgeler ve ışıklar: biyoma özel split toning (MASALSI'da biraz daha belirgin safir/altın)
     float sh_w = (1.0 - smoothstep(0.04, 0.48, luma)) * day_t;
     float hi_w = smoothstep(0.50, 0.92, luma) * day_t;
-    vec3 nat_sh = vec3(0.93, 0.97, 1.05);
+    float g_str = (pc.grade_highlight.w > 0.01) ? pc.grade_highlight.w : 1.0;
+    vec3 nat_sh = (pc.grade_highlight.w > 0.01) ? pc.grade_shadow.rgb : vec3(0.93, 0.97, 1.05);
     vec3 fan_sh = vec3(0.94, 0.98, 1.04);
-    vec3 nat_hi = vec3(1.02, 1.01, 0.99);
+    vec3 nat_hi = (pc.grade_highlight.w > 0.01) ? pc.grade_highlight.rgb : vec3(1.02, 1.01, 0.99);
     vec3 fan_hi = vec3(1.03, 1.01, 0.98);
-    c *= mix(vec3(1.0), mix(nat_sh, fan_sh, style_t), sh_w * 0.42);
-    c *= mix(vec3(1.0), mix(nat_hi, fan_hi, style_t), hi_w * mix(0.24, 0.28, style_t));
+    c *= mix(vec3(1.0), mix(nat_sh, fan_sh, style_t), sh_w * 0.42 * g_str);
+    c *= mix(vec3(1.0), mix(nat_hi, fan_hi, style_t), hi_w * mix(0.24, 0.28, style_t) * g_str);
 
-    // Gündüz siyah noktasını temiz oturtan hafif toe sıkılaştırması (gece görünürlüğüne dokunmaz)
-    float toe_cut = 0.020 * day_t;
+    // Gündüz siyah noktasını aşırı ezmeden temiz oturtan hafif toe sıkılaştırması
+    float toe_cut = 0.003 * day_t;
     c = max(c - vec3(toe_cut), vec3(0.0)) / max(1.0 - toe_cut, 0.1);
 
     // Çok hafif filmik S-eğrisi (kaldırılmış gölgeleri ezmeden derinlik korur)
     vec3 cc = clamp(c, 0.0, 1.0);
     vec3 s_curve = cc * cc * (3.0 - 2.0 * cc);
-    float s_amt = mix(mix(0.05, 0.36, day_t), mix(0.08, 0.36, day_t), style_t);
+    float s_amt = mix(mix(0.05, 0.16, day_t), mix(0.08, 0.18, day_t), style_t);
     return clamp(mix(cc, s_curve, s_amt), 0.0, 1.0);
 }
 
@@ -178,6 +182,7 @@ float dof_fg_factor(float z_lin, float focus_d) {
 
 float g_cached_focus_d = 120.0;
 
+// bloom_and_rays: yalnızca bloom katkısı (god rays ayrı olarak mode 8->10 ile HDR color_target'a eklenir)
 vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
     vec3 src_hdr = max(texture(src_tex, uv).rgb, vec3(0.0));
     if (any(isnan(src_hdr)) || any(isinf(src_hdr))) {
@@ -410,12 +415,12 @@ void main() {
             return;
         }
         bool has_clouds = (pc.params.w > 0.5);
-        vec2 delta = (sun_uv - v_uv) * (0.88 / 14.0);
+        vec2 delta = (sun_uv - v_uv) * (0.88 / 20.0);
         float jitter = ign_dither(gl_FragCoord.xy);
         vec2 cur = v_uv + delta * jitter;
         float decay = 1.0;
         float accum = 0.0;
-        for (int i = 0; i < 14; ++i) {
+        for (int i = 0; i < 20; ++i) {
             if (cur.x <= 0.001 || cur.x >= 0.999 || cur.y <= 0.001 || cur.y >= 0.999) {
                 break;
             }
@@ -426,20 +431,22 @@ void main() {
                 open_sky *= (1.0 - cloud_a * 0.78);
             }
             accum += open_sky * decay;
-            decay *= 0.88;
+            decay *= mix(0.75, 0.91, open_sky);
             cur += delta;
         }
         float d0 = texture(aux_tex, v_uv).r;
-        float fg_boost = (d0 >= 0.9999995) ? 0.92 : 0.35;
+        float z_lin = 0.06 / max(1.0 - d0, 1e-6);
+        float dist_air = smoothstep(32.0, 260.0, z_lin);
+        float fg_boost = (d0 >= 0.9999995) ? 0.95 : (0.22 * dist_air);
         float radial = exp(-sd * 1.48) * smoothstep(1.38, 0.02, sd);
-        float shaft = clamp((accum / 6.5) * radial * fg_boost, 0.0, 1.5);
+        float shaft = clamp((accum / 8.5) * radial * fg_boost, 0.0, 1.5);
         out_color = vec4(shaft, 0.0, 0.0, 1.0);
         return;
     }
 
     if (mode == 10) {
         // Tam çözünürlüklü 4-örnekli yumuşatılmış + toplamalı soğuk Alp güneş huzmeleri (ek blur geçişi olmadan!)
-        vec2 off = ts * 1.15;
+        vec2 off = ts * 1.65;
         float shaft = 0.25 * (
             texture(src_tex, clamp(v_uv + vec2(-off.x, -off.y), vec2(0.001), vec2(0.999))).r
           + texture(src_tex, clamp(v_uv + vec2( off.x, -off.y), vec2(0.001), vec2(0.999))).r
@@ -452,7 +459,7 @@ void main() {
         float sunset_t = clamp(pc.params.y, 0.0, 1.0);
         float sun_vis = pc.sun_screen.z;
         float day_t = pc.sun_screen.w;
-        vec3 shaft_col = mix(vec3(0.84, 0.93, 1.05), vec3(1.12, 0.78, 0.56), sunset_t);
+        vec3 shaft_col = mix(vec3(1.12, 0.98, 0.78), vec3(1.26, 0.86, 0.50), sunset_t);
         float strength = (0.30 + 0.28 * sunset_t) * sun_vis * day_t;
         out_color = vec4(shaft_col * (shaft * strength), 0.0);
         return;
@@ -511,7 +518,7 @@ void main() {
         float wc = (c0.g < 50000.0) ? 1.25 : 0.0;
         float w_sum = wc + w0 + w1 + w2 + w3;
         float ao = (w_sum > 1e-4) ? ((c0.r * wc + s0.r * w0 + s1.r * w1 + s2.r * w2 + s3.r * w3) / w_sum) : 1.0;
-        float dark = clamp(1.0 - ao, 0.0, 0.70);
+        float dark = clamp(1.0 - ao, 0.0, 0.42);
         if (dark < 0.002) {
             discard;
         }
@@ -530,7 +537,7 @@ void main() {
         if (use_depth && !sky0 && pc.params.y > 0.5) {
             discard;
         }
-        vec2 off = ts * 1.15;
+        vec2 off = ts * 0.75;
         vec2 uvs[9] = vec2[9](
             v_uv,
             v_uv + vec2(-off.x,  0.0),
@@ -547,6 +554,7 @@ void main() {
             0.12, 0.12, 0.12, 0.12,
             0.075, 0.075, 0.075, 0.075
         );
+        float a0 = texture(src_tex, v_uv).a;
         vec4 sum = vec4(0.0);
         float w_sum = 0.0;
         for (int i = 0; i < 9; ++i) {
@@ -558,9 +566,9 @@ void main() {
                 // Gökyüzü ile ön-plan (ağaç/kuş/arazi) pikselleri asla birbirine karışmasın
                 wd = (sky0 == skyi) ? (sky0 ? 1.0 : exp(-abs(d0 - di) * 4000.0)) : 0.0;
             }
-            // Gökyüzü pikselinde yarım-çözünürlüklü örnek kuş/ağaç tarafından sıfırlandıysa ağırlığını bastır
             vec4 ci = texture(src_tex, u);
-            float w = base_w[i] * wd;
+            float wa = exp(-abs(a0 - ci.a) * 6.5);
+            float w = base_w[i] * wd * wa;
             if (use_depth && sky0 && ci.a < 0.002) {
                 w *= 0.02;
             }

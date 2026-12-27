@@ -34,6 +34,7 @@ mod storage;
 mod ui_menu;
 mod save_system;
 mod settings;
+mod biomes;
 mod weather;
 mod wildlife;
 mod world_gen;
@@ -364,20 +365,16 @@ impl MirugengApp {
         if let Ok(raw) = std::env::var("MIRUGENG_BIOME") {
             let trimmed = raw.trim().to_ascii_lowercase();
             let b_idx = match trimmed.as_str() {
-                "1" | "orman" | "forest" => Some(1),
-                "2" | "tayga" | "taiga" | "kar" => Some(2),
-                "3" | "col" | "desert" => Some(3),
-                "4" | "jungle" | "yagmur" => Some(4),
-                "5" | "kanyon" | "badlands" | "mesa" => Some(5),
-                "6" | "volkan" | "volkanik" | "volcanic" => Some(6),
-                "7" | "kutup" | "tundra" | "snow" => Some(7),
-                "8" | "akdeniz" | "mediterranean" => Some(8),
-                "9" | "bambu" | "bamboo" | "sonbahar" => Some(9),
-                "10" | "kapadokya" | "cappadocia" => Some(10),
-                "11" | "savan" | "savanna" => Some(11),
-                "12" | "bataklik" | "swamp" => Some(12),
-                "13" | "ova" | "plains" => Some(13),
                 "0" | "all" | "tumu" => Some(0),
+                "1" | "forest" | "orman" => Some(1),
+                "2" | "taiga" | "tayga" => Some(2),
+                "3" | "desert" | "col" => Some(3),
+                "4" | "jungle" | "yagmur" | "amazon" => Some(4),
+                "5" | "canyon" | "kanyon" | "badlands" | "mesa" => Some(5),
+                "6" | "volcano" | "volcanic" | "volkan" | "volkanik" => Some(6),
+                "7" | "snow" | "tundra" | "kutup" | "kar" => Some(7),
+                "8" | "meadow" | "mediterranean" | "akdeniz" | "plains" | "ova" => Some(8),
+                "9" | "swamp" | "bataklik" => Some(9),
                 _ => None,
             };
             if let Some(idx) = b_idx {

@@ -42,7 +42,7 @@ fn compile_shader(manifest_dir: &PathBuf, out_dir: &PathBuf, name: &str) {
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-    for common_hdr in ["common_atmo.glsl", "voxel_common.glsl", "water_surface.glsl", "mirror_ssr.glsl"] {
+    for common_hdr in ["common_atmo.glsl", "cloud_common.glsl", "fog_common.glsl", "voxel_common.glsl", "water_surface.glsl", "mirror_ssr.glsl"] {
         println!(
             "cargo:rerun-if-changed={}",
             manifest_dir.join("../../shaders").join(common_hdr).display()

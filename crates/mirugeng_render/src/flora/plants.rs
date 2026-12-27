@@ -511,7 +511,7 @@ pub(super) fn append_plants_and_trees(
         finish_species(ranges, SPECIES_CORAL, vs, is, idxs);
     }
 
-    // 13 & 14: UZAK CHUNK AĞAÇ BİLLBOARD KARTLARI (Çapraz çift-yüzlü 4+4 üçgen, 70..820 m arası sıfır yük!)
+    // 13 & 14: UZAK CHUNK AĞAÇ BİLLBOARD KARTLARI (Kameraya dönük tek quad, 2+2 üçgen — sıfır çapraz X dikişi!)
     let mut add_crossed_billboard = |sp: usize, tag_base: f32, half_w: f32, h: f32| {
         let vs = verts.len();
         let is = idxs.len();
@@ -526,11 +526,10 @@ pub(super) fn append_plants_and_trees(
             push_tri(verts, idxs, base_v, p1, p3, p2, 1.0, 0.0, 1.0, tag_base, tag_base + 1.0, tag_base + 1.0, col, 1.0);
         };
         push_double_quad([-half_w, 0.0, 0.0], [half_w, 0.0, 0.0], [half_w, h, 0.0], [-half_w, h, 0.0]);
-        push_double_quad([0.0, 0.0, -half_w], [0.0, 0.0, half_w], [0.0, h, half_w], [0.0, h, -half_w]);
         finish_species(ranges, sp, vs, is, idxs);
     };
-    add_crossed_billboard(SPECIES_DISTANT_TREE, 10.0, 0.45, 1.0);
-    add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.42, 1.0);
+    add_crossed_billboard(SPECIES_DISTANT_TREE, 10.0, 0.5, 1.0);
+    add_crossed_billboard(SPECIES_DISTANT_PINE, 12.0, 0.5, 1.0);
 
 }
 

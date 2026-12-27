@@ -1850,16 +1850,16 @@ pub fn draw_worlds_panel(
         mode_col,
     );
     let biome_lbl = match state.new_world_biome_idx {
-        1 => "BIYOM: ORMAN",
-        2 => "BIYOM: TAYGA",
-        3 => "BIYOM: COL",
-        4 => "BIYOM: YAGMUR",
-        5 => "BIYOM: KANYON",
-        6 => "BIYOM: VOLKAN",
-        7 => "BIYOM: TUNDRA",
-        8 => "BIYOM: SICAK KIYI",
-        9 => "BIYOM: BATAKLIK",
-        _ => "BIYOM: TUMU",
+        1 => "BIOME: FOREST",
+        2 => "BIOME: TAIGA",
+        3 => "BIOME: DESERT",
+        4 => "BIOME: JUNGLE",
+        5 => "BIOME: CANYON",
+        6 => "BIOME: VOLCANO",
+        7 => "BIOME: SNOW",
+        8 => "BIOME: MEDITERRANEAN",
+        9 => "BIOME: SWAMP",
+        _ => "BIOME: ALL",
     };
     draw_small_button(
         canvas,

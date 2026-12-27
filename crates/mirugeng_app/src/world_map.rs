@@ -29,15 +29,15 @@ pub const MAX_PROJECTED_PINS: usize = 16;
 
 const SEARCH_BIOME_COUNT: usize = 9;
 const SEARCH_BIOMES: [(BiomeId, &str, u8); SEARCH_BIOME_COUNT] = [
-    (BiomeId::Badlands, "KIZIL KANYON", 0),
-    (BiomeId::Volcanic, "VOLKANIK", 1),
-    (BiomeId::Tundra, "KUTUP TUNDRA", 2),
-    (BiomeId::Desert, "COL", 3),
-    (BiomeId::Jungle, "YAGMUR ORMANI", 4),
-    (BiomeId::TemperateForest, "ILIMAN ORMAN", 5),
-    (BiomeId::Taiga, "TAYGA", 6),
-    (BiomeId::Swamp, "BATAKLIK", 7),
-    (BiomeId::Mediterranean, "SICAK KIYI", 8),
+    (BiomeId::Badlands, "CANYON", 0),
+    (BiomeId::Volcanic, "VOLCANO", 1),
+    (BiomeId::Tundra, "SNOW", 2),
+    (BiomeId::Desert, "DESERT", 3),
+    (BiomeId::Jungle, "JUNGLE", 4),
+    (BiomeId::TemperateForest, "FOREST", 5),
+    (BiomeId::Taiga, "TAIGA", 6),
+    (BiomeId::Swamp, "SWAMP", 7),
+    (BiomeId::Mediterranean, "MEDITERRANEAN", 8),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -1041,16 +1041,16 @@ impl WorldMapState {
                 canvas.draw_text_at(10, py0 + 34, &format!("DENIZ: {sea_lbl}"), HUD_CYAN, 1);
                 canvas.draw_text_at(10, py0 + 58, &format!("DAG: {mtn_lbl}"), HUD_CYAN, 1);
                 const BIOME_LABELS: [&str; 10] = [
-                    "TUM BIYOMLAR (VARSAYILAN)",
-                    "ILIMAN ORMAN",
-                    "TAYGA",
-                    "COL",
-                    "YAGMUR ORMANI",
-                    "KIZIL KANYON",
-                    "VOLKANIK",
-                    "KUTUP TUNDRA",
-                    "SICAK KIYI",
-                    "BATAKLIK",
+                    "ALL BIOMES (DEFAULT)",
+                    "FOREST",
+                    "TAIGA",
+                    "DESERT",
+                    "JUNGLE",
+                    "CANYON",
+                    "VOLCANO",
+                    "SNOW",
+                    "MEDITERRANEAN",
+                    "SWAMP",
                 ];
                 for (i, label) in BIOME_LABELS.iter().enumerate() {
                     let ry = py0 + 88 + i * 24;

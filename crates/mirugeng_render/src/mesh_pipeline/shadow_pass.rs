@@ -139,9 +139,9 @@ impl VoxelMeshPipeline {
                             cmd_stride as u32,
                         );
                     }
-                    // Mikro-voksel çalı/ağaç/kaya CSM gölgesi (C0: 80 m, C1: 165 m; yaratıklar gölge atmaz)
+                    // Mikro-voksel çalı/ağaç/kaya CSM gölgesi (C0: 56 m, C1: 320 m; yaratıklar gölge atmaz)
                     if cam_pos.y <= 1650.0 {
-                        let cascade_flora_max = if ci == 0 { 82.0f32 } else { 320.0f32 };
+                        let cascade_flora_max = if ci == 0 { 56.0f32 } else { 320.0f32 };
                         ctx.device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,
@@ -180,21 +180,30 @@ impl VoxelMeshPipeline {
                                 continue;
                             }
                             let is_tree = (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp);
-                            if ci == 1 && !is_tree {
+                            let is_large_prop = sp == crate::flora::SPECIES_PROP_CACTUS_BASE
+                                || sp == crate::flora::SPECIES_PROP_CACTUS_BASE + 1
+                                || (crate::flora::SPECIES_PROP_ROCK_BASE
+                                    ..crate::flora::SPECIES_PROP_MUSHROOM_BASE)
+                                    .contains(&sp)
+                                || sp >= SPECIES_OBJ_BASE;
+                            if ci == 1 && !is_tree && !is_large_prop {
                                 continue;
                             }
                             let sp_flora_max = if is_tree {
                                 cascade_flora_max
+                            } else if ci == 0 {
+                                52.0f32
                             } else {
-                                35.0f32
+                                140.0f32
                             };
                             // Bağımsız ağaç gölge optimizasyonu: her tür yalnızca tek bir LOD slotunda çizilir
-                            // (Cascade 0: LOD 1 = 35 cm, Cascade 1: LOD 2 = 85 cm -> 0 çift gölge, ~15x hızlı gölge!)
+                            // (Cascade 0: LOD 1 = 25 cm, Cascade 1: LOD 2 = 43.75 cm -> 0 çift gölge, uzak gölgeler dahil!)
+                            let target_lod = if ci == 0 { 1 } else { 2 };
                             let rng = if is_tree {
                                 let rel = sp - SPECIES_TREE_BASE;
                                 let kind_base = SPECIES_TREE_BASE + (rel / TREE_LOD_COUNT) * TREE_LOD_COUNT;
                                 let lod_idx = rel % TREE_LOD_COUNT;
-                                if lod_idx != 1 {
+                                if lod_idx != target_lod {
                                     continue;
                                 }
                                 self.flora_ranges[kind_base + lod_idx]
@@ -273,6 +282,33 @@ impl VoxelMeshPipeline {
                             }
                         }
                     }
+                    ctx.device.cmd_end_rendering(cmd);
+                }
+            } else {
+                let sh_sc = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: vk::Extent2D {
+                        width: SHADOW_MAP_RES,
+                        height: SHADOW_MAP_RES,
+                    },
+                };
+                for ci in 0..2 {
+                    let sh_depth_att = vk::RenderingAttachmentInfo::default()
+                        .image_view(self.shadow_map.layer_views[ci])
+                        .image_layout(vk::ImageLayout::DEPTH_ATTACHMENT_OPTIMAL)
+                        .load_op(vk::AttachmentLoadOp::CLEAR)
+                        .store_op(vk::AttachmentStoreOp::STORE)
+                        .clear_value(vk::ClearValue {
+                            depth_stencil: vk::ClearDepthStencilValue {
+                                depth: 1.0,
+                                stencil: 0,
+                            },
+                        });
+                    let sh_ri = vk::RenderingInfo::default()
+                        .render_area(sh_sc)
+                        .layer_count(1)
+                        .depth_attachment(&sh_depth_att);
+                    ctx.device.cmd_begin_rendering(cmd, &sh_ri);
                     ctx.device.cmd_end_rendering(cmd);
                 }
             }

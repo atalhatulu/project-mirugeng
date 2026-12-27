@@ -30,9 +30,9 @@ pub(super) fn append_props_and_objects(
             // Çöl Kaktüsü 1: Uzun Saguaro (6.25 cm VoxelPropGrid, ~2.2 m)
             const V: f32 = 0.0625;
             let mut g = VoxelPropGrid::new();
-            let c_dark = [0.18, 0.44, 0.17];
-            let c_mid = [0.23, 0.51, 0.20];
-            let c_rib = [0.28, 0.60, 0.24];
+            let c_dark = [0.23, 0.35, 0.21];
+            let c_mid = [0.28, 0.42, 0.25];
+            let c_rib = [0.34, 0.49, 0.29];
             let bloom = [0.95, 0.42, 0.58];
             for iy in -1..35i32 {
                 for iz in -2..=2i32 {
@@ -50,35 +50,35 @@ pub(super) fn append_props_and_objects(
                         } else {
                             c_mid
                         };
-                        g.set(ix, iy, iz, col, 0.45, 0.0);
+                        g.set(ix, iy, iz, col, 0.62, 0.0);
                     }
                 }
             }
             for ix in -7..=-2 {
                 for iy in 13..=15 {
                     for iz in -1..=1 {
-                        g.set(ix, iy, iz, c_mid, 0.45, 0.0);
+                        g.set(ix, iy, iz, c_mid, 0.62, 0.0);
                     }
                 }
             }
             for iy in 14..=25 {
                 for ix in -7..=-5 {
                     for iz in -1..=1 {
-                        g.set(ix, iy, iz, if (ix + iy) % 2 == 0 { c_rib } else { c_dark }, 0.45, 0.0);
+                        g.set(ix, iy, iz, if (ix + iy) % 2 == 0 { c_rib } else { c_dark }, 0.62, 0.0);
                     }
                 }
             }
             for ix in 2..=7 {
                 for iy in 18..=20 {
                     for iz in -1..=1 {
-                        g.set(ix, iy, iz, c_mid, 0.45, 0.0);
+                        g.set(ix, iy, iz, c_mid, 0.62, 0.0);
                     }
                 }
             }
             for iy in 19..=31 {
                 for ix in 5..=7 {
                     for iz in -1..=1 {
-                        g.set(ix, iy, iz, if (ix + iy) % 2 == 0 { c_rib } else { c_dark }, 0.45, 0.0);
+                        g.set(ix, iy, iz, if (ix + iy) % 2 == 0 { c_rib } else { c_dark }, 0.62, 0.0);
                     }
                 }
             }
@@ -100,9 +100,9 @@ pub(super) fn append_props_and_objects(
             // Çöl Kaktüsü 2: İkili Çöl Kaktüsü + Küçük Fıçı Kaktüs (6.25 cm VoxelPropGrid, ~1.5 m)
             const V: f32 = 0.0625;
             let mut g = VoxelPropGrid::new();
-            let c_dark = [0.19, 0.45, 0.17];
-            let c_mid = [0.25, 0.54, 0.21];
-            let c_rib = [0.31, 0.62, 0.25];
+            let c_dark = [0.24, 0.36, 0.21];
+            let c_mid = [0.30, 0.44, 0.26];
+            let c_rib = [0.36, 0.51, 0.30];
             let bloom = [0.98, 0.84, 0.24];
             for iy in -1..24i32 {
                 for iz in -2..=2i32 {
@@ -111,7 +111,7 @@ pub(super) fn append_props_and_objects(
                             continue;
                         }
                         let col = if (ix + iz).abs() % 2 == 0 { c_rib } else { c_mid };
-                        g.set(ix, iy, iz, col, 0.45, 0.0);
+                        g.set(ix, iy, iz, col, 0.62, 0.0);
                     }
                 }
             }
@@ -250,7 +250,7 @@ pub(super) fn append_props_and_objects(
                             } else {
                                 st_mid
                             };
-                            g.set(ix, iy, iz, col, 0.45, 0.0);
+                            g.set(ix, iy, iz, col, 0.62, 0.0);
                         }
                     }
                 }

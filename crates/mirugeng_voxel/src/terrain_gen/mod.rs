@@ -396,7 +396,8 @@ fn generate_landscape_chunk_impl(
                     && (!is_island_mode || slope < 0.44 + shore_edge_n * 0.12);
                 let is_coastal_beach = is_coastal_beach_raw
                     && biome_c != BiomeId::Volcanic
-                    && biome_c != BiomeId::Swamp;
+                    && biome_c != BiomeId::Swamp
+                    && biome_c != BiomeId::Taiga;
                 let is_rocky_shore = is_island_mode
                     && !is_coastal_beach
                     && !is_river_bed
@@ -541,6 +542,7 @@ fn generate_landscape_chunk_impl(
                                 | BiomeId::Badlands
                                 | BiomeId::Savanna
                                 | BiomeId::Jungle
+                                | BiomeId::Swamp
                                 | BiomeId::Mediterranean
                                 | BiomeId::Cappadocia
                         ) && (temp_c < 0.11 || abs_lat_c > 0.955)
@@ -556,6 +558,7 @@ fn generate_landscape_chunk_impl(
                                     | BiomeId::Badlands
                                     | BiomeId::Savanna
                                     | BiomeId::Jungle
+                                    | BiomeId::Swamp
                                     | BiomeId::Mediterranean
                                     | BiomeId::Cappadocia
                             )
@@ -879,7 +882,7 @@ fn generate_landscape_chunk_impl(
                         } else if !is_island_mode
                             && btw.arid_t > 0.18
                             && btw.arid_t < 0.86
-                            && !matches!(biome_c, BiomeId::Volcanic | BiomeId::Badlands)
+                            && !matches!(biome_c, BiomeId::Volcanic | BiomeId::Badlands | BiomeId::Taiga)
                             && slope < 1.15
                             && depth < surf_thick
                         {
@@ -934,9 +937,11 @@ fn generate_landscape_chunk_impl(
                                     }
                                 }
                                 BiomeId::Swamp => {
-                                    if surf_h < local_water_y + 0.85 {
+                                    if surf_h < local_water_y + 1.65 && rock_moss_patch < 0.25 {
+                                        material::DIRT
+                                    } else if surf_h < local_water_y + 2.4 && rock_moss_patch < -0.15 {
                                         material::WET_GRAVEL
-                                    } else if rock_moss_patch > 0.32 {
+                                    } else if rock_moss_patch > 0.34 {
                                         material::MOSS_STONE
                                     } else {
                                         material::MOSS_TURF

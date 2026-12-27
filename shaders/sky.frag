@@ -30,6 +30,18 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 tree_zoom_flash;
     vec4 swe_debug_origin_size;
     vec4 ghost_box_meta;     // x: ghost box count, y: visual_style, z: iso_t, w: desert_t
+    vec4 ghost_box_centers[32];
+    vec4 ghost_box_halfs[32];
+    vec4 biome_sky_hor;
+    vec4 biome_sky_zen;
+    vec4 biome_sky_anti;
+    vec4 biome_sun_amb;
+    vec4 biome_light_fog;
+    vec4 biome_fog_col;
+    vec4 biome_cloud_col;
+    vec4 biome_water_shallow;
+    vec4 biome_water_mid;
+    vec4 biome_water_deep;
 } scene;
 
 layout(std430, set = 0, binding = 1) readonly buffer HudOverlay {
@@ -193,8 +205,8 @@ void main() {
         float time = scene.cam_pos_time.w;
 
         float cam_y = scene.cam_pos_time.y;
-        float day_t = smoothstep(-0.10, 0.24, sun_dir.y);
-        float sunset_t = smoothstep(-0.18, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.45, sun_dir.y));
+        float day_t = smoothstep(-0.08, 0.22, sun_dir.y);
+        float sunset_t = smoothstep(-0.14, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
         float golden_t = smoothstep(0.02, 0.14, sun_dir.y) * (1.0 - smoothstep(0.24, 0.44, sun_dir.y));
         float twilight_t = smoothstep(-0.22, -0.02, sun_dir.y) * (1.0 - smoothstep(0.02, 0.24, sun_dir.y));
         float night_t = smoothstep(0.12, -0.14, sun_dir.y);
@@ -216,7 +228,8 @@ void main() {
             warm_scale
         );
         // Biyom atmosfer tonlaması: Volkanik bölgelerde dumanlı kızıl-koyu gökyüzü
-        float volc_t = clamp((fog_lin.r / max(fog_lin.b, 0.05) - 1.28) * 1.4, 0.0, 1.0);
+        float volc_ash = smoothstep(0.58, 0.42, max(fog_lin.g, fog_lin.b));
+        float volc_t = clamp((fog_lin.r / max(fog_lin.b, 0.05) - 1.28) * 1.4, 0.0, 1.0) * volc_ash;
         if (volc_t > 0.01) {
             col = mix(
                 col,
@@ -224,25 +237,29 @@ void main() {
                 volc_t * 0.65
             );
         }
-        // Çöl biyomu: mavi gökyüzünden sıcak altın-kehribar / kayısı-toz gökyüzüne ve Mie güneş halesine geçiş
-        float desert_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0) * day_t * (1.0 - precip_overcast * 0.7);
+        // Veri-odaklı biyom gökyüzü gradyanı (crates/mirugeng_app/src/biomes/*.rs)
+        float desert_w = clamp(scene.biome_sky_hor.w, 0.0, 1.0) * day_t * (1.0 - precip_overcast * 0.7);
         if (desert_w > 0.001) {
             float up_t = clamp(rd.y, 0.0, 1.0);
             float sdot_raw = dot(rd, sun_dir);
             float sun_side = smoothstep(-0.35, 0.85, sdot_raw);
             float anti_sun = smoothstep(0.30, -0.75, sdot_raw);
-            vec3 desert_hor = mix(vec3(0.96, 0.84, 0.72), vec3(1.24, 0.96, 0.64), sun_side);
-            vec3 desert_mid = mix(vec3(0.68, 0.76, 0.86), vec3(1.02, 0.90, 0.74), sun_side);
-            vec3 desert_zen = mix(vec3(0.28, 0.48, 0.78), vec3(0.46, 0.58, 0.74), sun_side) * mix(1.0, 0.88, anti_sun);
+            vec3 hor_sun = scene.biome_sky_hor.rgb;
+            vec3 hor_anti = hor_sun * vec3(0.84, 0.90, 1.08);
+            vec3 desert_hor = mix(hor_anti, hor_sun, sun_side);
+            vec3 zen_sun = scene.biome_sky_zen.rgb;
+            vec3 zen_anti = scene.biome_sky_anti.rgb;
+            vec3 desert_mid = mix(mix(hor_anti, zen_anti, 0.56), mix(hor_sun, zen_sun, 0.48), sun_side);
+            vec3 desert_zen = mix(zen_anti, zen_sun, sun_side) * mix(1.0, 0.92, anti_sun);
             vec3 desert_sky = mix(
-                mix(desert_hor, desert_mid, smoothstep(0.0, 0.16, up_t)),
+                mix(desert_hor, desert_mid, smoothstep(0.0, 0.13, up_t)),
                 desert_zen,
-                smoothstep(0.12, 0.54, up_t)
+                smoothstep(0.10, 0.42, up_t)
             );
             float sdot_d = max(sdot_raw, 0.0);
             float mie_d = pow(sdot_d, 6.0) * 0.24 + pow(sdot_d, 24.0) * 0.52;
-            desert_sky += vec3(1.26, 1.00, 0.64) * mie_d * smoothstep(-0.04, 0.18, rd.y);
-            col = mix(col, desert_sky, desert_w * 0.84);
+            desert_sky += hor_sun * mie_d * smoothstep(-0.04, 0.18, rd.y);
+            col = mix(col, desert_sky, desert_w);
         }
         // Altın saat (16:00–18:00): ufukta yumuşak amber-altın parıltı + üst gökte serin kuzey arduvaz mavisi dengesi.
         if (golden_t > 0.001) {
@@ -252,6 +269,24 @@ void main() {
             col += vec3(0.20, 0.11, 0.032) * gh_hor * (0.28 + 0.72 * gh_sun_fwd) * gh_clear;
             float zenith_t = smoothstep(0.18, 0.72, rd.y);
             col = mix(col, col * vec3(0.92, 0.96, 1.06), zenith_t * 0.32 * gh_clear);
+        }
+
+        // Yüksek irtifa rüzgârlı ince sirüs (cirrus) bulut çizgileri (bulut modu + cirrus ayarına bağlı)
+        if (pc.mode_pad.y > 0.5 && rd.y > 0.025 && day_t > 0.04) {
+            vec2 cir_uv = rd.xz / (rd.y + 0.16);
+            vec2 wind_dir = vec2(0.86, 0.51);
+            vec2 wind_perp = vec2(-wind_dir.y, wind_dir.x);
+            vec2 st = vec2(dot(cir_uv, wind_dir) * 0.55, dot(cir_uv, wind_perp) * 2.35) + vec2(time * 0.0025, 0.0);
+            float warp = fbm_cloud(st * 0.65 + vec2(4.2, -2.7));
+            float streaks = fbm_cloud(st * vec2(1.15, 2.20) + vec2(warp * 1.35, -warp * 0.85));
+            float fine_wisp = fbm_cloud(st * vec2(2.8, 5.2) + vec2(-warp * 0.9, warp * 1.1));
+            float cir_mask = smoothstep(0.50, 0.82, streaks * 0.72 + fine_wisp * 0.28)
+                           * smoothstep(0.025, 0.18, rd.y)
+                           * (1.0 - smoothstep(0.68, 0.98, rd.y))
+                           * (1.0 - precip_overcast * 0.75) * day_t;
+            vec3 cir_col = mix(vec3(0.95, 0.97, 1.02), vec3(1.18, 0.86, 0.58), max(sunset_t, golden_t * 0.55));
+            float cir_sun = 0.78 + 0.35 * pow(max(dot(rd, sun_dir), 0.0), 3.0);
+            col = mix(col, max(col, cir_col * cir_sun * 0.88), cir_mask * 0.28);
         }
 
         // Çok katmanlı yıldız alanı + eğik Samanyolu kuşağı (gece gökyüzü)

@@ -1,4 +1,5 @@
 #version 460
+#include "cloud_common.glsl"
 
 layout(location = 0) in vec3 v_world_pos;
 layout(location = 1) in vec3 v_rel_pos;
@@ -115,10 +116,10 @@ void main() {
             sky_up * 0.45
         );
         if (scene.cloud_params.w > 0.05 && view_dir.y > 0.02) {
-            vec2 cuv = (v_world_pos.xz + view_dir.xz * (180.0 / max(view_dir.y, 0.15))) * 0.0025
-                + vec2(scene.cam_pos_time.w * 0.006, 0.0);
-            float cn = fract(sin(dot(floor(cuv * 4.0), vec2(12.9898, 78.233))) * 43758.5453);
-            float cband = smoothstep(0.45, 0.92, cn) * clamp(scene.cloud_params.w, 0.0, 1.0) * smoothstep(0.02, 0.18, view_dir.y);
+            vec2 cuv = v_world_pos.xz + view_dir.xz * (180.0 / max(view_dir.y, 0.15))
+                     + vec2(22.0, 10.0) * scene.cam_pos_time.w;
+            float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
+            float cband = cloud_macro_cover(cuv, scene.cloud_params.w, overcast) * smoothstep(0.02, 0.18, view_dir.y);
             vec3 cloud_col = mix(vec3(0.08, 0.11, 0.18), mix(vec3(0.85, 0.88, 0.94), vec3(0.96, 0.68, 0.46), sunset_t), day_t);
             fog_sky = mix(fog_sky, cloud_col, cband * 0.28);
         }

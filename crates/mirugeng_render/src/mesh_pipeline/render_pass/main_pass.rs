@@ -405,6 +405,7 @@ impl VoxelMeshPipeline {
                     for ch in &self.chunks {
                         if ch.disabled
                             || ch.index_count == 0
+                            || (self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 195.0)
                             || (skip_seabed && ch.aabb_max[1] < 61.0)
                             || !shadow_lod_allowed(ch.key.0)
                             || is_covered(ch.key)
@@ -471,18 +472,23 @@ impl VoxelMeshPipeline {
                             continue;
                         }
                         if let (Some(vb), Some(ib)) = (dch.solid_vb, dch.solid_ib) {
+                            let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
+                            let dch_dir_mask = if is_phys != 0 {
+                                [true; 6]
+                            } else {
+                                sh_dir_mask
+                            };
                             let (ranges, range_cnt) = coalesce_dir_index_ranges(
                                 ib.offset,
                                 dch.solid_index_count,
                                 dch.dir_index_counts,
-                                sh_dir_mask,
+                                dch_dir_mask,
                             );
                             if range_cnt == 0 {
                                 continue;
                             }
                             let ro = rel_origin(dch.origin);
                             let meta_idx = chunk_metas.len() as u32;
-                            let is_phys = if dch.key.1 <= -900_000 { 1u32 } else { 0u32 };
                             let (rq, pv) = if is_phys != 0 {
                                 self.dynamic_rotations
                                     .get(&dch.key)
@@ -774,6 +780,7 @@ impl VoxelMeshPipeline {
         let flora_meta_base = chunk_metas.len() as u32;
         let mut flora_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::new();
         let mut flora_sp_ranges = [(0u32, 0u32); crate::flora::SPECIES_OBJ_BASE];
+        let mut flora_sort_buf: Vec<(f32, [f32; 3], [f32; 3], u32, u32)> = Vec::new();
         if cam_pos.y <= 1650.0 {
             let rel_cam = (self.flora_anchor - cam_pos).as_vec3();
             for sp in 0..crate::flora::SPECIES_OBJ_BASE {
@@ -793,11 +800,13 @@ impl VoxelMeshPipeline {
                     0
                 };
                 let start = flora_cmds.len() as u32;
+                flora_sort_buf.clear();
                 for cell in &self.flora_static_cells[sp] {
                     if self.debug_cfg.hide_sky_islands && cell.aabb_min[1] >= 210.0 {
                         continue;
                     }
-                    if flora_cmds.len() >= MAX_MDI_DRAWS || chunk_metas.len() >= MAX_MDI_DRAWS * 2
+                    if flora_cmds.len() + flora_sort_buf.len() >= MAX_MDI_DRAWS
+                        || chunk_metas.len() + flora_sort_buf.len() >= MAX_MDI_DRAWS * 2
                     {
                         break;
                     }
@@ -823,15 +832,16 @@ impl VoxelMeshPipeline {
                     let d_near = (d_center - half_r).max(0.0);
                     let d_far = d_center + half_r;
                     if is_tree_sp {
-                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 10/60 m eşikleriyle tam senkron!)
+                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 16/72 m eşikleriyle tam senkron!)
                         let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
                         let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
-                        let below_drop = (-cmax[1] - 70.0).clamp(0.0, 140.0) / 140.0;
-                        let far_tree_max = 780.0 - below_drop * 180.0;
+                        let l0_max = (16.0 * zs0).min(112.0) + 12.0;
+                        let l1_max = (64.0 * zs1).min(224.0) + 16.0;
+                        let far_tree_max = (160.0 * zs1).min(350.0) + 28.0;
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 34.0 * zs0 + 4.0,
-                            1 => d_far >= 28.0 && d_near < 145.0 * zs1 + 8.0,
-                            _ => d_far >= 132.0 && d_near < far_tree_max,
+                            0 => d_near < l0_max,
+                            1 => d_far >= 12.0 && d_near < l1_max,
+                            _ => d_far >= 56.0 && d_near < far_tree_max,
                         };
                         if !keep_lod {
                             continue;
@@ -874,6 +884,10 @@ impl VoxelMeshPipeline {
                     if !aabb_in_frustum(&planes, kmin, kmax) {
                         continue;
                     }
+                    flora_sort_buf.push((d_near, kmin, kmax, cell.instance_count, cell.first_instance));
+                }
+                flora_sort_buf.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+                for &(_d, kmin, kmax, inst_cnt, first_inst) in &flora_sort_buf {
                     chunk_metas.push(GpuChunkMeta {
                         origin_scale: [0.0; 4],
                         flags: [0; 4],
@@ -884,10 +898,10 @@ impl VoxelMeshPipeline {
                     });
                     flora_cmds.push(vk::DrawIndexedIndirectCommand {
                         index_count: rng.index_count,
-                        instance_count: cell.instance_count,
+                        instance_count: inst_cnt,
                         first_index: rng.index_offset,
                         vertex_offset: rng.vertex_offset,
-                        first_instance: cell.first_instance,
+                        first_instance: first_inst,
                     });
                 }
                 let cnt_cmds = flora_cmds.len() as u32 - start;

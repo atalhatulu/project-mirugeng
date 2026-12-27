@@ -138,7 +138,7 @@ impl MirugengApp {
                     self.gi_dirty = true;
                 }
                 6 => {
-                    let order = [0u32, 1, 2, 3];
+                    let order = [0u32, 1, 2];
                     let pos = order.iter().position(|&m| m == self.cloud_mode).unwrap_or(2) as i32;
                     self.cloud_mode = order[(pos + step).rem_euclid(order.len() as i32) as usize];
                 }

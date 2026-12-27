@@ -4,7 +4,7 @@ use bytemuck::{Pod, Zeroable};
 
 /// Maksimum GPU-Instanced bitki/ağaç/çimen örneği (131,072 × 32 B = 4.0 MB).
 /// Tek karede çizilebilecek maksimum flora + doğa objesi + dinamik örnek sayısı (~8.4 MB VRAM).
-pub const MAX_FLORA_INSTANCES: usize = 262_144;
+pub const MAX_FLORA_INSTANCES: usize = 393_216;
 /// Eşzamanlı dinamik nokta ışık (Point Light) kapasitesi (`SceneUBO` içinde kamera-göreli).
 pub const MAX_POINT_LIGHTS: usize = 32;
 
@@ -164,7 +164,7 @@ pub struct MeshSceneUniforms {
     pub point_lights_occ_a: [[f32; 4]; MAX_POINT_LIGHTS],
     /// 6-yönlü duvar/engel mesafeleri (m): `x = -Y`, `y = -Z`, `zw = 0`
     pub point_lights_occ_b: [[f32; 4]; MAX_POINT_LIGHTS],
-    /// `x`: cloud_mode (`0..=3`), `y`: cloud_min_y (m), `z`: cloud_max_y (m), `w`: cloud_coverage (`0.10..0.95`)
+    /// `x`: cloud_mode (`0..=2`), `y`: cloud_min_y (m), `z`: cloud_max_y (m), `w`: cloud_coverage (`0.10..0.95`)
     pub cloud_params: [f32; 4],
     /// `xyz`: 3B GI hacminin dünya-uzayı başlangıç köşesi (m), `w`: hücre boyutu (`GI_CELL_M`, 0 = kapalı)
     pub gi_origin_cell: [f32; 4],
@@ -193,6 +193,27 @@ pub struct MeshSceneUniforms {
     pub ghost_box_centers: [[f32; 4]; 32],
     /// `xyz`: hayalet plan yarı boyutları (m)
     pub ghost_box_halfs: [[f32; 4]; 32],
+    /// Veri-odaklı biyom atmosfer/ışık/bulut/su UBO alanları (`crates/mirugeng_app/src/biomes/`)
+    /// `xyz`: sky_hor_sun, `w`: sky_override
+    pub biome_sky_hor: [f32; 4],
+    /// `xyz`: sky_zen_sun, `w`: cloud_ext_mult
+    pub biome_sky_zen: [f32; 4],
+    /// `xyz`: sky_zen_anti, `w`: cloud_shadow_weight
+    pub biome_sky_anti: [f32; 4],
+    /// `xyz`: sun_tint, `w`: sun_tint_weight
+    pub biome_sun_amb: [f32; 4],
+    /// `x`: sun_int_mult, `y`: ambient_mult, `z`: fog_cap, `w`: vol_fog_mult
+    pub biome_light_fog: [f32; 4],
+    /// `xyz`: fog_far_col, `w`: fog_far_weight
+    pub biome_fog_col: [f32; 4],
+    /// `xyz`: cloud_shadow_col, `w`: water_spec_mult
+    pub biome_cloud_col: [f32; 4],
+    /// `xyz`: water_shallow, `w`: water_override
+    pub biome_water_shallow: [f32; 4],
+    /// `xyz`: water_mid, `w`: water_shallow_far
+    pub biome_water_mid: [f32; 4],
+    /// `xyz`: water_deep, `w`: reserved
+    pub biome_water_deep: [f32; 4],
 }
 
 impl Default for MeshSceneUniforms {

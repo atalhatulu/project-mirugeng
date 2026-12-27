@@ -59,6 +59,18 @@ void main() {
         vec3 sun_cool = mix(vec3(0.08, 0.12, 0.20), mix(vec3(0.92, 0.97, 1.04), vec3(1.04, 0.74, 0.54), sunset_t), day_t);
         vec3 col = v_tint.rgb * sun_cool * shade * (0.82 + 0.28 * v_tint.a);
         out_color = vec4(min(col, vec3(0.85)), a);
+    } else if (v_kind == 4u) {
+        // Volkanik yükselen sıcak köz (HDR turuncu-kızıl parlayan çekirdek)
+        float d = length(v_uv - vec2(0.5)) * 2.0;
+        float core = clamp(1.0 - d * d, 0.0, 1.0);
+        vec3 col = v_tint.rgb * (1.8 + 1.2 * v_tint.a) * core;
+        out_color = vec4(col, v_alpha * core);
+    } else if (v_kind == 5u) {
+        // Bataklık ateşböceği (akşam/gölgede daha parlak sarı-yeşil parıltı)
+        float d = length(v_uv - vec2(0.5)) * 2.0;
+        float core = clamp(1.0 - d * d, 0.0, 1.0);
+        vec3 col = v_tint.rgb * mix(2.2, 0.85, day_t) * core;
+        out_color = vec4(col, v_alpha * core);
     } else {
         // Rüzgarla savrulan keskin mikro-voksel dal / ladin iğne parçası (dikdörtgen 3B blok)
         float shade = mix(0.70, 1.12, (1.0 - v_uv.x) * 0.40 + v_uv.y * 0.60);

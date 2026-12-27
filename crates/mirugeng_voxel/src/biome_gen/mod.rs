@@ -78,14 +78,14 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
         BiomeId::Badlands
     } else if moisture < 0.46 && temp > 0.66 {
         BiomeId::Desert
-    } else if moisture >= 0.42 && moisture < 0.58 && temp > 0.54 {
-        BiomeId::Mediterranean
     } else if moisture > 0.64 && temp > 0.62 {
         BiomeId::Jungle
     } else if moisture > 0.70 {
         BiomeId::Swamp
-    } else {
+    } else if moisture > 0.56 && temp < 0.54 {
         BiomeId::TemperateForest
+    } else {
+        BiomeId::Mediterranean
     }
 }
 

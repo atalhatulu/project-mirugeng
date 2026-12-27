@@ -290,7 +290,7 @@ impl VoxelMeshPipeline {
                         }
                     } else if is_tree {
                         let lod_i = (sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT;
-                        if lod_i == 2 { 780.0 } else { 360.0 }
+                        if lod_i == 2 { 560.0 } else { 260.0 }
                     } else {
                         BASE_FADE[sp]
                     };
@@ -600,10 +600,7 @@ impl VoxelMeshPipeline {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.cloud_pipeline,
                 );
-                let overcast = self.last_weather_params[0]
-                    .max(self.last_weather_params[1] * 0.85)
-                    .clamp(0.0, 1.0);
-                let cov = (self.debug_cfg.cloud_coverage + overcast * 0.16).clamp(0.05, 0.96);
+                let cov = self.debug_cfg.cloud_coverage.clamp(0.05, 0.96);
                 let cloud_push = MeshPushConstants {
                     origin_scale: [
                         cloud_mode as f32,
@@ -1036,6 +1033,8 @@ impl VoxelMeshPipeline {
                             0.0
                         }),
                 ],
+                self.last_grade_shadow,
+                self.last_grade_highlight,
             );
 
             if self.timestamp_pool != vk::QueryPool::null() {

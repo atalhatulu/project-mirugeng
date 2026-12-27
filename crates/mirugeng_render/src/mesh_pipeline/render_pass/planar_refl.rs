@@ -209,10 +209,7 @@ impl VoxelMeshPipeline {
                     vk::PipelineBindPoint::GRAPHICS,
                     self.cloud_pipeline,
                 );
-                let overcast = self.last_weather_params[0]
-                    .max(self.last_weather_params[1] * 0.85)
-                    .clamp(0.0, 1.0);
-                let cov = (self.debug_cfg.cloud_coverage + overcast * 0.16).clamp(0.05, 0.96);
+                let cov = self.debug_cfg.cloud_coverage.clamp(0.05, 0.96);
                 let cloud_push = crate::mesh_pipeline::MeshPushConstants {
                     origin_scale: [
                         cloud_mode as f32,

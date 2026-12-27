@@ -40,19 +40,11 @@ void main() {
         return;
     }
     vec3 base_rel = pc.anchor_fade.xyz + inst_pos_scale.xyz;
-    float dist = length(base_rel);
+    float dist = length(base_rel.xz);
     float max_d = (pc.anchor_fade.w > 1.0) ? pc.anchor_fade.w : 160.0;
     if (dist >= max_d) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
-    }
-    if (pc.cascade_pad.y == 0u) {
-        float fade_start = min(50.0, max_d * 0.75);
-        float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
-        if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
-        }
     }
 
     float yaw = inst_rot_color.x;
@@ -87,6 +79,36 @@ void main() {
         return;
     }
 
-    uint ci = pc.cascade_pad.x;
+    if (pc.cascade_pad.y == 1u) {
+        float foliage = step(0.5, in_color_tint.a) * step(in_color_tint.a, 1.5);
+        float w_coef = foliage * smoothstep(0.6, 3.2, length(local.xz)) * smoothstep(1.0, 6.0, local.y) * 0.18;
+        if (w_coef > 0.001) {
+            vec3 world_base = scene.cam_pos_time.xyz + base_rel;
+            float time = scene.cam_pos_time.w;
+            vec2 wv = scene.wind_params.xy;
+            float wl = length(wv);
+            vec2 wdir = (wl > 0.05) ? (wv / wl) : normalize(vec2(1.0, 0.35));
+            vec2 wp = world_base.xz;
+            vec2 h_rnd = fract(sin(vec2(dot(wp, vec2(127.1, 311.7)), dot(wp, vec2(269.5, 183.3)))) * 43758.5453);
+            float p_ang = (h_rnd.x - 0.5) * 1.32;
+            float pca = cos(p_ang);
+            float psa = sin(p_ang);
+            vec2 pdir = vec2(wdir.x * pca - wdir.y * psa, wdir.x * psa + wdir.y * pca);
+            vec2 pperp = vec2(-pdir.y, pdir.x);
+            float along = dot(wp, wdir);
+            float p_freq = 0.82 + h_rnd.y * 0.42;
+            float p_phase = h_rnd.x * 6.28318;
+            float ph = along * 0.14 - time * (1.35 * p_freq) + p_phase;
+            float gust = pow(0.5 + 0.5 * sin(ph), 1.8) * (0.55 + 0.45 * sin(along * 0.035 - time * 0.55 + p_phase * 0.5));
+            float flutter = sin(time * (2.6 * p_freq) + p_phase * 1.7) * 0.18;
+            float strength = 0.55 + min(wl, 6.0) * 0.12;
+            float amp = w_coef * strength * (0.015 + 0.105 * clamp(gust, 0.0, 1.0) + 0.025 * flutter);
+            rot_p.xz += pdir * amp;
+            rot_p.y -= abs(amp) * 0.22;
+            rot_p.xz += pperp * amp * 0.22 * flutter;
+        }
+    }
+
+    uint ci = min(pc.cascade_pad.x, 1u);
     gl_Position = scene.light_vp[ci] * vec4(base_rel + rot_p, 1.0);
 }

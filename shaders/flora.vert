@@ -157,9 +157,8 @@ void main() {
     }
     if (is_placed_obj) {
         // Oyuncunun yerleştirdiği atomik nesneler asla seyreltilmez
-    } else if (is_atomic_tree) {
-        // 3-kademeli GPU ağaç LOD seçimi (`1: 0..10 m = 6.25 cm`, `2: 10..60 m = 18.75 cm`, `3: 60..max_d = 62.5 cm`)
-        uint t_lod = pc.cascade_pad.z;
+    } else if (is_atomic_tree || is_billboard) {
+        // 3-kademeli GPU ağaç LOD seçimi + zoom-uyumlu 160 m billboard geçişi
         vec4 p_zc = scene.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
         vec3 z_cam_fwd = normalize(p_zc.xyz / p_zc.w);
         float z_scale_l1 = max(scene.tree_zoom_flash.x, 1.0);
@@ -169,39 +168,37 @@ void main() {
         float cone_t = smoothstep(0.76, 0.88, view_dot);
         float eff_zoom_l0 = mix(1.0, z_scale_l0, cone_t);
         float eff_zoom_l1 = mix(1.0, z_scale_l1, cone_t);
-        float l0_lim = 32.0 * eff_zoom_l0;
-        float l1_lim = 140.0 * eff_zoom_l1;
-        if (t_lod == 1u && dist >= l0_lim) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
-        }
-        if (t_lod == 2u && (dist < l0_lim || dist >= l1_lim)) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
-        }
-        if (t_lod == 3u && dist < l1_lim) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
-        }
-        // 0..380 m tam orman yoğunluğu, 380..max_d kademeli deterministik seyreltme
-        if (dist > 380.0) {
-            float tf = mix(1.0, 0.35, smoothstep(380.0, max_d * 0.86, dist))
-                * (1.0 - smoothstep(max_d * 0.86, max_d, dist));
-            if (hash_inst(uint(gl_InstanceIndex)) > tf) {
+        float l0_lim = min(16.0 * eff_zoom_l0, 112.0);
+        float l1_lim = min(64.0 * eff_zoom_l1, 224.0);
+        float bb_lim = min(160.0 * eff_zoom_l1, 350.0);
+        if (is_atomic_tree) {
+            uint t_lod = pc.cascade_pad.z;
+            if (dist >= bb_lim) {
                 gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                 return;
             }
-        }
-    } else if (is_billboard) {
-        if (dist < 540.0) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
-        }
-        float near_fade = smoothstep(540.0, 660.0, dist);
-        float far_fade = 1.0 - smoothstep(max_d * 0.85, max_d, dist);
-        if (hash_inst(uint(gl_InstanceIndex)) > near_fade * far_fade) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
+            if (t_lod == 1u && dist >= l0_lim) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+            if (t_lod == 2u && (dist < l0_lim || dist >= l1_lim)) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+            if (t_lod == 3u && dist < l1_lim) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+        } else {
+            if (dist < bb_lim) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+            float far_fade = 1.0 - smoothstep(max_d * 0.85, max_d, dist);
+            if (hash_inst(uint(gl_InstanceIndex)) > far_fade) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
         }
     } else {
         float fade_start = is_solid_prop ? (max_d * 0.72) : (is_bird ? 160.0 : max_d * 0.58);
@@ -227,7 +224,15 @@ void main() {
 
     float glide_ang = time * (0.32 + 0.16 * inst_rnd) + inst_rnd * 6.28318;
     float swim_ang = time * (0.65 + 0.35 * inst_rnd) + inst_rnd * 6.28318;
-    float yaw = is_bird ? glide_ang : (is_fish ? swim_ang : inst_rot_color.x);
+    float bb_var = 0.0;
+    float raw_yaw = inst_rot_color.x;
+    if (is_billboard) {
+        bb_var = floor(raw_yaw / 100.0 + 0.001);
+        vec2 to_cam = -base_rel.xz;
+        float tc_len = length(to_cam);
+        raw_yaw = (tc_len > 0.001) ? atan(-to_cam.x, to_cam.y) : 0.0;
+    }
+    float yaw = is_bird ? glide_ang : (is_fish ? swim_ang : raw_yaw);
     float cy = cos(yaw);
     float sy = sin(yaw);
 
@@ -352,7 +357,7 @@ void main() {
         if (is_atomic_tree) {
             // Gövde (tint maskesi 0) rijit; yalnızca yaprak/iğne uçları, gövde eksenine uzaklık ve yükseklikle ağırlıklı
             float foliage = step(0.5, in_color_tint.a) * step(in_color_tint.a, 1.5);
-            w_coef = foliage * smoothstep(0.6, 3.2, length(local.xz)) * smoothstep(1.0, 6.0, local.y) * 0.55;
+            w_coef = foliage * smoothstep(0.6, 3.2, length(local.xz)) * smoothstep(1.0, 6.0, local.y) * 0.18;
         } else {
             w_coef = in_pos_wind.w;
         }
@@ -540,21 +545,21 @@ void main() {
                         chosen = vec3(0.56, 0.64, 0.20) * (0.62 + lum_v * 0.88);
                     }
                 } else if (is_plains) {
-                    // Çayır: canlı zümrüt + belirgin sonbahar altın/turuncu/kızıl vurguları
-                    if (t_h1 > 0.86) {
+                    // Çayır: canlı zümrüt + çok ölçülü (%8) sonbahar vurgusu
+                    if (t_h1 > 0.97) {
                         chosen = vec3(0.90, 0.20, 0.10) * (0.62 + lum_v * 0.95);
-                    } else if (t_h1 > 0.66) {
+                    } else if (t_h1 > 0.94) {
                         chosen = mix(vec3(0.94, 0.44, 0.08), vec3(0.98, 0.60, 0.12), t_h2) * (0.60 + lum_v * 0.95);
-                    } else if (t_h1 > 0.44) {
+                    } else if (t_h1 > 0.92) {
                         chosen = vec3(0.96, 0.78, 0.16) * (0.60 + lum_v * 0.92);
                     }
                 } else {
-                    // Ilıman orman / cengel: dengeli zümrüt, kehribar, turuncu ve kızıl
-                    if (t_h1 > 0.88) {
+                    // Ilıman orman: ağırlıklı zümrüt, çok ölçülü (%8) sonbahar vurgusu
+                    if (t_h1 > 0.97) {
                         chosen = vec3(0.88, 0.20, 0.09) * (0.62 + lum_v * 0.95);
-                    } else if (t_h1 > 0.70) {
+                    } else if (t_h1 > 0.94) {
                         chosen = mix(vec3(0.92, 0.42, 0.08), vec3(0.96, 0.58, 0.12), t_h2) * (0.60 + lum_v * 0.95);
-                    } else if (t_h1 > 0.52) {
+                    } else if (t_h1 > 0.92) {
                         chosen = vec3(0.95, 0.76, 0.16) * (0.60 + lum_v * 0.92);
                     }
                 }
@@ -581,7 +586,8 @@ void main() {
         ? vec4((in_pos_wind.xyz + 0.07) / 0.14 * 4.0, 0.0)
         : vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
     v_local_norm = in_norm_ao.xyz;
-    v_local_axis_x = local_axis_x;
+    float bb_frost = is_billboard ? clamp((inst_rot_color.w - 1.15) * 2.2, 0.0, 0.88) : 0.0;
+    v_local_axis_x = is_billboard ? vec3(bb_var, bb_frost, 0.0) : local_axis_x;
     v_local_axis_z = local_axis_z;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : ((is_creature || is_item_drop) ? 0.96 : in_norm_ao.w));
     v_translucency = (is_placed_obj || is_solid_prop || is_item_drop) ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));

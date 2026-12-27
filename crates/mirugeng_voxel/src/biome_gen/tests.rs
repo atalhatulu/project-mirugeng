@@ -29,7 +29,8 @@ fn test_classify_biome_default_island_mode() {
     set_active_world_gen_config(WorldGenConfig::default());
     assert_eq!(classify_biome(0.97, 0.50, 0.50), BiomeId::Tundra);
     assert_eq!(classify_biome(0.10, 0.78, 0.12), BiomeId::Volcanic);
-    assert_eq!(classify_biome(0.40, 0.50, 0.55), BiomeId::TemperateForest);
+    assert_eq!(classify_biome(0.40, 0.50, 0.55), BiomeId::Mediterranean);
+    assert_eq!(classify_biome(0.40, 0.50, 0.62), BiomeId::TemperateForest);
     set_active_world_gen_config(prev);
 }
 

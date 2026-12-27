@@ -1,4 +1,5 @@
 // Ortak voksel/su UBO, girdi/çıktı, gürültü, GGX, CSM ve bulut gölgesi yardımcıları
+#include "cloud_common.glsl"
 
 layout(location = 0) in vec3 v_rel_pos;
 layout(location = 1) in vec3 v_normal;
@@ -42,6 +43,18 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 tree_zoom_flash;      // x: l1_scale, y: tree_zoom_flash, z: flora_stream_flash, w: l0_scale
     vec4 swe_debug_origin_size; // xy: SWE grid origin XZ, z: grid size (m), w: grid dim (96.0 = active, 0.0 = off)
     vec4 ghost_box_meta;        // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), z: iso_t, w: desert_t
+    vec4 ghost_box_centers[32];
+    vec4 ghost_box_halfs[32];
+    vec4 biome_sky_hor;         // xyz: sky_hor_sun, w: sky_override
+    vec4 biome_sky_zen;         // xyz: sky_zen_sun, w: cloud_ext_mult
+    vec4 biome_sky_anti;        // xyz: sky_zen_anti, w: cloud_shadow_weight
+    vec4 biome_sun_amb;         // xyz: sun_tint, w: sun_tint_weight
+    vec4 biome_light_fog;       // x: sun_int_mult, y: ambient_mult, z: fog_cap, w: vol_fog_mult
+    vec4 biome_fog_col;         // xyz: fog_far_col, w: fog_far_weight
+    vec4 biome_cloud_col;       // xyz: cloud_shadow_col, w: water_spec_mult
+    vec4 biome_water_shallow;   // xyz: water_shallow, w: water_override
+    vec4 biome_water_mid;       // xyz: water_mid, w: water_shallow_far
+    vec4 biome_water_deep;      // xyz: water_deep, w: reserved
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -199,19 +212,8 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float t_up = max(cloud_mid_y - world_pos.y, 0.0) / max(light_dir.y, 0.14);
     const vec2 wind_vel = vec2(22.0, 10.0);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + wind_vel * time;
-    vec2 w = vec2(
-        noise2(hit_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
-        noise2(hit_xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
-    ) * 145.0;
-    vec2 p = hit_xz + w;
-    float n0 = noise2(p * 0.00195);
-    float n1 = noise2(p * 0.00440 + vec2(17.3, -9.1));
-    float n2 = noise2(p * 0.00960 + vec2(-5.4, 23.7));
-    float macro = n0 * 0.54 + n1 * 0.30 + n2 * 0.16;
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float eff_cov = clamp(scene.cloud_params.w + overcast * 0.16, 0.05, 0.96);
-    float th = (1.0 - eff_cov * 0.82) - overcast * 0.12;
-    float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
+    float cover = cloud_macro_cover(hit_xz, scene.cloud_params.w, overcast) * height_fade;
     // Parçalı bulut gölgesi (dağ yamaçları ve ormanda güneş ışığını yumuşak kenarla kısar)
     return mix(1.0, 0.44, cover);
 }
@@ -309,24 +311,24 @@ float ggx_spec(vec3 N, vec3 V, vec3 L, float rough, float F0) {
     return (D * G * F) / max(4.0 * ndv * ndl, 0.001);
 }
 
-// 5-ornekli piksel-basi dondurulmus donanim PCF (su icin 1-tap hizli yol; egim ve LOD duyarli sikilastirilmis bias)
+// 8-ornekli piksel-basi dondurulmus donanim PCF (su icin 1-tap hizli yol; egim ve LOD duyarli sikilastirilmis bias)
 #include "common_atmo.glsl"
 
 float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, float ndotl, bool fast_water) {
     float sun_slope = clamp(1.0 - max(dot(normal, light_dir), 0.0), 0.0, 1.0);
-    float cascade_span = (ci == 0) ? max(scene.shadow_params.x * 2.0, 64.0) : max(scene.shadow_params.y * 2.0, 256.0);
+    float cascade_span = (ci == 0) ? 84.0 : 640.0;
     float texel_world = cascade_span * scene.shadow_params.w;
     float vox_bias = min(v_voxel_m * 0.36, (ci == 0) ? 0.14 : 0.42);
     float ug_tight = mix(1.0, 0.58, smoothstep(2.0, 10.0, scene.planet_seed_params.w));
-    // Eğime duyarlı (slope^2) akıllı bias: düz zeminde ağaç gölgesi zeminden kopmaz,
-    // dik/eğik kayalıklardaki beyaz nokta gölge aknesi %100 temizlenir.
-    float n_bias = max(texel_world * (0.95 + 1.25 * sun_slope), vox_bias) * ug_tight;
-    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * 0.25);
+    // Eğime duyarlı akıllı bias: C0 orijinal hassas ayarda, C1 düz zeminde sıkı, dik basamaklarda tam akne korumalı.
+    float texel_mult = (ci == 0) ? (0.95 + 1.25 * sun_slope) : (0.78 + 1.45 * sun_slope);
+    float n_bias = max(texel_world * texel_mult, vox_bias) * ug_tight;
+    vec3 p_bias = world_pos + normal * n_bias + light_dir * (n_bias * ((ci == 0) ? 0.25 : 0.18));
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
     float slope2 = sun_slope * sun_slope;
-    float d_bias = ((ci == 0) ? 0.00032 : 0.00046) * (0.65 + 2.85 * slope2) + min(v_voxel_m, 2.0) * 0.00018;
+    float d_bias = ((ci == 0) ? 0.00014 : 0.00020) * (0.65 + 2.20 * slope2) + min(v_voxel_m, 2.0) * 0.00008;
     float depth = proj.z - d_bias;
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || depth <= 0.0 || depth >= 1.0) {
         return 1.0;
@@ -341,7 +343,7 @@ float sample_cascade_pcf(int ci, vec3 world_pos, vec3 normal, vec3 light_dir, fl
     float cs = cos(ang);
     float sn = sin(ang);
     mat2 rot = mat2(cs, -sn, sn, cs);
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.20 : 1.35);
+    float texel = scene.shadow_params.w * ((ci == 0) ? 0.85 : 1.45);
     const vec2 P8[8] = vec2[8](
         vec2(-0.70, -0.22), vec2(-0.18, -0.78),
         vec2( 0.56, -0.52), vec2( 0.80,  0.14),
@@ -367,23 +369,23 @@ float compute_csm_shadow(vec3 world_pos, vec3 normal, vec3 light_dir, float ndot
     float horizon_fade = smoothstep(0.06, 0.14, light_dir.y);
     float s;
     if (is_water) {
-        if (dist < c0_end * 0.80) {
+        if (dist < c0_end * 0.74) {
             s = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, true);
         } else if (dist < c0_end) {
             float s0 = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, true);
             float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, true);
-            s = mix(s0, s1, smoothstep(c0_end * 0.80, c0_end, dist));
+            s = mix(s0, s1, smoothstep(c0_end * 0.74, c0_end, dist));
         } else {
             s = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, true);
             float far_fade = smoothstep(c1_end * 0.82, c1_end, dist);
             s = mix(s, 1.0, far_fade);
         }
-    } else if (dist < c0_end * 0.84) {
+    } else if (dist < c0_end * 0.74) {
         s = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, false);
     } else if (dist < c0_end) {
         float s0 = sample_cascade_pcf(0, world_pos, normal, light_dir, ndotl, false);
         float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, false);
-        float t = smoothstep(c0_end * 0.84, c0_end, dist);
+        float t = smoothstep(c0_end * 0.74, c0_end, dist);
         s = mix(s0, s1, t);
     } else {
         float s1 = sample_cascade_pcf(1, world_pos, normal, light_dir, ndotl, false);

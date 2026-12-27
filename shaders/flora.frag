@@ -1,4 +1,6 @@
 #version 460
+#include "fog_common.glsl"
+#include "cloud_common.glsl"
 #ifdef FLORA_OPAQUE_MAIN
 layout(early_fragment_tests) in;
 #endif
@@ -44,10 +46,23 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 tree_zoom_flash;      // x: tree_zoom_scale, y: tree_zoom_flash, z: flora_stream_flash, w: reserved
     vec4 swe_debug_origin_size;
     vec4 ghost_box_meta;       // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), zw: reserved
+    vec4 ghost_box_centers[32];
+    vec4 ghost_box_halfs[32];
+    vec4 biome_sky_hor;
+    vec4 biome_sky_zen;
+    vec4 biome_sky_anti;
+    vec4 biome_sun_amb;
+    vec4 biome_light_fog;
+    vec4 biome_fog_col;
+    vec4 biome_cloud_col;
+    vec4 biome_water_shallow;
+    vec4 biome_water_mid;
+    vec4 biome_water_deep;
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
 layout(set = 0, binding = 12) uniform samplerCube env_cube_tex;
+layout(set = 0, binding = 17) uniform sampler2DArray tree_sprites_tex;
 
 layout(location = 0) out vec4 out_color;
 
@@ -126,47 +141,34 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
     float t_up = max(cloud_mid_y - world_pos.y, 0.0) / max(light_dir.y, 0.14);
     const vec2 wind_vel = vec2(22.0, 10.0);
     vec2 hit_xz = world_pos.xz + light_dir.xz * t_up + wind_vel * time;
-    vec2 w = vec2(
-        noise2(hit_xz * 0.00145 + vec2(5.2, -3.7)) - 0.5,
-        noise2(hit_xz * 0.00145 + vec2(-8.1, 6.4)) - 0.5
-    ) * 145.0;
-    vec2 p = hit_xz + w;
-    float macro = noise2(p * 0.00195) * 0.54
-                + noise2(p * 0.00440 + vec2(17.3, -9.1)) * 0.30
-                + noise2(p * 0.00960 + vec2(-5.4, 23.7)) * 0.16;
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float eff_cov = clamp(scene.cloud_params.w + overcast * 0.16, 0.05, 0.96);
-    float th = (1.0 - eff_cov * 0.82) - overcast * 0.12;
-    float cover = smoothstep(th - 0.04, th + 0.20, macro) * height_fade;
+    float cover = cloud_macro_cover(hit_xz, scene.cloud_params.w, overcast) * height_fade;
     return mix(1.0, 0.44, cover);
 }
 
 float sample_csm_flora_ci(int ci, vec3 rel_pos, vec3 normal, vec3 light_dir) {
-    float n_bias = (ci == 0) ? 0.10 : 0.24;
+    float ndl = max(dot(normal, light_dir), 0.0);
+    float slope = sqrt(max(1.0 - ndl * ndl, 0.0));
+    float n_bias = ((ci == 0) ? 0.045 : 0.20) + slope * ((ci == 0) ? 0.035 : 0.12);
     vec3 p_bias = rel_pos + normal * n_bias + light_dir * (n_bias * 0.20);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    float d = proj.z - ((ci == 0) ? 0.00014 : 0.00018);
+    float d = proj.z - (((ci == 0) ? 0.00014 : 0.00018) + slope * 0.00018);
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || d <= 0.0 || d >= 1.0) {
         return 1.0;
     }
-    float texel = scene.shadow_params.w * ((ci == 0) ? 1.38 : 1.25);
-    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    float cs = cos(ang);
-    float sn = sin(ang);
-    mat2 rot = mat2(cs, -sn, sn, cs);
-    const vec2 ROT_OFF[4] = vec2[4](
-        vec2(-0.65, -0.30),
-        vec2( 0.65,  0.30),
-        vec2(-0.30,  0.65),
-        vec2( 0.30, -0.65)
-    );
-    float s = 0.0;
-    for (int k = 0; k < 4; ++k) {
-        s += texture(shadow_map, vec4(uv + (rot * ROT_OFF[k]) * texel, float(ci), d));
+    if (ci == 1) {
+        return texture(shadow_map, vec4(uv, 1.0, d));
     }
-    return s * 0.25;
+    float texel = scene.shadow_params.w * 0.55;
+    float s = 0.0;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            s += texture(shadow_map, vec4(uv + vec2(float(ox), float(oy)) * texel, float(ci), d));
+        }
+    }
+    return s * (1.0 / 9.0);
 }
 
 float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
@@ -177,12 +179,12 @@ float sample_csm_flora(vec3 rel_pos, vec3 normal, vec3 light_dir, float dist) {
     float c1 = scene.shadow_params.y;
     float horizon_fade = smoothstep(0.06, 0.14, light_dir.y);
     float s;
-    if (dist < c0 * 0.84) {
+    if (dist < c0 * 0.74) {
         s = sample_csm_flora_ci(0, rel_pos, normal, light_dir);
     } else if (dist < c0) {
         float s0 = sample_csm_flora_ci(0, rel_pos, normal, light_dir);
         float s1 = sample_csm_flora_ci(1, rel_pos, normal, light_dir);
-        s = mix(s0, s1, smoothstep(c0 * 0.84, c0, dist));
+        s = mix(s0, s1, smoothstep(c0 * 0.74, c0, dist));
     } else {
         float s1 = sample_csm_flora_ci(1, rel_pos, normal, light_dir);
         s = mix(s1, 1.0, smoothstep(c1 * 0.82, c1, dist));
@@ -211,38 +213,17 @@ void main() {
     float trunk_bevel = 0.0;
     if (v_uv_kind.z >= 9.5) {
         vec2 uv = v_uv_kind.xy;
-        float cx = abs(uv.x - 0.5);
-        float edge_n = (noise2(uv * 14.0 + v_world_pos.xz * 0.17) - 0.5) * 0.09;
-        float trunk = step(cx, 0.062) * step(uv.y, 0.34);
-        float canopy = 0.0;
-        if (v_uv_kind.z > 10.5) {
-            // İğne yapraklı çam / ladin katmanlı üçgen silüet
-            float y0 = clamp((uv.y - 0.18) / 0.80, 0.0, 1.0);
-            float tier = fract(y0 * 3.0);
-            float w = (1.0 - y0 * 0.72) * (0.28 + 0.20 * (1.0 - tier)) + edge_n;
-            canopy = step(0.18, uv.y) * step(uv.y, 0.98) * step(cx, max(w, 0.0));
-        } else {
-            // Geniş yapraklı meşe / huş organik taç silüeti
-            float d0 = length(vec2((uv.x - 0.5) * 1.15, (uv.y - 0.62) * 1.25));
-            float d1 = length(vec2((uv.x - 0.30) * 1.45, (uv.y - 0.52) * 1.55));
-            float d2 = length(vec2((uv.x - 0.70) * 1.45, (uv.y - 0.52) * 1.55));
-            float d3 = length(vec2((uv.x - 0.50) * 1.30, (uv.y - 0.78) * 1.55));
-            canopy = step(min(min(d0, d1), min(d2, d3)), 0.38 + edge_n);
-        }
-#ifndef FLORA_OPAQUE_MAIN
-        if (trunk < 0.5 && canopy < 0.5) {
+        float bb_layer = clamp(v_local_axis_x.x, 0.0, 14.0);
+        float bb_frost = clamp(v_local_axis_x.y, 0.0, 0.88);
+        vec4 sp = texture(tree_sprites_tex, vec3(uv.x, 1.0 - uv.y, bb_layer));
+        if (sp.a < 0.25) {
             discard;
         }
-#endif
-        if (trunk > 0.5 && canopy < 0.5) {
-            float bark_ao = mix(0.72, 1.0, clamp(uv.y / 0.34, 0.0, 1.0));
-            base_col = vec3(0.20, 0.13, 0.08) * bark_ao;
-        } else {
-            float v_ao = mix(0.56, 1.12, smoothstep(0.18, 0.94, uv.y));
-            float h_shade = mix(0.76, 1.14, clamp(uv.x, 0.0, 1.0));
-            float clump = 0.84 + 0.32 * noise2(uv * 11.0 + v_world_pos.xz * 0.23);
-            base_col *= v_ao * h_shade * clump;
-        }
+        // Preserve dark brown bark; apply biome tint + snow frost only on foliage pixels
+        float is_bark = smoothstep(0.06, 0.0, sp.g - sp.r);
+        vec3 tinted = mix(sp.rgb * base_col, sp.rgb, is_bark);
+        tinted = mix(tinted, vec3(0.84, 0.90, 0.96), bb_frost * (1.0 - is_bark));
+        base_col = clamp(tinted, 0.01, 1.0);
     }
     if (is_item_drop_f) {
         // Yere düşen vitrin eşyası: 4x4 mikro-voksel blok dokusu + dış çerçeve + 3B pah
@@ -365,9 +346,13 @@ void main() {
     }
     // Çimen ve eğrelti aydınlatma normalini zemin normaline (0,1,0) doğru yumuşat:
     // böylece yer örtüsü zeminin ışığı ve gölgesiyle tek parça gibi kaynaşır (yapıştırılmış kutu gibi durmaz!).
-    vec3 n_lit = (is_ground_foliage || is_ground_stem)
-        ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft)))
-        : (is_petal_surface ? normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.38)) : n);
+    vec3 n_lit = (v_uv_kind.z >= 9.5)
+        ? normalize(vec3(0.0, 0.55 + clamp(v_uv_kind.y, 0.0, 1.0) * 0.45, 0.0)
+            + normalize(vec3(n.z, 0.0, -n.x)) * ((v_uv_kind.x - 0.5) * 1.25)
+            + n * 0.25)
+        : ((is_ground_foliage || is_ground_stem)
+            ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft)))
+            : (is_petal_surface ? normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.38)) : n));
     if (is_foliage_surface && fol_soft > 0.001) {
         // Sert dik yaprak yüzü normallerini aşırıya kaçmadan taç normaline doğru yumuşat.
         n_lit = normalize(mix(n_lit, normalize(vec3(n_lit.x * 0.45, n_lit.y + 0.55, n_lit.z * 0.45)), 0.22 * fol_soft));
@@ -410,7 +395,7 @@ void main() {
     sun_col = mix(sun_col, vec3(1.12, 1.04, 0.92), style_t * (0.55 + 0.20 * golden_t));
     vec3 moon_col = vec3(0.36, 0.56, 0.94);
     float active_int = is_day
-        ? scene.sun_dir_intensity.w * mix(1.72, 1.84, style_t) * smoothstep(0.0, 0.14, sun_dir.y)
+        ? scene.sun_dir_intensity.w * mix(1.48, 1.60, style_t) * smoothstep(0.0, 0.14, sun_dir.y)
         : 0.28 * smoothstep(0.0, 0.18, -sun_dir.y);
     vec3 direct_col = (is_day ? sun_col : moon_col) * active_int;
 
@@ -429,7 +414,8 @@ void main() {
     vec3 overcast_ground_f = mix(vec3(0.022, 0.030, 0.048), vec3(0.20, 0.23, 0.26), day_t);
     sky_amb = mix(sky_amb, overcast_sky_f, overcast_f * 0.48);
     ground_amb = mix(ground_amb, overcast_ground_f, overcast_f * 0.48);
-    vec3 hemi_amb = mix(ground_amb, sky_amb, n_lit.y * 0.5 + 0.5) * mix(0.62, mix(0.12, 0.46, overcast_f), day_t);
+    float b_amb_f = (scene.biome_light_fog.y > 0.01) ? scene.biome_light_fog.y : 1.0;
+    vec3 hemi_amb = mix(ground_amb, sky_amb, n_lit.y * 0.5 + 0.5) * mix(0.62, mix(0.24, 0.46, overcast_f), day_t) * mix(1.0, b_amb_f, day_t);
     float bounce_f = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
     vec3 cool_bounce_f = is_day ? mix(sun_col, vec3(0.76, 0.88, 1.04), 0.45) : moon_col;
     hemi_amb += cool_bounce_f * bounce_f * (is_day ? mix(0.045, 0.03, overcast_f) : 0.04);
@@ -442,6 +428,11 @@ void main() {
         float vert_bounce_t = mix(0.26, 0.66, overcast_f) * mix(0.52, 1.0, sky_vis_t) * 0.68;
         hemi_amb += vert_sky_t * steep_trunk * vert_bounce_t;
         hemi_amb += vec3(0.065, 0.072, 0.048) * day_t * (1.0 - overcast_f * 0.35);
+    }
+    if (is_atomic_tree_leaf || is_ground_foliage) {
+        float up_fill = clamp(n_lit.y * 0.5 + 0.5, 0.18, 1.0);
+        vec3 leaf_sky_fill = mix(vec3(0.024, 0.042, 0.078), vec3(0.16, 0.26, 0.34), day_t) * up_fill;
+        hemi_amb += leaf_sky_fill * (is_atomic_tree_leaf ? 0.52 : 0.28) * (1.0 - overcast_f * 0.35);
     }
     if (fol_soft_mask > 0.001) {
         // Ground bounce / yükseltilmiş ortam tabanı: gölgedeki çimen dipleri sert kahveye düşmesin.
@@ -520,18 +511,21 @@ void main() {
     if (is_ground_foliage && v_world_pos.y >= 63.8 && !in_underwater_flora) {
         vec2 gp = v_world_pos.xz;
         float macro_g = noise2(gp * 0.048) * 0.62 + noise2(gp * 0.16) * 0.38;
-        vec3 terrain_grass = vec3(54.0 / 255.0, 70.0 / 255.0, 52.0 / 255.0);
+        float desert_w_f = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
+        vec3 terrain_grass = mix(vec3(54.0 / 255.0, 70.0 / 255.0, 52.0 / 255.0), vec3(0.56, 0.47, 0.31), desert_w_f);
         vec3 meadow_deep = terrain_grass * vec3(0.72, 0.80, 0.72);
         vec3 meadow_sun = terrain_grass * vec3(1.06, 1.10, 0.90);
         vec3 terrain_col = mix(meadow_deep, terrain_grass, smoothstep(0.24, 0.70, macro_g));
         terrain_col = mix(terrain_col, meadow_sun, smoothstep(0.58, 0.90, macro_g) * 0.44);
 
         float root_h = clamp(v_uv_kind.y, 0.0, 1.0);
-        // Kök tabanı zeminin yosun yeşiliyle birebir kaynaşır, üst uçlar soluk nane yerine doğal zengin Alp yeşiline açılır
-        vec3 tinted_blade = mix(terrain_col * 1.05, base_col * mix(vec3(0.86, 0.94, 0.84), vec3(1.06, 1.08, 0.92), smoothstep(0.24, 0.85, macro_g)), mix(0.72, 0.40, fol_soft));
+        // Kök tabanı zeminin yosun yeşiliyle (çölde sıcak kumla) kaynaşır
+        vec3 tinted_blade = mix(terrain_col * 1.05, base_col * mix(vec3(0.86, 0.94, 0.84), vec3(1.06, 1.08, 0.92), smoothstep(0.24, 0.85, macro_g)), mix(mix(0.72, 0.40, fol_soft), 0.90, desert_w_f));
         grounded_col = mix(terrain_col * 0.94, tinted_blade, smoothstep(0.0, 0.52, root_h));
         float base_ao_f = mix(0.54, 0.42, day_t);
         root_ao = mix(base_ao_f, 1.0, smoothstep(0.0, 0.55, root_h)) * max(v_ao, 0.40);
+        float shore_blend = smoothstep(64.0, 65.2, v_world_pos.y);
+        root_ao = mix(max(root_ao, 0.62), root_ao, shore_blend);
     } else if (is_ground_stem && !in_underwater_flora) {
         root_ao = max(v_ao, 0.58);
     } else if (is_solid_prop_f && !in_underwater_flora) {
@@ -547,7 +541,7 @@ void main() {
     } else if (is_atomic_tree_f && !in_underwater_flora) {
         // Taç içi yapraklarda ince temas AO derinleştirmesi (gündüz odaklı, gece okunaklı).
         float leaf_contact = smoothstep(0.72, 0.40, v_ao) * (1.0 - smoothstep(0.32, 0.14, v_ao));
-        root_ao = max(v_ao, 0.14) * (1.0 - leaf_contact * 0.46 * day_t);
+        root_ao = max(v_ao, 0.28) * (1.0 - leaf_contact * 0.28 * day_t);
     }
 
     // Dinamik hava karı + yüksek Alp dağ yamacı kar örtüsü (126 m üstünde ladin dallarının üstü karla kaplanır!)
@@ -621,12 +615,23 @@ void main() {
     if (v_uv_kind.z < 5.5 && eff_col.r + eff_col.b > eff_col.g * 1.15) {
         eff_col *= 1.16;
     }
-    vec3 lit = eff_col * (eff_hemi_amb * root_ao + eff_direct_col * (ndotl * 1.32) * vis + back_col * back_lit * max(vis, 0.06) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
+    vec3 lit = eff_col * (eff_hemi_amb * root_ao + eff_direct_col * (ndotl * 1.12) * vis + back_col * back_lit * max(vis, 0.06) + vec3(0.55, 0.72, 1.0) * lightning * (0.35 + 0.65 * max(n.y, 0.15)));
     if (trunk_bevel > 0.005) {
         lit += eff_col * eff_direct_col * (trunk_bevel * vis * 0.14 * max(n_lit.y, 0.25));
     }
     bool fast_far_tree = (is_atomic_tree_f && dist > 140.0);
     if (!fast_far_tree) {
+        if ((is_atomic_tree_leaf || is_ground_foliage) && is_day && !in_underwater_flora) {
+            float sss_view = pow(clamp(dot(rd, light_dir), 0.0, 1.0), 3.0);
+            float sss_back = clamp(0.35 + 0.65 * (1.0 - ndotl), 0.0, 1.0);
+            vec3 sss_tint = mix(eff_col * vec3(1.18, 1.18, 0.72), vec3(0.78, 0.76, 0.42), 0.24);
+            float sss_str = (is_atomic_tree_leaf ? 0.44 : 0.28)
+                          * clamp(v_translucency, 0.0, 1.0)
+                          * (0.28 + 0.72 * vis)
+                          * (1.0 - overcast_f * 0.60)
+                          * day_t * cave_sun_vis;
+            lit += sss_tint * eff_direct_col * (sss_view * 0.75 + 0.25 * sss_back) * sss_str;
+        }
         if (fol_soft_mask > 0.001) {
             // Thin-foliage SSS: ışık ters yönden gelirse üst/uç kısımlara yumuşak sarı-yeşil katkı
             vec3 fol_sss = mix(eff_col, vec3(0.78, 0.86, 0.38), 0.60)
@@ -802,81 +807,27 @@ void main() {
     float cam_h_f = max(scene.cam_pos_time.y - 64.0, 0.0);
     float dy_f = v_world_pos.y - scene.cam_pos_time.y;
 
-    float fog_start_f = mix(220.0, 160.0, clamp((base_sigma - 0.0003) / 0.0012, 0.0, 1.0));
-    float fog_dist_f = max(dist - fog_start_f, 0.0);
-    const float H_FALLOFF_F = 0.0042;
-    float b_dy_f = H_FALLOFF_F * dy_f;
-    float h_int_f = (abs(b_dy_f) > 0.001) ? (1.0 - exp(-b_dy_f)) / b_dy_f : (1.0 - 0.5 * b_dy_f);
-    float valley_opt_f = fog_dist_f * (base_sigma * 0.60) * exp(-H_FALLOFF_F * cam_h_f) * clamp(h_int_f, 0.0, 2.4);
-
-    float user_fog_scale = clamp(base_sigma / 0.00055, 0.0, 4.0);
-    float strato_thin_f = exp(-max(scene.cam_pos_time.y - 1400.0, 0.0) / 7500.0);
-
-    float mid_haze_opt_f = 0.0;
-    if (dist > 175.0) {
-        const float MID_H_FALLOFF_F = 0.0105;
-        float mid_b_dy_f = MID_H_FALLOFF_F * dy_f;
-        float mid_int_f = (abs(mid_b_dy_f) > 0.001) ? (1.0 - exp(-mid_b_dy_f)) / mid_b_dy_f : (1.0 - 0.5 * mid_b_dy_f);
-        float mid_ramp_f = smoothstep(175.0, 280.0, dist);
-        float mid_sigma_f = 0.00016 * clamp(user_fog_scale, 0.45, 2.8)
-                          * (1.0 + twilight_mist * 0.45 + overcast_f * 0.35);
-        mid_haze_opt_f = (dist - 175.0) * mid_ramp_f * mid_sigma_f
-                       * exp(-MID_H_FALLOFF_F * cam_h_f) * clamp(mid_int_f, 0.0, 2.2) * strato_thin_f;
-    }
-
-    float mist_opt_f = 0.0;
-    if (dist > 85.0) {
-        float mist_wisp = 0.62
-            + 0.44 * noise2(v_world_pos.xz * 0.0075 + mist_drift)
-            + 0.28 * noise2(v_world_pos.xz * 0.022 - mist_drift * 1.5);
-        const float MIST_H_FALLOFF_F = 0.0240;
-        float mb_dy = MIST_H_FALLOFF_F * dy_f;
-        float m_int = (abs(mb_dy) > 0.001) ? (1.0 - exp(-mb_dy)) / mb_dy : (1.0 - 0.5 * mb_dy);
-        float gh_sigma = 0.00012 * user_fog_scale * mist_boost * mist_wisp * exp(-cam_h_f * 0.0038);
-        mist_opt_f = (dist - 85.0) * gh_sigma * exp(-MIST_H_FALLOFF_F * cam_h_f) * clamp(m_int, 0.0, 1.85);
-    }
-    float aerial_opt_f = max(dist - 240.0, 0.0) * (base_sigma * 0.34) * strato_thin_f;
     float iso_f = clamp(scene.ghost_box_meta.z, 0.0, 1.0);
     float desert_f = clamp(scene.ghost_box_meta.w, 0.0, 1.0) * day_t;
-    float opt_scale_f = mix(1.0, 0.25, iso_f);
-    float total_opt_f = (valley_opt_f + mid_haze_opt_f * (1.0 + desert_f * 0.15) + mist_opt_f + aerial_opt_f * (1.0 + desert_f * 0.55)) * opt_scale_f;
-    float fog_f = (base_sigma <= 0.000005) ? 0.0 : min(1.0 - exp(-total_opt_f), mix(mix(0.50, 0.62, desert_f * (1.0 - iso_f)), 0.20, iso_f));
-    float mid_ratio_f = clamp((mid_haze_opt_f + valley_opt_f * 0.5) / max(total_opt_f, 0.0001), 0.0, 1.0);
-    float valley_ratio_f = clamp((valley_opt_f + mist_opt_f) / max(total_opt_f, 0.0001), 0.0, 1.0);
+    FogLayers fl_f = compute_fog_layers(
+        v_world_pos, scene.cam_pos_time.xyz, dist, base_sigma, time,
+        overcast_f, twilight_mist, scene.weather_params.x, scene.weather_params.y,
+        desert_f, iso_f, day_t, false
+    );
+    float total_opt_f = fl_f.total_opt;
+    float fog_f = (base_sigma <= 0.000005) ? 0.0 : min(1.0 - exp(-total_opt_f), mix(scene.biome_light_fog.z > 0.01 ? scene.biome_light_fog.z : 0.50, 0.20, iso_f));
+    float mid_ratio_f = clamp((fl_f.mid_haze_opt + fl_f.valley_opt * 0.5) / max(total_opt_f, 0.0001), 0.0, 1.0);
+    float valley_ratio_f = clamp((fl_f.valley_opt + fl_f.mist_opt) / max(total_opt_f, 0.0001), 0.0, 1.0);
 
     float sdot_raw = dot(rd, sun_dir);
     const float g_mie = 0.76;
     float hg_mie = (1.0 - g_mie * g_mie) / (4.0 * 3.14159265 * pow(max(1.0 + g_mie * g_mie - 2.0 * g_mie * sdot_raw, 0.01), 1.5));
     float sun_scatter = clamp(pow(max(dot(rd, light_dir), 0.0), 3.0) * 0.62 + hg_mie * 0.22, 0.0, 1.0) * mix(0.42, 1.0, vis);
-    vec3 alpine_far_f = mix(
-        mix(vec3(0.008, 0.016, 0.040), vec3(0.40, 0.56, 0.80), day_t),
-        mix(vec3(0.014, 0.020, 0.058), vec3(0.42, 0.50, 0.86), day_t),
-        style_t
+    vec3 alpine_far_f;
+    vec3 fog_base = compute_fog_band_colors(
+        scene.fog_color_density.xyz, day_t, style_t, twilight_mist, overcast_f,
+        sdot_raw, mid_ratio_f, valley_ratio_f, scene.biome_fog_col, alpine_far_f
     );
-    vec3 cool_haze_day_f = mix(
-        mix(vec3(0.48, 0.62, 0.82), vec3(0.92, 0.84, 0.72), (0.35 + 0.45 * twilight_mist) * smoothstep(-0.20, 0.85, sdot_raw)),
-        mix(vec3(0.44, 0.56, 0.92), vec3(0.98, 0.76, 0.54), smoothstep(-0.15, 0.82, sdot_raw)),
-        style_t
-    );
-    vec3 cool_haze_col_f = mix(vec3(0.010, 0.018, 0.042), cool_haze_day_f, day_t);
-    vec3 mist_sun_tint = mix(
-        mix(vec3(0.66, 0.76, 0.88), vec3(0.88, 0.86, 0.90), (0.32 + 0.52 * twilight_mist) * smoothstep(-0.25, 0.85, sdot_raw)),
-        mix(vec3(0.56, 0.66, 0.96), vec3(1.06, 0.80, 0.50), smoothstep(-0.10, 0.80, sdot_raw)),
-        style_t
-    );
-    vec3 valley_mist_col = mix(vec3(0.010, 0.020, 0.046), mist_sun_tint, day_t);
-    if (desert_f > 0.001) {
-        alpine_far_f = mix(alpine_far_f, vec3(0.86, 0.72, 0.54), desert_f * 0.70);
-        cool_haze_col_f = mix(cool_haze_col_f, vec3(0.88, 0.74, 0.56), desert_f * 0.62);
-        valley_mist_col = mix(valley_mist_col, vec3(0.90, 0.78, 0.62), desert_f * 0.58);
-    }
-    vec3 far_base_f = mix(scene.fog_color_density.xyz, alpine_far_f, 0.68);
-    vec3 fog_base = mix(far_base_f, cool_haze_col_f, mid_ratio_f * 0.68);
-    fog_base = mix(fog_base, valley_mist_col, valley_ratio_f * (0.44 + 0.26 * twilight_mist));
-    if (overcast_f > 0.01) {
-        vec3 storm_fog_f = mix(vec3(0.022, 0.028, 0.042), vec3(0.28, 0.30, 0.34), day_t);
-        fog_base = mix(fog_base, storm_fog_f, overcast_f * 0.55);
-    }
     vec3 scatter_day_f = mix(vec3(1.06, 0.90, 0.68), vec3(1.05, 0.64, 0.42), sunset_t);
     scatter_day_f = mix(scatter_day_f, vec3(1.06, 0.80, 0.52), golden_t * 0.28);
     scatter_day_f = mix(scatter_day_f, vec3(1.08, 0.98, 0.88), style_t * 0.45);

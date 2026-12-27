@@ -139,6 +139,8 @@ impl VoxelMeshPipeline {
         old_vb.destroy(ctx);
         old_ib.destroy(ctx);
         self.flora_ranges = ranges;
+        self.tree_sprites
+            .bake_from_tree_meshes(ctx, tree_verts, tree_idxs, tree_ranges)?;
         Ok(())
     }
 
@@ -150,15 +152,13 @@ impl VoxelMeshPipeline {
         species_lists: &[Vec<FloraInstance>; FLORA_SPECIES_COUNT],
     ) {
         const DYNAMIC_RESERVE: usize = 16_384;
-        const BASE_ORDER: [usize; 12] = [
+        const BASE_ORDER: [usize; 10] = [
             SPECIES_JUNGLE,
             SPECIES_CACTUS,
             SPECIES_KELP,
             SPECIES_CORAL,
             SPECIES_PINE,
             SPECIES_OAK,
-            SPECIES_DISTANT_TREE,
-            SPECIES_DISTANT_PINE,
             SPECIES_FLOWER,
             SPECIES_BUSH,
             SPECIES_BOULDER,
@@ -202,8 +202,9 @@ impl VoxelMeshPipeline {
             } else {
                 24.0
             };
+            let is_distant_bb = sp == SPECIES_DISTANT_TREE || sp == SPECIES_DISTANT_PINE;
             let (pad_xz, pad_y_top) = if is_atomic_tree {
-                (4.2f32, 18.0f32)
+                (6.5f32, 24.0f32)
             } else if matches!(
                 sp,
                 SPECIES_JUNGLE
@@ -251,8 +252,20 @@ impl VoxelMeshPipeline {
                     let y = inst.pos_scale[1];
                     let z = inst.pos_scale[2];
                     let sc = inst.pos_scale[3].clamp(0.4, 2.0);
-                    let px = if is_atomic_tree { pad_xz * sc } else { pad_xz };
-                    let py_top = if is_atomic_tree { pad_y_top * sc } else { pad_y_top };
+                    let px = if is_distant_bb {
+                        (inst.pos_scale[3].abs() * 0.55).max(8.0)
+                    } else if is_atomic_tree {
+                        pad_xz * sc
+                    } else {
+                        pad_xz
+                    };
+                    let py_top = if is_distant_bb {
+                        (inst.pos_scale[3].abs() * 1.05).max(16.0)
+                    } else if is_atomic_tree {
+                        pad_y_top * sc
+                    } else {
+                        pad_y_top
+                    };
                     bmin[0] = bmin[0].min(x - px);
                     bmin[1] = bmin[1].min(y - 1.5);
                     bmin[2] = bmin[2].min(z - px);
@@ -272,7 +285,29 @@ impl VoxelMeshPipeline {
         };
 
         // 1. Bağımsız çok-LOD'lu voksel ağaçlar (64m uzaysal hücrelerle paketlenir)
-        for sp in SPECIES_TREE_BASE..SPECIES_OBJ_BASE {
+        for sp in SPECIES_TREE_BASE..SPECIES_PROP_BASE {
+            pack_spatial_species(
+                sp,
+                &species_lists[sp],
+                &mut self.flora_packed_cpu,
+                &mut self.flora_static_cells[sp],
+                &mut self.flora_offsets,
+                &mut self.flora_counts,
+            );
+        }
+        // 1.5 Uzak ağaç billboard'ları (çimen/çiçekten önce paketlenir, asla kırpılmaz)
+        for &sp in &[SPECIES_DISTANT_TREE, SPECIES_DISTANT_PINE] {
+            pack_spatial_species(
+                sp,
+                &species_lists[sp],
+                &mut self.flora_packed_cpu,
+                &mut self.flora_static_cells[sp],
+                &mut self.flora_offsets,
+                &mut self.flora_counts,
+            );
+        }
+        // 1.8 Proplar ve yerleştirilmiş nesneler
+        for sp in SPECIES_PROP_BASE..SPECIES_OBJ_BASE {
             pack_spatial_species(
                 sp,
                 &species_lists[sp],

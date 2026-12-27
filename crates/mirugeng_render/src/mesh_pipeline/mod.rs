@@ -9,6 +9,7 @@
 
 mod arena;
 mod cloud_noise;
+mod tree_sprites;
 mod cull_hiz;
 mod culling;
 mod env_cube;
@@ -125,6 +126,8 @@ pub struct VoxelMeshPipeline {
     last_sun_screen: [f32; 4],
     last_weather_params: [f32; 4],
     last_ambient_params: [f32; 4],
+    last_grade_shadow: [f32; 4],
+    last_grade_highlight: [f32; 4],
     last_tree_zoom_scale: f32,
     last_tree_zoom_l0: f32,
     lod0_upload_gen: u64,
@@ -157,6 +160,7 @@ pub struct VoxelMeshPipeline {
     voxel_gi: voxel_gi::VoxelGiVolume,
     voxel_rt: voxel_rt::VoxelRtBrickmap,
     cloud_noise: cloud_noise::CloudNoiseTextures,
+    tree_sprites: tree_sprites::TreeSpriteAtlas,
     palette_ssbos: [GpuBuf; FRAMES_IN_FLIGHT],
     swe_debug_ssbos: [GpuBuf; FRAMES_IN_FLIGHT],
     env_cube: env_cube::EnvCubeResources,
@@ -185,6 +189,12 @@ impl VoxelMeshPipeline {
     /// Açık/ormanlık biyomlar için rüzgarla süzülen ortam parçacık parametrelerini günceller.
     pub fn set_ambient_weather(&mut self, params: [f32; 4]) {
         self.last_ambient_params = params;
+    }
+
+    /// Biyoma özel color grading / split-toning parametrelerini günceller.
+    pub fn set_biome_grade(&mut self, shadow_sat: [f32; 4], highlight_str: [f32; 4]) {
+        self.last_grade_shadow = shadow_sat;
+        self.last_grade_highlight = highlight_str;
     }
 
     /// 3B Voksel GI doluluk ızgarasını GPU'ya yükler ve bir sonraki karede compute ışık yayılımını tetikler.
@@ -328,6 +338,7 @@ impl VoxelMeshPipeline {
         self.voxel_gi.destroy(ctx);
         self.voxel_rt.destroy(ctx);
         self.cloud_noise.destroy(ctx);
+        self.tree_sprites.destroy(ctx);
         for buf in &mut self.swe_debug_ssbos {
             buf.destroy(ctx);
         }

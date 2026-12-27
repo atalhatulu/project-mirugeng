@@ -26,6 +26,8 @@ impl PostProcessResources {
         sun_screen: [f32; 4],
         soft_voxels: bool,
         dof_params: [f32; 4],
+        grade_shadow: [f32; 4],
+        grade_highlight: [f32; 4],
     ) {
         let b_ext = self.bloom_a.extent;
         let full_vp = vk::Viewport {
@@ -163,6 +165,7 @@ impl PostProcessResources {
                         underwater: [0.0; 4],
                         sun_screen: [0.0; 4],
                         dof: [0.0; 4],
+                        ..Default::default()
                     },
                 );
 
@@ -212,6 +215,7 @@ impl PostProcessResources {
                         underwater: [0.0; 4],
                         sun_screen: [0.0; 4],
                         dof: [0.0; 4],
+                        ..Default::default()
                     },
                 );
 
@@ -257,6 +261,7 @@ impl PostProcessResources {
                         underwater: [0.0; 4],
                         sun_screen: [0.0; 4],
                         dof: [0.0; 4],
+                        ..Default::default()
                     },
                 );
 
@@ -344,6 +349,7 @@ impl PostProcessResources {
                         underwater,
                         sun_screen: final_sun_screen,
                         dof: dof_params,
+                        ..Default::default()
                     },
                 );
                 let bd_out = vk::ImageMemoryBarrier2::default()
@@ -382,6 +388,8 @@ impl PostProcessResources {
                     } else {
                         [0.0, 0.0, 0.0, dof_params[3]]
                     },
+                    grade_shadow,
+                    grade_highlight,
                 },
             );
         }
