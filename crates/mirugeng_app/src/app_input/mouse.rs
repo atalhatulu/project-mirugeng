@@ -135,6 +135,49 @@ impl MirugengApp {
         if self.chat.open || self.mode_wheel.open {
             return;
         }
+        if self.palette_editor.open && button == MouseButton::Left {
+            if state == ElementState::Released {
+                self.palette_editor.handle_mouse_release();
+                return;
+            }
+            let win_h = self
+                .render
+                .as_ref()
+                .map(|s| s.ctx.swapchain.extent.height as f32)
+                .unwrap_or(1080.0);
+            let feet = self.player.feet_position_f32();
+            let biome = mirugeng_voxel::terrain_noise::sample_biome_at(
+                feet.x,
+                feet.z,
+                self.seed,
+            );
+            match self.palette_editor.handle_mouse_press(
+                self.cursor_pos.0,
+                self.cursor_pos.1,
+                win_h,
+                biome,
+            ) {
+                crate::palette_editor::PaletteAction::Saved => {
+                    self.toasts.push("PALET KAYDEDILDI", mirugeng_render::hud::HUD_GREEN);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                crate::palette_editor::PaletteAction::Reset => {
+                    self.toasts.push("BIYOM SIFIRLANDI", mirugeng_render::hud::HUD_GOLD);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                crate::palette_editor::PaletteAction::Closed => {
+                    self.set_cursor_lock(true);
+                    self.menu_dirty = true;
+                }
+                crate::palette_editor::PaletteAction::Changed => {
+                    self.menu_dirty = true;
+                }
+                crate::palette_editor::PaletteAction::None => {}
+            }
+            return;
+        }
         if self.worlds_panel_open {
             if state == ElementState::Pressed && button == MouseButton::Left {
                 if let Some(st) = self.render.as_ref() {
@@ -181,6 +224,13 @@ impl MirugengApp {
                             self.world_map.close();
                             self.set_cursor_lock(true);
                             self.toasts.push("ISINLANDI", mirugeng_render::hud::HUD_GREEN);
+                            self.audio.play(crate::audio::SoundId::UiClick);
+                            self.menu_dirty = true;
+                        }
+                        crate::world_map::MapClickAction::ApplyWorldGen(cfg) => {
+                            self.apply_live_world_gen_config(cfg);
+                            self.toasts
+                                .push("HARITA AYARI UYGULANDI", mirugeng_render::hud::HUD_GOLD);
                             self.audio.play(crate::audio::SoundId::UiClick);
                             self.menu_dirty = true;
                         }

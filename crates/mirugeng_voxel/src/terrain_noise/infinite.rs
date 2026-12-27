@@ -236,53 +236,88 @@ pub(super) fn sample_infinite_world_m(wx: f32, wz: f32, seed: u64) -> (f32, f32,
     }
 
     let sea_off = cfg.terrain_sea_offset_m();
-    // 4b. Kanyon / Badlands Mesa Platoları: nehir dışında kalan yüksek arazileri düz tepeli, dik basamaklı mesalara çevir.
-    let is_badlands_area = cfg.biome_idx == 5 || {
-        if land_mask > 0.30 && h > LANDSCAPE_WATER_Y_M + 7.0 {
-            let (temp_b, hum_b, abs_lat_b, _) =
-                crate::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
-            matches!(
-                crate::biome_gen::classify_biome(abs_lat_b, temp_b, hum_b),
-                crate::biome_gen::BiomeId::Badlands
-            )
-        } else {
-            false
-        }
+    // 4b. Biyoma özgü arazi şekillendirmesi (tek iklim sorgusu):
+    // - Kanyon (Badlands): düz tepeli mesa platoları
+    // - Volkanik (Volcanic): bazalt teraslar ve kaldera krater çanakları
+    // - Akdeniz (Mediterranean): yumuşak kireçtaşı terasları
+    // - Kapadokya (Cappadocia): konik peri bacası sütunları
+    let shaped_biome = if cfg.biome_idx == 5 {
+        Some(crate::biome_gen::BiomeId::Badlands)
+    } else if cfg.biome_idx == 6 {
+        Some(crate::biome_gen::BiomeId::Volcanic)
+    } else if cfg.biome_idx == 8 {
+        Some(crate::biome_gen::BiomeId::Mediterranean)
+    } else if land_mask > 0.30 && h > LANDSCAPE_WATER_Y_M + 5.0 {
+        let (temp_b, hum_b, abs_lat_b, _) =
+            crate::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
+        Some(crate::biome_gen::classify_biome(abs_lat_b, temp_b, hum_b))
+    } else {
+        None
     };
-    if is_badlands_area && h > LANDSCAPE_WATER_Y_M + 7.0 {
-        let river_keep = 1.0 - smoothstep_f32(0.15, 0.55, river_factor);
-        if river_keep > 0.001 {
+    let river_keep = 1.0 - smoothstep_f32(0.15, 0.55, river_factor);
+    match shaped_biome {
+        Some(crate::biome_gen::BiomeId::Badlands)
+            if h > LANDSCAPE_WATER_Y_M + 7.0 && river_keep > 0.001 =>
+        {
             let rel = (h - (LANDSCAPE_WATER_Y_M + 7.0)).max(0.0);
             let terraced = LANDSCAPE_WATER_Y_M + 7.0 + smooth_terrace(rel / 22.0, 1.0, 0.14) * 22.0;
             h = h * (1.0 - river_keep * 0.92) + terraced * (river_keep * 0.92);
         }
-    }
-    // 4c. Volkanik Bazalt Terasları ve Kaldera Krater Çanakları
-    let is_volcanic_area = cfg.biome_idx == 6 || {
-        if land_mask > 0.30 && h > LANDSCAPE_WATER_Y_M + 10.0 {
-            let (temp_v, hum_v, abs_lat_v, _) =
-                crate::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M, seed);
-            matches!(
-                crate::biome_gen::classify_biome(abs_lat_v, temp_v, hum_v),
-                crate::biome_gen::BiomeId::Volcanic
-            )
-        } else {
-            false
-        }
-    };
-    if is_volcanic_area && h > LANDSCAPE_WATER_Y_M + 14.0 {
-        let rel = (h - (LANDSCAPE_WATER_Y_M + 14.0)).max(0.0);
-        let basalt_step =
-            LANDSCAPE_WATER_Y_M + 14.0 + smooth_terrace(rel / 18.0, 1.0, 0.22) * 18.0;
-        h = h * 0.55 + basalt_step * 0.45;
-        if h > LANDSCAPE_WATER_Y_M + 48.0 {
-            let cr = ridged_fbm2(wx * 0.0034 + 9.1, wz * 0.0034 - 5.7, seed ^ 0xF01C_A011, 2);
-            if cr > 0.62 {
-                let bowl_t = smoothstep_f32(0.62, 0.92, cr);
-                let dip = 14.0 + 12.0 * bowl_t;
-                h = (h - dip * bowl_t).max(LANDSCAPE_WATER_Y_M + 34.0);
+        Some(crate::biome_gen::BiomeId::Volcanic) if h > LANDSCAPE_WATER_Y_M + 14.0 => {
+            let rel = (h - (LANDSCAPE_WATER_Y_M + 14.0)).max(0.0);
+            let basalt_step =
+                LANDSCAPE_WATER_Y_M + 14.0 + smooth_terrace(rel / 18.0, 1.0, 0.22) * 18.0;
+            h = h * 0.55 + basalt_step * 0.45;
+            if h > LANDSCAPE_WATER_Y_M + 48.0 {
+                let cr = ridged_fbm2(wx * 0.0034 + 9.1, wz * 0.0034 - 5.7, seed ^ 0xF01C_A011, 2);
+                if cr > 0.62 {
+                    let bowl_t = smoothstep_f32(0.62, 0.92, cr);
+                    let dip = 14.0 + 12.0 * bowl_t;
+                    h = (h - dip * bowl_t).max(LANDSCAPE_WATER_Y_M + 34.0);
+                }
             }
         }
+        Some(crate::biome_gen::BiomeId::Mediterranean)
+            if h > LANDSCAPE_WATER_Y_M + 8.0 && river_keep > 0.001 =>
+        {
+            let rel = (h - (LANDSCAPE_WATER_Y_M + 8.0)).max(0.0);
+            let med_step = LANDSCAPE_WATER_Y_M + 8.0 + smooth_terrace(rel / 14.0, 1.0, 0.26) * 14.0;
+            let w = river_keep * 0.35;
+            h = h * (1.0 - w) + med_step * w;
+        }
+        Some(crate::biome_gen::BiomeId::Cappadocia)
+            if river_keep > 0.20
+                && h > LANDSCAPE_WATER_Y_M + 3.0
+                && h < LANDSCAPE_WATER_Y_M + 80.0 =>
+        {
+            let rel = (h - (LANDSCAPE_WATER_Y_M + 3.0)).max(0.0);
+            let wall_step =
+                LANDSCAPE_WATER_Y_M + 3.0 + smooth_terrace(rel / 14.0, 1.0, 0.18) * 14.0;
+            h = h * (1.0 - river_keep * 0.55) + wall_step * (river_keep * 0.55);
+
+            const CELL: f32 = 27.0;
+            let gx = (wx / CELL).floor() as i32;
+            let gz = (wz / CELL).floor() as i32;
+            let mut ch = (gx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ (gz as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+                ^ seed.wrapping_mul(0x94D0_49BB_1331_11EB);
+            ch = (ch ^ (ch >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let h01 = ((ch >> 40) as f32) / ((1u64 << 24) as f32);
+            if h01 > 0.54 {
+                let h_ox = (((ch >> 16) & 0xFFF) as f32) / 4095.0;
+                let h_oz = (((ch >> 28) & 0xFFF) as f32) / 4095.0;
+                let cx_w = (gx as f32 + 0.20 + h_ox * 0.60) * CELL;
+                let cz_w = (gz as f32 + 0.20 + h_oz * 0.60) * CELL;
+                let rad = 4.2 + ((ch & 0xFF) as f32 / 255.0) * 2.4;
+                let d = (wx - cx_w).hypot(wz - cz_w);
+                if d < rad {
+                    let t = (1.0 - d / rad).max(0.0);
+                    let spire_h = 14.0 + (((ch >> 8) & 0xFF) as f32 / 255.0) * 10.0;
+                    h += spire_h * t.powf(1.18) * river_keep;
+                }
+            }
+        }
+        _ => {}
     }
     // 5. Kanyon Yarığı (yumuşak smoothstep zarflı dar, kademeli kayalık boğazlar — sert duvar artefaktı yok)
     let canyon_env = smoothstep_f32(0.46, 0.60, land_mask)

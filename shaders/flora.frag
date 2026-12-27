@@ -837,9 +837,10 @@ void main() {
     }
     float aerial_opt_f = max(dist - 240.0, 0.0) * (base_sigma * 0.34) * strato_thin_f;
     float iso_f = clamp(scene.ghost_box_meta.z, 0.0, 1.0);
+    float desert_f = clamp(scene.ghost_box_meta.w, 0.0, 1.0) * day_t;
     float opt_scale_f = mix(1.0, 0.25, iso_f);
-    float total_opt_f = (valley_opt_f + mid_haze_opt_f + mist_opt_f + aerial_opt_f) * opt_scale_f;
-    float fog_f = (base_sigma <= 0.000005) ? 0.0 : min(1.0 - exp(-total_opt_f), mix(0.50, 0.20, iso_f));
+    float total_opt_f = (valley_opt_f + mid_haze_opt_f * (1.0 + desert_f * 0.15) + mist_opt_f + aerial_opt_f * (1.0 + desert_f * 0.55)) * opt_scale_f;
+    float fog_f = (base_sigma <= 0.000005) ? 0.0 : min(1.0 - exp(-total_opt_f), mix(mix(0.50, 0.62, desert_f * (1.0 - iso_f)), 0.20, iso_f));
     float mid_ratio_f = clamp((mid_haze_opt_f + valley_opt_f * 0.5) / max(total_opt_f, 0.0001), 0.0, 1.0);
     float valley_ratio_f = clamp((valley_opt_f + mist_opt_f) / max(total_opt_f, 0.0001), 0.0, 1.0);
 
@@ -864,6 +865,11 @@ void main() {
         style_t
     );
     vec3 valley_mist_col = mix(vec3(0.010, 0.020, 0.046), mist_sun_tint, day_t);
+    if (desert_f > 0.001) {
+        alpine_far_f = mix(alpine_far_f, vec3(0.86, 0.72, 0.54), desert_f * 0.70);
+        cool_haze_col_f = mix(cool_haze_col_f, vec3(0.88, 0.74, 0.56), desert_f * 0.62);
+        valley_mist_col = mix(valley_mist_col, vec3(0.90, 0.78, 0.62), desert_f * 0.58);
+    }
     vec3 far_base_f = mix(scene.fog_color_density.xyz, alpine_far_f, 0.68);
     vec3 fog_base = mix(far_base_f, cool_haze_col_f, mid_ratio_f * 0.68);
     fog_base = mix(fog_base, valley_mist_col, valley_ratio_f * (0.44 + 0.26 * twilight_mist));

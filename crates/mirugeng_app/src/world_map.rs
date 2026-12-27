@@ -27,7 +27,7 @@ pub const PIN_ROW_Y: usize = 950;
 pub const CONE_ROW_Y: usize = 949;
 pub const MAX_PROJECTED_PINS: usize = 16;
 
-const SEARCH_BIOME_COUNT: usize = 10;
+const SEARCH_BIOME_COUNT: usize = 9;
 const SEARCH_BIOMES: [(BiomeId, &str, u8); SEARCH_BIOME_COUNT] = [
     (BiomeId::Badlands, "KIZIL KANYON", 0),
     (BiomeId::Volcanic, "VOLKANIK", 1),
@@ -36,9 +36,8 @@ const SEARCH_BIOMES: [(BiomeId, &str, u8); SEARCH_BIOME_COUNT] = [
     (BiomeId::Jungle, "YAGMUR ORMANI", 4),
     (BiomeId::TemperateForest, "ILIMAN ORMAN", 5),
     (BiomeId::Taiga, "TAYGA", 6),
-    (BiomeId::Savanna, "SAVAN", 7),
-    (BiomeId::Swamp, "BATAKLIK", 8),
-    (BiomeId::Plains, "OVA", 9),
+    (BiomeId::Swamp, "BATAKLIK", 7),
+    (BiomeId::Mediterranean, "SICAK KIYI", 8),
 ];
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +53,7 @@ pub enum MapClickAction {
     None,
     Handled,
     Teleport(Vec3),
+    ApplyWorldGen(mirugeng_voxel::terrain_noise::WorldGenConfig),
 }
 
 type BiomeSearchResults = [[Option<BiomeHit>; 2]; SEARCH_BIOME_COUNT];
@@ -332,6 +332,7 @@ pub struct WorldMapState {
     explored_cells: HashSet<(i32, i32)>,
     // Biome search & smooth glide
     pub biome_panel_open: bool,
+    pub world_settings_tab: bool,
     pub player_view_stream_debug: bool,
     biome_hits: BiomeSearchResults,
     biome_search_origin: Option<(f32, f32)>,
@@ -379,6 +380,7 @@ impl WorldMapState {
             drag_last_cursor: (0.0, 0.0),
             explored_cells: HashSet::new(),
             biome_panel_open: true,
+            world_settings_tab: false,
             player_view_stream_debug: false,
             biome_hits: [[None; 2]; SEARCH_BIOME_COUNT],
             biome_search_origin: None,
@@ -711,7 +713,7 @@ impl WorldMapState {
         }
     }
 
-    fn force_biome_search(&mut self, origin_x: f32, origin_z: f32, seed: u64) {
+    pub fn force_biome_search(&mut self, origin_x: f32, origin_z: f32, seed: u64) {
         let cfg_bits = active_world_gen_config().pack();
         let (tx, rx) = mpsc::channel::<BiomeSearchMsg>();
         self.biome_search_origin = Some((origin_x, origin_z));
@@ -817,16 +819,47 @@ impl WorldMapState {
                         self.biome_panel_open = false;
                         return MapClickAction::Handled;
                     }
-                    if (264.0..=308.0).contains(&px) {
-                        let cx = player_pos.x + self.pan_offset.0;
-                        let cz = player_pos.z + self.pan_offset.1;
-                        self.force_biome_search(cx, cz, seed);
+                    if (196.0..=258.0).contains(&px) {
+                        self.world_settings_tab = !self.world_settings_tab;
                         return MapClickAction::Handled;
                     }
+                    if (264.0..=308.0).contains(&px) {
+                        if self.world_settings_tab {
+                            return MapClickAction::ApplyWorldGen(
+                                mirugeng_voxel::terrain_noise::WorldGenConfig::default(),
+                            );
+                        } else {
+                            let cx = player_pos.x + self.pan_offset.0;
+                            let cz = player_pos.z + self.pan_offset.1;
+                            self.force_biome_search(cx, cz, seed);
+                            return MapClickAction::Handled;
+                        }
+                    }
+                }
+                if self.world_settings_tab && !right_click {
+                    let mut cfg = active_world_gen_config();
+                    if (98.0..=120.0).contains(&py) {
+                        cfg.sea_idx =
+                            (cfg.sea_idx + 1) % mirugeng_voxel::terrain_noise::WorldGenConfig::SEA_COUNT;
+                        return MapClickAction::ApplyWorldGen(cfg);
+                    }
+                    if (122.0..=144.0).contains(&py) {
+                        cfg.mountain_idx = (cfg.mountain_idx + 1)
+                            % mirugeng_voxel::terrain_noise::WorldGenConfig::MOUNTAIN_COUNT;
+                        return MapClickAction::ApplyWorldGen(cfg);
+                    }
+                    for i in 0..mirugeng_voxel::terrain_noise::WorldGenConfig::BIOME_COUNT {
+                        let row_y = 152.0 + (i as f32) * 24.0;
+                        if py >= row_y && py <= row_y + 22.0 {
+                            cfg.biome_idx = i;
+                            return MapClickAction::ApplyWorldGen(cfg);
+                        }
+                    }
+                    return MapClickAction::Handled;
                 }
                 for i in 0..SEARCH_BIOME_COUNT {
-                    let row_y = 98.0 + (i as f32) * 40.0;
-                    if py >= row_y + 14.0 && py <= row_y + 34.0 {
+                    let row_y = 98.0 + (i as f32) * 32.0;
+                    if py >= row_y + 12.0 && py <= row_y + 28.0 {
                         let chip_idx = if px >= 28.0 && px <= 178.0 {
                             Some(0usize)
                         } else if px >= 184.0 && px <= 332.0 {
@@ -988,29 +1021,74 @@ impl WorldMapState {
         self.ensure_biome_search(center_x, center_z, seed);
         if self.biome_panel_open {
             let py0 = 140usize;
-            canvas.draw_text_at(10, py0 + 11, "BIYOM ARAMA", HUD_GOLD, 1);
-            canvas.draw_text_at(246, py0 + 11, "[ARA]", HUD_CYAN, 1);
-            canvas.draw_text_at(294, py0 + 11, "[X]", HUD_WHITE, 1);
-            for (i, (_, label, _)) in SEARCH_BIOMES.iter().enumerate() {
-                let ry = py0 + 32 + i * 40;
-                canvas.draw_text_at(10, ry + 2, label, HUD_WHITE, 1);
-                for ci in 0..2 {
-                    let cx = if ci == 0 { 10 } else { 166 };
-                    if let Some(hit) = self.biome_hits[i][ci] {
-                        let txt = format!("#{} {:.1}KM {}", ci + 1, hit.dist_km, hit.dir);
-                        let col = if ci == 0 { HUD_GREEN } else { HUD_CYAN };
-                        canvas.draw_text_at(cx + 4, ry + 18, &txt, col, 1);
+            if self.world_settings_tab {
+                canvas.draw_text_at(10, py0 + 11, "HARITA AYARI", HUD_GOLD, 1);
+                canvas.draw_text_at(180, py0 + 11, "[ARAMA]", HUD_CYAN, 1);
+                canvas.draw_text_at(240, py0 + 11, "[SIFIRLA]", HUD_GOLD, 1);
+                canvas.draw_text_at(294, py0 + 11, "[X]", HUD_WHITE, 1);
+                let cfg = active_world_gen_config();
+                let sea_lbl = match cfg.sea_idx {
+                    0 => "AZ DENIZ",
+                    1 => "DENGELI",
+                    2 => "TAKIMADA",
+                    _ => "OKYANUS",
+                };
+                let mtn_lbl = match cfg.mountain_idx {
+                    0 => "DUZ",
+                    1 => "NORMAL",
+                    _ => "DIK DAGLAR",
+                };
+                canvas.draw_text_at(10, py0 + 34, &format!("DENIZ: {sea_lbl}"), HUD_CYAN, 1);
+                canvas.draw_text_at(10, py0 + 58, &format!("DAG: {mtn_lbl}"), HUD_CYAN, 1);
+                const BIOME_LABELS: [&str; 10] = [
+                    "TUM BIYOMLAR (VARSAYILAN)",
+                    "ILIMAN ORMAN",
+                    "TAYGA",
+                    "COL",
+                    "YAGMUR ORMANI",
+                    "KIZIL KANYON",
+                    "VOLKANIK",
+                    "KUTUP TUNDRA",
+                    "SICAK KIYI",
+                    "BATAKLIK",
+                ];
+                for (i, label) in BIOME_LABELS.iter().enumerate() {
+                    let ry = py0 + 88 + i * 24;
+                    let active = cfg.biome_idx as usize == i;
+                    let txt = if active {
+                        format!("> {label}")
                     } else {
-                        let txt = if self.biome_search_rx.is_some() {
-                            "ARANIYOR"
+                        format!("  {label}")
+                    };
+                    canvas.draw_text_at(10, ry, &txt, if active { HUD_GOLD } else { HUD_WHITE }, 1);
+                }
+                canvas.draw_text_at(10, py0 + 440, "TIKLA: ANLIK DUNYAYI YENILE", HUD_MUTED, 1);
+            } else {
+                canvas.draw_text_at(10, py0 + 11, "BIYOM ARAMA", HUD_GOLD, 1);
+                canvas.draw_text_at(180, py0 + 11, "[AYAR]", HUD_CYAN, 1);
+                canvas.draw_text_at(246, py0 + 11, "[ARA]", HUD_CYAN, 1);
+                canvas.draw_text_at(294, py0 + 11, "[X]", HUD_WHITE, 1);
+                for (i, (_, label, _)) in SEARCH_BIOMES.iter().enumerate() {
+                    let ry = py0 + 30 + i * 32;
+                    canvas.draw_text_at(10, ry + 2, label, HUD_WHITE, 1);
+                    for ci in 0..2 {
+                        let cx = if ci == 0 { 10 } else { 166 };
+                        if let Some(hit) = self.biome_hits[i][ci] {
+                            let txt = format!("#{} {:.1}KM {}", ci + 1, hit.dist_km, hit.dir);
+                            let col = if ci == 0 { HUD_GREEN } else { HUD_CYAN };
+                            canvas.draw_text_at(cx + 4, ry + 18, &txt, col, 1);
                         } else {
-                            "---"
-                        };
-                        canvas.draw_text_at(cx + 4, ry + 18, txt, HUD_MUTED, 1);
+                            let txt = if self.biome_search_rx.is_some() {
+                                "ARANIYOR"
+                            } else {
+                                "---"
+                            };
+                            canvas.draw_text_at(cx + 4, ry + 18, txt, HUD_MUTED, 1);
+                        }
                     }
                 }
+                canvas.draw_text_at(10, py0 + 440, "SOL:GIT  SAG:ISINLAN", HUD_MUTED, 1);
             }
-            canvas.draw_text_at(10, py0 + 440, "SOL:GIT  SAG:ISINLAN", HUD_MUTED, 1);
         } else {
             canvas.draw_text_at(10, 150, "BIYOMLER [B]", HUD_CYAN, 1);
         }

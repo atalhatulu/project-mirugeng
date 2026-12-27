@@ -224,7 +224,7 @@ impl VoxelMeshPipeline {
             // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek, Ağaç, Hayvan & Eşyalar (F2 telkafes modunda da çizilir!)
             if cam_pos.y <= 1650.0 {
                 const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
-                    52.0, 64.0, 72.0, 52.0, 72.0, 140.0, 140.0, 52.0, 280.0, 120.0, 120.0,
+                    85.0, 95.0, 140.0, 85.0, 140.0, 260.0, 280.0, 85.0, 280.0, 120.0, 120.0,
                     120.0, 120.0, 1600.0, 1600.0,
                 ];
                 ctx.device.cmd_bind_pipeline(
@@ -274,16 +274,23 @@ impl VoxelMeshPipeline {
                     } else if is_vm {
                         120.0
                     } else if sp == crate::flora::SPECIES_TULIP_CLUSTER {
-                        64.0
+                        95.0
                     } else if sp == crate::flora::SPECIES_LILYPAD {
-                        72.0
+                        140.0
                     } else if is_creature_extra {
                         180.0
                     } else if is_prop {
-                        135.0
+                        if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
+                            ..crate::flora::SPECIES_PROP_LOG_BASE)
+                            .contains(&sp)
+                        {
+                            95.0
+                        } else {
+                            280.0
+                        }
                     } else if is_tree {
                         let lod_i = (sp - SPECIES_TREE_BASE) % TREE_LOD_COUNT;
-                        if lod_i == 2 { 580.0 } else { 320.0 }
+                        if lod_i == 2 { 780.0 } else { 360.0 }
                     } else {
                         BASE_FADE[sp]
                     };

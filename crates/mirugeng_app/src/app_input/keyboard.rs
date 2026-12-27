@@ -591,10 +591,27 @@ impl MirugengApp {
                                 self.toggle_build_mode();
                             }
                             KeyCode::KeyB => {
-                                if self.tool_mode == crate::build_mode::ToolMode::Build {
+                                if self.palette_editor.open {
+                                    self.palette_editor.open = false;
+                                    self.palette_editor.handle_mouse_release();
+                                    self.set_cursor_lock(true);
+                                    self.menu_dirty = true;
+                                } else if self.tool_mode == crate::build_mode::ToolMode::Build {
                                     self.build.shape = self.build.shape.next();
                                     self.menu_dirty = true;
                                     self.audio.play(crate::audio::SoundId::UiClick);
+                                } else {
+                                    if let Some(st) = self.inventory.active_stack() {
+                                        let mat = crate::inventory::material_for_item(st.item);
+                                        if mat != mirugeng_voxel::material::AIR && mat < 64 {
+                                            self.palette_editor.select_held_material(mat);
+                                        }
+                                    }
+                                    self.palette_editor.open = true;
+                                    self.menu_open = false;
+                                    self.world_map.close();
+                                    self.set_cursor_lock(false);
+                                    self.menu_dirty = true;
                                 }
                             }
                             KeyCode::KeyE => {
@@ -828,6 +845,7 @@ impl MirugengApp {
                                 }
                             }
                             KeyCode::F2 => self.wireframe = !self.wireframe,
+                            KeyCode::KeyH => self.hide_all_hud = !self.hide_all_hud,
                             KeyCode::F3 => self.show_hud = !self.show_hud,
                             KeyCode::F4 => self.open_worlds_panel(),
                             KeyCode::F5 => {

@@ -827,11 +827,11 @@ impl VoxelMeshPipeline {
                         let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
                         let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
                         let below_drop = (-cmax[1] - 70.0).clamp(0.0, 140.0) / 140.0;
-                        let far_tree_max = 600.0 - below_drop * 260.0;
+                        let far_tree_max = 780.0 - below_drop * 180.0;
                         let keep_lod = match tree_lod_idx {
-                            0 => d_near < 8.5 * zs0 + 2.5,
-                            1 => d_far >= 6.5 && d_near < 32.0 * zs1 + 4.0,
-                            _ => d_far >= 28.0 && d_near < far_tree_max,
+                            0 => d_near < 34.0 * zs0 + 4.0,
+                            1 => d_far >= 28.0 && d_near < 145.0 * zs1 + 8.0,
+                            _ => d_far >= 132.0 && d_near < far_tree_max,
                         };
                         if !keep_lod {
                             continue;
@@ -844,27 +844,27 @@ impl VoxelMeshPipeline {
                         let sp_max_d = match sp {
                             crate::flora::SPECIES_GRASS
                             | crate::flora::SPECIES_PINE
-                            | crate::flora::SPECIES_BOULDER => 34.0,
+                            | crate::flora::SPECIES_BOULDER => 85.0,
                             crate::flora::SPECIES_DISTANT_TREE
                             | crate::flora::SPECIES_DISTANT_PINE => 1650.0,
                             crate::flora::SPECIES_FLOWER
-                            | crate::flora::SPECIES_TULIP_CLUSTER => 40.0,
+                            | crate::flora::SPECIES_TULIP_CLUSTER => 95.0,
                             crate::flora::SPECIES_BUSH
                             | crate::flora::SPECIES_OAK
-                            | crate::flora::SPECIES_LILYPAD => 54.0,
+                            | crate::flora::SPECIES_LILYPAD => 140.0,
                             s if (crate::flora::SPECIES_PROP_MUSHROOM_BASE
                                 ..crate::flora::SPECIES_PROP_LOG_BASE)
                                 .contains(&s) =>
                             {
-                                56.0
+                                95.0
                             }
                             s if (crate::flora::SPECIES_PROP_BASE
                                 ..crate::flora::SPECIES_OBJ_BASE)
                                 .contains(&s) =>
                             {
-                                135.0
+                                280.0
                             }
-                            _ => 180.0,
+                            _ => 260.0,
                         };
                         if d_near > sp_max_d {
                             continue;

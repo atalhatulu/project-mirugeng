@@ -15,6 +15,9 @@ pub enum BiomeId {
     Badlands,
     Tundra,
     Volcanic,
+    Mediterranean,
+    AutumnBamboo,
+    Cappadocia,
 }
 
 /// `WorldGenConfig::biome_idx` sabitlerini anlamlı modlara eşler.
@@ -23,11 +26,13 @@ enum WorldBiomeMode {
     AllBiomes,
     Forest,
     TaigaSnow,
-    DesertSavanna,
+    Desert,
     Jungle,
     Badlands,
     Volcanic,
     Tundra,
+    Mediterranean,
+    Swamp,
 }
 
 impl WorldBiomeMode {
@@ -36,11 +41,13 @@ impl WorldBiomeMode {
         match idx {
             1 => Self::Forest,
             2 => Self::TaigaSnow,
-            3 => Self::DesertSavanna,
+            3 => Self::Desert,
             4 => Self::Jungle,
             5 => Self::Badlands,
             6 => Self::Volcanic,
             7 => Self::Tundra,
+            8 => Self::Mediterranean,
+            9 => Self::Swamp,
             _ => Self::AllBiomes,
         }
     }
@@ -52,37 +59,31 @@ pub fn classify_biome(abs_lat: f32, temp: f32, moisture: f32) -> BiomeId {
     match WorldBiomeMode::from_idx(crate::terrain_noise::active_world_gen_config().biome_idx) {
         WorldBiomeMode::Forest => return BiomeId::TemperateForest,
         WorldBiomeMode::TaigaSnow => return BiomeId::Taiga,
-        WorldBiomeMode::DesertSavanna => {
-            return if moisture < 0.30 {
-                BiomeId::Desert
-            } else {
-                BiomeId::Savanna
-            }
-        }
+        WorldBiomeMode::Desert => return BiomeId::Desert,
         WorldBiomeMode::Jungle => return BiomeId::Jungle,
         WorldBiomeMode::Badlands => return BiomeId::Badlands,
         WorldBiomeMode::Volcanic => return BiomeId::Volcanic,
         WorldBiomeMode::Tundra => return BiomeId::Tundra,
+        WorldBiomeMode::Mediterranean => return BiomeId::Mediterranean,
+        WorldBiomeMode::Swamp => return BiomeId::Swamp,
         WorldBiomeMode::AllBiomes => {}
     }
     if abs_lat > 0.955 || temp < 0.22 {
         BiomeId::Tundra
-    } else if temp < 0.40 {
+    } else if temp < 0.38 {
         BiomeId::Taiga
-    } else if moisture < 0.26 && temp > 0.72 {
+    } else if moisture < 0.30 && temp > 0.67 {
         BiomeId::Volcanic
-    } else if moisture < 0.28 && temp > 0.60 {
+    } else if moisture < 0.28 && temp > 0.56 {
         BiomeId::Badlands
     } else if moisture < 0.46 && temp > 0.66 {
         BiomeId::Desert
-    } else if moisture < 0.44 && temp > 0.50 {
-        BiomeId::Savanna
+    } else if moisture >= 0.42 && moisture < 0.58 && temp > 0.54 {
+        BiomeId::Mediterranean
     } else if moisture > 0.64 && temp > 0.62 {
         BiomeId::Jungle
     } else if moisture > 0.70 {
         BiomeId::Swamp
-    } else if moisture < 0.52 {
-        BiomeId::Plains
     } else {
         BiomeId::TemperateForest
     }

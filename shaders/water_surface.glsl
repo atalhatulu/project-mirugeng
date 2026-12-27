@@ -123,51 +123,39 @@
                 float high_swe_t = 1.0 - planar_plane_w;
                 float weather_overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
 
-                // 6-Oktavlı Döndürülmüş Quintic-FBM Analitik Dalga Sistemi (Nyquist band-limited, 0 sinüs/ızgara deseni!)
+                // 10-Oktavlı Yönlü Üstel-Sırtlı Okyanus Dalga Spektrumu (radyal bükülme/çiçek artefaktı yok, Nyquist band-limited)
                 float wave_amp = clamp(0.65 + wind_spd * 0.08, 0.65, 1.35);
                 float px_foot = clamp(length(fwidth(wp)), 0.005, 20.0);
                 float aa_fx = 1.0 - smoothstep(0.10, 0.55, px_foot);
                 float dist_norm_damp = 1.0 - smoothstep(90.0, 460.0, dist) * 0.34;
                 vec2 w_drift = wind_dir * (time * (0.34 + wind_spd * 0.12));
+                float wind_ang = atan(wind_dir.y, wind_dir.x);
+                const float ANG_OFF[10] = float[10](0.08, -0.34, 0.56, -0.78, 0.24, -0.52, 0.94, -1.12, 0.41, -0.19);
                 vec2 w6_grad = vec2(0.0);
                 float wave_h_sum = 0.0;
-                const mat2 rot_step = mat2(0.80, -0.60, 0.60, 0.80);
-                mat2 rot_acc = mat2(1.0);
-                vec2 prev_g = vec2(0.0);
-                float freq = 0.30;
-                float amp = 0.46;
-                float spd = 0.42;
-                vec2 wp_aniso = vec2(wp.x * 0.82, wp.y * 1.28);
-                for (int wi = 0; wi < 6; ++wi) {
-                    float nyq = 1.0 - smoothstep(0.85, 2.35, px_foot * freq);
+                vec2 p_wave = wp;
+                float freq = 0.28;
+                float amp = 0.22;
+                float spd = 1.05;
+                for (int wi = 0; wi < 10; ++wi) {
+                    float nyq = 1.0 - smoothstep(0.65, 2.10, px_foot * freq);
                     if (nyq > 0.001) {
-                        vec2 p_oct = (rot_acc * wp_aniso) * freq
-                            + vec2(0.75 * spd * time, -0.45 * spd * time) * (((wi & 1) == 0) ? 1.0 : -0.85)
-                            + vec2(float(wi) * 19.3, float(wi) * -11.7)
-                            + prev_g * 0.28;
-                        vec2 qi = floor(p_oct);
-                        vec2 qf = fract(p_oct);
-                        vec2 qu = qf * qf * qf * (qf * (qf * 6.0 - 15.0) + 10.0);
-                        vec2 qdu = 30.0 * qf * qf * (qf * (qf - 2.0) + 1.0);
-                        float qa = hash21(qi);
-                        float qb = hash21(qi + vec2(1.0, 0.0));
-                        float qc = hash21(qi + vec2(0.0, 1.0));
-                        float qd = hash21(qi + vec2(1.0, 1.0));
-                        float qk1 = qb - qa;
-                        float qk2 = qc - qa;
-                        float qk3 = qa - qb - qc + qd;
-                        float qval = (qa + qk1 * qu.x + qk2 * qu.y + qk3 * qu.x * qu.y) - 0.5;
-                        vec2 g_loc = qdu * vec2(qk1 + qk3 * qu.y, qk2 + qk3 * qu.x);
-                        vec2 g_world = (transpose(rot_acc) * g_loc) * (amp * wave_amp * freq * nyq);
-                        w6_grad += g_world;
-                        wave_h_sum += qval * amp * nyq;
-                        prev_g = g_loc;
+                        float ang = wind_ang + ANG_OFF[wi];
+                        vec2 dir = vec2(cos(ang), sin(ang));
+                        float phase = dot(p_wave, dir) * freq + time * spd + float(wi) * 1.73205;
+                        float s = sin(phase);
+                        float c = cos(phase);
+                        float w = exp(s - 1.0);
+                        float dw = w * c;
+                        wave_h_sum += (w - 0.368) * amp * nyq;
+                        w6_grad += dir * (dw * amp * wave_amp * freq * nyq);
+                        p_wave += dir * (-dw * amp * 0.36 * nyq);
                     }
-                    rot_acc = rot_step * rot_acc;
-                    freq *= 1.78;
-                    amp *= 0.58;
-                    spd *= 1.24;
+                    freq *= 1.24;
+                    amp *= 0.80;
+                    spd *= 1.07;
                 }
+                w6_grad *= 0.85;
                 float w1 = wave_h_sum * 0.4;
                 float w2 = wave_h_sum * 0.2;
 
@@ -217,7 +205,10 @@
                 // Sarı fog_day / Mie parlamasından arındırılmış berrak safir-mavi gökyüzü yansıması + güneş tarafında sıcak altın geçiş
                 float r_up = clamp(refl_dir.y, 0.0, 1.0);
                 vec3 sky_h_day = mix(vec3(0.36, 0.50, 0.62), vec3(0.40, 0.54, 0.66), style_t);
+                float desert_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
+                sky_h_day = mix(sky_h_day, vec3(0.42, 0.54, 0.62), desert_w * 0.42);
                 vec3 sky_z_day = mix(vec3(0.10, 0.22, 0.34), vec3(0.12, 0.25, 0.38), style_t);
+                sky_z_day = mix(sky_z_day, vec3(0.08, 0.22, 0.36), desert_w * 0.55);
                 vec3 sky_refl_day = mix(sky_h_day, sky_z_day, pow(r_up, 0.55));
                 float sun_r_glow = pow(max(dot(refl_dir, light_dir), 0.0), 6.0) * (1.0 - r_up * 0.7);
                 sky_refl_day += mix(vec3(1.0, 0.82, 0.54), vec3(1.0, 0.58, 0.30), sunset_t) * sun_r_glow * 0.42 * active_int;
@@ -360,10 +351,11 @@
 
                 // Keskin gümüş-altın sıvı güneş hilalleri (gerçekçi analitik dalga sırtları!)
                 float r_dist = smoothstep(20.0, 160.0, dist);
-                float r_tight = mix(0.018, 0.042, r_dist);
-                float r_micro = mix(0.058, 0.115, r_dist);
-                float sun_glint_tight = ggx_spec(wn_spec, view_dir, light_dir, r_tight, 0.02) * active_int * shadow * 1.25;
-                float sun_glint_micro = ggx_spec(wn_spec, view_dir, light_dir, r_micro, 0.02) * active_int * shadow * 0.18;
+                float r_tight = mix(0.015, 0.036, r_dist);
+                float r_micro = mix(0.055, 0.125, r_dist);
+                vec3 wn_glint = normalize(vec3(wn_spec.x * mix(1.0, 1.45, desert_w), wn_spec.y, wn_spec.z * mix(1.0, 1.45, desert_w)));
+                float sun_glint_tight = ggx_spec(wn_glint, view_dir, light_dir, r_tight, 0.02) * active_int * shadow * mix(1.55, 4.2, desert_w);
+                float sun_glint_micro = ggx_spec(wn_glint, view_dir, light_dir, r_micro, 0.02) * active_int * shadow * mix(0.18, 0.72, desert_w);
                 vec3 sun_glint_col = mix(light_col, vec3(1.0, 0.96, 0.86), 0.72);
                 vec3 sun_glint_rgb = max(sun_glint_col * (sun_glint_tight + sun_glint_micro), vec3(0.0));
                 sun_glint_rgb = sun_glint_rgb / (1.0 + sun_glint_rgb * 0.12);
@@ -384,27 +376,31 @@
 
                 // Kıyıya yakınlık: gerçek derinlik + organik kıyı gürültüsü (tüm LOD'larda tutarlı!)
                 float coast_n = noise2(wp * 0.52) * 0.62 + noise2(wp * 1.85) * 0.38;
-                float shallow_band = 1.0 - smoothstep(0.3, 8.5, vert_depth + (coast_n - 0.5) * 0.85);
+                float shallow_far = mix(8.5, 3.6, desert_w);
+                float shallow_band = 1.0 - smoothstep(0.25, shallow_far, vert_depth + (coast_n - 0.5) * 0.85);
                 float shoal_macro = noise2(wp * 0.008) * 0.65 + noise2(wp * 0.025) * 0.35;
 
                 // Fiziksel Beer-Lambert soğurma: sığda cam gibi kum -> canlı turkuaz -> derinde zengin safir-lacivert
                 float eff_ray_depth = mix(vert_depth, ray_depth, 0.15);
-                vec3 beer_k_sea = vec3(0.48, 0.17, 0.14);
+                vec3 beer_k_sea = mix(vec3(0.48, 0.17, 0.14), vec3(0.62, 0.20, 0.16), desert_w);
                 vec3 beer_k = mix(beer_k_sea, vec3(2.40, 0.72, 0.45), high_swe_t);
                 vec3 beer_t = exp(-eff_ray_depth * beer_k);
                 float deep_opacity = smoothstep(3.8, 8.5, vert_depth) * 0.78 * (1.0 - high_swe_t);
                 beer_t *= (1.0 - deep_opacity);
-                float mid_weight = exp(-vert_depth * 0.18);
+                float mid_weight = exp(-vert_depth * mix(0.18, 0.34, desert_w));
                 float shallow_weight = clamp(max(shallow_band, river_t * 0.45), 0.0, 1.0);
 
                 vec3 sea_shallow_col = mix(vec3(0.012, 0.048, 0.072), vec3(0.055, 0.320, 0.295), day_t);
+                sea_shallow_col = mix(sea_shallow_col, mix(vec3(0.014, 0.058, 0.068), vec3(0.045, 0.28, 0.30), day_t), desert_w);
                 vec3 swe_shallow_col = mix(vec3(0.010, 0.040, 0.062), vec3(0.055, 0.340, 0.420), day_t);
                 vec3 shallow_col = mix(sea_shallow_col, swe_shallow_col, high_swe_t);
                 vec3 mid_col = mix(vec3(0.006, 0.028, 0.065), vec3(0.018, 0.105, 0.125), day_t);
+                mid_col = mix(mid_col, mix(vec3(0.008, 0.036, 0.056), vec3(0.014, 0.135, 0.205), day_t), desert_w);
                 vec3 deep_col = mix(vec3(0.003, 0.014, 0.038), vec3(0.008, 0.042, 0.062), day_t);
+                deep_col = mix(deep_col, mix(vec3(0.004, 0.020, 0.038), vec3(0.006, 0.055, 0.115), day_t), desert_w);
                 vec3 water_col = mix(deep_col, mid_col, clamp(mid_weight + shoal_macro * 0.14, 0.0, 1.0));
                 water_col = mix(water_col, shallow_col, clamp(shallow_band * 0.90, 0.0, 1.0));
-                float wave_shade = clamp(0.76 + wave_h_sum * 1.05 * dist_norm_damp, 0.58, 1.24);
+                float wave_shade = clamp(0.88 + wave_h_sum * 0.28 * dist_norm_damp, 0.78, 1.12);
                 vec3 water_body = water_col * (0.48 + 0.52 * shadow) * wave_shade;
                 // Yüksekteki 6.25 cm sığ suda gökyüzü tint'ini gün batımı ve kapalı havayla uyumlu tut.
                 vec3 swe_sky_tint = mix(vec3(0.16, 0.52, 0.84), vec3(0.72, 0.50, 0.38), sunset_t * 0.65);
@@ -436,11 +432,12 @@
 
                 float wind_gust = smoothstep(6.5, 11.5, wind_spd);
                 float crest = smoothstep(
-                    0.78,
-                    0.95,
+                    0.76,
+                    0.94,
                     noise2(wp * 0.85 - w_drift * 0.75) * 0.6 + noise2(wp * 2.4 - w_drift * 1.1) * 0.4
                 );
-                float whitecap = crest * wind_gust * (1.0 - smoothstep(100.0, 260.0, dist)) * 0.24;
+                float crest_h_mask = smoothstep(0.08, 0.26, wave_h_sum);
+                float whitecap = crest * crest_h_mask * (0.28 + 0.72 * wind_gust) * (1.0 - smoothstep(100.0, 260.0, dist)) * 0.26;
                 // Kıyı beyaz köpüğü kaldırıldı (kullanıcı isteği: temiz su-kum sınırı)
                 float foam_mask = clamp(ripple_foam * 0.35 + whitecap, 0.0, 1.0);
                 // Yüksekteki sığ (0.0625 m) suda sütlü kıyı köpüğü yıkamasını bastır; deniz kıyısı değişmez.
@@ -457,6 +454,10 @@
                 vec3 surf_lit = mix(refr_lit, refl_col, clamp(refl_curve * edge_fade * shallow_refl, 0.0, 0.86));
                 surf_lit += sun_glint_rgb * edge_fade * shore_stab;
                 surf_lit = mix(surf_lit, foam_col, foam_mask * 0.85);
+                float oasis_water_mist = desert_w * day_t * smoothstep(140.0, 420.0, dist)
+                    * (0.65 + 0.35 * shallow_band)
+                    * (0.4 + 0.6 * noise2(wp * 0.016 + w_drift * 0.08)) * 0.05;
+                surf_lit = mix(surf_lit, vec3(0.94, 0.86, 0.72), oasis_water_mist);
 
                 float surf_alpha = 1.0;
 

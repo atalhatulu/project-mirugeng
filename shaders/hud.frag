@@ -1199,8 +1199,46 @@ void main() {
     ivec2 img_size = ivec2(scene.screen_hud_params.xy);
     bool menu_open = (pc.mode_pad.y > 0.5);
 
+    if (!menu_open && scene.screen_hud_params.z < -0.1) {
+        discard;
+    }
+
     if (menu_open) {
         uint map_mode = read_hud_byte(493, 951);
+        if (map_mode == 3u) {
+            ivec2 orig = ivec2(16, max((img_size.y - 460) / 2, 16));
+            ivec2 lp = pixel - orig;
+            if (lp.x < 0 || lp.y < 0 || lp.x >= 300 || lp.y >= 460) {
+                discard;
+            }
+            if (lp.y >= 364 && lp.y < 388) {
+                if (lp.x >= 16 && lp.x < 138) {
+                    vec3 org_c = vec3(
+                        float(read_hud_byte(100, 950)),
+                        float(read_hud_byte(101, 950)),
+                        float(read_hud_byte(102, 950))
+                    ) / 255.0;
+                    out_color = vec4(org_c, 1.0);
+                    return;
+                }
+                if (lp.x >= 154 && lp.x < 284) {
+                    vec3 cur_c = vec3(
+                        float(read_hud_byte(103, 950)),
+                        float(read_hud_byte(104, 950)),
+                        float(read_hud_byte(105, 950))
+                    ) / 255.0;
+                    out_color = vec4(cur_c, 1.0);
+                    return;
+                }
+            }
+            uint code = read_hud_byte(lp.x, lp.y);
+            if (code == 0u) {
+                out_color = vec4(0.05, 0.07, 0.11, 0.88);
+            } else {
+                out_color = decode_gameplay_hud(code);
+            }
+            return;
+        }
         if (map_mode > 0u) {
             vec2 p = vec2(pixel);
             vec2 sz = max(vec2(img_size), vec2(1.0));

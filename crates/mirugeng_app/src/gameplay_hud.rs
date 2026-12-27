@@ -292,6 +292,9 @@ pub fn compute_ambient_temp_c(
         BiomeId::Taiga => 7.0,
         BiomeId::Tundra => -10.0,
         BiomeId::Volcanic => 36.0,
+        BiomeId::Mediterranean => 24.0,
+        BiomeId::AutumnBamboo => 16.0,
+        BiomeId::Cappadocia => 25.0,
     };
     let season_off = match season_idx {
         0 => 4.0,  // Yaz
@@ -1220,6 +1223,9 @@ impl MinimapCache {
                     BiomeId::Taiga | BiomeId::Swamp => MAP_TAIGA,
                     BiomeId::Jungle => MAP_RAINFOREST,
                     BiomeId::Volcanic => MAP_MOUNTAIN,
+                    BiomeId::Mediterranean => MAP_TEMPERATE,
+                    BiomeId::AutumnBamboo => MAP_RAINFOREST,
+                    BiomeId::Cappadocia => MAP_RED_CANYON,
                     BiomeId::Plains | BiomeId::TemperateForest => {
                         let band = ((h - LANDSCAPE_WATER_Y_M) / 14.0).floor() as i32;
                         if band <= 1 {
@@ -1411,6 +1417,9 @@ pub fn biome_short_label(b: mirugeng_voxel::biome_gen::BiomeId) -> &'static str 
         BiomeId::Savanna => "SAVAN",
         BiomeId::Badlands => "KIZIL KANYON",
         BiomeId::Volcanic => "VOLKANIK",
+        BiomeId::Mediterranean => "SICAK KIYI",
+        BiomeId::AutumnBamboo => "BAMBU VADISI",
+        BiomeId::Cappadocia => "KAPADOKYA",
     }
 }
 

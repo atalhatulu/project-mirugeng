@@ -9,13 +9,13 @@ use mirugeng_voxel::biome_gen::BiomeId;
 use mirugeng_voxel::terrain_noise::sample_biome_at;
 use mirugeng_voxel::{sample_landscape_height_m, IslandBlueprint, LANDSCAPE_WATER_Y_M};
 
-pub const SPECIES_ANIMAL_RABBIT: usize = 73;
-pub const SPECIES_ANIMAL_DEER: usize = 74;
-pub const SPECIES_ANIMAL_FISH: usize = 75;
-pub const SPECIES_ANIMAL_SHEEP: usize = 76;
-pub const SPECIES_ANIMAL_COW: usize = 77;
-pub const SPECIES_ANIMAL_WOLF: usize = 79;
-pub const SPECIES_ANIMAL_GOLEM: usize = 80;
+pub const SPECIES_ANIMAL_RABBIT: usize = mirugeng_render::flora::SPECIES_ANIMAL_RABBIT;
+pub const SPECIES_ANIMAL_DEER: usize = mirugeng_render::flora::SPECIES_ANIMAL_DEER;
+pub const SPECIES_ANIMAL_FISH: usize = mirugeng_render::flora::SPECIES_ANIMAL_FISH;
+pub const SPECIES_ANIMAL_SHEEP: usize = mirugeng_render::flora::SPECIES_ANIMAL_SHEEP;
+pub const SPECIES_ANIMAL_COW: usize = mirugeng_render::flora::SPECIES_ANIMAL_COW;
+pub const SPECIES_ANIMAL_WOLF: usize = mirugeng_render::flora::SPECIES_ANIMAL_WOLF;
+pub const SPECIES_ANIMAL_GOLEM: usize = mirugeng_render::flora::SPECIES_ANIMAL_GOLEM;
 pub const SPECIES_ANIMAL_CAVE_CRAWLER: usize = mirugeng_render::flora::SPECIES_ANIMAL_CAVE_CRAWLER;
 pub const SPECIES_ANIMAL_CRYSTAL_GOLEM: usize = mirugeng_render::flora::SPECIES_ANIMAL_CRYSTAL_GOLEM;
 
@@ -35,7 +35,6 @@ const MAX_DESERT_GOLEMS: usize = 4;
 const MAX_CAVE_CRAWLERS: usize = 3;
 const MAX_CRYSTAL_GOLEMS: usize = 2;
 const CAVE_DESPAWN_DIST_M: f32 = 48.0;
-const DESERT_OASIS_MAX_H_OFFSET_M: f32 = 4.0;
 const HOSTILE_DAY_DESPAWN_DIST_M: f32 = 55.0;
 
 /// Biome-authentic land animal selector.
@@ -52,13 +51,9 @@ pub fn pick_land_animal_for_biome(biome: BiomeId, h: f32, roll: f32) -> Option<W
             }
         }
         BiomeId::Desert => {
-            // Sparse oasis-only wildlife (rabbits/sheep near water); NO deer/cows on open dunes.
-            if h <= LANDSCAPE_WATER_Y_M + DESERT_OASIS_MAX_H_OFFSET_M {
-                if r < 0.55 {
-                    Some(WildlifeKind::Rabbit)
-                } else {
-                    Some(WildlifeKind::Sheep)
-                }
+            // Sparse oasis-only desert hares; NO sheep/cows/deer in the desert.
+            if h <= LANDSCAPE_WATER_Y_M + 3.0 && r < 0.35 {
+                Some(WildlifeKind::Rabbit)
             } else {
                 None
             }
@@ -102,6 +97,9 @@ pub fn biome_animal_tint(kind: WildlifeKind, biome: BiomeId, t: f32) -> [f32; 3]
     match kind {
         WildlifeKind::Rabbit if biome == BiomeId::Tundra => {
             [1.24 + t * 0.12, 1.28 + t * 0.12, 1.34 + t * 0.12]
+        }
+        WildlifeKind::Rabbit if biome == BiomeId::Desert => {
+            [1.18 + t * 0.08, 1.02 + t * 0.08, 0.76 + t * 0.06]
         }
         WildlifeKind::Deer if biome == BiomeId::Tundra => {
             [1.04 + t * 0.10, 1.03 + t * 0.10, 1.06 + t * 0.10]
@@ -2164,12 +2162,13 @@ mod tests {
         let snow_rabbit = biome_animal_tint(WildlifeKind::Rabbit, BiomeId::Tundra, 0.5);
         assert!(snow_rabbit[0] > 1.2 && snow_rabbit[2] > 1.3);
 
-        // Desert: empty on open dunes, sparse rabbits/sheep near oasis water.
+        // Desert: empty on open dunes, sparse desert hares (rabbits) near oasis water only.
         for i in 0..10 {
             let r = i as f32 / 10.0;
             assert!(pick_land_animal_for_biome(BiomeId::Desert, high_ground, r).is_none());
-            let oasis = pick_land_animal_for_biome(BiomeId::Desert, oasis_ground, r).unwrap();
-            assert!(matches!(oasis, WildlifeKind::Rabbit | WildlifeKind::Sheep));
+            if let Some(oasis) = pick_land_animal_for_biome(BiomeId::Desert, oasis_ground, r) {
+                assert_eq!(oasis, WildlifeKind::Rabbit);
+            }
         }
 
         // Plains: includes sheep, cow, rabbit, and deer.
@@ -2199,7 +2198,9 @@ mod tests {
     #[test]
     fn test_cave_hostile_stats_slots_and_loot() {
         assert_eq!(WildlifeKind::CaveCrawler.species_slot(), SPECIES_ANIMAL_CAVE_CRAWLER);
-        assert_eq!(SPECIES_ANIMAL_CAVE_CRAWLER, 84);
+        assert_eq!(SPECIES_ANIMAL_CAVE_CRAWLER, mirugeng_render::flora::SPECIES_ANIMAL_CAVE_CRAWLER);
+        assert_ne!(SPECIES_ANIMAL_DEER, mirugeng_render::flora::SPECIES_CAMPFIRE);
+        assert_eq!(SPECIES_ANIMAL_DEER, mirugeng_render::flora::SPECIES_ANIMAL_DEER);
         assert_eq!(WildlifeKind::CaveCrawler.max_hp(), 8);
         assert_eq!(WildlifeKind::CaveCrawler.attack_damage(), 12.0);
         assert!(WildlifeKind::CaveCrawler.is_hostile());
@@ -2212,7 +2213,7 @@ mod tests {
         assert!(crawler_drops.contains(&(crate::catalog::ITEM_COPPER_ORE, 1)));
 
         assert_eq!(WildlifeKind::CrystalGolem.species_slot(), SPECIES_ANIMAL_CRYSTAL_GOLEM);
-        assert_eq!(SPECIES_ANIMAL_CRYSTAL_GOLEM, 85);
+        assert_eq!(SPECIES_ANIMAL_CRYSTAL_GOLEM, mirugeng_render::flora::SPECIES_ANIMAL_CRYSTAL_GOLEM);
         assert_eq!(WildlifeKind::CrystalGolem.max_hp(), 26);
         assert_eq!(WildlifeKind::CrystalGolem.attack_damage(), 30.0);
         assert!(WildlifeKind::CrystalGolem.is_hostile());

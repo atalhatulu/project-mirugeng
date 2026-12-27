@@ -85,7 +85,7 @@ void main() {
     float tan_hf = sqrt(max(1.0 - cos_hf * cos_hf, 1e-6)) / cos_hf;
 
     // Yakında 48 cm sıkı 6.25 cm voksel temas gölgesi, uzakta 2.1 m ağaç/kaya oyuğu gölgesi
-    float world_radius = clamp(0.48 + view_dist * 0.026, 0.48, 2.10);
+    float world_radius = clamp(0.55 + view_dist * 0.030, 0.55, 2.65);
     float uv_rad_y = world_radius / max(2.0 * view_dist * tan_hf, 1e-4);
     float aspect = full_res.x / full_res.y;
     vec2 uv_rad = clamp(vec2(uv_rad_y / aspect, uv_rad_y), px * 3.0, vec2(0.068, 0.068));
@@ -174,9 +174,9 @@ void main() {
 
     float ao = clamp(visibility / float(SLICES), 0.0, 1.0);
     // Belirgin temas gölgesi eğrisi + hızlı 78 m sönümü
-    ao = pow(ao, 1.42);
+    ao = pow(ao, 1.68);
     float dist_fade = 1.0 - smoothstep(135.0, 182.0, view_dist);
-    ao = mix(1.0, mix(0.32, 1.0, ao), dist_fade);
+    ao = mix(1.0, mix(0.24, 1.0, ao), dist_fade);
 
     out_ao_dist = vec4(ao, min(view_dist, 60000.0), 0.0, 1.0);
 }

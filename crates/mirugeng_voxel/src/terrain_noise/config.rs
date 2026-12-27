@@ -10,7 +10,7 @@ pub struct WorldGenConfig {
     pub size_idx: u8,
     /// `0=AZ DENIZ`, `1=DENGELI`, `2=TAKIMADA`, `3=OKYANUS`
     pub sea_idx: u8,
-    /// `0=TUM BIYOMLAR`, `1=ORMAN`, `2=TAYGA / KAR`, `3=COL / SAVAN`, `4=YAGMUR ORMANI`, `5=KANYON`, `6=VOLKANIK`, `7=KUTUP`
+    /// `0=TUM BIYOMLAR`, `1=ORMAN`, `2=TAYGA`, `3=COL`, `4=YAGMUR ORMANI`, `5=KIZIL KANYON`, `6=VOLKANIK`, `7=KUTUP TUNDRA`, `8=SICAK KIYI`, `9=BATAKLIK`
     pub biome_idx: u8,
     /// `0=DUZ (0.55x)`, `1=NORMAL (1.0x)`, `2=DIK DAGLAR (1.45x)`
     pub mountain_idx: u8,
@@ -30,7 +30,7 @@ impl Default for WorldGenConfig {
 impl WorldGenConfig {
     pub const SIZE_COUNT: u8 = 5;
     pub const SEA_COUNT: u8 = 4;
-    pub const BIOME_COUNT: u8 = 8;
+    pub const BIOME_COUNT: u8 = 10;
     pub const MOUNTAIN_COUNT: u8 = 3;
 
     /// `size_idx == 0` seçiliyse tam 1 km çapında (`R = 500 m`) denizle çevrili tek biyomlu ada modu aktiftir.

@@ -16,6 +16,22 @@ pub enum SkyIslandTheme {
     EmeraldMeadow,
     AlpineSnow,
     AncientMoss,
+    DesertMesa,
+    VolcanicAsh,
+}
+
+#[inline]
+fn theme_for_ground_biome(wx: f32, wz: f32, seed: u64) -> SkyIslandTheme {
+    use crate::biome_gen::{classify_biome, BiomeId};
+    let (temp, hum, abs_lat, _) =
+        crate::terrain_noise::sample_planet_climate(wx, wz, LANDSCAPE_WATER_Y_M + 10.0, seed);
+    match classify_biome(abs_lat, temp, hum) {
+        BiomeId::Tundra | BiomeId::Taiga => SkyIslandTheme::AlpineSnow,
+        BiomeId::Desert | BiomeId::Badlands => SkyIslandTheme::DesertMesa,
+        BiomeId::Volcanic => SkyIslandTheme::VolcanicAsh,
+        BiomeId::Jungle | BiomeId::Swamp => SkyIslandTheme::AncientMoss,
+        _ => SkyIslandTheme::EmeraldMeadow,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +97,12 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
 
     let (main_cx, main_cz, base_y, radius, depth, top_dome, theme, sat_count) =
         if cell_x == 0 && cell_z == 0 {
-            // Spawn yakınında garantili alçak gösteri adası
+            // Spawn yakınında garantili alçak gösteri adası (alttaki biyomla uyumlu tema)
+            let thm = if is_island {
+                SkyIslandTheme::EmeraldMeadow
+            } else {
+                theme_for_ground_biome(150.0, 120.0, seed)
+            };
             (
                 150.0f32,
                 120.0f32,
@@ -89,7 +110,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
                 58.0f32,
                 48.0f32,
                 11.5f32,
-                SkyIslandTheme::EmeraldMeadow,
+                thm,
                 3usize,
             )
         } else {
@@ -102,7 +123,6 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             let r_band = cell_hash(cell_x, cell_z, base_salt ^ 0x04);
             let r_rad = cell_hash(cell_x, cell_z, base_salt ^ 0x05);
             let r_dep = cell_hash(cell_x, cell_z, base_salt ^ 0x06);
-            let r_thm = cell_hash(cell_x, cell_z, base_salt ^ 0x07);
             let r_sat = cell_hash(cell_x, cell_z, base_salt ^ 0x08);
 
             let cx = x0 + 180.0 + r_jx * (SKY_CELL_M - 360.0);
@@ -116,15 +136,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             let rad = 36.0 + r_rad * 48.0;
             let dep = 28.0 + r_dep * 38.0;
             let dome = 6.5 + r_rad * 8.0;
-            let thm = if is_high && r_thm < 0.55 {
-                SkyIslandTheme::AlpineSnow
-            } else if r_thm < 0.36 {
-                SkyIslandTheme::EmeraldMeadow
-            } else if r_thm < 0.72 {
-                SkyIslandTheme::AncientMoss
-            } else {
-                SkyIslandTheme::AlpineSnow
-            };
+            let thm = theme_for_ground_biome(cx, cz, seed);
             let sats = if r_sat > 0.66 {
                 4
             } else if r_sat > 0.33 {
@@ -151,7 +163,10 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
         2 => SkyUndersideShape::TwinFang,
         _ => SkyUndersideShape::ArchVault,
     };
-    let has_waterfall = theme != SkyIslandTheme::AlpineSnow
+    let has_waterfall = !matches!(
+        theme,
+        SkyIslandTheme::AlpineSnow | SkyIslandTheme::DesertMesa | SkyIslandTheme::VolcanicAsh
+    )
         && cell_hash(cell_x, cell_z, main_salt ^ 0x447) < 0.22;
 
     out.push(SkyBody {
@@ -420,7 +435,10 @@ fn eval_body(body: &SkyBody, wx: f32, wz: f32) -> Option<SkyIslandSample> {
     }
 
     let mut vine_y_range: Option<(f32, f32)> = None;
-    if body.theme != SkyIslandTheme::AlpineSnow && (0.52..0.995).contains(&r01) {
+    if !matches!(
+        body.theme,
+        SkyIslandTheme::AlpineSnow | SkyIslandTheme::DesertMesa | SkyIslandTheme::VolcanicAsh
+    ) && (0.52..0.995).contains(&r01) {
         const VINE_CELL: f32 = 5.5;
         let vgx = (wx / VINE_CELL).floor() as i32;
         let vgz = (wz / VINE_CELL).floor() as i32;

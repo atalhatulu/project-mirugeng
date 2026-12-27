@@ -534,14 +534,31 @@ fn generate_landscape_chunk_impl(
                             && depth < surf_thick.max(2.6)
                         {
                             material::STONE
-                        } else if (temp_c < 0.11 && biome_c != BiomeId::Volcanic
-                            || abs_lat_c > 0.955)
+                        } else if !matches!(
+                            biome_c,
+                            BiomeId::Volcanic
+                                | BiomeId::Desert
+                                | BiomeId::Badlands
+                                | BiomeId::Savanna
+                                | BiomeId::Jungle
+                                | BiomeId::Mediterranean
+                                | BiomeId::Cappadocia
+                        ) && (temp_c < 0.11 || abs_lat_c > 0.955)
                             && slope < 1.85
                             && depth < 3.5
                         {
                             material::SNOW
                         } else if btw.snow_t > 0.03
-                            && biome_c != BiomeId::Volcanic
+                            && !matches!(
+                                biome_c,
+                                BiomeId::Volcanic
+                                    | BiomeId::Desert
+                                    | BiomeId::Badlands
+                                    | BiomeId::Savanna
+                                    | BiomeId::Jungle
+                                    | BiomeId::Mediterranean
+                                    | BiomeId::Cappadocia
+                            )
                             && slope < 1.55
                             && depth < surf_thick.max(2.2)
                             && (eco_n + rock_moss_patch * 0.12 < btw.snow_t * 0.92
@@ -663,10 +680,11 @@ fn generate_landscape_chunk_impl(
                                 material::BASALT
                             }
                         } else if biome_c == BiomeId::Desert
-                            && surf_h >= local_water_y - 0.2
-                            && surf_h <= local_water_y + 2.2
-                            && slope < 0.60
-                            && depth < 1.6
+                            && surf_h >= local_water_y - 0.15
+                            && surf_h <= local_water_y + 1.35
+                            && slope < 0.48
+                            && rock_moss_patch > -0.05
+                            && depth < 1.2
                         {
                             material::GRASS
                         } else if (biome_c == BiomeId::Desert || is_coastal_beach)
@@ -787,21 +805,57 @@ fn generate_landscape_chunk_impl(
                                         wy * 0.42 + (wx * 0.012 + wz * 0.012).sin() * 1.4;
                                     let band = band_y.sin() * 2.2 + (wy * 0.13).cos() * 1.2;
                                     if band > 2.45 {
-                                        material::BASALT
+                                        if biome_c == BiomeId::Desert {
+                                            material::RED_SANDSTONE
+                                        } else {
+                                            material::BASALT
+                                        }
                                     } else if band > 1.70 {
                                         material::SAND
                                     } else if band < -1.35 {
-                                        material::DIRT
+                                        if biome_c == BiomeId::Desert {
+                                            material::DRIPSTONE
+                                        } else {
+                                            material::DIRT
+                                        }
                                     } else if band < 0.2
                                         && is_canyon_wall
                                         && biome_c != BiomeId::Badlands
                                     {
-                                        material::STONE
+                                        if biome_c == BiomeId::Desert {
+                                            material::DRIPSTONE
+                                        } else {
+                                            material::STONE
+                                        }
                                     } else {
                                         material::RED_SANDSTONE
                                     }
-                                } else if biome_c == BiomeId::Desert && surf_h < 340.0 && depth < 16.0 {
-                                    material::RED_SANDSTONE
+                                } else if biome_c == BiomeId::Cappadocia {
+                                    if surf_h > local_water_y + 22.0 && depth < 1.0 && slope < 1.05 {
+                                        material::BASALT
+                                    } else if surf_h > local_water_y + 18.0 && depth < 2.2 && slope < 1.05 {
+                                        material::DIRT
+                                    } else if strata > 0.32 {
+                                        material::SAND
+                                    } else if strata < -0.35 {
+                                        material::RED_SANDSTONE
+                                    } else {
+                                        material::DRIPSTONE
+                                    }
+                                } else if biome_c == BiomeId::Mediterranean {
+                                    if strata > 0.42 && slope < 1.15 {
+                                        material::SAND
+                                    } else if rock_moss_patch > 0.38 && slope < 1.30 && depth < 1.0 {
+                                        material::MOSS_STONE
+                                    } else {
+                                        material::DRIPSTONE
+                                    }
+                                } else if biome_c == BiomeId::Desert && surf_h < 340.0 {
+                                    if strata > 0.35 {
+                                        material::DRIPSTONE
+                                    } else {
+                                        material::RED_SANDSTONE
+                                    }
                                 } else if wy < 46.0 || (surf_h > 400.0 && strata > 0.25) {
                                     material::BASALT
                                 } else if matches!(
@@ -902,7 +956,15 @@ fn generate_landscape_chunk_impl(
                                         material::SAVANNA_GRASS
                                     }
                                 }
-                                BiomeId::Desert => material::SAND,
+                                BiomeId::Desert => {
+                                    if surf_h <= local_water_y + 4.0
+                                        && (river_f > 0.16 || surf_h <= local_water_y + 2.4)
+                                    {
+                                        material::GRASS
+                                    } else {
+                                        material::SAND
+                                    }
+                                }
                                 BiomeId::Badlands => {
                                     if slope < 0.70 && surf_h > local_water_y + 16.0 {
                                         if rock_moss_patch > 0.28 {
@@ -916,6 +978,39 @@ fn generate_landscape_chunk_impl(
                                 }
                                 BiomeId::Tundra => material::TUNDRA_GROUND,
                                 BiomeId::Volcanic => material::BASALT,
+                                BiomeId::Mediterranean => {
+                                    if slope >= 0.48 {
+                                        material::DRIPSTONE
+                                    } else if surf_h <= local_water_y + 2.4 {
+                                        material::SAND
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
+                                BiomeId::AutumnBamboo => {
+                                    if surf_h <= local_water_y + 2.0 {
+                                        material::WET_GRAVEL
+                                    } else {
+                                        material::GRASS
+                                    }
+                                }
+                                BiomeId::Cappadocia => {
+                                    if surf_h <= local_water_y + 3.0
+                                        && slope < 0.35
+                                        && rock_moss_patch > 0.12
+                                    {
+                                        material::GRASS
+                                    } else if surf_h > local_water_y + 18.0
+                                        && depth < 2.2
+                                        && slope < 0.95
+                                    {
+                                        material::DIRT
+                                    } else if rock_moss_patch > 0.0 {
+                                        material::SAND
+                                    } else {
+                                        material::DRIPSTONE
+                                    }
+                                }
                             }
                         } else if biome_c == BiomeId::Desert || biome_c == BiomeId::Badlands {
                             material::RED_SANDSTONE
@@ -923,6 +1018,7 @@ fn generate_landscape_chunk_impl(
                             material::DIRT
                         };
                         let mat = if (mat == material::STONE || mat == material::BASALT)
+                            && !(biome_c == BiomeId::Desert && wy > 36.0)
                             && (depth > surf_thick.max(2.0) || wy < -36.0)
                         {
                             crate::caves::underground_rock_material_fast(
@@ -1102,26 +1198,58 @@ fn generate_landscape_chunk_impl(
                                 crate::sky_islands::SkyIslandTheme::AncientMoss => {
                                     material::MOSS_TURF
                                 }
+                                crate::sky_islands::SkyIslandTheme::DesertMesa => material::SAND,
+                                crate::sky_islands::SkyIslandTheme::VolcanicAsh => {
+                                    material::VOLCANIC_SAND
+                                }
                             }
                         } else if depth_top < 2.8 {
                             match sky.theme {
                                 crate::sky_islands::SkyIslandTheme::AlpineSnow => {
                                     material::TUNDRA_GROUND
                                 }
+                                crate::sky_islands::SkyIslandTheme::DesertMesa => {
+                                    material::RED_SANDSTONE
+                                }
+                                crate::sky_islands::SkyIslandTheme::VolcanicAsh => {
+                                    material::BASALT
+                                }
                                 _ => material::DIRT,
                             }
                         } else if depth_top < 5.0
                             && sky.center_dist01 > 0.55
-                            && sky.theme != crate::sky_islands::SkyIslandTheme::AlpineSnow
+                            && !matches!(
+                                sky.theme,
+                                crate::sky_islands::SkyIslandTheme::AlpineSnow
+                                    | crate::sky_islands::SkyIslandTheme::DesertMesa
+                                    | crate::sky_islands::SkyIslandTheme::VolcanicAsh
+                            )
                             && vein > 0.72
                         {
                             material::WOOD
                         } else if depth_top < 9.5
                             && sky.center_dist01 > 0.55
-                            && sky.theme != crate::sky_islands::SkyIslandTheme::AlpineSnow
+                            && !matches!(
+                                sky.theme,
+                                crate::sky_islands::SkyIslandTheme::AlpineSnow
+                                    | crate::sky_islands::SkyIslandTheme::DesertMesa
+                                    | crate::sky_islands::SkyIslandTheme::VolcanicAsh
+                            )
                             && vein > 0.42
                         {
                             material::MOSS_STONE
+                        } else if sky.theme == crate::sky_islands::SkyIslandTheme::DesertMesa {
+                            if strata > 0.25 {
+                                material::DRIPSTONE
+                            } else {
+                                material::RED_SANDSTONE
+                            }
+                        } else if sky.theme == crate::sky_islands::SkyIslandTheme::VolcanicAsh {
+                            if strata < -0.20 {
+                                material::DEEPSLATE
+                            } else {
+                                material::BASALT
+                            }
                         } else if strata > 0.45 {
                             material::STONE
                         } else if strata < -0.35 {

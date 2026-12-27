@@ -169,8 +169,8 @@ void main() {
         float cone_t = smoothstep(0.76, 0.88, view_dot);
         float eff_zoom_l0 = mix(1.0, z_scale_l0, cone_t);
         float eff_zoom_l1 = mix(1.0, z_scale_l1, cone_t);
-        float l0_lim = 7.5 * eff_zoom_l0;
-        float l1_lim = 30.0 * eff_zoom_l1;
+        float l0_lim = 32.0 * eff_zoom_l0;
+        float l1_lim = 140.0 * eff_zoom_l1;
         if (t_lod == 1u && dist >= l0_lim) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
@@ -183,28 +183,28 @@ void main() {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        // 0..220 m tam orman yoğunluğu, 220..580 m kademeli deterministik seyreltme
-        if (dist > 220.0) {
-            float tf = mix(1.0, 0.28, smoothstep(220.0, max_d * 0.84, dist))
-                * (1.0 - smoothstep(max_d * 0.84, max_d, dist));
+        // 0..380 m tam orman yoğunluğu, 380..max_d kademeli deterministik seyreltme
+        if (dist > 380.0) {
+            float tf = mix(1.0, 0.35, smoothstep(380.0, max_d * 0.86, dist))
+                * (1.0 - smoothstep(max_d * 0.86, max_d, dist));
             if (hash_inst(uint(gl_InstanceIndex)) > tf) {
                 gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                 return;
             }
         }
     } else if (is_billboard) {
-        if (dist < 370.0) {
+        if (dist < 540.0) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
-        float near_fade = smoothstep(370.0, 440.0, dist);
+        float near_fade = smoothstep(540.0, 660.0, dist);
         float far_fade = 1.0 - smoothstep(max_d * 0.85, max_d, dist);
         if (hash_inst(uint(gl_InstanceIndex)) > near_fade * far_fade) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
             return;
         }
     } else {
-        float fade_start = is_bird ? 140.0 : min(50.0, max_d * 0.45);
+        float fade_start = is_solid_prop ? (max_d * 0.72) : (is_bird ? 160.0 : max_d * 0.58);
         float density_falloff = 1.0 - smoothstep(fade_start, max_d, dist);
         if (dist > fade_start && hash_inst(uint(gl_InstanceIndex)) > density_falloff) {
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -475,6 +475,13 @@ void main() {
         base_tint_rgb = vec3(0.92, 0.86, 0.78);
     }
     v_color = base_tint_rgb * mix(vec3(1.0), inst_hue, clamp(in_color_tint.a, 0.0, 1.0));
+    // Parched dry desert scrub: desaturate green mesh vertex color into true brown/straw
+    if (!is_atomic_tree && !is_placed_obj && !is_item_drop && in_color_tint.a > 0.25
+        && inst_rot_color.y > inst_rot_color.z * 1.18
+        && inst_rot_color.z > inst_rot_color.w * 1.35) {
+        float dry_lum = max(dot(base_tint_rgb, vec3(0.30, 0.59, 0.11)), 0.15);
+        v_color = vec3(dry_lum) * inst_hue * vec3(1.25, 0.92, 0.52);
+    }
     float style_t_v = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
     if (style_t_v > 0.001 && is_atomic_tree && !is_placed_obj && !is_item_drop && in_color_tint.a > 0.25 && inst_rot_color.w <= 1.12) {
         // Ağaç kökü dünya koordinatından deterministik, LOD-kararlı, biyom ve tür bazlı MASALSI paleti
@@ -507,9 +514,17 @@ void main() {
             } else {
                 bool is_jungle = (tg > tr * 1.35 && tg > tb * 1.25);
                 bool is_taiga = (tg > tr * 1.05 && tb > tr * 1.01);
+                bool is_med_or_olive = (tg > tr * 1.12 && tg > tb * 1.18 && tr >= 0.20 && tr <= 0.64);
+                bool is_crimson_maple = (tr > 0.85 && tg < 0.42 && tb < 0.28);
                 bool is_savanna = (tr > tb * 1.16 && tr >= tg * 0.99);
                 bool is_plains = (tg > tb * 1.18 && tg > tr * 1.02);
-                if (is_jungle) {
+                if (is_crimson_maple) {
+                    // Japon kızıl akçaağacı: MASALSI modda da canlı al/kızıl-turuncu kalsın
+                    chosen = mix(vec3(0.90, 0.16, 0.08), vec3(0.98, 0.30, 0.10), t_h2) * (0.64 + lum_v * 0.92);
+                } else if (is_med_or_olive) {
+                    // Akdeniz / Çöl palmiye / Kapadokya zeytin tonu: sonbahar rengine dönmesin
+                    chosen = v_color;
+                } else if (is_jungle) {
                     // Yağmur ormanı: yalnızca canlı tropikal zümrüt / derin yeşil tonları
                     chosen = mix(vec3(0.10, 0.52, 0.22), vec3(0.26, 0.72, 0.24), t_h2) * (0.62 + lum_v * 0.92);
                 } else if (is_taiga) {

@@ -2,36 +2,36 @@
 
     #[test]
     fn test_flora_atlas_species_layout_for_10_trees() {
-        assert_eq!(TREE_KIND_COUNT, 10);
-        assert_eq!(TREE_ATLAS_SLOTS, 30);
-        assert_eq!(SPECIES_PROP_BASE, 45);
+        assert_eq!(TREE_KIND_COUNT, 15);
+        assert_eq!(TREE_ATLAS_SLOTS, 45);
+        assert_eq!(SPECIES_PROP_BASE, 60);
         assert_eq!(PROP_SPECIES_COUNT, 14);
-        assert_eq!(SPECIES_OBJ_BASE, 59);
-        assert_eq!(SPECIES_CAMPFIRE, 59);
-        assert_eq!(SPECIES_CREATURE_BASE, 60);
-        assert_eq!(SPECIES_VM_BASE, 62);
-        assert_eq!(SPECIES_DROP_BASE, 63);
+        assert_eq!(SPECIES_OBJ_BASE, 74);
+        assert_eq!(SPECIES_CAMPFIRE, 74);
+        assert_eq!(SPECIES_CREATURE_BASE, 75);
+        assert_eq!(SPECIES_VM_BASE, 77);
+        assert_eq!(SPECIES_DROP_BASE, 78);
         assert_eq!(DROP_SPECIES_COUNT, 10);
         assert_eq!(VM_SPECIES_COUNT, 11);
-        assert_eq!(SPECIES_ANIMAL_BASE, 73);
+        assert_eq!(SPECIES_ANIMAL_BASE, 88);
         assert_eq!(ANIMAL_SPECIES_COUNT, 5);
-        assert_eq!(SPECIES_PROJECTILE_BASE, 78);
-        assert_eq!(SPECIES_PROJECTILE_ARROW, 78);
+        assert_eq!(SPECIES_PROJECTILE_BASE, 93);
+        assert_eq!(SPECIES_PROJECTILE_ARROW, 93);
         assert_eq!(PROJECTILE_SPECIES_COUNT, 1);
-        assert_eq!(SPECIES_HOSTILE_BASE, 79);
-        assert_eq!(SPECIES_ANIMAL_WOLF, 79);
-        assert_eq!(SPECIES_ANIMAL_GOLEM, 80);
+        assert_eq!(SPECIES_HOSTILE_BASE, 94);
+        assert_eq!(SPECIES_ANIMAL_WOLF, 94);
+        assert_eq!(SPECIES_ANIMAL_GOLEM, 95);
         assert_eq!(HOSTILE_SPECIES_COUNT, 2);
-        assert_eq!(SPECIES_CROP_BASE, 81);
-        assert_eq!(SPECIES_CROP_STAGE0, 81);
-        assert_eq!(SPECIES_CROP_STAGE1, 82);
-        assert_eq!(SPECIES_CROP_STAGE2, 83);
+        assert_eq!(SPECIES_CROP_BASE, 96);
+        assert_eq!(SPECIES_CROP_STAGE0, 96);
+        assert_eq!(SPECIES_CROP_STAGE1, 97);
+        assert_eq!(SPECIES_CROP_STAGE2, 98);
         assert_eq!(CROP_SPECIES_COUNT, 3);
-        assert_eq!(SPECIES_CAVE_HOSTILE_BASE, 84);
-        assert_eq!(SPECIES_ANIMAL_CAVE_CRAWLER, 84);
-        assert_eq!(SPECIES_ANIMAL_CRYSTAL_GOLEM, 85);
+        assert_eq!(SPECIES_CAVE_HOSTILE_BASE, 99);
+        assert_eq!(SPECIES_ANIMAL_CAVE_CRAWLER, 99);
+        assert_eq!(SPECIES_ANIMAL_CRYSTAL_GOLEM, 100);
         assert_eq!(CAVE_HOSTILE_SPECIES_COUNT, 2);
-        assert_eq!(FLORA_SPECIES_COUNT, 86);
+        assert_eq!(FLORA_SPECIES_COUNT, 101);
     }
 
     #[test]

@@ -1871,12 +1871,27 @@ impl MirugengApp {
             || self.worlds_panel_open
             || self.inventory.open
             || self.world_map.open
+            || self.palette_editor.open
             || self.chat.open
             || self.open_station.is_open()
             || self.chat.show_timer > 0.0;
 
         let t_hud = Instant::now();
-        if self.world_map.open {
+        if self.palette_editor.open {
+            let feet = self.player.feet_position_f32();
+            let biome = mirugeng_voxel::terrain_noise::sample_biome_at(
+                feet.x,
+                feet.z,
+                self.seed,
+            );
+            self.hud_canvas.clear();
+            self.palette_editor.draw_panel(&mut self.hud_canvas, biome);
+            if let Some(state) = self.render.as_mut() {
+                state.pipeline.update_hud(self.hud_canvas.as_bytes());
+            }
+            self.menu_dirty = false;
+            self.hud_timer = Instant::now();
+        } else if self.world_map.open {
             if self.world_map.is_3d_camera_active() {
                 self.refresh_world_map_panel();
                 self.hud_timer = Instant::now();
@@ -1972,7 +1987,12 @@ impl MirugengApp {
                 || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
             self.world_map.pan_continuous(dx, dz, dt, boost);
         }
-        let sun_dir = self.sun_direction();
+        let mut sun_dir = self.sun_direction();
+        if self.weather.desert_t > 0.01 && sun_dir.y > 0.18 {
+            let target_y = sun_dir.y.min(0.30);
+            sun_dir.y = sun_dir.y + (target_y - sun_dir.y) * self.weather.desert_t;
+            sun_dir = sun_dir.normalize();
+        }
         let (eye_f64, eye) = if self.world_map.is_3d_camera_active() {
             let (map_eye, _) =
                 self.world_map
@@ -2313,6 +2333,16 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             Ok(Some(f)) => f,
             Ok(None) => {
                 let _ = state.pipeline.ensure_extent(&state.ctx);
+        {
+            let feet = self.player.feet_position_f32();
+            let player_biome = mirugeng_voxel::terrain_noise::sample_biome_at(
+                feet.x,
+                feet.z,
+                self.seed,
+            );
+            let gpu_pal = self.palette_editor.build_gpu_palette(player_biome);
+            state.pipeline.upload_mat_palette(state.ctx.current_frame, &gpu_pal);
+        }
                 return;
             }
             Err(e) => {
@@ -2648,11 +2678,19 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             ],
             cam_pos_time: [eye.x, eye.y, eye.z, elapsed],
             sun_dir_intensity: [sun_dir.x, sun_dir.y, sun_dir.z, 2.35 * (1.0 - overcast * 0.28)],
-            fog_color_density: [fog_rgb.x, fog_rgb.y, fog_rgb.z, adaptive_fog_density],
+            fog_color_density: {
+                let feet = self.player.feet_position_f32();
+                let b = mirugeng_voxel::terrain_noise::sample_biome_at(feet.x, feet.z, self.seed);
+                let mut f = fog_rgb;
+                if let Some(ft) = self.palette_editor.fog_tint_override(b) {
+                    f = (f * ft).clamp(glam::Vec3::ZERO, glam::Vec3::splat(2.0));
+                }
+                [f.x, f.y, f.z, adaptive_fog_density]
+            },
             screen_hud_params: [
                 ext.width as f32,
                 ext.height as f32,
-                if show_hud || overlay_open { 1.0 } else { 0.0 },
+                if overlay_open { 1.0 } else if self.hide_all_hud { -0.25 } else if show_hud { 1.0 } else { 0.0 },
                 if wireframe { 1.0 } else { 0.0 },
             ],
             shadow_params: [
@@ -2695,7 +2733,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 self.cloud_mode as f32,
                 self.cloud_min_y,
                 self.cloud_max_y,
-                self.cloud_coverage,
+                self.cloud_coverage * (1.0 - 0.24 * self.weather.desert_t),
             ],
             gi_origin_cell,
             mirror_plane,
@@ -2771,7 +2809,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                     self.build.ghost_plans.len().min(32) as f32,
                     if self.visual_style == 1 { 1.0 } else { 0.0 },
                     if visual_isolate { 1.0 } else { 0.0 },
-                    0.0,
+                    self.weather.desert_t,
                 ]
             },
             ghost_box_centers: {
@@ -2898,7 +2936,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         state.pipeline.set_debug_config(mirugeng_render::RenderDebugConfig {
             cloud_min_y: self.cloud_min_y,
             cloud_max_y: self.cloud_max_y,
-            cloud_coverage: self.cloud_coverage,
+            cloud_coverage: self.cloud_coverage * (1.0 - 0.24 * self.weather.desert_t),
             hiz_cull_enabled: self.hiz_cull_enabled,
             cirrus_enabled: self.cirrus_enabled && !self.world_map.open,
             trees_enabled: self.trees_enabled && !prof_has("notrees") && !deep_enclosed_cave,
@@ -2925,9 +2963,20 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             || self.worlds_panel_open
             || self.inventory.open
             || self.world_map.open
+            || self.palette_editor.open
             || self.open_station.is_open()
             || self.mode_wheel.open;
         let _ = state.pipeline.ensure_extent(&state.ctx);
+        {
+            let feet = self.player.feet_position_f32();
+            let player_biome = mirugeng_voxel::terrain_noise::sample_biome_at(
+                feet.x,
+                feet.z,
+                self.seed,
+            );
+            let gpu_pal = self.palette_editor.build_gpu_palette(player_biome);
+            state.pipeline.upload_mat_palette(state.ctx.current_frame, &gpu_pal);
+        }
         let effective_covered = if !self.pending_gpu_chunk_uploads.is_empty()
             || !self.pending_lod0_remesh.is_empty()
         {

@@ -200,7 +200,19 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
             } else {
                 sample_biome_soft_for_flora(wx, wz, h0, seed)
             };
-            if matches!(biome, BiomeId::Desert) {
+            let is_desert_dead_snag = matches!(biome, BiomeId::Desert)
+                && h > LANDSCAPE_WATER_Y_M + 4.8
+                && h < LANDSCAPE_WATER_Y_M + 36.0
+                && slope < 0.42;
+            if matches!(biome, BiomeId::Desert)
+                && h > LANDSCAPE_WATER_Y_M + 4.8
+                && !is_desert_dead_snag
+            {
+                continue;
+            }
+            if matches!(biome, BiomeId::Cappadocia)
+                && (slope > 0.38 || h > LANDSCAPE_WATER_Y_M + 8.0)
+            {
                 continue;
             }
             if matches!(biome, BiomeId::Volcanic)
@@ -226,9 +238,12 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 BiomeId::Jungle => 0.28,
                 BiomeId::Savanna => 0.58,
                 BiomeId::Tundra => 0.40,
-                BiomeId::Desert => 0.32,
+                BiomeId::Desert => 0.18,
                 BiomeId::Badlands => 0.70,
                 BiomeId::Volcanic => 0.72,
+                BiomeId::Mediterranean => 0.44,
+                BiomeId::AutumnBamboo => 0.26,
+                BiomeId::Cappadocia => 0.62,
             };
             let min_density = if h < LANDSCAPE_WATER_Y_M + 3.0 {
                 if matches!(biome, BiomeId::Desert) {
@@ -247,7 +262,13 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
 
             let _blue_grove = smooth_noise2(wx * 0.0058 + 19.2, wz * 0.0058 - 11.4, seed ^ 0xB1AC);
 
+            if matches!(biome, BiomeId::Desert) && is_desert_dead_snag && density_v <= 0.78 {
+                continue;
+            }
             let r_kind = (((h0 >> 32) & 0xFFFF) as f32) / 65535.0;
+            if is_desert_dead_snag && r_kind >= 0.35 {
+                continue;
+            }
             let r_var = ((h0 >> 48) as usize) % 6;
             let h1 = hash2_u64(gx.wrapping_add(131), gz.wrapping_sub(97), seed ^ 0xC010);
             let yaw = ((h1 & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
@@ -281,10 +302,12 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 }
                 BiomeId::Swamp => 8,
                 BiomeId::Jungle => {
-                    if r_kind < 0.45 {
-                        r_var % 3
-                    } else {
+                    if r_kind < 0.65 {
+                        13
+                    } else if r_kind < 0.85 {
                         8
+                    } else {
+                        11
                     }
                 }
                 BiomeId::Volcanic => {
@@ -292,6 +315,38 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                         9
                     } else {
                         7
+                    }
+                }
+                BiomeId::Desert => {
+                    if is_desert_dead_snag {
+                        7
+                    } else if r_kind < 0.80 {
+                        10
+                    } else {
+                        14
+                    }
+                }
+                BiomeId::Mediterranean => {
+                    if r_kind < 0.45 {
+                        14
+                    } else if r_kind < 0.80 {
+                        12
+                    } else {
+                        0
+                    }
+                }
+                BiomeId::AutumnBamboo => {
+                    if r_kind < 0.55 {
+                        11
+                    } else {
+                        14
+                    }
+                }
+                BiomeId::Cappadocia => {
+                    if r_kind < 0.55 {
+                        8
+                    } else {
+                        6
                     }
                 }
                 _ => {
@@ -310,6 +365,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 }
             } else if matches!(biome, BiomeId::Volcanic) {
                 (0.32 + r_fine * 0.12, 0.30 + r_fine * 0.10, 0.30 + r_fine * 0.10)
+            } else if matches!(biome, BiomeId::Desert) && variant_idx == 7 {
+                (0.74, 0.64, 0.50)
             } else if variant_idx == 7 {
                 (0.76 + r_fine * 0.14, 0.74 + r_fine * 0.12, 0.72 + r_fine * 0.12)
             } else if variant_idx == 9 {
@@ -320,14 +377,42 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 (tint_r * 1.06, tint_g * 1.12, tint_b * 0.86)
             } else if matches!(biome, BiomeId::Jungle) {
                 (0.62, 1.04, 0.68)
+            } else if matches!(biome, BiomeId::Desert) {
+                if variant_idx == 14 {
+                    (0.48, 0.68, 0.26)
+                } else {
+                    (0.58, 0.72, 0.30)
+                }
+            } else if matches!(biome, BiomeId::Mediterranean) {
+                if variant_idx == 14 {
+                    (0.34, 0.62, 0.28)
+                } else if variant_idx == 12 {
+                    (0.22, 0.50, 0.30)
+                } else {
+                    (0.52, 0.66, 0.44)
+                }
+            } else if matches!(biome, BiomeId::AutumnBamboo) {
+                if variant_idx == 11 {
+                    (0.42, 0.88, 0.30)
+                } else if r_kind < 0.84 {
+                    (0.96, 0.24, 0.14)
+                } else {
+                    (0.98, 0.72, 0.18)
+                }
+            } else if matches!(biome, BiomeId::Cappadocia) {
+                (0.50, 0.64, 0.34)
             } else if matches!(biome, BiomeId::Taiga) {
                 (0.82, 0.96, 0.94)
             } else {
                 (tint_r, tint_g, tint_b)
             };
 
-            let scale = if matches!(biome, BiomeId::Tundra) {
+            let scale = if is_desert_dead_snag {
+                0.50 + r_fine * 0.28
+            } else if matches!(biome, BiomeId::Tundra) {
                 0.72 + r_fine * 0.52
+            } else if matches!(biome, BiomeId::Jungle) {
+                pick_size_class_scale(r_class, r_fine) * 1.2
             } else {
                 pick_size_class_scale(r_class, r_fine)
             };
@@ -438,10 +523,13 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                 BiomeId::Plains | BiomeId::Savanna => ((ht >> 48) as usize) % 3,
                                 BiomeId::Swamp => 8,
                                 BiomeId::Jungle => {
-                                    if ((ht >> 40) as usize) % 4 == 0 {
+                                    let jh = (ht >> 40) as usize % 20;
+                                    if jh < 13 {
+                                        13
+                                    } else if jh < 17 {
                                         8
                                     } else {
-                                        ((ht >> 48) as usize) % 3
+                                        11
                                     }
                                 }
                                 BiomeId::Volcanic => {
@@ -449,6 +537,27 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                         7
                                     } else {
                                         9
+                                    }
+                                }
+                                BiomeId::Mediterranean => {
+                                    if ((ht >> 40) as usize) % 2 == 0 {
+                                        12
+                                    } else {
+                                        ((ht >> 48) as usize) % 3
+                                    }
+                                }
+                                BiomeId::AutumnBamboo => {
+                                    if ((ht >> 40) as usize) % 2 == 0 {
+                                        11
+                                    } else {
+                                        14
+                                    }
+                                }
+                                BiomeId::Cappadocia => {
+                                    if ((ht >> 40) as usize) % 2 == 0 {
+                                        8
+                                    } else {
+                                        6
                                     }
                                 }
                                 BiomeId::Taiga | BiomeId::Tundra => match ((ht >> 40) as usize) % 8 {
@@ -500,6 +609,20 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                                 (1.02, 0.95, 0.80)
                             } else if matches!(g_biome, BiomeId::Plains) {
                                 (1.02, 1.09, 0.84)
+                            } else if matches!(g_biome, BiomeId::Mediterranean) {
+                                if variant_idx == 12 {
+                                    (0.24, 0.54, 0.32)
+                                } else {
+                                    (0.52, 0.68, 0.42)
+                                }
+                            } else if matches!(g_biome, BiomeId::AutumnBamboo) {
+                                if variant_idx == 11 {
+                                    (0.42, 0.88, 0.30)
+                                } else {
+                                    (0.96, 0.24, 0.14)
+                                }
+                            } else if matches!(g_biome, BiomeId::Cappadocia) {
+                                (0.44, 0.78, 0.34)
                             } else if matches!(g_biome, BiomeId::Taiga) {
                                 (0.82, 0.94, 0.92)
                             } else {
@@ -662,30 +785,50 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                 continue;
             }
 
-            // Çöl / Kanyon: doğal kümelenmiş kaktüsler ve kuru çöl çalıları.
+            // Çöl / Kanyon: kıyı vahasında dar yeşil çalı/eğrelti; kurak tepelerde seyrek kaktüs ve gerçek kuru kahve çöl çalıları.
             if matches!(biome, BiomeId::Desert | BiomeId::Badlands) {
+                if matches!(biome, BiomeId::Desert)
+                    && h >= LANDSCAPE_WATER_Y_M + 0.15
+                    && h <= LANDSCAPE_WATER_Y_M + 2.8
+                    && slope < 0.52
+                    && r1 > 0.48
+                {
+                    let sp_oasis = if r0 > 0.55 {
+                        SPECIES_PROP_CACTUS_BASE + 2
+                    } else {
+                        SPECIES_BUSH
+                    };
+                    out.entries.push((
+                        sp_oasis,
+                        FloraInstance {
+                            pos_scale: [wx, h - 0.0625, wz, 1.0],
+                            rot_color: [yaw, 0.46 + r1 * 0.10, 0.62 + r0 * 0.10, 0.28 + r1 * 0.08],
+                        },
+                    ));
+                    continue;
+                }
                 let cactus_grove =
                     smooth_noise2(wx * 0.018 + 7.4, wz * 0.018 - 13.2, seed ^ 0xCAC7);
-                let cactus_thresh = if cactus_grove > 0.56 { 0.44 } else { 0.88 };
+                let cactus_thresh = if cactus_grove > 0.56 { 0.48 } else { 0.86 };
                 if h > LANDSCAPE_WATER_Y_M + 2.0 && slope < 0.52 && r1 > cactus_thresh {
                     let c_vi = ((h0 >> 20) as usize) % 2;
                     out.entries.push((
                         SPECIES_PROP_CACTUS_BASE + c_vi,
                         FloraInstance {
                             pos_scale: [wx, h - 0.0625, wz, 1.0],
-                            rot_color: [yaw, 0.88 + r1 * 0.18, 0.92 + r0 * 0.16, 0.84 + r1 * 0.14],
+                            rot_color: [yaw, 0.56 + r1 * 0.10, 0.64 + r0 * 0.10, 0.46 + r1 * 0.08],
                         },
                     ));
-                } else if matches!(biome, BiomeId::Badlands)
-                    && h > LANDSCAPE_WATER_Y_M + 1.5
+                } else if matches!(biome, BiomeId::Desert | BiomeId::Badlands)
+                    && h > LANDSCAPE_WATER_Y_M + 1.6
                     && slope < 0.55
-                    && r1 > 0.48
+                    && r1 > 0.78
                     && r1 <= cactus_thresh
                 {
                     let (br, bg, bb) = if r0 > 0.5 {
-                        (1.02, 0.82, 0.42)
+                        (0.92, 0.66, 0.34)
                     } else {
-                        (0.84, 0.78, 0.44)
+                        (0.76, 0.54, 0.28)
                     };
                     out.entries.push((
                         SPECIES_BUSH,
@@ -863,6 +1006,8 @@ fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) -> CellMacr
                         };
                         (v, [0.80, 0.96, 0.84])
                     }
+                    SkyIslandTheme::DesertMesa => (10, [0.58, 0.72, 0.30]),
+                    SkyIslandTheme::VolcanicAsh => (9, [0.34, 0.32, 0.32]),
                 };
                 let kind_base = SPECIES_TREE_BASE + variant_idx * TREE_LOD_COUNT;
                 let inst = FloraInstance {
@@ -1212,38 +1357,70 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 continue;
             }
 
-            if h < LANDSCAPE_WATER_Y_M + 1.25 || slope > 0.58 {
-                continue;
-            }
-
             if matches!(biome, BiomeId::Desert) {
-                if h <= LANDSCAPE_WATER_Y_M + 1.85 {
-                    if r1 < 0.62 {
+                if h < LANDSCAPE_WATER_Y_M + 0.10 || slope > 0.58 {
+                    continue;
+                }
+                if h <= LANDSCAPE_WATER_Y_M + 2.0 {
+                    if r1 < 0.74 {
+                        let sp_shore = if r0 > 0.72 && h <= LANDSCAPE_WATER_Y_M + 1.15 {
+                            SPECIES_OAK
+                        } else if r0 > 0.45 {
+                            SPECIES_PINE
+                        } else {
+                            SPECIES_GRASS
+                        };
+                        out.entries.push((
+                            sp_shore,
+                            FloraInstance {
+                                pos_scale: [wx, h - 0.0625, wz, 1.0],
+                                rot_color: [yaw, 0.46 + r1 * 0.12, 0.64 + r0 * 0.10, 0.28 + r1 * 0.10],
+                            },
+                        ));
+                    } else if r1 >= 0.74 && r1 < 0.96 {
+                        out.entries.push((
+                            SPECIES_BUSH,
+                            FloraInstance {
+                                pos_scale: [wx, h - 0.0625, wz, 1.0],
+                                rot_color: [yaw, 0.48 + r0 * 0.10, 0.64 + r1 * 0.10, 0.28 + r0 * 0.08],
+                            },
+                        ));
+                    }
+                } else {
+                    let dry_patch =
+                        smooth_noise2(wx * 0.032 + 4.1, wz * 0.032 - 8.7, seed ^ 0xD3AD);
+                    if dry_patch > 0.58 && r1 > 0.91 {
+                        let (br, bg, bb) = if r0 > 0.5 {
+                            (0.92, 0.66, 0.34)
+                        } else {
+                            (0.76, 0.54, 0.28)
+                        };
+                        out.entries.push((
+                            SPECIES_BUSH,
+                            FloraInstance {
+                                pos_scale: [wx, h - 0.0625, wz, 1.0],
+                                rot_color: [yaw, br, bg, bb],
+                            },
+                        ));
+                    } else if dry_patch > 0.50 && r1 < 0.11 {
+                        let (gr, gg, gb) = if r0 > 0.5 {
+                            (0.98, 0.70, 0.34)
+                        } else {
+                            (0.82, 0.58, 0.28)
+                        };
                         out.entries.push((
                             SPECIES_GRASS,
                             FloraInstance {
                                 pos_scale: [wx, h - 0.0625, wz, 1.0],
-                                rot_color: [yaw, 0.88 + r1 * 0.18, 0.98 + r0 * 0.14, 0.66 + r1 * 0.12],
+                                rot_color: [yaw, gr, gg, gb],
                             },
                         ));
                     }
-                } else if r1 > 0.85 {
-                    out.entries.push((
-                        SPECIES_BUSH,
-                        FloraInstance {
-                            pos_scale: [wx, h - 0.0625, wz, 1.0],
-                            rot_color: [yaw, 0.96 + r0 * 0.10, 0.78 + r1 * 0.10, 0.46 + r0 * 0.10],
-                        },
-                    ));
-                } else if r1 < 0.10 {
-                    out.entries.push((
-                        SPECIES_GRASS,
-                        FloraInstance {
-                            pos_scale: [wx, h - 0.0625, wz, 1.0],
-                            rot_color: [yaw, 1.06, 0.88, 0.50],
-                        },
-                    ));
                 }
+                continue;
+            }
+
+            if h < LANDSCAPE_WATER_Y_M + 1.25 || slope > 0.58 {
                 continue;
             }
 
@@ -1408,7 +1585,12 @@ fn generate_detail_cell(cx: i32, cz: i32, seed: u64) -> CellDetailFlora {
                 }
                 if !sky.has_solid
                     || sky.center_dist01 >= 0.88
-                    || sky.theme == SkyIslandTheme::AlpineSnow
+                    || matches!(
+                        sky.theme,
+                        SkyIslandTheme::AlpineSnow
+                            | SkyIslandTheme::DesertMesa
+                            | SkyIslandTheme::VolcanicAsh
+                    )
                 {
                     continue;
                 }
@@ -1861,7 +2043,7 @@ impl FloraCellStreamer {
                 }
                 // Mesafe bazlı bellek/instance filtrelemesi (uzak hücrelerde 3x LOD kopyası ve prop tutulmaz)
                 if sp == SPECIES_DISTANT_TREE || sp == SPECIES_DISTANT_PINE {
-                    if cdist < 2 {
+                    if cdist < 3 {
                         continue;
                     }
                 } else if (SPECIES_TREE_BASE..SPECIES_PROP_BASE).contains(&sp) {
@@ -1874,7 +2056,7 @@ impl FloraCellStreamer {
                     if cdist > max_cd {
                         continue;
                     }
-                } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) && cdist > 2 {
+                } else if (SPECIES_PROP_BASE..SPECIES_OBJ_BASE).contains(&sp) && cdist > 3 {
                     continue;
                 }
                 if no_removed {
@@ -2082,7 +2264,7 @@ mod tests {
         let sky_trees = macro_f
             .entries
             .iter()
-            .filter(|(sp, inst)| *sp >= SPECIES_TREE_BASE && *sp < SPECIES_TREE_BASE + 10 * TREE_LOD_COUNT && inst.pos_scale[1] > 240.0)
+            .filter(|(sp, inst)| *sp >= SPECIES_TREE_BASE && *sp < SPECIES_TREE_BASE + mirugeng_render::flora::TREE_KIND_COUNT * TREE_LOD_COUNT && inst.pos_scale[1] > 240.0)
             .count();
         let sky_details = detail_f
             .entries

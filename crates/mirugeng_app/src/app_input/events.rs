@@ -46,6 +46,26 @@ impl MirugengApp {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x as f32, position.y as f32);
+                if self.palette_editor.open && self.palette_editor.dragging_channel.is_some() {
+                    let win_h = self
+                        .render
+                        .as_ref()
+                        .map(|s| s.ctx.swapchain.extent.height as f32)
+                        .unwrap_or(1080.0);
+                    let feet = self.player.feet_position_f32();
+                    let biome = mirugeng_voxel::terrain_noise::sample_biome_at(
+                        feet.x,
+                        feet.z,
+                        self.seed,
+                    );
+                    if self
+                        .palette_editor
+                        .handle_mouse_move(self.cursor_pos.0, win_h, biome)
+                    {
+                        self.menu_dirty = true;
+                    }
+                    return;
+                }
                 if self.world_map.open && self.world_map.dragging {
                     if let Some(state) = self.render.as_ref() {
                         let win_h = state.ctx.swapchain.extent.height as f32;

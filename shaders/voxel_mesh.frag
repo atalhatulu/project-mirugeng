@@ -179,7 +179,7 @@ void main() {
     bool is_black_sand = (mat_id == 17u || mat_id == 18u);
     bool is_wood_mat = (mat_id == 6u || mat_id == 19u || mat_id == 35u || (mat_id >= 45u && mat_id <= 49u));
     bool is_leaf_mat = is_foliage || (mat_id >= 37u && mat_id <= 44u) || (mat_id == 7u || mat_id == 12u || mat_id == 13u || mat_id == 14u || mat_id == 20u || mat_id == 21u || mat_id == 23u || mat_id == 30u || mat_id == 33u || mat_id == 36u);
-    bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u || mat_id == 50u || mat_id == 51u);
+    bool is_rock_mat = (mat_id == 3u || mat_id == 4u || mat_id == 22u || mat_id == 29u || mat_id == 50u || mat_id == 51u || mat_id == 57u);
     bool is_coal_ore = (mat_id == 50u);
     bool is_iron_ore = (mat_id == 51u);
     bool is_foliage_surface = is_leaf_mat || is_grass_mat;
@@ -190,6 +190,12 @@ void main() {
     float grass_step_side = is_grass_mat ? (1.0 - smoothstep(0.25, 0.65, abs(n.y))) : 0.0;
 
     vec3 tex_col = v_color;
+    if (!is_water && mat_id < 64u) {
+        vec4 pal_ov = mat_palette[mat_id];
+        if (pal_ov.a > 0.5) {
+            tex_col = pal_ov.rgb;
+        }
+    }
     // Saf mikro-voksel sanat dili (Lay of the Land / Teardown tarzı):
     // Her 12.5 cm küp zaten bir piksel/texel gibi davrandığından gereksiz blok doku atlası ve
     // ekran-uzayı mikro-bump yerine tek bir hızlı voksel-bazlı ton kırılımı + makro arazi dalgası kullanılır.
@@ -222,6 +228,7 @@ void main() {
             tex_col *= mix(1.0, 0.72, wetness);
             wet_spec = wetness * 0.58;
         } else if (is_sand_mat) {
+            float desert_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
             // Bölgesel sürekli iklim tonu (biyom sınırları boyunca renk bütünlüğü)
             vec2 clim_sp = v_world_pos.xz * 0.0022;
             float reg_s = noise2(clim_sp + vec2(9.1, -4.3));
@@ -233,6 +240,26 @@ void main() {
             bump_x += ripple_d * 0.84;
             bump_z += ripple_d * 0.54;
             tex_col *= (0.92 + 0.10 * ripple + (v_rnd - 0.5) * 0.09);
+            if (desert_w > 0.001) {
+                vec2 dune_dir = vec2(0.76, 0.65);
+                float d_proj = dot(tex_w.xz, dune_dir);
+                float dune_m = sin(d_proj * 0.065 + noise2(tex_w.xz * 0.012) * 5.2) * 0.5 + 0.5;
+                float dune_f = sin(d_proj * 0.58 + n_macro * 3.8) * 0.5 + 0.5;
+                vec3 dune_sun = normalize(scene.sun_dir_intensity.xyz);
+                float sun_slope = clamp(dot(n, dune_sun) * 0.65 + dune_m * 0.55, 0.0, 1.0);
+                vec3 d_trough = tex_col * vec3(0.82, 0.66, 0.44);
+                vec3 d_crest = tex_col * vec3(1.02, 0.90, 0.66);
+                vec3 d_col = mix(d_trough, d_crest, sun_slope);
+                float plateau_t = smoothstep(76.0, 102.0, v_world_pos.y);
+                d_col = mix(d_col, tex_col * vec3(0.96, 0.46, 0.24), plateau_t * 0.62);
+                d_col *= (0.95 + 0.08 * dune_f);
+                float sand_side = 1.0 - smoothstep(0.25, 0.65, abs(n.y));
+                d_col = mix(d_col, d_col * vec3(1.02, 0.92, 0.78), sand_side * 0.35);
+                tex_col = mix(tex_col, d_col, desert_w);
+                float dune_d = cos(d_proj * 0.58 + n_macro * 3.8) * 0.065 * detail_near * smoothstep(0.45, 0.88, n.y) * desert_w;
+                bump_x += dune_d * dune_dir.x;
+                bump_z += dune_d * dune_dir.y;
+            }
             if (do_detail_noise) {
                 float sand_glint = vnoise3(mod(tex_w, 64.0) * 28.0 + view_dir * 1.8);
                 sparkle = max(sparkle, smoothstep(0.88, 0.97, sand_glint) * detail_near * smoothstep(18.0, 6.0, dist) * 0.14);
@@ -354,6 +381,20 @@ void main() {
             vec3 warm_mineral = tex_col * vec3(1.05, 1.01, 0.94);
             vec3 cool_mineral = tex_col * vec3(0.95, 0.97, 1.02);
             tex_col = mix(cool_mineral, warm_mineral, clamp(0.5 + strata_band * 0.30 + rock_patch * 0.26 + vox_fine * 0.5, 0.0, 1.0));
+            float desert_rock_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
+            if (desert_rock_w > 0.001) {
+                float sed_y = v_world_pos.y * 0.52 + noise2(v_world_pos.xz * 0.025) * 2.4;
+                float band_a = sin(sed_y * 1.35) * 0.5 + 0.5;
+                float band_b = sin(sed_y * 3.10 + 1.1) * 0.5 + 0.5;
+                vec3 sed_terra = vec3(0.76, 0.30, 0.18);
+                vec3 sed_clay = vec3(0.96, 0.56, 0.32);
+                vec3 sed_cream = vec3(1.06, 0.88, 0.62);
+                vec3 sed_shale = vec3(0.46, 0.36, 0.32);
+                vec3 sed_col = mix(sed_terra, sed_clay, smoothstep(0.18, 0.62, band_a));
+                sed_col = mix(sed_col, sed_cream, smoothstep(0.68, 0.92, band_a));
+                sed_col = mix(sed_col, sed_shale, smoothstep(0.84, 0.98, band_b) * 0.22);
+                tex_col = mix(tex_col, sed_col * (0.85 + 0.28 * v_rnd), desert_rock_w * (0.62 + 0.34 * steep_cliff));
+            }
             float rock_var = steep_cliff * (strata_band * 0.055 + grain_med * 0.045 + grain_fine * 0.025 + rock_patch * 0.10 + vox_fine * 0.6)
                            + (1.0 - steep_cliff) * (grain_med * 0.035 + rock_patch * 0.07 + vox_fine * 0.6);
             tex_col *= (1.0 + rock_var);
@@ -597,19 +638,21 @@ void main() {
     float cloud_shadow = (!is_emissive && scene.shadow_params.z > 0.5 && (ndotl > 0.001 || is_water))
         ? compute_cloud_shadow(v_world_pos, light_dir, time)
         : 1.0;
-    float cloud_vis = mix(0.32, 1.0, cloud_shadow);
+    float cloud_vis = mix(0.24, 1.0, cloud_shadow);
     float shadow = is_underside ? 0.0 : (csm_shadow * cloud_vis);
 
     float style_t = clamp(scene.ghost_box_meta.y, 0.0, 1.0);
+    float desert_lit_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
     // Gunduz sicak altin gunes (MASALSI modda parlak kehribar-altin gunes isigi), gece gumus-mavi ay isigi
     vec3 golden_sun = vec3(1.03, 0.86, 0.56);
     vec3 sun_col = mix(vec3(1.05, 0.94, 0.78), vec3(1.04, 0.62, 0.30), sunset_t);
     sun_col = mix(sun_col, golden_sun, golden_t * 0.34);
     sun_col = mix(sun_col, vec3(1.12, 1.04, 0.92), style_t * (0.55 + 0.20 * golden_t));
+    sun_col = mix(sun_col, vec3(1.10, 0.92, 0.68), desert_lit_w * day_t * 0.65);
     vec3 moon_col = vec3(0.30, 0.46, 0.84);
     vec3 light_col = is_day ? sun_col : moon_col;
     float active_int = is_day
-        ? sun_int * mix(1.75, 1.88, style_t) * smoothstep(0.0, 0.14, sun_dir.y)
+        ? sun_int * mix(1.75, 1.88, style_t) * (1.0 + desert_lit_w * 0.04 * day_t) * smoothstep(0.0, 0.14, sun_dir.y)
         : 0.24 * smoothstep(0.0, 0.18, -sun_dir.y);
 
     // Per-vertex Voxel AO temas gölgeleri + yakın mesafe 12.5 cm mikro-voksel kenar pahı
@@ -637,9 +680,9 @@ void main() {
     float grass_top_flat = is_grass_mat ? smoothstep(0.55, 0.90, n.y) : 0.0;
     ao_lin = mix(ao_lin, max(ao_lin, 0.74), grass_top_flat * 0.20);
     float sand_top_flat = is_sand_mat ? smoothstep(0.55, 0.90, n.y) : 0.0;
-    ao_lin = mix(ao_lin, max(ao_lin, 0.78), sand_top_flat * 0.22);
+    ao_lin = mix(ao_lin, max(ao_lin, mix(0.78, 0.54, desert_lit_w)), sand_top_flat * 0.22);
     if (is_sand_mat) {
-        ao_lin = mix(ao_lin, max(ao_lin, 0.52), 0.20);
+        ao_lin = mix(ao_lin, max(ao_lin, mix(0.52, 0.34, desert_lit_w)), 0.20);
     }
     if (grass_step_side > 0.01) {
         ao_lin = mix(ao_lin, 1.0, grass_step_side * 0.18);
@@ -691,6 +734,8 @@ void main() {
         ground_day = mix(ground_day, vec3(0.14, 0.19, 0.26), golden_t * 0.24);
         sky_day = mix(sky_day, vec3(0.24, 0.36, 0.58), style_t * 0.68);
         ground_day = mix(ground_day, vec3(0.15, 0.17, 0.34), style_t * 0.62);
+        sky_day = mix(sky_day, vec3(0.12, 0.17, 0.26), desert_lit_w * 0.65);
+        ground_day = mix(ground_day, vec3(0.08, 0.09, 0.13), desert_lit_w * 0.65);
         vec3 sky_night = vec3(0.052, 0.082, 0.155);
         vec3 ground_night = vec3(0.022, 0.032, 0.056);
         vec3 sky_amb = mix(sky_night, sky_day, day_t) + vec3(0.24, 0.17, 0.26) * (sunset_t * (1.0 - day_t * 0.7));
@@ -699,7 +744,7 @@ void main() {
         vec3 overcast_ground_amb = mix(vec3(0.022, 0.030, 0.048), vec3(0.20, 0.23, 0.26), day_t);
         sky_amb = mix(sky_amb, overcast_sky_amb, overcast * 0.48);
         ground_amb = mix(ground_amb, overcast_ground_amb, overcast * 0.48);
-        vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.62, mix(0.13, 0.48, overcast), day_t);
+        vec3 ambient = mix(ground_amb, sky_amb, hemi) * mix(0.62, mix(0.13, 0.48, overcast), day_t) * mix(1.0, 0.40, desert_lit_w * day_t);
         float bounce = max(dot(n_lit, normalize(vec3(-light_dir.x, 0.32, -light_dir.z))), 0.0);
         vec3 cool_bounce_col = is_day ? mix(light_col, vec3(0.76, 0.88, 1.04), 0.45) : light_col;
         ambient += cool_bounce_col * bounce * (is_day ? mix(0.045, 0.03, overcast) : 0.04);
@@ -1040,6 +1085,13 @@ void main() {
 
         float aerial_optical = max(dist - 240.0, 0.0) * (base_sigma * 0.34) * strato_thin;
         float iso_t = clamp(scene.ghost_box_meta.z, 0.0, 1.0);
+        float desert_fog_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
+        mid_haze_opt *= (1.0 + desert_fog_w * 0.15);
+        aerial_optical *= (1.0 + desert_fog_w * 0.55);
+        float oasis_h = max(v_world_pos.y - SEA_LEVEL, 0.0);
+        float oasis_mist = desert_fog_w * day_t * exp(-oasis_h * 0.12) * smoothstep(180.0, 420.0, dist)
+            * (0.45 + 0.55 * noise2(v_world_pos.xz * 0.018 + vec2(time * 0.02, -time * 0.015)));
+        valley_mist_opt += oasis_mist * 0.06;
         valley_optical *= mix(1.0, 0.25, iso_t);
         mid_haze_opt *= mix(1.0, 0.25, iso_t);
         valley_mist_opt *= mix(1.0, 0.25, iso_t);
@@ -1050,7 +1102,7 @@ void main() {
         hor_end = mix(base_hor_end, max(base_hor_end, 24000.0), high_alt_hor);
         low_alt_hor_mask = 1.0 - smoothstep(3000.0, 9000.0, cam_pos.y);
         hor_fade = smoothstep(hor_end * 0.62, hor_end * 0.94, horiz_d) * low_alt_hor_mask;
-        float fog_cap = mix(0.50, 0.20, iso_t);
+        float fog_cap = mix(mix(0.50, 0.62, desert_fog_w * (1.0 - iso_t)), 0.20, iso_t);
         fog_t = max(min(1.0 - exp(-total_optical), fog_cap), hor_fade * mix(1.0, 0.25, iso_t));
     }
 
@@ -1114,6 +1166,13 @@ void main() {
             : vec3(0.14, 0.24, 0.48);
         float mid_ratio = clamp((mid_haze_opt + valley_optical * 0.5) / max(total_optical, 0.0001), 0.0, 1.0);
         float valley_ratio = clamp((valley_optical + valley_mist_opt) / max(total_optical, 0.0001), 0.0, 1.0);
+        float desert_fc_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0) * day_t;
+        if (desert_fc_w > 0.001) {
+            alpine_far = mix(alpine_far, vec3(0.86, 0.72, 0.54), desert_fc_w * 0.70);
+            cool_haze_col = mix(cool_haze_col, vec3(0.88, 0.74, 0.56), desert_fc_w * 0.62);
+            valley_mist_col = mix(valley_mist_col, vec3(0.90, 0.78, 0.62), desert_fc_w * 0.58);
+            sky_exact = mix(sky_exact, vec3(0.96, 0.80, 0.58) * day_t, desert_fc_w * 0.55 * (1.0 - sunset_t * 0.5));
+        }
         vec3 far_base = mix(fog_lin, alpine_far, 0.68);
         vec3 base_fog_col = mix(far_base, cool_haze_col, mid_ratio * 0.68);
         base_fog_col = mix(base_fog_col, valley_mist_col, valley_ratio * (0.44 + 0.26 * twilight_mist));

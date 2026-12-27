@@ -21,6 +21,7 @@ mod inventory;
 mod mining;
 mod flora_physics;
 mod fire_system;
+mod palette_editor;
 mod world_map;
 mod flora_stream;
 mod gi_sync;
@@ -127,6 +128,7 @@ pub(crate) struct MirugengApp {
     pub(crate) hud_canvas: DebugHudCanvas,
     pub(crate) sys_mon: crate::app_ui::SystemMonitor,
     pub(crate) show_hud: bool,
+    pub(crate) hide_all_hud: bool,
     pub(crate) wireframe: bool,
     pub(crate) debug_lod_colors: bool,
     pub(crate) random_face_colors: bool,
@@ -274,6 +276,7 @@ pub(crate) struct MirugengApp {
     pub(crate) projectiles: projectiles::ProjectileSystem,
     pub(crate) fire_system: fire_system::FireSystem,
     pub(crate) world_map: world_map::WorldMapState,
+    pub(crate) palette_editor: palette_editor::BiomePaletteEditor,
     pub(crate) active_save_path: Option<std::path::PathBuf>,
     pub(crate) active_world_deleted: bool,
     pub(crate) worlds_panel_open: bool,
@@ -363,11 +366,17 @@ impl MirugengApp {
             let b_idx = match trimmed.as_str() {
                 "1" | "orman" | "forest" => Some(1),
                 "2" | "tayga" | "taiga" | "kar" => Some(2),
-                "3" | "col" | "desert" | "savan" => Some(3),
+                "3" | "col" | "desert" => Some(3),
                 "4" | "jungle" | "yagmur" => Some(4),
                 "5" | "kanyon" | "badlands" | "mesa" => Some(5),
                 "6" | "volkan" | "volkanik" | "volcanic" => Some(6),
                 "7" | "kutup" | "tundra" | "snow" => Some(7),
+                "8" | "akdeniz" | "mediterranean" => Some(8),
+                "9" | "bambu" | "bamboo" | "sonbahar" => Some(9),
+                "10" | "kapadokya" | "cappadocia" => Some(10),
+                "11" | "savan" | "savanna" => Some(11),
+                "12" | "bataklik" | "swamp" => Some(12),
+                "13" | "ova" | "plains" => Some(13),
                 "0" | "all" | "tumu" => Some(0),
                 _ => None,
             };
@@ -543,6 +552,7 @@ impl MirugengApp {
             hud_canvas: DebugHudCanvas::new(),
             sys_mon: crate::app_ui::SystemMonitor::new(),
             show_hud: true,
+            hide_all_hud: false,
             wireframe,
             debug_lod_colors: std::env::var("MIRUGENG_LOD_COLORS").ok().as_deref() == Some("1"),
             random_face_colors,
@@ -691,6 +701,7 @@ impl MirugengApp {
             projectiles: projectiles::ProjectileSystem::new(),
             fire_system: fire_system::FireSystem::new(),
             world_map: world_map::WorldMapState::new(),
+            palette_editor: palette_editor::BiomePaletteEditor::load_default(),
             active_save_path: None,
             active_world_deleted: false,
             worlds_panel_open: false,
@@ -718,9 +729,11 @@ impl MirugengApp {
             path_tracing: false,
         };
         if let Some(s) = save_data {
-            app.player.feet_pos = s.feet;
-            app.player.yaw = s.yaw;
-            app.player.pitch = s.pitch;
+            if cam_override.is_none() {
+                app.player.feet_pos = s.feet;
+                app.player.yaw = s.yaw;
+                app.player.pitch = s.pitch;
+            }
             app.player.vel_y = 0.0;
             app.player.grounded = false;
             app.inventory = s.inventory;

@@ -202,6 +202,32 @@ impl MirugengApp {
         Ok(path)
     }
 
+    /// Harita (`M`) `HARITA AYARI` ekstra sekmesinden dünya oluşturma ayarlarını canlı uygular.
+    pub(crate) fn apply_live_world_gen_config(
+        &mut self,
+        cfg: mirugeng_voxel::terrain_noise::WorldGenConfig,
+    ) {
+        mirugeng_voxel::terrain_noise::set_active_world_gen_config(cfg);
+        self.reload_all_chunks_for_stream_debug();
+        let feet = self.player.feet_position_f32();
+        if self.trees_enabled || self.plants_enabled || self.props_enabled {
+            let _ = self
+                .flora_streamer
+                .reset(self.seed, feet, &mut self.flora_lists);
+            if let Some(state) = self.render.as_mut() {
+                state
+                    .pipeline
+                    .update_static_flora_instances(DVec3::ZERO, &self.flora_lists);
+            }
+            self.static_flora_colliders
+                .rebuild(self.flora_lists.as_slice());
+        }
+        let cx = feet.x + self.world_map.pan_offset.0;
+        let cz = feet.z + self.world_map.pan_offset.1;
+        self.world_map.force_biome_search(cx, cz, self.seed);
+        self.menu_dirty = true;
+    }
+
     /// Harita (`M`) hata ayıklama modunda (`R`) tüm yüklü arazi chunk'larını GPU ve akış kuyruğundan
     /// boşaltıp sıfırdan (aynı seed ve ayarlarla) yeniden yüklemeye başlatır.
     pub(crate) fn reload_all_chunks_for_stream_debug(&mut self) {

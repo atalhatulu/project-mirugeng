@@ -8,6 +8,7 @@
 //! - [`pipelines`]: SPIR-V yükleyici, CSM gölge hattı ve grafik pipeline kurucuları
 
 mod arena;
+mod cloud_noise;
 mod cull_hiz;
 mod culling;
 mod env_cube;
@@ -155,6 +156,8 @@ pub struct VoxelMeshPipeline {
     hiz_cull: HizCullResources,
     voxel_gi: voxel_gi::VoxelGiVolume,
     voxel_rt: voxel_rt::VoxelRtBrickmap,
+    cloud_noise: cloud_noise::CloudNoiseTextures,
+    palette_ssbos: [GpuBuf; FRAMES_IN_FLIGHT],
     swe_debug_ssbos: [GpuBuf; FRAMES_IN_FLIGHT],
     env_cube: env_cube::EnvCubeResources,
     path_tracer: path_tracer::PathTracerResources,
@@ -208,6 +211,17 @@ impl VoxelMeshPipeline {
     /// 2-seviyeli `6.25 cm` Voxel Ray Tracing Brickmap'ini GPU SSBO'larına yükler.
     pub fn upload_rt_brickmap(&mut self, grid: &[u32], pool: &[u32]) {
         self.voxel_rt.upload(grid, pool);
+    }
+
+    /// Canlı biyom malzeme renk tablosunu (`64 × vec4`, `a > 0.5` ise aktif) GPU SSBO'suna yükler.
+    pub fn upload_mat_palette(&mut self, frame_idx: usize, palette: &[[f32; 4]; 64]) {
+        let slot = frame_idx % FRAMES_IN_FLIGHT;
+        if let Some(alloc) = self.palette_ssbos[slot].allocation.as_mut() {
+            if let Some(mapped) = alloc.mapped_slice_mut() {
+                let bytes = bytemuck::cast_slice(palette);
+                mapped[..bytes.len()].copy_from_slice(bytes);
+            }
+        }
     }
 
     /// Otomatik ekran görüntüsü doğrulaması için son LDR renk görüntüsünü CPU'ya okur.
@@ -313,7 +327,11 @@ impl VoxelMeshPipeline {
         self.hiz_cull.destroy(ctx);
         self.voxel_gi.destroy(ctx);
         self.voxel_rt.destroy(ctx);
+        self.cloud_noise.destroy(ctx);
         for buf in &mut self.swe_debug_ssbos {
+            buf.destroy(ctx);
+        }
+        for buf in &mut self.palette_ssbos {
             buf.destroy(ctx);
         }
         self.env_cube.destroy(ctx);

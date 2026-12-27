@@ -24,6 +24,11 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 mirror_plane;
     vec4 rt_origin_cell;
     vec4 foliage_params;       // x: yumusak bitki modu (0=keskin A, 1=yumusak B), y: wrap diffuse, z: thin-foliage SSS, w: desaturasyon
+    vec4 chop_params;
+    vec4 chop_hit;
+    vec4 tree_zoom_flash;
+    vec4 swe_debug_origin_size;
+    vec4 ghost_box_meta;       // x: ghost box count, y: visual_style, z: iso_t, w: desert_t
 } scene;
 
 layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadow_map;
@@ -104,9 +109,11 @@ void main() {
     float cos_th = dot(rd, sun_dir);
     float phase = mix(0.18, min(hg_phase(cos_th, 0.62), 2.2), 0.72);
     float sunset_t = smoothstep(-0.10, 0.08, sun_dir.y) * (1.0 - smoothstep(0.14, 0.42, sun_dir.y));
+    float desert_vf = clamp(scene.ghost_box_meta.w, 0.0, 1.0);
     vec3 shaft_col = mix(vec3(0.88, 0.96, 1.08), vec3(1.18, 0.58, 0.24), sunset_t);
+    shaft_col = mix(shaft_col, vec3(0.98, 0.78, 0.52), desert_vf * 0.65);
     float overcast = clamp(max(scene.weather_params.x, scene.weather_params.y * 0.85), 0.0, 1.0);
-    float strength = scene.sun_dir_intensity.w * 0.14 * (1.0 - overcast * 0.55) * smoothstep(0.02, 0.18, sun_dir.y);
+    float strength = scene.sun_dir_intensity.w * 0.14 * (1.0 - desert_vf * 0.35) * (1.0 - overcast * 0.55) * smoothstep(0.02, 0.18, sun_dir.y);
     vec3 base_vol = shaft_col * (scatter * phase * strength);
 
     // 2×2 alt piksellere derinlik-duyarlı (bilateral) oranlama ile dağıt (ön plandaki nesne kenarlarına ışık taşmaz!)

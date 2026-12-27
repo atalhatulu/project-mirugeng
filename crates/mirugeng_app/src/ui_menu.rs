@@ -1857,6 +1857,8 @@ pub fn draw_worlds_panel(
         5 => "BIYOM: KANYON",
         6 => "BIYOM: VOLKAN",
         7 => "BIYOM: TUNDRA",
+        8 => "BIYOM: SICAK KIYI",
+        9 => "BIYOM: BATAKLIK",
         _ => "BIYOM: TUMU",
     };
     draw_small_button(

@@ -16,6 +16,20 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 weather_params;     // x: rain, y: snow, z: wetness, w: snow_cover
     vec4 wind_params;        // x: wind_x, y: wind_z, z: precip_time, w: lightning_flash
     vec4 point_light_meta;   // x: light_count, yzw: 3D preview box half_extents (hx, hy, hz)
+    vec4 point_lights_pos_rad[32];
+    vec4 point_lights_col_int[32];
+    vec4 point_lights_occ_a[32];
+    vec4 point_lights_occ_b[32];
+    vec4 cloud_params;
+    vec4 gi_origin_cell;
+    vec4 mirror_plane;
+    vec4 rt_origin_cell;
+    vec4 foliage_params;
+    vec4 chop_params;
+    vec4 chop_hit;
+    vec4 tree_zoom_flash;
+    vec4 swe_debug_origin_size;
+    vec4 ghost_box_meta;     // x: ghost box count, y: visual_style, z: iso_t, w: desert_t
 } scene;
 
 layout(std430, set = 0, binding = 1) readonly buffer HudOverlay {
@@ -210,6 +224,26 @@ void main() {
                 volc_t * 0.65
             );
         }
+        // Çöl biyomu: mavi gökyüzünden sıcak altın-kehribar / kayısı-toz gökyüzüne ve Mie güneş halesine geçiş
+        float desert_w = clamp(scene.ghost_box_meta.w, 0.0, 1.0) * day_t * (1.0 - precip_overcast * 0.7);
+        if (desert_w > 0.001) {
+            float up_t = clamp(rd.y, 0.0, 1.0);
+            float sdot_raw = dot(rd, sun_dir);
+            float sun_side = smoothstep(-0.35, 0.85, sdot_raw);
+            float anti_sun = smoothstep(0.30, -0.75, sdot_raw);
+            vec3 desert_hor = mix(vec3(0.96, 0.84, 0.72), vec3(1.24, 0.96, 0.64), sun_side);
+            vec3 desert_mid = mix(vec3(0.68, 0.76, 0.86), vec3(1.02, 0.90, 0.74), sun_side);
+            vec3 desert_zen = mix(vec3(0.28, 0.48, 0.78), vec3(0.46, 0.58, 0.74), sun_side) * mix(1.0, 0.88, anti_sun);
+            vec3 desert_sky = mix(
+                mix(desert_hor, desert_mid, smoothstep(0.0, 0.16, up_t)),
+                desert_zen,
+                smoothstep(0.12, 0.54, up_t)
+            );
+            float sdot_d = max(sdot_raw, 0.0);
+            float mie_d = pow(sdot_d, 6.0) * 0.24 + pow(sdot_d, 24.0) * 0.52;
+            desert_sky += vec3(1.26, 1.00, 0.64) * mie_d * smoothstep(-0.04, 0.18, rd.y);
+            col = mix(col, desert_sky, desert_w * 0.84);
+        }
         // Altın saat (16:00–18:00): ufukta yumuşak amber-altın parıltı + üst gökte serin kuzey arduvaz mavisi dengesi.
         if (golden_t > 0.001) {
             float gh_clear = golden_t * (1.0 - precip_overcast * 0.72);
@@ -259,9 +293,10 @@ void main() {
             float disk_att = mix(1.0, 0.06, smoothstep(0.12, 0.88, precip_overcast));
             vec3 sun_halo = mix(vec3(1.0, 0.78, 0.44), vec3(1.0, 0.42, 0.14), sunset_t);
             sun_halo = mix(sun_halo, vec3(1.0, 0.72, 0.34), golden_t * 0.36);
-            col += sun_halo * pow(sdot, 12.0) * (0.16 + 0.035 * golden_t) * sun_vis * halo_att;
+            float desert_glare = 1.0 + desert_w * 0.50;
+            col += sun_halo * pow(sdot, 12.0) * (0.16 + 0.035 * golden_t) * desert_glare * sun_vis * halo_att;
             vec3 sun_corona_col = mix(vec3(1.0, 0.86, 0.58), vec3(1.0, 0.78, 0.44), golden_t * 0.40);
-            col += sun_corona_col * pow(sdot, 96.0) * 0.36 * sun_vis * disk_att;
+            col += sun_corona_col * pow(sdot, 96.0) * 0.36 * desert_glare * sun_vis * disk_att;
             float sun_disk = smoothstep(0.9986, 0.99915, sdot);
             float sun_core = smoothstep(0.9992, 0.99965, sdot);
             float limb_d = pow(clamp((sdot - 0.9986) / (1.0 - 0.9986), 0.0, 1.0), 0.45);
@@ -331,11 +366,13 @@ void main() {
             if ((dy2 * rd.y) > 0.0 && abs(rd.y) > 0.03) {
                 float t_c2 = dy2 / rd.y;
                 if (t_c2 > 80.0 && t_c2 < 110000.0) {
-                    vec2 c_uv2 = (scene.cam_pos_time.xz + rd.xz * t_c2) * vec2(0.000055, 0.00014) + vec2(time * 0.018, -time * 0.006);
-                    float cl2 = fbm_cloud(c_uv2);
+                    vec2 c_uv2 = (scene.cam_pos_time.xz + rd.xz * t_c2) * vec2(0.000045, 0.00018) + vec2(time * 0.018, -time * 0.006);
+                    float wisp = fbm_cloud(c_uv2 * vec2(1.0, 2.4) + vec2(fbm_cloud(c_uv2) * 1.4, 0.0));
+                    float cl2 = fbm_cloud(c_uv2) * 0.55 + wisp * 0.45;
                     float dist_fade2 = exp(-t_c2 * 0.000018);
-                    float mask2 = smoothstep(0.52, 0.80, cl2) * smoothstep(0.03, 0.20, abs(rd.y)) * dist_fade2;
-                    col = mix(col, cloud_col * 1.04, mask2 * mix(0.06, 0.12, day_t) * hi_vis);
+                    float mask2 = smoothstep(0.48, 0.76, cl2) * smoothstep(0.04, 0.24, abs(rd.y)) * dist_fade2;
+                    vec3 cirrus_col = mix(cloud_col * 1.08, vec3(1.25, 1.10, 0.88), pow(max(dot(rd, sun_dir), 0.0), 4.0) * 0.45);
+                    col = mix(col, cirrus_col, mask2 * mix(0.14, 0.30, day_t) * hi_vis);
                 }
             }
         }

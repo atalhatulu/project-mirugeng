@@ -48,6 +48,7 @@ pub struct WeatherSystem {
     pub fog_tint: Vec3,
     pub fog_density_mult: f32,
     pub ash_intensity: f32,
+    pub desert_t: f32,
     auto_clock: f32,
     storm_flash_cooldown: f32,
     thunder_delay: f32,
@@ -69,6 +70,7 @@ impl Default for WeatherSystem {
             fog_tint: Vec3::ONE,
             fog_density_mult: 1.0,
             ash_intensity: 0.0,
+            desert_t: 0.0,
             auto_clock: 0.0,
             storm_flash_cooldown: 4.5,
             thunder_delay: -1.0,
@@ -170,6 +172,12 @@ impl WeatherSystem {
                     BiomeId::Badlands => (0.0, 0.0, Vec2::new(4.8, 1.9), false),
                     BiomeId::Desert => (0.0, 0.0, Vec2::new(5.0, 1.8), false),
                     BiomeId::Volcanic => (0.0, 0.0, Vec2::new(5.6, 2.4), false),
+                    BiomeId::Mediterranean => (0.0, 0.0, Vec2::new(2.4, 0.9), false),
+                    BiomeId::AutumnBamboo => {
+                        let r = ((moisture * 0.35 + cycle * 0.65 - 0.66) * 1.4).clamp(0.0, 0.55);
+                        (r, 0.0, Vec2::new(2.6, 1.0), false)
+                    }
+                    BiomeId::Cappadocia => (0.0, 0.0, Vec2::new(3.8, 1.4), false),
                 }
             }
         };
@@ -224,7 +232,7 @@ impl WeatherSystem {
 
         // Biyom bazlı atmosferik sis tonu ve yoğunluk çarpanı yumuşak geçişi
         let (target_tint, target_density) = match biome {
-            BiomeId::Desert => (Vec3::new(1.12, 0.94, 0.78), 1.04f32),
+            BiomeId::Desert => (Vec3::new(1.34, 1.08, 0.74), 1.48f32),
             BiomeId::Badlands => (Vec3::new(1.12, 0.92, 0.78), 1.00f32),
             BiomeId::Savanna => (Vec3::new(1.08, 0.98, 0.84), 0.98f32),
             BiomeId::Tundra => (Vec3::new(0.82, 0.94, 1.15), 1.14f32),
@@ -234,12 +242,23 @@ impl WeatherSystem {
             BiomeId::Plains => (Vec3::new(1.02, 1.03, 0.95), 0.85f32),
             BiomeId::Volcanic => (Vec3::new(0.88, 0.48, 0.40), 1.48f32),
             BiomeId::TemperateForest => (Vec3::new(0.98, 1.00, 0.96), 1.08f32),
+            BiomeId::Mediterranean => (Vec3::new(1.08, 1.05, 1.02), 0.88f32),
+            BiomeId::AutumnBamboo => (Vec3::new(1.12, 0.98, 0.84), 1.12f32),
+            BiomeId::Cappadocia => (Vec3::new(1.14, 0.98, 0.82), 1.02f32),
         };
         let target_ash = if biome == BiomeId::Volcanic { 0.75 } else { 0.0 };
         self.ash_intensity += (target_ash - self.ash_intensity) * (dt * 0.75).min(1.0);
-        let fog_blend = (dt * 0.75).min(1.0);
-        self.fog_tint = self.fog_tint.lerp(target_tint, fog_blend);
-        self.fog_density_mult += (target_density - self.fog_density_mult) * fog_blend;
+        let target_desert = if biome == BiomeId::Desert { 1.0 } else { 0.0 };
+        if self.fog_tint == Vec3::ONE && self.desert_t == 0.0 {
+            self.desert_t = target_desert;
+            self.fog_tint = target_tint;
+            self.fog_density_mult = target_density;
+        } else {
+            self.desert_t += (target_desert - self.desert_t) * (dt * 0.85).min(1.0);
+            let fog_blend = (dt * 0.75).min(1.0);
+            self.fog_tint = self.fog_tint.lerp(target_tint, fog_blend);
+            self.fog_density_mult += (target_density - self.fog_density_mult) * fog_blend;
+        }
 
         // Fırtına şimşek parlaması + gerçekçi ses gecikmeli gök gürültüsü tetiklemesi
         self.lightning_flash = (self.lightning_flash - dt * 4.2).max(0.0);

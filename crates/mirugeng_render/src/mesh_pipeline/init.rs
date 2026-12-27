@@ -373,6 +373,21 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(14)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(15)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(16)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -387,10 +402,10 @@ impl VoxelMeshPipeline {
                 .descriptor_count(3 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::STORAGE_BUFFER)
-                .descriptor_count(18 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(21 * FRAMES_IN_FLIGHT as u32),
             vk::DescriptorPoolSize::default()
                 .ty(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(21 * FRAMES_IN_FLIGHT as u32),
+                .descriptor_count(27 * FRAMES_IN_FLIGHT as u32),
         ];
         let pool_info = vk::DescriptorPoolCreateInfo::default()
             .max_sets(3 * FRAMES_IN_FLIGHT as u32)
@@ -478,6 +493,38 @@ impl VoxelMeshPipeline {
             depth_target.view,
             color_target.view,
         )?;
+        let cloud_noise = super::cloud_noise::CloudNoiseTextures::create(ctx)?;
+        let cloud_shape_img_info = vk::DescriptorImageInfo::default()
+            .sampler(cloud_noise.sampler)
+            .image_view(cloud_noise.shape_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let cloud_detail_img_info = vk::DescriptorImageInfo::default()
+            .sampler(cloud_noise.sampler)
+            .image_view(cloud_noise.detail_view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let mut palette_ssbos = [
+            GpuBuf::create(
+                ctx,
+                64 * 16,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::CpuToGpu,
+                "mat_palette_ssbo_0",
+            )?,
+            GpuBuf::create(
+                ctx,
+                64 * 16,
+                vk::BufferUsageFlags::STORAGE_BUFFER,
+                MemoryLocation::CpuToGpu,
+                "mat_palette_ssbo_1",
+            )?,
+        ];
+        for pb in &mut palette_ssbos {
+            if let Some(a) = pb.allocation.as_mut() {
+                if let Some(m) = a.mapped_slice_mut() {
+                    m[..64 * 16].fill(0);
+                }
+            }
+        }
         for (fi, &dst_set) in descriptor_sets
             .iter()
             .chain(mirror_desc_sets.iter())
@@ -513,6 +560,10 @@ impl VoxelMeshPipeline {
                 .buffer(swe_debug_ssbos[slot].buffer)
                 .offset(0)
                 .range(swe_debug_ssbos[slot].size);
+            let palette_info = vk::DescriptorBufferInfo::default()
+                .buffer(palette_ssbos[slot].buffer)
+                .offset(0)
+                .range(palette_ssbos[slot].size);
             let writes = [
                 vk::WriteDescriptorSet::default()
                     .dst_set(dst_set)
@@ -574,6 +625,21 @@ impl VoxelMeshPipeline {
                     .dst_binding(13)
                     .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                     .buffer_info(std::slice::from_ref(&swe_debug_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(dst_set)
+                    .dst_binding(14)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&cloud_shape_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(dst_set)
+                    .dst_binding(15)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&cloud_detail_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(dst_set)
+                    .dst_binding(16)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(std::slice::from_ref(&palette_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);
@@ -1093,6 +1159,8 @@ impl VoxelMeshPipeline {
             hiz_cull,
             voxel_gi,
             voxel_rt,
+            cloud_noise,
+            palette_ssbos,
             swe_debug_ssbos,
             env_cube,
             path_tracer,

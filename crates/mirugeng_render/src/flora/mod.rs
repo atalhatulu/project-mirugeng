@@ -10,7 +10,7 @@ mod tests;
 use bytemuck::{Pod, Zeroable};
 
 pub const SPECIES_TREE_BASE: usize = 15;
-pub const TREE_KIND_COUNT: usize = 10;
+pub const TREE_KIND_COUNT: usize = 15;
 pub const TREE_LOD_COUNT: usize = 3;
 pub const TREE_ATLAS_SLOTS: usize = TREE_KIND_COUNT * TREE_LOD_COUNT; // 30
 pub const SPECIES_PROP_BASE: usize = SPECIES_TREE_BASE + TREE_ATLAS_SLOTS; // 45

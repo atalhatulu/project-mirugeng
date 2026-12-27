@@ -15,8 +15,8 @@
 use glam::Vec3;
 use mirugeng_render::flora::{FloraMeshRange, FloraVertex, TREE_ATLAS_SLOTS, TREE_LOD_COUNT};
 
-pub const SPACE_TREE_VARIANTS: usize = 10;
-const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.25, 0.625]; // Tüm ağaç LOD'ları tam 6.25 cm katı (2x, 4x, 10x)
+pub const SPACE_TREE_VARIANTS: usize = 15;
+const LOD_VOXEL_M: [f32; TREE_LOD_COUNT] = [0.125, 0.25, 0.4375]; // Tüm ağaç LOD'ları tam 6.25 cm katı (2x, 4x, 7x)
 
 /// Ağaç varyasyonunun ölçekli taç başlangıç yüksekliği (m); alt gövde kesim hedefidir.
 pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {
@@ -31,7 +31,12 @@ pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {
         6 => 3.2,
         7 => 3.2,
         8 => 4.2,
-        _ => 3.6,
+        9 => 3.6,
+        10 => 9.5,  // Çöl Vahası Palmiyesi
+        11 => 6.5,  // Bambu Korusu
+        12 => 1.8,  // Akdeniz Selvisi
+        13 => 13.5, // Dev Yağmur Ormanı Ağacı (sarmaşıklı)
+        _ => 3.2,   // Japon Kızıl Akçaağacı
     };
     (crown_y0 + 0.8) * sc
 }
@@ -49,7 +54,12 @@ pub(crate) fn tree_collider_dims(variant_idx: usize, scale: f32) -> (f32, f32) {
         6 => (16.4, 0.35),
         7 => (10.6, 0.35),
         8 => (20.4, 0.46),
-        _ => (12.8, 0.52),
+        9 => (12.8, 0.52),
+        10 => (11.5, 0.26), // Palmiye
+        11 => (14.0, 0.28), // Bambu
+        12 => (15.2, 0.28), // Selvi
+        13 => (18.5, 0.52), // Dev Yağmur Ormanı
+        _ => (9.5, 0.34),   // Kızıl Akçaağaç
     };
     ((trunk_base_r * 1.30) * sc, tree_h * sc)
 }
@@ -68,6 +78,7 @@ const VOX_BIRCH_LEAF_B: u8 = 10;
 const VOX_WILLOW_WOOD: u8 = 11;
 const VOX_WILLOW_LEAF_A: u8 = 12;
 const VOX_WILLOW_LEAF_B: u8 = 13;
+const VOX_BAMBOO_STALK: u8 = 14;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TreeArchetype {
@@ -75,6 +86,7 @@ enum TreeArchetype {
     Pine,
     Birch,
     Willow,
+    Bamboo,
 }
 
 struct BranchNode {
@@ -154,13 +166,259 @@ fn mat_srgb_and_flags(m: u8) -> ([f32; 3], bool) {
         VOX_WILLOW_WOOD => ([58.0 / 255.0, 50.0 / 255.0, 44.0 / 255.0], true),
         VOX_WILLOW_LEAF_A => ([36.0 / 255.0, 52.0 / 255.0, 46.0 / 255.0], false), // Koyu Ardıç Ladini
         VOX_WILLOW_LEAF_B => ([50.0 / 255.0, 68.0 / 255.0, 58.0 / 255.0], false),
+        VOX_BAMBOO_STALK => ([68.0 / 255.0, 148.0 / 255.0, 56.0 / 255.0], true),
         _ => ([0.0; 3], true),
     }
 }
 
 /// Voxelbit ilhamlı 10 benzersiz prosedürel Alp Ladini / Çam ağacı iskeleti büyütür:
 /// Uzun, ince, sivri tepeli konik siluet + aşağı süpüren doğal dal çelenkleri + katmanlı iğne yaprak öbekleri.
+fn grow_bespoke_biome_tree(variant_idx: usize) -> SpaceTreeSkeleton {
+    let mut rng = 0xB10E_5EED_0000_0001u64
+        .wrapping_add((variant_idx as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
+    let mut nodes: Vec<BranchNode> = Vec::with_capacity(120);
+    let mut clusters: Vec<LeafCluster> = Vec::with_capacity(120);
+    let archetype = if variant_idx == 11 {
+        TreeArchetype::Bamboo
+    } else if variant_idx == 12 {
+        TreeArchetype::Pine
+    } else if variant_idx == 13 {
+        TreeArchetype::Willow
+    } else {
+        TreeArchetype::Oak
+    };
+
+    match variant_idx {
+        // 10: Çöl Vahası Palmiyesi (zarif eğik ince gövde + 8 kemerli palmiye yaprağı)
+        10 => {
+            let steps = 18usize;
+            let step_len = 0.65f32;
+            let mut cur = Vec3::ZERO;
+            nodes.push(BranchNode { pos: cur, parent: None, radius: 0.24, depth: 0 });
+            for s in 1..=steps {
+                let t = s as f32 / steps as f32;
+                let dir = Vec3::new(0.28 * (t * 1.4).sin(), 1.0, 0.14 * (t * 1.1).sin()).normalize();
+                cur += dir * step_len;
+                let r = 0.24 * (1.0 - t * 0.34);
+                nodes.push(BranchNode { pos: cur, parent: Some(s - 1), radius: r, depth: s as u16 });
+            }
+            let top = cur;
+            // Solid leafy crown hub at trunk tip so fronds never detach at LOD 1
+            clusters.push(LeafCluster {
+                center: top + Vec3::new(0.0, 0.15, 0.0),
+                rad: Vec3::new(0.46, 0.34, 0.46),
+                alt_tone: false,
+                hang_len: 0.0,
+            });
+            for fi in 0..8usize {
+                let ang = fi as f32 * (std::f32::consts::TAU / 8.0) + rng_range(&mut rng, -0.10, 0.10);
+                let ca = ang.cos();
+                let sa = ang.sin();
+                for seg in 0..=5usize {
+                    let st = 0.18 + (seg as f32 / 5.0) * 0.82;
+                    let dist = st * 3.8;
+                    let arch_y = (st * std::f32::consts::PI * 0.78).sin() * 1.45 - st * st * 2.15;
+                    let c = top + Vec3::new(ca * dist, arch_y, sa * dist);
+                    let w = 0.48 * (1.0 - st * 0.48);
+                    clusters.push(LeafCluster {
+                        center: c,
+                        rad: Vec3::new(w, 0.28, w),
+                        alt_tone: seg >= 3,
+                        hang_len: 0.0,
+                    });
+                }
+            }
+        }
+        // 11: Bambu Korusu (tek kök taban -> 5 uzun ince yeşil bambu sapı + üstte hafif yapraklar)
+        11 => {
+            nodes.push(BranchNode { pos: Vec3::ZERO, parent: None, radius: 0.28, depth: 0 });
+            let offsets = [
+                (0.0f32, 0.0f32, 14.5f32),
+                (1.05, 0.38, 12.6),
+                (-0.92, 0.66, 13.4),
+                (0.56, -0.98, 11.4),
+                (-0.84, -0.74, 12.0),
+            ];
+            for (si, &(ox, oz, sh)) in offsets.iter().enumerate() {
+                let base_idx = nodes.len();
+                let bpos = Vec3::new(ox * 0.95, 0.25, oz * 0.95);
+                nodes.push(BranchNode { pos: bpos, parent: Some(0), radius: 0.08, depth: 1 });
+                let segs = (sh / 0.85).ceil() as usize;
+                let mut cur = bpos;
+                let mut prev = base_idx;
+                for s in 1..=segs {
+                    let t = s as f32 / segs as f32;
+                    let sway_x = ox * 0.02 + ((t * 2.2 + si as f32).sin() * 0.025);
+                    let sway_z = oz * 0.02 + ((t * 1.9 + si as f32).cos() * 0.025);
+                    cur += Vec3::new(sway_x, 0.85, sway_z);
+                    let idx = nodes.len();
+                    nodes.push(BranchNode {
+                        pos: cur,
+                        parent: Some(prev),
+                        radius: (0.08 * (1.0 - t * 0.20)).max(0.065),
+                        depth: (s + 1) as u16,
+                    });
+                    prev = idx;
+                    if cur.y >= 7.0 && s % 2 == 0 {
+                        let a = (si as f32 * 1.7 + s as f32 * 2.1).rem_euclid(std::f32::consts::TAU);
+                        let off = Vec3::new(a.cos() * 0.38, 0.12, a.sin() * 0.38);
+                        clusters.push(LeafCluster {
+                            center: cur + off,
+                            rad: Vec3::new(0.42, 0.24, 0.42),
+                            alt_tone: s % 4 == 0,
+                            hang_len: 0.0,
+                        });
+                    }
+                }
+            }
+        }
+        // 12: Akdeniz Selvisi (ince uzun alev/sütun formlu koyu yeşil ağaç)
+        12 => {
+            let steps = 22usize;
+            let step_len = 0.66f32;
+            let mut cur = Vec3::ZERO;
+            nodes.push(BranchNode { pos: cur, parent: None, radius: 0.28, depth: 0 });
+            for s in 1..=steps {
+                let t = s as f32 / steps as f32;
+                cur += Vec3::new(0.0, step_len, 0.0);
+                nodes.push(BranchNode {
+                    pos: cur,
+                    parent: Some(s - 1),
+                    radius: (0.28 * (1.0 - t * 0.62)).max(0.10),
+                    depth: s as u16,
+                });
+                if cur.y >= 1.8 {
+                    let ft = ((cur.y - 1.8) / 12.8).clamp(0.0, 1.0);
+                    let r = (1.35 * (ft * 0.85 + 0.15).powf(0.35) * (1.0 - ft * 0.82)).max(0.28);
+                    clusters.push(LeafCluster {
+                        center: cur,
+                        rad: Vec3::new(r, 0.68, r),
+                        alt_tone: s % 2 == 0,
+                        hang_len: 0.0,
+                    });
+                }
+            }
+            clusters.push(LeafCluster {
+                center: cur + Vec3::new(0.0, 0.55, 0.0),
+                rad: Vec3::new(0.20, 0.55, 0.20),
+                alt_tone: true,
+                hang_len: 0.0,
+            });
+        }
+        // 13: Dev Yağmur Ormanı Ağacı (kalın gövde + düz geniş şemsiye taç + uzun sarmaşıklar)
+        13 => {
+            let steps = 24usize;
+            let step_len = 0.72f32;
+            let mut cur = Vec3::ZERO;
+            nodes.push(BranchNode { pos: cur, parent: None, radius: 0.56, depth: 0 });
+            let mut trunk_top_idx = 0usize;
+            for s in 1..=steps {
+                let t = s as f32 / steps as f32;
+                cur += Vec3::new(0.04 * (t * 2.0).sin(), step_len, 0.04 * (t * 1.7).cos());
+                let r = 0.52 * (1.0 - t * 0.35) + if cur.y < 2.2 { (2.2 - cur.y) * 0.12 } else { 0.0 };
+                nodes.push(BranchNode { pos: cur, parent: Some(s - 1), radius: r, depth: s as u16 });
+                trunk_top_idx = s;
+            }
+            let top = cur;
+            for bi in 0..7usize {
+                let ang = bi as f32 * (std::f32::consts::TAU / 7.0) + rng_range(&mut rng, -0.14, 0.14);
+                let len = rng_range(&mut rng, 4.2, 5.5);
+                let mid = top + Vec3::new(ang.cos() * len * 0.55, 0.55, ang.sin() * len * 0.55);
+                let tip = top + Vec3::new(ang.cos() * len, 0.90, ang.sin() * len);
+                let mid_i = nodes.len();
+                nodes.push(BranchNode { pos: mid, parent: Some(trunk_top_idx), radius: 0.24, depth: 25 });
+                nodes.push(BranchNode { pos: tip, parent: Some(mid_i), radius: 0.16, depth: 26 });
+                clusters.push(LeafCluster {
+                    center: mid + Vec3::new(0.0, 0.45, 0.0),
+                    rad: Vec3::new(2.1, 0.55, 2.1),
+                    alt_tone: bi % 2 == 0,
+                    hang_len: 0.0,
+                });
+                clusters.push(LeafCluster {
+                    center: tip + Vec3::new(0.0, 0.35, 0.0),
+                    rad: Vec3::new(2.3, 0.55, 2.3),
+                    alt_tone: true,
+                    hang_len: rng_range(&mut rng, 3.8, 6.6),
+                });
+            }
+            clusters.push(LeafCluster {
+                center: top + Vec3::new(0.0, 1.25, 0.0),
+                rad: Vec3::new(2.6, 0.65, 2.6),
+                alt_tone: false,
+                hang_len: 0.0,
+            });
+        }
+        // 14: Akdeniz Şemsiye Fıstık Çamı / Çöl Akasyası (oturaklı kalın gövde + geniş şemsiye taç)
+        _ => {
+            let steps = 11usize;
+            let step_len = 0.54f32;
+            let mut cur = Vec3::ZERO;
+            nodes.push(BranchNode { pos: cur, parent: None, radius: 0.40, depth: 0 });
+            for s in 1..=steps {
+                let t = s as f32 / steps as f32;
+                cur += Vec3::new(0.10 * (t * std::f32::consts::PI).sin(), step_len, 0.06 * (t * 2.0).cos());
+                nodes.push(BranchNode {
+                    pos: cur,
+                    parent: Some(s - 1),
+                    radius: (0.40 * (1.0 - t * 0.38)).max(0.24),
+                    depth: s as u16,
+                });
+            }
+            let top = cur;
+            let attach = (steps - 2).min(nodes.len() - 1);
+            let base_p = nodes[attach].pos;
+            for bi in 0..4usize {
+                let ang = bi as f32 * (std::f32::consts::TAU / 4.0) + rng_range(&mut rng, -0.20, 0.20);
+                let len = rng_range(&mut rng, 2.2, 3.0);
+                let tip = base_p + Vec3::new(ang.cos() * len, rng_range(&mut rng, 0.9, 1.35), ang.sin() * len);
+                nodes.push(BranchNode { pos: tip, parent: Some(attach), radius: 0.16, depth: 12 });
+                clusters.push(LeafCluster {
+                    center: tip + Vec3::new(0.0, 0.50, 0.0),
+                    rad: Vec3::new(2.05, 0.72, 2.05),
+                    alt_tone: bi % 2 == 0,
+                    hang_len: 0.0,
+                });
+            }
+            clusters.push(LeafCluster {
+                center: top + Vec3::new(0.0, 0.60, 0.0),
+                rad: Vec3::new(3.15, 0.78, 3.15),
+                alt_tone: false,
+                hang_len: 0.0,
+            });
+            clusters.push(LeafCluster {
+                center: top + Vec3::new(0.0, 1.15, 0.0),
+                rad: Vec3::new(2.35, 0.60, 2.35),
+                alt_tone: true,
+                hang_len: 0.0,
+            });
+        }
+    }
+
+    let mut max_r = 0.5f32;
+    let mut max_y = 1.0f32;
+    for n in &nodes {
+        max_r = max_r.max(n.pos.x.hypot(n.pos.z) + n.radius);
+        max_y = max_y.max(n.pos.y + n.radius);
+    }
+    for c in &clusters {
+        max_r = max_r.max(c.center.x.hypot(c.center.z) + c.rad.x.max(c.rad.z));
+        max_y = max_y.max(c.center.y + c.rad.y);
+    }
+    let trunk_node_count = nodes.len();
+    SpaceTreeSkeleton {
+        archetype,
+        nodes,
+        trunk_node_count,
+        clusters,
+        max_r,
+        max_y,
+    }
+}
+
 fn grow_space_colonization_tree(variant_idx: usize) -> SpaceTreeSkeleton {
+    if variant_idx >= 10 {
+        return grow_bespoke_biome_tree(variant_idx);
+    }
     let archetype = match variant_idx {
         0..=2 => TreeArchetype::Oak,    // Derin Orman Ladini
         3..=5 => TreeArchetype::Pine,   // Sıcak Alp Çamı
@@ -679,6 +937,9 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                             }
                             TreeArchetype::Willow => {
                                 (VOX_WILLOW_WOOD, VOX_WILLOW_LEAF_A, VOX_WILLOW_LEAF_B)
+                            }
+                            TreeArchetype::Bamboo => {
+                                (VOX_BAMBOO_STALK, VOX_OAK_LEAF_A, VOX_OAK_LEAF_B)
                             }
                         };
                         let inv_h = 1.0 / skel.max_y.max(1.0);
@@ -1360,6 +1621,12 @@ fn build_tree_voxel_map(
             mirugeng_voxel::material::TREE_WILLOW_BRANCH,
             mirugeng_voxel::material::TREE_WILLOW_LEAF_A,
             mirugeng_voxel::material::TREE_WILLOW_LEAF_B,
+        ),
+        TreeArchetype::Bamboo => (
+            mirugeng_voxel::material::WOOD,
+            mirugeng_voxel::material::TREE_OAK_BRANCH,
+            mirugeng_voxel::material::TREE_OAK_LEAF_A,
+            mirugeng_voxel::material::TREE_OAK_LEAF_B,
         ),
     };
     let (sy, cy) = yaw.sin_cos();

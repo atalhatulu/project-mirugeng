@@ -229,6 +229,13 @@ impl PaddedChunk {
     }
 }
 
+/// Returns the default (unmodified) `[R, G, B]` color for a material at reference height.
+#[inline]
+pub fn material_color_rgb(mat: u8) -> [u8; 3] {
+    let c = material_color_rgba(mat, 64.0, 2);
+    [c[0], c[1], c[2]]
+}
+
 /// Malzeme + katman (strata) rengini `[R, G, B, flags]` olarak döndürür.
 /// `flags`: bit 0 = water, bit 1 = emissive, bit 2 = foliage, bit 3 = smooth.
 #[inline]
@@ -266,7 +273,7 @@ pub(crate) fn material_color_rgba(mat: u8, world_y_m: f32, normal_id: u32) -> [u
             }
         }
         material::LAVA => [255, 118, 20, 2],    // bit1 = emissive (volkanik lav)
-        material::SAND => [162, 150, 122, 0],   // doğal mat çakıl-kum kıyısı
+        material::SAND => [208, 180, 124, 0],   // sıcak altın-bal çöl kumu
         material::WOOD => [66, 56, 48, 0],      // koyu Alp ladini kabuğu (statik ağaç atlasıyla aynı)
         material::LEAVES => [54, 68, 44, 4],    // yumuşak zeytin-çam orman yaprağı (bit2 = foliage)
         material::CRYSTAL => [255, 194, 72, 2], // bit1 = emissive

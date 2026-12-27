@@ -41,7 +41,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 chop_hit;             // xyz: son vurus dunya konumu, w: son vurustan gecen sure (sn)
     vec4 tree_zoom_flash;      // x: l1_scale, y: tree_zoom_flash, z: flora_stream_flash, w: l0_scale
     vec4 swe_debug_origin_size; // xy: SWE grid origin XZ, z: grid size (m), w: grid dim (96.0 = active, 0.0 = off)
-    vec4 ghost_box_meta;        // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), zw: reserved
+    vec4 ghost_box_meta;        // x: ghost box count, y: visual_style (0=DOGAL, 1=MASALSI), z: iso_t, w: desert_t
 } scene;
 
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
@@ -63,6 +63,9 @@ layout(std430, set = 0, binding = 11) readonly buffer RtBrickPool {
 };
 layout(set = 0, binding = 12) uniform samplerCube env_cube_tex;
 #endif
+layout(std430, set = 0, binding = 16) readonly buffer MatPaletteOverride {
+    vec4 mat_palette[64];
+};
 
 layout(push_constant) uniform ChunkPush {
     vec4 origin_scale;
@@ -96,6 +99,48 @@ float noise2(vec2 p) {
     float c = hash21(i + vec2(0.0, 1.0));
     float d = hash21(i + vec2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+vec2 hash22_unit(ivec2 p) {
+    uvec2 u = uvec2(p) * uvec2(1664525u, 1013904223u);
+    u.x += u.y * 1664525u;
+    u.y += u.x * 1013904223u;
+    u ^= u >> 16u;
+    u.x += u.y * 1664525u;
+    u.y += u.x * 1013904223u;
+    u ^= u >> 16u;
+    float ang = float(u.x & 0xFFFFu) * (6.28318530718 / 65536.0);
+    return vec2(cos(ang), sin(ang));
+}
+
+// 2B analitik Simplex gürültü: x = değer (~[-0.5, 0.5]), yz = (d/dx, d/dy)
+vec3 snoise2_grad(vec2 p) {
+    const float K1 = 0.366025404; // (sqrt(3) - 1) / 2
+    const float K2 = 0.211324865; // (3 - sqrt(3)) / 6
+    vec2 i = floor(p + (p.x + p.y) * K1);
+    vec2 a = p - i + (i.x + i.y) * K2;
+    float m = step(a.y, a.x);
+    vec2 o = vec2(m, 1.0 - m);
+    vec2 b = a - o + K2;
+    vec2 c = a - 1.0 + 2.0 * K2;
+
+    ivec2 ii = ivec2(i);
+    vec2 ga = hash22_unit(ii);
+    vec2 gb = hash22_unit(ii + ivec2(o));
+    vec2 gc = hash22_unit(ii + ivec2(1, 1));
+
+    vec3 h = max(0.5 - vec3(dot(a, a), dot(b, b), dot(c, c)), 0.0);
+    vec3 h2 = h * h;
+    vec3 h3 = h2 * h;
+    vec3 h4 = h2 * h2;
+    vec3 proj = vec3(dot(a, ga), dot(b, gb), dot(c, gc));
+
+    float val = 35.0 * dot(h4, proj);
+    vec2 grad = 35.0 * (
+        h4.x * ga + h4.y * gb + h4.z * gc
+        - 8.0 * (h3.x * proj.x * a + h3.y * proj.y * b + h3.z * proj.z * c)
+    );
+    return vec3(val, grad);
 }
 
 vec2 hash22(vec2 p) {
