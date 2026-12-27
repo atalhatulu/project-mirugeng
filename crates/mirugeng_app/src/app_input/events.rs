@@ -66,6 +66,11 @@ impl MirugengApp {
                     }
                     return;
                 }
+                if self.world_map.open && self.world_map.rotating {
+                    self.world_map
+                        .drag_rotate(self.cursor_pos.0, self.cursor_pos.1);
+                    return;
+                }
                 if self.world_map.open && self.world_map.dragging {
                     if let Some(state) = self.render.as_ref() {
                         let win_h = state.ctx.swapchain.extent.height as f32;

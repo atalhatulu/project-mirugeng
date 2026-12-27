@@ -145,6 +145,7 @@ pub struct VoxelMeshPipeline {
     mirror_solid_pipeline: vk::Pipeline,
     depth_prepass_pipeline: vk::Pipeline,
     flora_pipeline: vk::Pipeline,
+    flora_cutout_pipeline: vk::Pipeline,
     flora_wireframe_pipeline: vk::Pipeline,
     mirror_flora_pipeline: vk::Pipeline,
     weather_pipeline: vk::Pipeline,
@@ -302,6 +303,7 @@ impl VoxelMeshPipeline {
             ctx.device.destroy_pipeline(self.mirror_solid_pipeline, None);
             ctx.device.destroy_pipeline(self.depth_prepass_pipeline, None);
             ctx.device.destroy_pipeline(self.flora_pipeline, None);
+            ctx.device.destroy_pipeline(self.flora_cutout_pipeline, None);
             ctx.device
                 .destroy_pipeline(self.flora_wireframe_pipeline, None);
             ctx.device

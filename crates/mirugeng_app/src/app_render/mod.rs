@@ -1895,6 +1895,7 @@ impl MirugengApp {
             self.hud_timer = Instant::now();
         } else if self.world_map.open {
             if self.world_map.is_3d_camera_active() {
+                let _ = self.world_map.poll_worker();
                 self.refresh_world_map_panel();
                 self.hud_timer = Instant::now();
             } else {
@@ -1950,7 +1951,7 @@ impl MirugengApp {
             self.world_map.mark_explored(self.player.feet_position_f32());
         }
         let start_map_env = std::env::var("MIRUGENG_START_MAP").ok();
-        let should_open_start_map = matches!(start_map_env.as_deref(), Some("1") | Some("r"))
+        let should_open_start_map = matches!(start_map_env.as_deref(), Some("1") | Some("r") | Some("u"))
             || (start_map_env.as_deref() != Some("0") && self.screenshot_path.is_none());
         if self.total_frames == 25 && !self.world_map.open && should_open_start_map {
             self.world_map.open_auto(self.player.feet_position_f32(), false);
@@ -1958,6 +1959,9 @@ impl MirugengApp {
                 self.world_map.target_altitude = 900.0;
                 self.world_map.player_view_stream_debug = true;
                 self.reload_all_chunks_for_stream_debug();
+            } else if start_map_env.as_deref() == Some("u") {
+                self.world_map.set_layer(crate::world_map::MapLayer::Underground);
+                self.world_map.target_altitude = 240.0;
             }
             self.set_cursor_lock(false);
             self.menu_dirty = true;
@@ -1985,11 +1989,22 @@ impl MirugengApp {
             {
                 dz += 1.0;
             }
+            if self.pressed_keys.contains(&winit::keyboard::KeyCode::Space) {
+                self.world_map
+                    .adjust_altitude(dt * self.world_map.target_altitude * 0.9);
+            }
+            if self
+                .pressed_keys
+                .contains(&winit::keyboard::KeyCode::ShiftLeft)
+            {
+                self.world_map
+                    .adjust_altitude(-dt * self.world_map.target_altitude * 0.9);
+            }
             let boost = self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
                 || self.pressed_keys.contains(&winit::keyboard::KeyCode::ShiftRight);
             self.world_map.pan_continuous(dx, dz, dt, boost);
         }
-        let sun_dir = atmosphere_ubo::clamp_sun_elevation(self.sun_direction(), self.weather.atmo.sun_max_elev);
+        let sun_dir = atmosphere_ubo::compute_sun_direction(self.sun_angle, self.weather.atmo.sun_max_elev);
         let (eye_f64, eye) = if self.world_map.is_3d_camera_active() {
             let (map_eye, _) =
                 self.world_map
@@ -2367,7 +2382,11 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             let (map_eye, map_pitch) =
                 self.world_map
                     .camera_pose(self.player.feet_position_f32(), self.seed, 0.0);
-            let mvp = crate::world_map::WorldMapState::map_view_proj(aspect, map_pitch);
+            let mvp = crate::world_map::WorldMapState::map_view_proj_yaw(
+                aspect,
+                self.world_map.cur_yaw_rad(),
+                map_pitch,
+            );
             self.world_map.last_cam_pos = map_eye;
             self.world_map.last_vp = mvp.0;
             mvp
@@ -2402,7 +2421,9 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         let overhead_cover = !in_or_near_water && frame_overhead_cover;
         // Yapay kamera-tabanlı karartma kaldırıldı: kapalı oda / pencere ışığı artık gerçek 3B Voksel GI
         // (GPU Radiance Volume) ile her pikselin kendi konumunda hesaplanıyor.
-        let cam_depth = if in_or_near_water {
+        let cam_depth = if self.world_map.open {
+            0.0
+        } else if in_or_near_water {
             let mut surf_y = mirugeng_voxel::LANDSCAPE_WATER_Y_M;
             if cam_in_water_exact && eye.y > surf_y + 0.5 {
                 let mut probe_y = eye.y;
@@ -2645,7 +2666,13 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 light_vps[1].to_cols_array_2d(),
             ],
             cam_pos_time: [eye.x, eye.y, eye.z, elapsed],
-            sun_dir_intensity: [sun_dir.x, sun_dir.y, sun_dir.z, 2.35 * (1.0 - overcast * 0.28)],
+            sun_dir_intensity: if self.world_map.open
+                && self.world_map.layer == crate::world_map::MapLayer::Underground
+            {
+                [0.22, 0.94, 0.25, 0.90]
+            } else {
+                [sun_dir.x, sun_dir.y, sun_dir.z, 2.35 * (1.0 - overcast * 0.28)]
+            },
             fog_color_density: {
                 let feet = self.player.feet_position_f32();
                 let b = mirugeng_voxel::terrain_noise::sample_biome_at(feet.x, feet.z, self.seed);
@@ -2713,7 +2740,13 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 self.cloud_coverage * self.weather.atmo.cloud_cov_mult,
             ],
             gi_origin_cell,
-            mirror_plane,
+            mirror_plane: if self.world_map.open
+                && self.world_map.layer == crate::world_map::MapLayer::Underground
+            {
+                [0.0, -1.0, 0.0, self.world_map.cur_cave_clip_y()]
+            } else {
+                mirror_plane
+            },
             rt_origin_cell,
             foliage_params: [
                 0.0,
@@ -2863,7 +2896,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 self.weather.atmo.water_deep[0],
                 self.weather.atmo.water_deep[1],
                 self.weather.atmo.water_deep[2],
-                0.0,
+                (self.seed % 65536) as f32,
             ],
         };
         let t_upd_scene = Instant::now();
@@ -2931,6 +2964,8 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         let prof = std::env::var("MIRUGENG_PROF").unwrap_or_default();
         let prof_has = |k: &str| prof.split(',').any(|x| x == k);
         let eff_shadows = shadows_enabled
+            && !(self.world_map.open
+                && self.world_map.layer == crate::world_map::MapLayer::Underground)
             && cam_depth < 26.0
             && !(overhead_cover && cam_depth >= 10.0)
             && !prof_has("noshadow");
@@ -2938,6 +2973,12 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             && self.world_map.layer == crate::world_map::MapLayer::Surface;
         let map_sky_layer = self.world_map.open
             && self.world_map.layer == crate::world_map::MapLayer::Sky;
+        let map_underground_layer = self.world_map.open
+            && self.world_map.layer == crate::world_map::MapLayer::Underground;
+        if !map_underground_layer && !self.world_map.uploaded_cave_keys.is_empty() {
+            let old_keys = std::mem::take(&mut self.world_map.uploaded_cave_keys);
+            state.pipeline.evict_chunks(&state.ctx, &old_keys);
+        }
         let eff_clouds = if self.world_map.open { 0 } else { cloud_mode };
         self.player.camera_feel_enabled = self.camera_feel_enabled;
         self.player.suppressing_shake = self.pressed_keys.contains(&KeyCode::KeyZ)
@@ -2953,7 +2994,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
         });
         let dof_strength = if visual_isolate_pp {
             0.0
-        } else if map_sky_layer {
+        } else if map_sky_layer || map_surface_layer {
             0.85
         } else {
             match self.dof_mode {
@@ -2994,14 +3035,14 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             trees_enabled: self.trees_enabled && !prof_has("notrees") && !deep_enclosed_cave,
             plants_enabled: self.plants_enabled && !prof_has("noplants") && !deep_enclosed_cave,
             props_enabled: self.props_enabled && !prof_has("noprops") && !deep_enclosed_cave,
-            creatures_enabled: self.creatures_enabled && !prof_has("nocreatures"),
+            creatures_enabled: self.creatures_enabled && !prof_has("nocreatures") && !self.world_map.open,
             water_enabled: self.water_enabled && !prof_has("nowater"),
-            suppress_weather_particles: overhead_cover || cam_depth > 2.2 || cam_depth < -0.5,
-            deep_enclosed_cave,
+            suppress_weather_particles: overhead_cover || cam_depth > 2.2 || cam_depth < -0.5 || self.world_map.open,
+            deep_enclosed_cave: deep_enclosed_cave || map_underground_layer,
             fsr_mode: if prof_has("fsr1") { 1 } else if prof_has("fsr2") { 2 } else if prof_has("fsr3") { 3 } else { self.fsr_mode },
             bloom_enabled: !visual_isolate_pp && self.bloom_enabled && !prof_has("nobloom"),
             god_rays_enabled: self.god_rays_enabled && !prof_has("nogod"),
-            auto_exposure_enabled: self.auto_exposure_enabled,
+            auto_exposure_enabled: self.auto_exposure_enabled && !map_underground_layer,
             mirror_bounces: self.mirror_bounces,
             path_tracing: self.path_tracing,
             soft_voxels: self.foliage_soft,
@@ -3010,6 +3051,13 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             visual_style: self.visual_style,
             hide_sky_islands: map_surface_layer,
             sky_map_ground_blur: map_sky_layer,
+            cave_map_only: map_underground_layer,
+            cave_clip_y: if map_underground_layer {
+                self.world_map.cur_cave_clip_y()
+            } else {
+                1e6
+            },
+            map_tilt_shift: map_surface_layer || map_sky_layer,
         });
         let center_overlay_open = self.menu_open
             || self.worlds_panel_open

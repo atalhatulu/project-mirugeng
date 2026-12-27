@@ -96,6 +96,8 @@ void main() {
         if (dot(mp_n, mp_n) >= 0.25 && dot(v_rel_pos, normalize(mp_n)) < scene.mirror_plane.w - 0.04) {
             discard;
         }
+    } else if (scene.mirror_plane.y < -0.5 && v_world_pos.y > scene.mirror_plane.w) {
+        discard;
     }
 #endif
 
@@ -1645,6 +1647,19 @@ void main() {
             lod_col = vec3(0.58, 0.30, 1.00);  // LOD 6 (128m): Mor
         }
         col = mix(col, lod_col * (0.45 + 0.55 * max(v_ao, 0.45)), pf * 0.88);
+    }
+
+    if (!in_mirror_cam && scene.mirror_plane.y < -0.5) {
+        // Aktif katmanin altini ve kopuk ust basamak / siyrik dikey tarak yuzeylerini koyu siyaha yumusakca erit
+        float clip_top = scene.mirror_plane.w;
+        float lower_dark = 1.0 - smoothstep(clip_top - 42.0, clip_top - 22.0, v_world_pos.y);
+        float upper_cut_fade = smoothstep(clip_top - 2.5, clip_top, v_world_pos.y);
+        vec3 vdir_c = normalize(cam_pos - v_world_pos);
+        float grazing_fade = (abs(n.y) < 0.5)
+            ? (1.0 - smoothstep(0.06, 0.24, abs(dot(n, vdir_c))))
+            : 0.0;
+        float total_fade = clamp(max(lower_dark, max(upper_cut_fade * 0.85, grazing_fade * 0.90)), 0.0, 1.0);
+        col = mix(col, vec3(0.0003, 0.0004, 0.0007), total_fade);
     }
 
     // Doğrudan lineer HDR çıkışı (`post_process.frag` Bloom + Auto-Exposure + ACES + Gamma + FXAA uygular!)

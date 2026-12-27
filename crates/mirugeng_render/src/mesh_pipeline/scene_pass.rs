@@ -77,8 +77,8 @@ impl VoxelMeshPipeline {
             .store_op(vk::AttachmentStoreOp::STORE)
             .clear_value(vk::ClearValue {
                 color: vk::ClearColorValue {
-                    float32: if wireframe {
-                        [0.006, 0.008, 0.014, 1.0]
+                    float32: if wireframe || self.debug_cfg.cave_map_only {
+                        [0.0003, 0.0004, 0.0007, 1.0]
                     } else {
                         [0.22, 0.42, 0.72, 1.0]
                     },
@@ -185,7 +185,11 @@ impl VoxelMeshPipeline {
                         ctx.device.cmd_bind_pipeline(
                             cmd,
                             vk::PipelineBindPoint::GRAPHICS,
-                            self.solid_earlyz_pipeline,
+                            if self.debug_cfg.cave_map_only {
+                                self.solid_pipeline
+                            } else {
+                                self.solid_earlyz_pipeline
+                            },
                         );
                         ctx.device.cmd_draw_indexed_indirect(
                             cmd,
@@ -222,7 +226,7 @@ impl VoxelMeshPipeline {
             }
 
             // A.5) GPU-Instanced Mikro-Voksel Çimen, Çiçek, Ağaç, Hayvan & Eşyalar (F2 telkafes modunda da çizilir!)
-            if cam_pos.y <= 1650.0 {
+            if cam_pos.y <= 1650.0 && !self.debug_cfg.cave_map_only {
                 const BASE_FADE: [f32; SPECIES_TREE_BASE] = [
                     85.0, 95.0, 140.0, 85.0, 140.0, 260.0, 280.0, 85.0, 280.0, 120.0, 120.0,
                     120.0, 120.0, 1600.0, 1600.0,
@@ -252,6 +256,7 @@ impl VoxelMeshPipeline {
                     vk::IndexType::UINT32,
                 );
                 let rel_anc = self.flora_anchor - cam_pos;
+                let mut bound_cutout = false;
                 for sp in 0..FLORA_SPECIES_COUNT {
                     let cnt = self.flora_counts[sp];
                     if cnt == 0 {
@@ -263,6 +268,22 @@ impl VoxelMeshPipeline {
                     }
                     if !self.debug_cfg.species_visible(sp) {
                         continue;
+                    }
+                    if !wireframe {
+                        let is_cutout = sp == crate::flora::SPECIES_DISTANT_TREE
+                            || sp == crate::flora::SPECIES_DISTANT_PINE;
+                        if is_cutout != bound_cutout {
+                            ctx.device.cmd_bind_pipeline(
+                                cmd,
+                                vk::PipelineBindPoint::GRAPHICS,
+                                if is_cutout {
+                                    self.flora_cutout_pipeline
+                                } else {
+                                    self.flora_pipeline
+                                },
+                            );
+                            bound_cutout = is_cutout;
+                        }
                     }
                     let is_vm = sp >= SPECIES_VM_BASE;
                     let is_creature_extra = sp >= SPECIES_CREATURE_BASE && !is_vm;
@@ -362,7 +383,7 @@ impl VoxelMeshPipeline {
             }
 
             // B) Gökyüzü + Yörünge Gezegeni (opak arazi ve floradan SONRA, depth_test=LESS_OR_EQUAL z=1.0 -> Early-Z ile sıfır overdraw!)
-            if !wireframe {
+            if !wireframe && !self.debug_cfg.cave_map_only {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
@@ -853,7 +874,7 @@ impl VoxelMeshPipeline {
             let has_rain = !self.debug_cfg.suppress_weather_particles && self.last_weather_params[0] > 0.02;
             let has_snow = !self.debug_cfg.suppress_weather_particles && self.last_weather_params[1] > 0.02;
             let has_ambient = self.last_ambient_params[0] > 0.02 && cam_pos.y < 680.0;
-            if !wireframe && (has_rain || has_snow || has_ambient) {
+            if !wireframe && !self.debug_cfg.cave_map_only && (has_rain || has_snow || has_ambient) {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
@@ -1029,6 +1050,11 @@ impl VoxelMeshPipeline {
                         })
                         + (if self.debug_cfg.sky_map_ground_blur {
                             8.0
+                        } else {
+                            0.0
+                        })
+                        + (if self.debug_cfg.map_tilt_shift {
+                            16.0
                         } else {
                             0.0
                         }),

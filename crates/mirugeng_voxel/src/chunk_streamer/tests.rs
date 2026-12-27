@@ -665,9 +665,33 @@ fn test_8_lod_enqueues_far_horizon_up_to_5km() {
         })
         .fold(0.0f32, f32::max);
     assert!(
-        max_dist_l7 >= 4000.0 && max_dist_l7 <= 12000.0,
-        "LOD 7 (256 m) chunk'lari 4-6+ km ufuk mesafesinde kuyruga alinmali, max_dist={max_dist_l7}"
+        max_dist_l7 >= 3600.0 && max_dist_l7 <= 12000.0,
+        "LOD 7 (256 m) chunk'lari dairesel 3.6-6+ km ufuk mesafesinde kuyruga alinmali, max_dist={max_dist_l7}"
     );
+}
+
+#[test]
+fn test_lod_in_aligned_circle_parent_aligned() {
+    // 2x2 cocuklar ayni ebeveyni paylastigi icin hep birlikte girer/cikar
+    for lod in 3..LOD_COUNT {
+        let r = 6;
+        for px in -8..=8 {
+            for pz in -8..=8 {
+                let b00 = lod_in_aligned_circle_r(lod, px * 2, pz * 2, 0, 0, r, 0);
+                let b10 = lod_in_aligned_circle_r(lod, px * 2 + 1, pz * 2, 0, 0, r, 0);
+                let b01 = lod_in_aligned_circle_r(lod, px * 2, pz * 2 + 1, 0, 0, r, 0);
+                let b11 = lod_in_aligned_circle_r(lod, px * 2 + 1, pz * 2 + 1, 0, 0, r, 0);
+                assert_eq!(b00, b10, "lod={lod} ebeveyn ({px},{pz}) bolunmemeli");
+                assert_eq!(b00, b01, "lod={lod} ebeveyn ({px},{pz}) bolunmemeli");
+                assert_eq!(b00, b11, "lod={lod} ebeveyn ({px},{pz}) bolunmemeli");
+            }
+        }
+        // Merkez dahil, en uzak kare kose (r, r) kesilmis olmali
+        assert!(lod_in_aligned_circle_r(lod, 0, 0, 0, 0, r, 0));
+        assert!(!lod_in_aligned_circle_r(lod, r * 2, r * 2, 0, 0, r, 0));
+    }
+    // Yakin LOD 0..2 kare kalmali
+    assert!(lod_in_aligned_circle_r(2, 6, 6, 0, 0, 3, 0));
 }
 
 #[test]

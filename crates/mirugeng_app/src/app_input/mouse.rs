@@ -235,13 +235,17 @@ impl MirugengApp {
                             self.menu_dirty = true;
                         }
                         crate::world_map::MapClickAction::None => {
-                            if !right_click {
+                            if right_click {
+                                self.world_map.begin_rotate(px, py);
+                            } else {
                                 self.world_map.begin_drag(px, py);
                             }
                         }
                     }
                 } else if button == MouseButton::Left {
                     self.world_map.end_drag();
+                } else if button == MouseButton::Right {
+                    self.world_map.end_rotate();
                 }
             }
             return;

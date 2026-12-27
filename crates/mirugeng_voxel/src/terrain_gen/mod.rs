@@ -460,7 +460,7 @@ fn generate_landscape_chunk_impl(
                             continue;
                         }
                         if caves_allowed
-                            && voxel_m <= 0.55
+                            && voxel_m <= 2.05
                             && crate::caves::is_cave_air_with_entrance(
                                 wx,
                                 wy,

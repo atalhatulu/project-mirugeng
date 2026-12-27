@@ -42,6 +42,42 @@ pub fn lod_aligned_xz_range_r(lod: usize, center_c: i32, r: i32) -> (i32, i32) {
     ((p - rad) * 2, (p + rad + 1) * 2 - 1)
 }
 
+/// `LOD >= 3` için 2×2 ebeveyn-hizalı dairesel X/Z üyelik testi.
+/// Her `LOD k+1` ebeveyninin 4 XZ çocuğu aynı `(px, pz)` değerini ürettiği için 0 çatlak / 0 yarım-çocuk boşluğu garanti edilir.
+#[inline]
+pub fn lod_in_aligned_circle_r(
+    lod: usize,
+    cx: i32,
+    cz: i32,
+    center_cx: i32,
+    center_cz: i32,
+    r: i32,
+    pad_parents: i32,
+) -> bool {
+    let (x0, x1) = lod_aligned_xz_range_r(lod, center_cx, r);
+    let (z0, z1) = lod_aligned_xz_range_r(lod, center_cz, r);
+    let pad_c = pad_parents * 2;
+    if cx < x0 - pad_c || cx > x1 + pad_c || cz < z0 - pad_c || cz > z1 + pad_c {
+        return false;
+    }
+    if lod < 3 {
+        return true;
+    }
+    let pcx = center_cx.div_euclid(2);
+    let pcz = center_cz.div_euclid(2);
+    let px = cx.div_euclid(2);
+    let pz = cz.div_euclid(2);
+    let max_r = match lod {
+        l if l >= 4 => 20,
+        3 => 12,
+        _ => 8,
+    };
+    let rad = r.clamp(1, max_r) as f32 + 0.5 + pad_parents as f32;
+    let dx = (px - pcx) as f32;
+    let dz = (pz - pcz) as f32;
+    dx * dx + dz * dz <= rad * rad
+}
+
 /// Kalite profiline göre (`0=DUSUK, 1=ORTA, 2=YUKSEK, 3=ULTRA`) üst kademeye tam `2x` hizalı X/Z aralığı.
 #[inline]
 pub fn lod_aligned_xz_range_q(lod: usize, center_c: i32, quality: u8) -> (i32, i32) {

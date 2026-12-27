@@ -19,8 +19,8 @@ use crate::greedy_mesher::{
 
 pub use queue::{
     lod_aligned_xz_range, lod_aligned_xz_range_q, lod_aligned_xz_range_r, lod_cy_range,
-    lod_preset_radii, ChunkKey, StreamTick, StreamedChunkResult, LOD_COUNT, LOD_VOXEL_M,
-    MIN_WORLD_Y_M,
+    lod_in_aligned_circle_r, lod_preset_radii, ChunkKey, StreamTick, StreamedChunkResult,
+    LOD_COUNT, LOD_VOXEL_M, MIN_WORLD_Y_M,
 };
 use queue::{
     has_visible_ancestor, is_chunk_in_visible_cone, is_parent_covered_fast, make_stream_job,
@@ -55,6 +55,7 @@ pub struct InfiniteChunkStreamer {
     last_effective_quality: u8,
     last_min_lod: u8,
     max_active_lod: u8,
+    underground_map_mode: bool,
     quality_dirty: bool,
     initialized: bool,
     last_player_underground: bool,
@@ -157,7 +158,7 @@ impl InfiniteChunkStreamer {
                 let span = GREEDY_CHUNK_SIZE as f32 * vox_m;
                 let origin = [cx as f32 * span, cy as f32 * span, cz as f32 * span];
                 let detail_flora = lod == 0;
-                let allow_caves = lod <= 3;
+                let allow_caves = lod <= 3 || (lod <= 5 && cy < 0);
                 let res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let padded = crate::terrain_gen::generate_landscape_chunk_for_stream(
                         cx,
@@ -218,6 +219,7 @@ impl InfiniteChunkStreamer {
             last_effective_quality: 1,
             last_min_lod: 0,
             max_active_lod: (LOD_COUNT - 1) as u8,
+            underground_map_mode: false,
             quality_dirty: false,
             initialized: false,
             last_player_underground: false,
@@ -326,6 +328,14 @@ impl InfiniteChunkStreamer {
         let m = max_lod.min((LOD_COUNT - 1) as u8);
         if self.max_active_lod != m {
             self.max_active_lod = m;
+            self.quality_dirty = true;
+            self.enq_resume = None;
+        }
+    }
+
+    pub fn set_underground_map_mode(&mut self, active: bool) {
+        if self.underground_map_mode != active {
+            self.underground_map_mode = active;
             self.quality_dirty = true;
             self.enq_resume = None;
         }
@@ -611,7 +621,11 @@ impl InfiniteChunkStreamer {
                 }
             }
         };
-        let min_active_lod = min_active_lod.min(self.max_active_lod);
+        let min_active_lod = if self.underground_map_mode {
+            4
+        } else {
+            min_active_lod.min(self.max_active_lod)
+        };
         let min_lod_changed = min_active_lod != self.last_min_lod;
         let anchor_y = player_pos.y.min(ground_y + 18.0).max(MIN_WORLD_Y_M);
         let mut centers = [(0i32, 0i32, 0i32); LOD_COUNT];
@@ -619,7 +633,7 @@ impl InfiniteChunkStreamer {
             let span = GREEDY_CHUNK_SIZE as f32 * LOD_VOXEL_M[lod];
             let min_cy = (MIN_WORLD_Y_M / span).floor() as i32;
             // Bakış yönüne hafif öne kaydırma (ayarlardan değiştirilebilir)
-            let forward_shift_m = if lod < LOD_COUNT {
+            let forward_shift_m = if !self.underground_map_mode && lod < LOD_COUNT {
                 let (rx0, rx1) = lod_aligned_xz_range_r(lod, 0, radii_cur[lod]);
                 let half_span_m = ((rx1 - rx0 + 1) as f32 * 0.5) * span;
                 half_span_m * self.forward_shift_ratio
@@ -677,7 +691,13 @@ impl InfiniteChunkStreamer {
                 } else {
                     lod_preset_radii(q_use)[lod as usize]
                 };
-                if player_underground && lod <= 3 {
+                if self.underground_map_mode {
+                    match lod {
+                        4 => 12,
+                        5 => 18,
+                        _ => 1,
+                    }
+                } else if player_underground && lod <= 3 {
                     base_r.min(2)
                 } else {
                     base_r
@@ -685,13 +705,18 @@ impl InfiniteChunkStreamer {
             };
             let (x_min, x_max) = lod_aligned_xz_range_r(lod as usize, ccx, r_use);
             let (z_min, z_max) = lod_aligned_xz_range_r(lod as usize, ccz, r_use);
-            let pad = match lod {
-                0 => 4,
-                1 | 2 => 2,
-                _ => 1,
-            };
-            if cx < x_min - pad || cx > x_max + pad || cz < z_min - pad || cz > z_max + pad {
-                return false;
+            if lod >= 3 {
+                if !lod_in_aligned_circle_r(lod as usize, cx, cz, ccx, ccz, r_use, 1) {
+                    return false;
+                }
+            } else {
+                let pad = match lod {
+                    0 => 4,
+                    _ => 2,
+                };
+                if cx < x_min - pad || cx > x_max + pad || cz < z_min - pad || cz > z_max + pad {
+                    return false;
+                }
             }
             // Dik dağ yamacı / derin vadi chunk'ları sütunun gerçek yüzey bandı (`col_bounds`)
             // veya uçan ada bandı (`sky_col_bounds`) içindeyse erken boşaltılmaz!
@@ -714,7 +739,11 @@ impl InfiniteChunkStreamer {
             cy >= (cy_min - 1).max(min_cy) && cy <= cy_max + 1
         };
 
-        let eff_max_active_lod = self.max_active_lod;
+        let eff_max_active_lod = if self.underground_map_mode {
+            5
+        } else {
+            self.max_active_lod
+        };
         let in_keep_range =
             |col_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>,
              sky_bounds_map: &HashMap<(u8, i32, i32), (i32, i32)>,
@@ -872,7 +901,13 @@ impl InfiniteChunkStreamer {
                 let mut empty_restored = false;
                 let edited_col_bounds = &self.edited_col_bounds;
                 let last_centers_ro = self.last_centers;
-                let enq_budget_ms = if self.initialized && !cfg!(test) { 2.0f32 } else { f32::MAX };
+                let enq_budget_ms = if self.underground_map_mode {
+                    12.0f32
+                } else if self.initialized && !cfg!(test) {
+                    2.0f32
+                } else {
+                    f32::MAX
+                };
                 let mut enq_lod_done = [true; LOD_COUNT];
                 let mut enqueue_box = |lod: usize,
                                        center: (i32, i32, i32),
@@ -905,32 +940,20 @@ impl InfiniteChunkStreamer {
                     let cz_start = resume_cz.map_or(z_min, |rcz| rcz.max(z_min));
                     if clear_lod && resume_cz.is_none() {
                         // Artımlı: `in_box` histerezis padding'i ile eşleşen aktif sütunlar korunur.
-                        let pad = match lod {
-                0 => 4,
-                1 | 2 => 2,
-                _ => 1,
-            };
-                        col_bounds.retain(|&(l, bx, bz), _| {
-                            l != lod as u8
-                                || (bx >= x_min - pad
+                        let in_keep_xz = |bx: i32, bz: i32| {
+                            if lod >= 3 {
+                                lod_in_aligned_circle_r(lod, bx, bz, ccx, ccz, r_use, 1)
+                            } else {
+                                let pad = if lod == 0 { 4 } else { 2 };
+                                bx >= x_min - pad
                                     && bx <= x_max + pad
                                     && bz >= z_min - pad
-                                    && bz <= z_max + pad)
-                        });
-                        col_clip_mask.retain(|&(l, bx, bz), _| {
-                            l != lod as u8
-                                || (bx >= x_min - pad
-                                    && bx <= x_max + pad
-                                    && bz >= z_min - pad
-                                    && bz <= z_max + pad)
-                        });
-                        sky_col_bounds.retain(|&(l, bx, bz), _| {
-                            l != lod as u8
-                                || (bx >= x_min - pad
-                                    && bx <= x_max + pad
-                                    && bz >= z_min - pad
-                                    && bz <= z_max + pad)
-                        });
+                                    && bz <= z_max + pad
+                            }
+                        };
+                        col_bounds.retain(|&(l, bx, bz), _| l != lod as u8 || in_keep_xz(bx, bz));
+                        col_clip_mask.retain(|&(l, bx, bz), _| l != lod as u8 || in_keep_xz(bx, bz));
+                        sky_col_bounds.retain(|&(l, bx, bz), _| l != lod as u8 || in_keep_xz(bx, bz));
                     }
                     let full_recompute = quality_changed
                         || min_lod_changed
@@ -941,6 +964,9 @@ impl InfiniteChunkStreamer {
                     'cz_loop: for cz in cz_start..=z_max {
                         let wz0 = cz as f32 * span;
                         for cx in x_min..=x_max {
+                            if lod >= 3 && !lod_in_aligned_circle_r(lod, cx, cz, ccx, ccz, r_use, 0) {
+                                continue;
+                            }
                             let wx0 = cx as f32 * span;
                             if clear_lod && !full_recompute {
                                 // Sütun sınırı zaten var ve tüm chunk'ları (zemin + varsa ada) yüklü/bekliyorsa yeniden örnekleme yok.
@@ -1036,9 +1062,14 @@ impl InfiniteChunkStreamer {
                                         )
                                     });
                                 let cave_mouth_depth = if has_cave_mouth { 28.0 } else { 0.0 };
+                                let underground_map_mode = self.underground_map_mode;
                                 // Yumuşak 3B dikey pencere: oyuncu kazarken veya mağaradayken
                                 // `player_cy` ile birlikte kesintisiz kayar; ikili yeraltı/yüzey eşiği yok.
-                                if lod == 0 {
+                                if underground_map_mode && (lod == 4 || lod == 5) {
+                                    let top = (player_cy + 1).clamp(min_world_cy, max_world_cy);
+                                    let bot = (player_cy - 1).clamp(min_world_cy, top);
+                                    (bot, top, col_min_h, col_max_h, 3u8)
+                                } else if lod == 0 {
                                     let surf_top = (((col_max_h + 1.0) / span).floor() as i32)
                                         .clamp(min_world_cy, max_world_cy);
                                     let top = if player_below_ground {
@@ -1131,12 +1162,16 @@ impl InfiniteChunkStreamer {
                                 col_cy_max = col_cy_max.max(e_max);
                             }
                             let vox_m_sky = LOD_VOXEL_M[lod];
-                            let sky_y_bounds = crate::sky_islands::sky_island_column_y_bounds(
-                                wx0 - vox_m_sky,
-                                wz0 - vox_m_sky,
-                                span + vox_m_sky * 2.0,
-                                seed,
-                            );
+                            let sky_y_bounds = if self.underground_map_mode {
+                                None
+                            } else {
+                                crate::sky_islands::sky_island_column_y_bounds(
+                                    wx0 - vox_m_sky,
+                                    wz0 - vox_m_sky,
+                                    span + vox_m_sky * 2.0,
+                                    seed,
+                                )
+                            };
                             col_bounds.insert((lod as u8, cx, cz), (col_cy_min, col_cy_max));
                             if clip_mask != 0 {
                                 col_clip_mask.insert((lod as u8, cx, cz), clip_mask);

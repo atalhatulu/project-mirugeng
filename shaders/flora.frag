@@ -149,12 +149,12 @@ float compute_cloud_shadow(vec3 world_pos, vec3 light_dir, float time) {
 float sample_csm_flora_ci(int ci, vec3 rel_pos, vec3 normal, vec3 light_dir) {
     float ndl = max(dot(normal, light_dir), 0.0);
     float slope = sqrt(max(1.0 - ndl * ndl, 0.0));
-    float n_bias = ((ci == 0) ? 0.045 : 0.20) + slope * ((ci == 0) ? 0.035 : 0.12);
+    float n_bias = ((ci == 0) ? 0.105 : 0.22) + slope * ((ci == 0) ? 0.075 : 0.14);
     vec3 p_bias = rel_pos + normal * n_bias + light_dir * (n_bias * 0.20);
     vec4 ls = scene.light_vp[ci] * vec4(p_bias, 1.0);
     vec3 proj = ls.xyz / ls.w;
     vec2 uv = proj.xy * 0.5 + 0.5;
-    float d = proj.z - (((ci == 0) ? 0.00014 : 0.00018) + slope * 0.00018);
+    float d = proj.z - (((ci == 0) ? 0.00028 : 0.00022) + slope * 0.00024);
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || d <= 0.0 || d >= 1.0) {
         return 1.0;
     }
@@ -219,9 +219,15 @@ void main() {
         if (sp.a < 0.25) {
             discard;
         }
-        // Preserve dark brown bark; apply biome tint + snow frost only on foliage pixels
+        // Preserve dark brown bark; use luminance base for colorful trees so red/orange/gold tints don't turn muddy brown
         float is_bark = smoothstep(0.06, 0.0, sp.g - sp.r);
-        vec3 tinted = mix(sp.rgb * base_col, sp.rgb, is_bark);
+        float c_max = max(base_col.r, max(base_col.g, base_col.b));
+        float c_min = min(base_col.r, min(base_col.g, base_col.b));
+        float is_colorful = smoothstep(0.14, 0.34, c_max - c_min)
+            * smoothstep(0.95, 1.15, base_col.r / max(base_col.g, 0.05));
+        float sp_lum = dot(sp.rgb, vec3(0.299, 0.587, 0.114));
+        vec3 leaf_base = mix(sp.rgb, vec3(sp_lum * 1.48), is_colorful);
+        vec3 tinted = mix(leaf_base * base_col, sp.rgb, is_bark);
         tinted = mix(tinted, vec3(0.84, 0.90, 0.96), bb_frost * (1.0 - is_bark));
         base_col = clamp(tinted, 0.01, 1.0);
     }

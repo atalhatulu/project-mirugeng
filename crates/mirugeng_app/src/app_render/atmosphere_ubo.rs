@@ -3,18 +3,14 @@
 
 use glam::Vec3;
 
-/// `sun_max_elev` altinda azimut yonunu koruyarak gunes egimini sinirlar.
-pub(super) fn clamp_sun_elevation(mut sun_dir: Vec3, sun_max_elev: f32) -> Vec3 {
-    if sun_max_elev < 0.99 && sun_dir.y > sun_max_elev {
-        let y_clamped = sun_max_elev.clamp(0.05, 0.99);
-        let horiz_len = (sun_dir.x * sun_dir.x + sun_dir.z * sun_dir.z).sqrt();
-        if horiz_len > 1e-4 {
-            let target_horiz = (1.0 - y_clamped * y_clamped).sqrt();
-            let scale = target_horiz / horiz_len;
-            sun_dir = Vec3::new(sun_dir.x * scale, y_clamped, sun_dir.z * scale);
-        }
-    }
-    sun_dir
+/// Enlem/biyom tavan açısına (`sun_max_elev`) göre doğu (+X) -> güney tepe (+Z, max_y) -> batı (-X)
+/// tam büyük-çember (great-circle) yörüngesi üretir; sert kırılma veya ani yön değişimi olmaz.
+pub(super) fn compute_sun_direction(sun_angle: f32, sun_max_elev: f32) -> Vec3 {
+    let max_y = sun_max_elev.clamp(0.38, 0.95);
+    let tilt_z = (1.0 - max_y * max_y).sqrt();
+    let c = sun_angle.cos();
+    let s = sun_angle.sin();
+    Vec3::new(c, s * max_y, s * tilt_z).normalize()
 }
 
 /// Biyom, gun saati, hava durumu ve irtifaya gore adaptif sis rengi ve yogunlugunu hesaplar.

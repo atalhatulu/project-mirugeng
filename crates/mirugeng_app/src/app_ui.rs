@@ -915,7 +915,7 @@ impl MirugengApp {
         self.menu_dirty = false;
         if let Some(state) = self.render.as_mut() {
             state.pipeline.update_hud(self.hud_canvas.as_bytes());
-            if !self.world_map.is_3d_camera_active() && self.world_map.take_rgba_dirty() {
+            if self.world_map.take_rgba_dirty() {
                 state
                     .pipeline
                     .update_world_map_rgba(self.world_map.rgba_bytes());

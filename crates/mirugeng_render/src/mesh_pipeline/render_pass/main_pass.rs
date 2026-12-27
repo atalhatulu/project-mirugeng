@@ -332,7 +332,7 @@ impl VoxelMeshPipeline {
             if !covered_parents.contains(p_key) || not_ready_parents.contains(p_key) {
                 return false;
             }
-            *t += fade_dt * 3.8;
+            *t += fade_dt * 7.5;
             *t < 1.0
         });
         self.prev_covered_parents.clear();
@@ -526,6 +526,12 @@ impl VoxelMeshPipeline {
                 if ch.disabled || is_hidden_main(ch.key) {
                     continue;
                 }
+                if self.debug_cfg.cave_map_only
+                    && (ch.key.0 >= 6 || ch.aabb_min[1] > self.debug_cfg.cave_clip_y)
+                {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
                 if self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 195.0 {
                     stats.culled_chunks += 1;
                     continue;
@@ -539,7 +545,11 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
-                let dir_mask = visible_face_dir_mask(cull_cam_pos, ch.aabb_min, ch.aabb_max);
+                let dir_mask = if self.debug_cfg.cave_map_only {
+                    [true, true, true, false, true, true]
+                } else {
+                    visible_face_dir_mask(cull_cam_pos, ch.aabb_min, ch.aabb_max)
+                };
                 let (ranges, range_cnt) = coalesce_dir_index_ranges(
                     ch.index_offset,
                     ch.index_count,
@@ -602,7 +612,18 @@ impl VoxelMeshPipeline {
                 if is_hidden_main(dch.key) {
                     continue;
                 }
-                if self.debug_cfg.deep_enclosed_cave && dch.key.0 >= 4 && dch.key.1 > -900_000 {
+                if self.debug_cfg.deep_enclosed_cave
+                    && !self.debug_cfg.cave_map_only
+                    && dch.key.0 >= 4
+                    && dch.key.1 > -900_000
+                {
+                    stats.culled_chunks += 1;
+                    continue;
+                }
+                if self.debug_cfg.cave_map_only
+                    && dch.key.1 > -900_000
+                    && (dch.key.0 >= 6 || dch.aabb_min[1] > self.debug_cfg.cave_clip_y)
+                {
                     stats.culled_chunks += 1;
                     continue;
                 }
@@ -639,7 +660,10 @@ impl VoxelMeshPipeline {
                 if chunk_metas.len() >= max_metas {
                     continue;
                 }
-                let dir_mask = if dch.key.1 <= -900_000 {
+                let dir_mask = if self.debug_cfg.cave_map_only {
+                    // Yalnızca mağara iç tabanı (+Y) ve iç yan duvarlar (+X/-X/+Z/-Z); tavan (-Y) gizli!
+                    [true, true, true, false, true, true]
+                } else if dch.key.1 <= -900_000 {
                     // Dönmüş fiziksel cisimlerde eksen-hizalı yüz elemesi uygulanmaz (GPU backface culling yeterli!)
                     [true; 6]
                 } else {
@@ -781,7 +805,7 @@ impl VoxelMeshPipeline {
         let mut flora_cmds: Vec<vk::DrawIndexedIndirectCommand> = Vec::new();
         let mut flora_sp_ranges = [(0u32, 0u32); crate::flora::SPECIES_OBJ_BASE];
         let mut flora_sort_buf: Vec<(f32, [f32; 3], [f32; 3], u32, u32)> = Vec::new();
-        if cam_pos.y <= 1650.0 {
+        if cam_pos.y <= 1650.0 && !self.debug_cfg.cave_map_only {
             let rel_cam = (self.flora_anchor - cam_pos).as_vec3();
             for sp in 0..crate::flora::SPECIES_OBJ_BASE {
                 if !self.debug_cfg.species_visible(sp) || self.flora_counts[sp] == 0 {

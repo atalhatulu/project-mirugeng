@@ -254,14 +254,45 @@ impl MirugengApp {
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyQ => {
-                    self.world_map.set_layer(self.world_map.layer.prev());
+                    if self.world_map.layer == crate::world_map::MapLayer::Underground {
+                        self.world_map.step_cave_layer(-1);
+                        let (l_name, l_y) = crate::world_map::WorldMapState::CAVE_LAYERS[self.world_map.cave_layer_idx];
+                        self.toasts.push(
+                            &format!("KATMAN {}/4: {} ({:.0}M)", self.world_map.cave_layer_idx + 1, l_name, l_y),
+                            mirugeng_render::hud::HUD_CYAN,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    } else {
+                        self.world_map.set_layer(self.world_map.layer.prev());
+                    }
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyG => {
+                    self.world_map.fog_of_war_enabled = !self.world_map.fog_of_war_enabled;
+                    let msg = if self.world_map.fog_of_war_enabled {
+                        "SIS: ACIK"
+                    } else {
+                        "SIS: KAPALI"
+                    };
+                    self.toasts.push(msg, mirugeng_render::hud::HUD_CYAN);
+                    self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyE => {
-                    self.world_map.set_layer(self.world_map.layer.next());
+                    if self.world_map.layer == crate::world_map::MapLayer::Underground {
+                        self.world_map.step_cave_layer(1);
+                        let (l_name, l_y) = crate::world_map::WorldMapState::CAVE_LAYERS[self.world_map.cave_layer_idx];
+                        self.toasts.push(
+                            &format!("KATMAN {}/4: {} ({:.0}M)", self.world_map.cave_layer_idx + 1, l_name, l_y),
+                            mirugeng_render::hud::HUD_CYAN,
+                        );
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    } else {
+                        self.world_map.set_layer(self.world_map.layer.next());
+                    }
                     self.menu_dirty = true;
                 }
-                KeyCode::KeyC | KeyCode::Space => {
+                KeyCode::KeyC => {
                     self.world_map.reset_pan();
                     self.menu_dirty = true;
                 }
@@ -318,7 +349,11 @@ impl MirugengApp {
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyR => {
-                    if self.world_map.is_3d_camera_active() {
+                    if self.world_map.layer == crate::world_map::MapLayer::Underground {
+                        self.world_map.reset_camera_view();
+                        self.toasts.push("KAMERA SIFIRLANDI", mirugeng_render::hud::HUD_CYAN);
+                        self.audio.play(crate::audio::SoundId::UiClick);
+                    } else if self.world_map.is_3d_camera_active() {
                         let shift_held = self.pressed_keys.contains(&KeyCode::ShiftLeft)
                             || self.pressed_keys.contains(&KeyCode::ShiftRight);
                         if shift_held || !self.world_map.player_view_stream_debug {

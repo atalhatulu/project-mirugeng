@@ -189,17 +189,38 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
         src_hdr = vec3(0.0);
     }
     bool sky_ground_blur = (pc.dof.x > 0.001 && pc.underwater.w < 0.5 && mod(pc.dof.w, 16.0) >= 7.5);
+    bool map_tilt_shift = (pc.dof.x > 0.001 && pc.underwater.w < 0.5 && mod(pc.dof.w, 32.0) >= 15.5);
     float sky_ground_t = 0.0;
+    float ts_blur = 0.0;
+    vec2 ts_uv = uv;
+    if (map_tilt_shift) {
+        ts_blur = smoothstep(0.14, 0.44, abs(uv.y - 0.50));
+        vec2 c_off = uv - vec2(0.5);
+        float r2 = dot(c_off, c_off);
+        ts_uv = clamp(vec2(0.5) + c_off * (1.0 + r2 * ts_blur * 0.045), vec2(0.001), vec2(0.999));
+        vec2 ca = vec2(c_off.x, c_off.y * 0.65) * (ts_blur * 0.0014);
+        vec3 ca_col = vec3(
+            texture(src_tex, clamp(ts_uv + ca, vec2(0.001), vec2(0.999))).r,
+            texture(src_tex, ts_uv).g,
+            texture(src_tex, clamp(ts_uv - ca, vec2(0.001), vec2(0.999))).b
+        );
+        if (!(any(isnan(ca_col)) || any(isinf(ca_col)))) {
+            src_hdr = max(ca_col, vec3(0.0));
+        }
+    }
     if (pc.dof.x > 0.001 && pc.underwater.w < 0.5) {
-        float raw_z = texture(depth_tex, uv).r;
+        float raw_z = texture(depth_tex, ts_uv).r;
         float raw_lin = dof_linear_z(raw_z, pc.dof.z);
         float blend_w = 0.0;
         if (sky_ground_blur) {
+            float sky_lin = (1.5 * 18000.0) / max(18000.0 - raw_z * (18000.0 - 1.5), 1e-4);
             float ndc_y = 1.0 - 2.0 * uv.y;
             float ray_y = -0.717356 + ndc_y * 0.362683;
-            float world_y = pc.dof.y + raw_lin * ray_y;
+            float world_y = pc.dof.y + sky_lin * ray_y;
             sky_ground_t = (raw_z < 0.999995) ? (1.0 - smoothstep(185.0, 225.0, world_y)) : 1.0;
-            blend_w = clamp(sky_ground_t * 0.78, 0.0, 0.82);
+            blend_w = clamp(max(sky_ground_t * 0.80, ts_blur * 0.58), 0.0, 0.88);
+        } else if (map_tilt_shift) {
+            blend_w = clamp(ts_blur * 0.76, 0.0, 0.76);
         } else {
             float focus_d = g_cached_focus_d;
             float near_gate = dof_near_gate(focus_d);
@@ -216,7 +237,15 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
             return mix(vec3(0.05, 0.08, 0.14), vec3(1.0, 0.35, 0.10), blend_w);
         }
         if (blend_w > 0.015) {
-            vec3 dof_col = max(texture(dof_tex, uv).rgb, vec3(0.0));
+            vec3 dof_col = max(texture(dof_tex, ts_uv).rgb, vec3(0.0));
+            if (map_tilt_shift && ts_blur > 0.05) {
+                vec2 b_off = vec2(0.0024, 0.0034) * ts_blur;
+                dof_col = (dof_col
+                    + max(texture(dof_tex, clamp(ts_uv + vec2(b_off.x, 0.0), vec2(0.001), vec2(0.999))).rgb, vec3(0.0))
+                    + max(texture(dof_tex, clamp(ts_uv - vec2(b_off.x, 0.0), vec2(0.001), vec2(0.999))).rgb, vec3(0.0))
+                    + max(texture(dof_tex, clamp(ts_uv + vec2(0.0, b_off.y), vec2(0.001), vec2(0.999))).rgb, vec3(0.0))
+                    + max(texture(dof_tex, clamp(ts_uv - vec2(0.0, b_off.y), vec2(0.001), vec2(0.999))).rgb, vec3(0.0))) * 0.20;
+            }
             if (!(any(isnan(dof_col)) || any(isinf(dof_col)))) {
                 src_hdr = mix(src_hdr, dof_col, blend_w);
             }
@@ -231,6 +260,10 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
         float g_lum = dot(graded, vec3(0.299, 0.587, 0.114));
         vec3 dark_mono = vec3(pow(clamp(g_lum, 0.0, 1.0), 1.18) * 0.78);
         graded = mix(graded, dark_mono, sky_ground_t * 0.98);
+    } else if (map_tilt_shift) {
+        float ts_lum = dot(graded, vec3(0.299, 0.587, 0.114));
+        graded = clamp(mix(vec3(ts_lum), graded, 1.16), 0.0, 1.0);
+        graded *= (1.0 - ts_blur * 0.09);
     }
     return graded;
 }

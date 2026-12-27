@@ -79,7 +79,8 @@ void main() {
         return;
     }
 
-    if (pc.cascade_pad.y == 1u) {
+    // Agac golgesinde ruzgar salinimi kapatilir: shadow texel'leri zamansal olarak titremesin
+    if (false && pc.cascade_pad.y == 1u) {
         float foliage = step(0.5, in_color_tint.a) * step(in_color_tint.a, 1.5);
         float w_coef = foliage * smoothstep(0.6, 3.2, length(local.xz)) * smoothstep(1.0, 6.0, local.y) * 0.18;
         if (w_coef > 0.001) {

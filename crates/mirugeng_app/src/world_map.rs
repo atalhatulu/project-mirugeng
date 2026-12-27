@@ -14,12 +14,21 @@ use mirugeng_render::hud::{
     WORLD_MAP_TEX_BYTES, WORLD_MAP_TEX_H, WORLD_MAP_TEX_W,
 };
 use mirugeng_voxel::biome_gen::BiomeId;
-use mirugeng_voxel::caves::is_cave_air;
-use mirugeng_voxel::greedy_mesher::{sample_landscape_height_m, LANDSCAPE_WATER_Y_M};
+use mirugeng_voxel::caves::{
+    column_deepslate_y, is_cave_air, sample_cave_interior_voxel, underground_rock_material_fast,
+};
+use mirugeng_voxel::greedy_mesher::{
+    greedy_mesh_chunk, sample_landscape_height_m, GreedyChunkMesh, PaddedChunk,
+    GREEDY_CHUNK_SIZE, LANDSCAPE_WATER_Y_M,
+};
 use mirugeng_voxel::terrain_noise::{active_world_gen_config, sample_biome_at};
+use mirugeng_voxel::{material, ChunkKey};
 
+#[cfg(test)]
 pub const MAP_W: usize = WORLD_MAP_TEX_W;
+#[cfg(test)]
 pub const MAP_H: usize = WORLD_MAP_TEX_H;
+#[cfg(test)]
 const CAVE_STEP: usize = 4;
 
 /// Row in `hud_canvas` carrying packed 3D-projected pins (`x=0..96`) + metadata (`x=96..98`).
@@ -158,6 +167,7 @@ pub struct MapPerfInfo {
     pub fps: f32,
 }
 
+#[cfg(test)]
 #[inline]
 fn pack_rgb(c: [f32; 3]) -> [u8; 4] {
     [
@@ -168,6 +178,7 @@ fn pack_rgb(c: [f32; 3]) -> [u8; 4] {
     ]
 }
 
+#[cfg(test)]
 fn fill_block_rgba(buf: &mut [u8], x0: usize, y0: usize, size: usize, col: [u8; 4]) {
     let x1 = (x0 + size).min(MAP_W);
     let y1 = (y0 + size).min(MAP_H);
@@ -185,6 +196,7 @@ fn fill_block_rgba(buf: &mut [u8], x0: usize, y0: usize, size: usize, col: [u8; 
 
 struct MapJob {
     gen: u64,
+    #[allow(dead_code)]
     zoom_idx: usize,
     center_x: f32,
     center_z: f32,
@@ -196,6 +208,7 @@ struct MapResult {
     gen: u64,
     elapsed_ms: f32,
     rgba: Vec<u8>,
+    cave_meshes: Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)>,
 }
 
 struct MapWorker {
@@ -222,14 +235,15 @@ impl MapWorker {
                         continue;
                     }
                     let t0 = std::time::Instant::now();
-                    let mut rgba = vec![0u8; WORLD_MAP_TEX_BYTES];
-                    render_underground_into(&mut rgba, &job);
+                    let rgba = vec![0u8; WORLD_MAP_TEX_BYTES];
+                    let cave_meshes = build_cave_shell_meshes(&job);
                     let elapsed_ms = t0.elapsed().as_secs_f32() * 1000.0;
                     if job.gen == worker_gen.load(Ordering::Relaxed) {
                         let _ = result_tx.send(MapResult {
                             gen: job.gen,
                             elapsed_ms,
                             rgba,
+                            cave_meshes,
                         });
                     }
                 }
@@ -243,6 +257,107 @@ impl MapWorker {
     }
 }
 
+/// Generates true interior-only 3D cave surfaces (`8x8` tiles, `64m` each = `512x512m`)
+/// over a clean `36m` vertical slice around `cave_y`.
+/// By filling the full `0..34` padded chunk with real rock vs real `is_cave_air` + real
+/// `sample_cave_interior_voxel` underground pools, `greedy_mesh_chunk` emits ONLY inward-facing
+/// cave floor and wall surfaces (zero outer shell faces, zero tile-seam walls).
+fn build_cave_shell_meshes(job: &MapJob) -> Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)> {
+    const TILE_GRID: i32 = 8;
+    const HALF_GRID: i32 = TILE_GRID / 2;
+    const VOX_M: f32 = 2.0;
+    const TILE_SPAN_M: f32 = GREEDY_CHUNK_SIZE as f32 * VOX_M; // 64.0 m
+    const PS: usize = GREEDY_CHUNK_SIZE + 2; // 34
+
+    let snap_x = (job.center_x / TILE_SPAN_M).round() * TILE_SPAN_M;
+    let snap_z = (job.center_z / TILE_SPAN_M).round() * TILE_SPAN_M;
+    let y_min = (job.cave_y - 24.0).max(-124.0);
+    let y_max = (job.cave_y + 12.0).min(20.0);
+    let y_base = y_min;
+    let seed = job.seed;
+
+    let mut coords = Vec::with_capacity((TILE_GRID * TILE_GRID) as usize);
+    for tz in -HALF_GRID..HALF_GRID {
+        for tx in -HALF_GRID..HALF_GRID {
+            coords.push((tx, tz));
+        }
+    }
+
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 6))
+        .unwrap_or(2);
+    let chunk_sz = coords.len().div_ceil(threads);
+    let mut results = Vec::new();
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for slice in coords.chunks(chunk_sz) {
+            handles.push(s.spawn(move || {
+                let mut local = Vec::new();
+                for &(tx, tz) in slice {
+                    let ox = snap_x + tx as f32 * TILE_SPAN_M;
+                    let oz = snap_z + tz as f32 * TILE_SPAN_M;
+                    let mut padded = PaddedChunk::new_filled(material::STONE);
+                    let mut any_cave_air = false;
+                    for iz in 0..PS {
+                        let wz = oz + (iz as f32 - 0.5) * VOX_M;
+                        for ix in 0..PS {
+                            let wx = ox + (ix as f32 - 0.5) * VOX_M;
+                            let surf_h = sample_landscape_height_m(wx, wz, seed);
+                            let deepslate_y = column_deepslate_y(wx, wz, seed);
+                            for iy in 0..PS {
+                                let wy = y_base + (iy as f32 - 0.5) * VOX_M;
+                                if wy < y_min || wy > y_max {
+                                    padded.set(ix, iy, iz, underground_rock_material_fast(wx, wy, wz, deepslate_y, seed));
+                                    continue;
+                                }
+                                if is_cave_air(wx, wy, wz, surf_h, LANDSCAPE_WATER_Y_M, seed) {
+                                    any_cave_air = true;
+                                    let iv = sample_cave_interior_voxel(
+                                        wx,
+                                        wy,
+                                        wz,
+                                        surf_h,
+                                        LANDSCAPE_WATER_Y_M,
+                                        seed,
+                                    );
+                                    let m = if iv == material::WATER {
+                                        material::WATER
+                                    } else {
+                                        material::AIR
+                                    };
+                                    padded.set(ix, iy, iz, m);
+                                } else {
+                                    padded.set(
+                                        ix,
+                                        iy,
+                                        iz,
+                                        underground_rock_material_fast(wx, wy, wz, deepslate_y, seed),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if !any_cave_air {
+                        continue;
+                    }
+                    let mesh = greedy_mesh_chunk(&padded, y_base, VOX_M);
+                    if !mesh.is_empty() {
+                        local.push(((0u8, -960_000 + tx, 0i32, tz), [ox, y_base, oz], VOX_M, mesh));
+                    }
+                }
+                local
+            }));
+        }
+        for h in handles {
+            if let Ok(mut v) = h.join() {
+                results.append(&mut v);
+            }
+        }
+    });
+    results
+}
+
+#[cfg(test)]
 fn render_underground_into(out: &mut [u8], job: &MapJob) {
     let m_per_px =
         WorldMapState::ZOOM_M_PER_PX[job.zoom_idx.min(WorldMapState::ZOOM_M_PER_PX.len() - 1)];
@@ -318,18 +433,29 @@ pub struct WorldMapState {
     pub zoom_idx: usize,
     pub pan_offset: (f32, f32),
     pub cave_slice_y: f32,
+    cur_cave_slice_y: f32,
+    layer_anim_t: f32,
+    pub cave_layer_idx: usize,
     // 3D aerial camera state
     pub target_altitude: f32,
+    pub yaw_rad: f32,
+    cur_yaw_rad: f32,
+    pub target_pitch_rad: f32,
     cur_cam_pos: Vec3,
     cur_pitch_rad: f32,
     cam_initialized: bool,
     pub last_cam_pos: Vec3,
     pub last_vp: Mat4,
-    // Mouse drag state
+    // Mouse drag / rotate state
     pub dragging: bool,
     drag_last_cursor: (f32, f32),
-    // Exploration progress
+    pub rotating: bool,
+    rot_last_cursor: (f32, f32),
+    // Exploration progress & Fog of War
     explored_cells: HashSet<(i32, i32)>,
+    pub fog_of_war_enabled: bool,
+    fow_origin: (f32, f32),
+    fow_dirty: bool,
     // Biome search & smooth glide
     pub biome_panel_open: bool,
     pub world_settings_tab: bool,
@@ -350,6 +476,8 @@ pub struct WorldMapState {
     completed_gen: u64,
     rgba_dirty: bool,
     pub last_pass2_ms: f32,
+    pub pending_cave_meshes: Option<Vec<(ChunkKey, [f32; 3], f32, GreedyChunkMesh)>>,
+    pub uploaded_cave_keys: Vec<ChunkKey>,
     worker: Option<MapWorker>,
 }
 
@@ -363,14 +491,27 @@ impl WorldMapState {
     pub const ZOOM_M_PER_PX: [f32; 6] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
     const DEFAULT_PITCH_RAD: f32 = -0.80; // ~ -46 deg oblique aerial view
 
+    pub const CAVE_LAYERS: [(&'static str, f32); 4] = [
+        ("UST", -10.0),
+        ("ORTA", -46.0),
+        ("DERIN", -82.0),
+        ("DIP", -114.0),
+    ];
+
     pub fn new() -> Self {
         Self {
             open: false,
             layer: MapLayer::Surface,
             zoom_idx: 1,
             pan_offset: (0.0, 0.0),
-            cave_slice_y: -34.0,
+            cave_slice_y: Self::CAVE_LAYERS[1].1,
+            cur_cave_slice_y: Self::CAVE_LAYERS[1].1,
+            layer_anim_t: 0.0,
+            cave_layer_idx: 1,
             target_altitude: 165.0,
+            yaw_rad: 0.0,
+            cur_yaw_rad: 0.0,
+            target_pitch_rad: Self::DEFAULT_PITCH_RAD,
             cur_cam_pos: Vec3::ZERO,
             cur_pitch_rad: Self::DEFAULT_PITCH_RAD,
             cam_initialized: false,
@@ -378,7 +519,12 @@ impl WorldMapState {
             last_vp: Mat4::IDENTITY,
             dragging: false,
             drag_last_cursor: (0.0, 0.0),
+            rotating: false,
+            rot_last_cursor: (0.0, 0.0),
             explored_cells: HashSet::new(),
+            fog_of_war_enabled: true,
+            fow_origin: (0.0, 0.0),
+            fow_dirty: true,
             biome_panel_open: true,
             world_settings_tab: false,
             player_view_stream_debug: false,
@@ -397,13 +543,15 @@ impl WorldMapState {
             completed_gen: 0,
             rgba_dirty: false,
             last_pass2_ms: 0.0,
+            pending_cave_meshes: None,
+            uploaded_cave_keys: Vec::new(),
             worker: None,
         }
     }
 
     #[inline]
     pub fn is_3d_camera_active(&self) -> bool {
-        self.open && self.layer != MapLayer::Underground
+        self.open
     }
 
     #[inline]
@@ -421,11 +569,72 @@ impl WorldMapState {
     pub fn mark_explored(&mut self, pos: Vec3) {
         let cx = (pos.x / 64.0).floor() as i32;
         let cz = (pos.z / 64.0).floor() as i32;
+        let mut added = false;
         for dz in -2..=2 {
             for dx in -2..=2 {
-                self.explored_cells.insert((cx + dx, cz + dz));
+                if self.explored_cells.insert((cx + dx, cz + dz)) {
+                    added = true;
+                }
             }
         }
+        if added {
+            self.fow_dirty = true;
+        }
+    }
+
+    pub fn rebuild_fow_mask(&mut self, center_x: f32, center_z: f32) {
+        const FOW_SPAN_M: f32 = 4096.0;
+        let half = FOW_SPAN_M * 0.5;
+        let ox = center_x - half;
+        let oz = center_z - half;
+        self.fow_origin = (ox, oz);
+
+        // Clear R channel of WORLD_MAP_TEX_W x WORLD_MAP_TEX_H RGBA buffer to unexplored (0).
+        for px in self.rgba.chunks_exact_mut(4) {
+            px[0] = 0;
+            px[3] = 255;
+        }
+        // Stamp each explored 64m cell as a soft circular disc.
+        let cell_px_x = (64.0 / FOW_SPAN_M) * WORLD_MAP_TEX_W as f32;
+        let cell_px_z = (64.0 / FOW_SPAN_M) * WORLD_MAP_TEX_H as f32;
+        let rad_x = (cell_px_x * 1.90).ceil() as i32;
+        let rad_z = (cell_px_z * 1.90).ceil() as i32;
+        for &(cx, cz) in &self.explored_cells {
+            let wx = (cx as f32 + 0.5) * 64.0;
+            let wz = (cz as f32 + 0.5) * 64.0;
+            let fx = (wx - ox) / FOW_SPAN_M;
+            let fz = (wz - oz) / FOW_SPAN_M;
+            if !(-0.05..=1.05).contains(&fx) || !(-0.05..=1.05).contains(&fz) {
+                continue;
+            }
+            let pcx = (fx * WORLD_MAP_TEX_W as f32) as i32;
+            let pcz = (fz * WORLD_MAP_TEX_H as f32) as i32;
+            for dz in -rad_z..=rad_z {
+                let py = pcz + dz;
+                if py < 0 || py >= WORLD_MAP_TEX_H as i32 {
+                    continue;
+                }
+                let ny = dz as f32 / rad_z.max(1) as f32;
+                for dx in -rad_x..=rad_x {
+                    let px = pcx + dx;
+                    if px < 0 || px >= WORLD_MAP_TEX_W as i32 {
+                        continue;
+                    }
+                    let nx = dx as f32 / rad_x.max(1) as f32;
+                    let d2 = nx * nx + ny * ny;
+                    if d2 <= 1.0 {
+                        let t = (1.0 - d2).clamp(0.0, 1.0);
+                        let v = (t * t * 255.0) as u8;
+                        let idx = (py as usize * WORLD_MAP_TEX_W + px as usize) * 4;
+                        if v > self.rgba[idx] {
+                            self.rgba[idx] = v;
+                        }
+                    }
+                }
+            }
+        }
+        self.rgba_dirty = true;
+        self.fow_dirty = false;
     }
 
     pub fn explored_percent(&self) -> u32 {
@@ -468,36 +677,84 @@ impl WorldMapState {
         let gy = sample_landscape_height_m(tx, tz, seed).max(LANDSCAPE_WATER_Y_M);
         let alt = match self.layer {
             MapLayer::Sky => self.target_altitude.clamp(160.0, 3600.0),
-            _ => self.target_altitude.clamp(75.0, 3200.0),
+            MapLayer::Underground => self.target_altitude.clamp(70.0, 1400.0),
+            MapLayer::Surface => self.target_altitude.clamp(75.0, 3200.0),
         };
-        let target_pitch = Self::DEFAULT_PITCH_RAD;
+        let target_pitch = self.target_pitch_rad.clamp(-1.45, -0.22);
         let back_dist = alt / (-target_pitch).tan();
-        let base_y = if self.layer == MapLayer::Sky {
-            285.0
-        } else {
-            gy
+        let base_y = match self.layer {
+            MapLayer::Sky => 285.0,
+            MapLayer::Underground => self.cave_slice_y,
+            MapLayer::Surface => gy,
         };
-        let target_pos = Vec3::new(tx, base_y + alt, tz + back_dist);
+        let target_pos = Vec3::new(
+            tx + self.yaw_rad.sin() * back_dist,
+            base_y + alt,
+            tz + self.yaw_rad.cos() * back_dist,
+        );
 
         if !self.cam_initialized {
             self.cur_cam_pos = target_pos;
             self.cur_pitch_rad = target_pitch;
+            self.cur_yaw_rad = self.yaw_rad;
+            self.cur_cave_slice_y = self.cave_slice_y;
             self.cam_initialized = true;
         } else {
-            let alpha = (1.0 - (-dt * 10.0).exp()).clamp(0.05, 1.0);
+            self.layer_anim_t = (self.layer_anim_t - dt).max(0.0);
+            let rate = if self.layer_anim_t > 0.0 { 4.8 } else { 10.0 };
+            let alpha = (1.0 - (-dt * rate).exp()).clamp(0.03, 1.0);
             self.cur_cam_pos = self.cur_cam_pos.lerp(target_pos, alpha);
             self.cur_pitch_rad += (target_pitch - self.cur_pitch_rad) * alpha;
+            self.cur_yaw_rad += (self.yaw_rad - self.cur_yaw_rad) * alpha;
+            self.cur_cave_slice_y += (self.cave_slice_y - self.cur_cave_slice_y) * alpha;
         }
         (self.cur_cam_pos, self.cur_pitch_rad)
     }
 
-    pub fn map_view_proj(aspect: f32, pitch_rad: f32) -> (Mat4, Mat4) {
-        let fwd = Vec3::new(0.0, pitch_rad.sin(), -pitch_rad.cos()).normalize();
+    #[inline]
+    pub fn cur_cave_clip_y(&self) -> f32 {
+        self.cur_cave_slice_y + 16.0
+    }
+
+    #[inline]
+    pub fn cur_yaw_rad(&self) -> f32 {
+        self.cur_yaw_rad
+    }
+
+    pub fn step_cave_layer(&mut self, delta: i32) {
+        let next = (self.cave_layer_idx as i32 + delta).clamp(0, Self::CAVE_LAYERS.len() as i32 - 1) as usize;
+        self.cave_layer_idx = next;
+        self.cave_slice_y = Self::CAVE_LAYERS[next].1;
+        self.layer_anim_t = 0.75;
+        self.last_center_snap = (i32::MAX, i32::MAX);
+    }
+
+    pub fn adjust_altitude(&mut self, delta_m: f32) {
+        let (lo, hi) = match self.layer {
+            MapLayer::Sky => (160.0, 3600.0),
+            MapLayer::Underground => (70.0, 1400.0),
+            MapLayer::Surface => (75.0, 3200.0),
+        };
+        self.target_altitude = (self.target_altitude + delta_m).clamp(lo, hi);
+    }
+
+    pub fn map_view_proj_yaw(aspect: f32, yaw_rad: f32, pitch_rad: f32) -> (Mat4, Mat4) {
+        let fwd = Vec3::new(
+            -yaw_rad.sin() * pitch_rad.cos(),
+            pitch_rad.sin(),
+            -yaw_rad.cos() * pitch_rad.cos(),
+        )
+        .normalize();
         let view = Mat4::look_to_rh(Vec3::ZERO, fwd, Vec3::Y);
         let mut proj = Mat4::perspective_rh(55.0f32.to_radians(), aspect.max(0.1), 1.5, 18_000.0);
         proj.y_axis.y *= -1.0; // Vulkan NDC Y-down
         let vp = proj * view;
         (vp, vp.inverse())
+    }
+
+    #[cfg(test)]
+    pub fn map_view_proj(aspect: f32, pitch_rad: f32) -> (Mat4, Mat4) {
+        Self::map_view_proj_yaw(aspect, 0.0, pitch_rad)
     }
 
     pub fn zoom_3d(&mut self, zoom_in: bool) {
@@ -520,6 +777,26 @@ impl WorldMapState {
         self.dragging = false;
     }
 
+    pub fn begin_rotate(&mut self, cx: f32, cy: f32) {
+        self.rotating = true;
+        self.rot_last_cursor = (cx, cy);
+    }
+
+    pub fn end_rotate(&mut self) {
+        self.rotating = false;
+    }
+
+    pub fn drag_rotate(&mut self, cx: f32, cy: f32) {
+        if !self.rotating {
+            return;
+        }
+        let dx = (cx - self.rot_last_cursor.0).clamp(-60.0, 60.0);
+        let dy = (cy - self.rot_last_cursor.1).clamp(-60.0, 60.0);
+        self.rot_last_cursor = (cx, cy);
+        self.yaw_rad -= dx * 0.0042;
+        self.target_pitch_rad = (self.target_pitch_rad - dy * 0.0036).clamp(-1.45, -0.22);
+    }
+
     pub fn drag_pan(&mut self, cx: f32, cy: f32, win_h: f32) {
         if !self.dragging {
             return;
@@ -528,8 +805,10 @@ impl WorldMapState {
         let dy = cy - self.drag_last_cursor.1;
         self.drag_last_cursor = (cx, cy);
         let scale = (self.target_altitude / win_h.max(1.0)) * 1.45;
-        self.pan_offset.0 -= dx * scale;
-        self.pan_offset.1 -= dy * scale;
+        let cyaw = self.cur_yaw_rad.cos();
+        let syaw = self.cur_yaw_rad.sin();
+        self.pan_offset.0 -= (dx * cyaw + dy * syaw) * scale;
+        self.pan_offset.1 -= (-dx * syaw + dy * cyaw) * scale;
         self.last_center_snap = (i32::MAX, i32::MAX);
     }
 
@@ -554,6 +833,7 @@ impl WorldMapState {
             if res.gen >= self.completed_gen {
                 self.completed_gen = res.gen;
             }
+            self.pending_cave_meshes = Some(res.cave_meshes);
             self.rgba_dirty = true;
             true
         } else {
@@ -578,7 +858,7 @@ impl WorldMapState {
 
         self.last_seed = seed;
         self.last_zoom_idx = self.zoom_idx;
-        self.last_center_snap = (center_x.round() as i32, center_z.round() as i32);
+        self.last_center_snap = ((center_x / 64.0).round() as i32, (center_z / 64.0).round() as i32);
         self.last_cave_y = self.cave_slice_y.round() as i32;
     }
 
@@ -586,6 +866,7 @@ impl WorldMapState {
         self.open = true;
         self.pan_offset = (0.0, 0.0);
         self.dragging = false;
+        self.rotating = false;
         self.mark_explored(player_pos);
         if player_pos.y > 175.0 {
             self.layer = MapLayer::Sky;
@@ -604,6 +885,7 @@ impl WorldMapState {
     pub fn close(&mut self) {
         self.open = false;
         self.dragging = false;
+        self.rotating = false;
         self.player_view_stream_debug = false;
     }
 
@@ -616,6 +898,7 @@ impl WorldMapState {
             } else if layer == MapLayer::Surface {
                 self.target_altitude = self.target_altitude.clamp(75.0, 3200.0);
             }
+            self.layer_anim_t = 0.75;
             self.last_center_snap = (i32::MAX, i32::MAX);
         }
     }
@@ -656,8 +939,12 @@ impl WorldMapState {
             let m_per_px = Self::ZOOM_M_PER_PX[self.zoom_idx.min(Self::ZOOM_M_PER_PX.len() - 1)];
             m_per_px * 72.0
         };
-        self.pan_offset.0 += dx_cells * step;
-        self.pan_offset.1 += dz_cells * step;
+        let cyaw = self.cur_yaw_rad.cos();
+        let syaw = self.cur_yaw_rad.sin();
+        let wx = dx_cells * cyaw + dz_cells * syaw;
+        let wz = -dx_cells * syaw + dz_cells * cyaw;
+        self.pan_offset.0 += wx * step;
+        self.pan_offset.1 += wz * step;
         self.last_center_snap = (i32::MAX, i32::MAX);
     }
 
@@ -668,6 +955,10 @@ impl WorldMapState {
         }
         let nx = dir_x / len;
         let nz = dir_z / len;
+        let cyaw = self.cur_yaw_rad.cos();
+        let syaw = self.cur_yaw_rad.sin();
+        let wx = nx * cyaw + nz * syaw;
+        let wz = -nx * syaw + nz * cyaw;
         let mult = if boost { 2.0 } else { 1.0 };
         let speed = if self.is_3d_camera_active() {
             (self.target_altitude * 1.15).max(85.0) * mult
@@ -676,9 +967,15 @@ impl WorldMapState {
             m_per_px * 260.0 * mult
         };
         self.glide_target = None;
-        self.pan_offset.0 += nx * speed * dt;
-        self.pan_offset.1 += nz * speed * dt;
+        self.pan_offset.0 += wx * speed * dt;
+        self.pan_offset.1 += wz * speed * dt;
         self.last_center_snap = (i32::MAX, i32::MAX);
+    }
+
+    pub fn reset_camera_view(&mut self) {
+        self.reset_pan();
+        self.yaw_rad = 0.0;
+        self.target_pitch_rad = Self::DEFAULT_PITCH_RAD;
     }
 
     pub fn reset_pan(&mut self) {
@@ -747,6 +1044,7 @@ impl WorldMapState {
         }
     }
 
+    #[cfg(test)]
     pub fn screen_to_world_ground(
         &self,
         px: f32,
@@ -805,8 +1103,8 @@ impl WorldMapState {
         right_click: bool,
         player_pos: Vec3,
         seed: u64,
-        win_w: f32,
-        win_h: f32,
+        _win_w: f32,
+        _win_h: f32,
     ) -> MapClickAction {
         if !right_click && (18.0..=52.0).contains(&py) && (20.0..=332.0).contains(&px) {
             self.handle_screen_click(px, py);
@@ -891,11 +1189,6 @@ impl WorldMapState {
             self.biome_panel_open = true;
             return MapClickAction::Handled;
         }
-        if right_click && self.is_3d_camera_active() {
-            if let Some(pos) = self.screen_to_world_ground(px, py, win_w, win_h, seed) {
-                return MapClickAction::Teleport(pos);
-            }
-        }
         MapClickAction::None
     }
 
@@ -963,7 +1256,7 @@ impl WorldMapState {
     ) {
         let center_x = player_pos.x + self.pan_offset.0;
         let center_z = player_pos.z + self.pan_offset.1;
-        let snap = (center_x.round() as i32, center_z.round() as i32);
+        let snap = ((center_x / 64.0).round() as i32, (center_z / 64.0).round() as i32);
         let cave_y_i = self.cave_slice_y.round() as i32;
 
         if self.layer == MapLayer::Underground
@@ -992,7 +1285,7 @@ impl WorldMapState {
         }
 
         // Slot 2 (y=32..60): Top-center title pill
-        canvas.draw_text_at(10, 42, "HARITA [M] KAPAT", HUD_WHITE, 1);
+        canvas.draw_text_at(10, 42, "HARITA", HUD_WHITE, 1);
 
         // Slot 3 (y=64..92): Top-right exploration + live FPS pill
         let exp_pct = self.explored_percent();
@@ -1006,14 +1299,17 @@ impl WorldMapState {
 
         // Slot 4 (y=96..124): Bottom-center controls hint pill
         let hint = if self.layer == MapLayer::Underground {
+            let (l_name, l_y) = Self::CAVE_LAYERS[self.cave_layer_idx.min(Self::CAVE_LAYERS.len() - 1)];
             format!(
-                "YERALTI Y:{}M [R/F]  |  P:{:.0}MS  |  [M] KAPAT",
-                cave_y_i, self.last_pass2_ms
+                "KATMAN {}/4: {} ({:.0}M) | [Q/E] Katman | [Sag Tik] Dondur",
+                self.cave_layer_idx + 1,
+                l_name,
+                l_y
             )
         } else if self.player_view_stream_debug {
-            "[R] Harita | [Shift+R] Tekrar Sifirla | [WASD/Fare] Gez | [M] Kapat".to_string()
+            "[R] Harita | [WASD] Gez | [G] Sis".to_string()
         } else {
-            "[R] Sifirla+Oyuncu Hunisi | [WASD/Fare] Gez | [T] Isinlan | [M] Kapat".to_string()
+            "[WASD] Gez | [Sag Tik] Dondur | [G] Sis".to_string()
         };
         canvas.draw_text_at(10, 106, &hint, HUD_WHITE, 1);
 
@@ -1169,6 +1465,24 @@ impl WorldMapState {
         } else {
             canvas.set_pixel(28, CONE_ROW_Y, 0);
         }
+        let fow_recenter = (player_pos.x - (self.fow_origin.0 + 2048.0)).abs() > 512.0
+            || (player_pos.z - (self.fow_origin.1 + 2048.0)).abs() > 512.0;
+        if self.layer != MapLayer::Underground
+            && self.fog_of_war_enabled
+            && (self.fow_dirty || fow_recenter)
+        {
+            self.rebuild_fow_mask(player_pos.x, player_pos.z);
+        }
+        // Pack Fog of War & Compass yaw metadata into row 949 bytes 160..180
+        canvas.set_pixel(
+            160,
+            CONE_ROW_Y,
+            (self.fog_of_war_enabled && self.layer != MapLayer::Underground) as u8,
+        );
+        write_f32(canvas, 164, self.fow_origin.0);
+        write_f32(canvas, 168, self.fow_origin.1);
+        write_f32(canvas, 172, 4096.0);
+        write_f32(canvas, 176, self.cur_yaw_rad);
     }
 }
 
@@ -1185,7 +1499,7 @@ mod tests {
         assert!(m.is_3d_camera_active());
         m.open_auto(Vec3::new(0.0, -30.0, 0.0), true);
         assert_eq!(m.layer, MapLayer::Underground);
-        assert!(!m.is_3d_camera_active());
+        assert!(m.is_3d_camera_active());
         assert_eq!(m.cave_slice_y, -30.0);
         m.open_auto(Vec3::new(0.0, 72.0, 0.0), false);
         assert_eq!(m.layer, MapLayer::Surface);

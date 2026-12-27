@@ -189,41 +189,66 @@ fn grow_bespoke_biome_tree(variant_idx: usize) -> SpaceTreeSkeleton {
     };
 
     match variant_idx {
-        // 10: Çöl Vahası Palmiyesi (zarif eğik ince gövde + 8 kemerli palmiye yaprağı)
+        // 10: Çöl Vahası Palmiyesi (kökte kalın kavisli gövde + 2 katmanlı 14 sarkık palmiye yaprağı)
         10 => {
-            let steps = 18usize;
-            let step_len = 0.65f32;
+            let steps = 20usize;
+            let step_len = 0.64f32;
             let mut cur = Vec3::ZERO;
-            nodes.push(BranchNode { pos: cur, parent: None, radius: 0.24, depth: 0 });
+            nodes.push(BranchNode { pos: cur, parent: None, radius: 0.40, depth: 0 });
             for s in 1..=steps {
                 let t = s as f32 / steps as f32;
-                let dir = Vec3::new(0.28 * (t * 1.4).sin(), 1.0, 0.14 * (t * 1.1).sin()).normalize();
+                let lean_x = 0.42 * (t * 1.65).sin() - 0.14 * t * t;
+                let lean_z = 0.22 * (t * 1.25).sin();
+                let dir = Vec3::new(lean_x, 1.0, lean_z).normalize();
                 cur += dir * step_len;
-                let r = 0.24 * (1.0 - t * 0.34);
+                let root_flare = (1.0 - t * 4.0).max(0.0);
+                let r = (0.24 * (1.0 - t * 0.22) + 0.16 * root_flare * root_flare).max(0.18);
                 nodes.push(BranchNode { pos: cur, parent: Some(s - 1), radius: r, depth: s as u16 });
             }
             let top = cur;
-            // Solid leafy crown hub at trunk tip so fronds never detach at LOD 1
+            // Solid leafy crown hub at trunk tip so fronds never detach at LOD 1/2
             clusters.push(LeafCluster {
-                center: top + Vec3::new(0.0, 0.15, 0.0),
-                rad: Vec3::new(0.46, 0.34, 0.46),
+                center: top + Vec3::new(0.0, 0.20, 0.0),
+                rad: Vec3::new(0.62, 0.42, 0.62),
                 alt_tone: false,
                 hang_len: 0.0,
             });
-            for fi in 0..8usize {
-                let ang = fi as f32 * (std::f32::consts::TAU / 8.0) + rng_range(&mut rng, -0.10, 0.10);
+            // Alt katman: 9 uzun kemerli, uçları zarifçe aşağı sarkan ana palmiye yaprağı
+            for fi in 0..9usize {
+                let ang = fi as f32 * (std::f32::consts::TAU / 9.0) + rng_range(&mut rng, -0.09, 0.09);
                 let ca = ang.cos();
                 let sa = ang.sin();
-                for seg in 0..=5usize {
-                    let st = 0.18 + (seg as f32 / 5.0) * 0.82;
-                    let dist = st * 3.8;
-                    let arch_y = (st * std::f32::consts::PI * 0.78).sin() * 1.45 - st * st * 2.15;
+                let f_len = rng_range(&mut rng, 4.2, 4.9);
+                for seg in 0..=6usize {
+                    let st = 0.14 + (seg as f32 / 6.0) * 0.86;
+                    let dist = st * f_len;
+                    let arch_y = (st * std::f32::consts::PI * 0.72).sin() * 1.65 - st * st * 2.55;
                     let c = top + Vec3::new(ca * dist, arch_y, sa * dist);
-                    let w = 0.48 * (1.0 - st * 0.48);
+                    let w = (0.58 * (st * std::f32::consts::PI * 0.92).sin()).max(0.20);
                     clusters.push(LeafCluster {
                         center: c,
-                        rad: Vec3::new(w, 0.28, w),
-                        alt_tone: seg >= 3,
+                        rad: Vec3::new(w, 0.26, w),
+                        alt_tone: seg >= 4,
+                        hang_len: 0.0,
+                    });
+                }
+            }
+            // Üst katman: 5 daha dik ve kısa güneşli taç yaprağı
+            for fi in 0..5usize {
+                let ang = fi as f32 * (std::f32::consts::TAU / 5.0) + 0.35 + rng_range(&mut rng, -0.10, 0.10);
+                let ca = ang.cos();
+                let sa = ang.sin();
+                let f_len = rng_range(&mut rng, 2.3, 2.8);
+                for seg in 0..=4usize {
+                    let st = 0.18 + (seg as f32 / 4.0) * 0.82;
+                    let dist = st * f_len;
+                    let arch_y = 0.35 + (st * std::f32::consts::PI * 0.60).sin() * 1.55 - st * st * 0.85;
+                    let c = top + Vec3::new(ca * dist, arch_y, sa * dist);
+                    let w = (0.44 * (st * std::f32::consts::PI * 0.90).sin()).max(0.18);
+                    clusters.push(LeafCluster {
+                        center: c,
+                        rad: Vec3::new(w, 0.25, w),
+                        alt_tone: true,
                         hang_len: 0.0,
                     });
                 }
@@ -969,7 +994,7 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                             }
 
                             // A) Yaprak kümelerini lokal AABB'lerine rasterize et (hızlı O(clusters * local_box)!)
-                            let is_coarse = vox_m >= 0.45;
+                            let is_coarse = li >= 2;
                             let coarse_pad = if is_coarse { vox_m * 0.44 } else { 0.0 };
                             for (ci, cl) in skel.clusters.iter().enumerate() {
                                 let mat = if cl.alt_tone { leaf_b } else { leaf_a };
@@ -1060,7 +1085,10 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                         let sx = to_ix(sp.x);
                                         let sy = to_iy(sp.y);
                                         let sz = to_iz(sp.z);
-                                        grid[sx + (sy * nz + sz) * nx] = wood_m;
+                                        let g_idx = sx + (sy * nz + sz) * nx;
+                                        if grid[g_idx] == VOX_AIR || sp.y <= 2.4 {
+                                            grid[g_idx] = wood_m;
+                                        }
                                     }
                                 }
                                 let r_pad = ra.max(rb) + vox_m;
@@ -1079,7 +1107,9 @@ pub fn bake_space_colonization_atlas() -> SpaceTreeAtlas {
                                         let wz = (iz as i32 - r_cells) as f32 * vox_m + vox_m * 0.5;
                                         for ix in x0..=x1 {
                                             let idx = ix + (iy * nz + iz) * nx;
-                                            if is_coarse && grid[idx] != VOX_AIR {
+                                            if (li >= 1 && !skel.clusters.is_empty() && (wy > 2.4 || !is_central_trunk) && grid[idx] != VOX_AIR)
+                                                || (is_coarse && grid[idx] != VOX_AIR)
+                                            {
                                                 continue;
                                             }
                                             let wx = (ix as i32 - r_cells) as f32 * vox_m + vox_m * 0.5;

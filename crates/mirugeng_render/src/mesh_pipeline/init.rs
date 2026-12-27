@@ -772,6 +772,15 @@ impl VoxelMeshPipeline {
             depth_format,
             vk::CullModeFlags::BACK,
         )?;
+        let flora_cutout_pipeline = build_flora_pipeline(
+            ctx,
+            pipeline_layout,
+            flora_vs,
+            flora_fs,
+            color_format,
+            depth_format,
+            vk::CullModeFlags::NONE,
+        )?;
         unsafe {
             ctx.device.destroy_shader_module(flora_opaque_fs, None);
         }
@@ -1162,6 +1171,7 @@ impl VoxelMeshPipeline {
             mirror_solid_pipeline,
             depth_prepass_pipeline,
             flora_pipeline,
+            flora_cutout_pipeline,
             flora_wireframe_pipeline,
             mirror_flora_pipeline,
             weather_pipeline,

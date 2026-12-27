@@ -2271,14 +2271,14 @@ impl MirugengApp {
         let fwd_xz = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
         let qlen = self.pending_gpu_chunk_uploads.len();
         let mut max_uploads_per_frame = if qlen > 200 {
-            128
+            192
         } else if qlen > 64 {
-            72
+            112
         } else {
-            32
+            56
         };
         if map_3d_active {
-            max_uploads_per_frame = max_uploads_per_frame.max(96);
+            max_uploads_per_frame = max_uploads_per_frame.max(224);
         }
         let mut order: Vec<(u8, u8, i64, ChunkKey)> = Vec::with_capacity(qlen);
         for (&key, &(origin, vox_m, _)) in &self.pending_gpu_chunk_uploads {
@@ -2482,6 +2482,8 @@ impl MirugengApp {
         }
         let map_3d_active =
             self.world_map.is_3d_camera_active() && !self.world_map.player_view_stream_debug;
+        let map_underground = map_3d_active
+            && self.world_map.layer == crate::world_map::MapLayer::Underground;
         let (stream_focus, stream_fwd, drain_budget) = if map_3d_active {
             let tgt = self.world_map.target_world_pos(feet_p, self.seed);
             if let Some(gt) = self.world_map.glide_target_world_pos(feet_p, self.seed) {
@@ -2489,20 +2491,30 @@ impl MirugengApp {
                     zoom_foci.push(gt);
                 }
             }
+            let focus_y = if map_underground {
+                self.world_map.cave_slice_y
+            } else {
+                tgt.y + self.world_map.target_altitude.max(60.0)
+            };
             (
-                Vec3::new(tgt.x, tgt.y + self.world_map.target_altitude.max(60.0), tgt.z),
+                Vec3::new(tgt.x, focus_y, tgt.z),
                 Vec3::new(0.0, 0.0, -1.0),
-                self.chunk_drain_per_frame.max(48),
+                if map_underground {
+                    self.chunk_drain_per_frame.max(128)
+                } else {
+                    self.chunk_drain_per_frame.max(48)
+                },
             )
         } else {
             (feet_p, forward, self.chunk_drain_per_frame)
         };
+        self.streamer.set_underground_map_mode(map_underground);
         let tick = self.streamer.update_with_zoom_foci(
             stream_focus,
             stream_fwd,
             &zoom_foci,
             drain_budget,
-            overhead_cover,
+            overhead_cover || map_underground,
         );
         if let Some(cp) = tick.covered_parents {
             self.covered_parents = cp;

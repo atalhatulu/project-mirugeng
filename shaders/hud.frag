@@ -1100,6 +1100,21 @@ vec4 sample_world_map_crisp(vec2 uv) {
     return unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p.y * MW + p.x)]);
 }
 
+float sample_fow_bilinear(vec2 uv) {
+    const uint MAP_BASE_U32 = 121856u;
+    const int MW = 960;
+    const int MH = 540;
+    vec2 fc = clamp(uv, vec2(0.0), vec2(1.0)) * vec2(float(MW - 1), float(MH - 1));
+    ivec2 p0 = ivec2(floor(fc));
+    ivec2 p1 = min(p0 + ivec2(1), ivec2(MW - 1, MH - 1));
+    vec2 f = fract(fc);
+    float c00 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p0.y * MW + p0.x)]).r;
+    float c10 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p0.y * MW + p1.x)]).r;
+    float c01 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p1.y * MW + p0.x)]).r;
+    float c11 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p1.y * MW + p1.x)]).r;
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
 float sd_round_box(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -1349,7 +1364,14 @@ void main() {
                             float lz1 = read_hud_f32(lbx + 12, 949);
                             float dx_b = max(lx0 - w_pos.x, w_pos.x - lx1);
                             float dz_b = max(lz0 - w_pos.z, w_pos.z - lz1);
-                            float db = max(dx_b, dz_b);
+                            float db;
+                            if (li >= 3u) {
+                                vec2 c_b = 0.5 * vec2(lx0 + lx1, lz0 + lz1);
+                                float r_b = 0.5 * min(lx1 - lx0, lz1 - lz0);
+                                db = length(w_pos.xz - c_b) - r_b;
+                            } else {
+                                db = max(dx_b, dz_b);
+                            }
                             float db_w = max(length(vec2(dFdx(db), dFdy(db))), 1e-4);
                             float la_box = (1.0 - smoothstep(0.75, 1.85, abs(db) / db_w)) * 0.88;
                             if (la_box > 0.001) {
@@ -1373,20 +1395,129 @@ void main() {
                 }
             }
 
-            vec3 glass_rgb = vec3(0.14, 0.17, 0.21);
-            vec3 glass_bd = vec3(0.68, 0.76, 0.86);
+            // 3D Stylized White Cloud Fog of War (row 949: x=160 enable, 164..176 fow_origin.xz + fow_span)
+            uint fow_on = read_hud_byte(160, 949);
+            if (map_mode == 1u && fow_on == 1u) {
+                float raw_d = texture(depth_tex, uv).r;
+                vec2 ndc = uv * 2.0 - 1.0;
+                vec4 p_far = scene.inv_view_proj * vec4(ndc, 0.5, 1.0);
+                vec3 rd = normalize(p_far.xyz / max(p_far.w, 1e-4));
+                bool has_pos = false;
+                vec3 w_pos = vec3(0.0);
+                float hor_fade = 1.0;
+                if (raw_d < 0.999999) {
+                    vec4 wp4 = scene.inv_view_proj * vec4(ndc, raw_d, 1.0);
+                    w_pos = wp4.xyz / max(wp4.w, 1e-4) + scene.cam_pos_time.xyz;
+                    has_pos = true;
+                } else if (rd.y < -0.03) {
+                    float t_plane = (140.0 - scene.cam_pos_time.y) / rd.y;
+                    if (t_plane > 0.0) {
+                        w_pos = scene.cam_pos_time.xyz + rd * min(t_plane, 16000.0);
+                        hor_fade = smoothstep(-0.03, -0.14, rd.y);
+                        has_pos = true;
+                    }
+                }
+                if (has_pos) {
+                    vec2 fow_orig = vec2(read_hud_f32(164, 949), read_hud_f32(168, 949));
+                    float fow_span = max(read_hud_f32(172, 949), 1.0);
+                    vec2 fuv = (w_pos.xz - fow_orig) / fow_span;
+                    float vis = 0.0;
+                    if (all(greaterThanEqual(fuv, vec2(0.0))) && all(lessThanEqual(fuv, vec2(1.0)))) {
+                        vis = sample_fow_bilinear(fuv);
+                    }
+
+                    // World-anchored 2-layer billowy cloud FBM with slow drift
+                    float t_drift = scene.cam_pos_time.w * 0.015;
+                    vec2 c_uv1 = w_pos.xz * 0.0042 + vec2(t_drift, t_drift * 0.45);
+                    vec2 c_uv2 = w_pos.xz * 0.0095 - vec2(t_drift * 0.7, -t_drift * 0.35);
+                    float n_base = map_cloud_fbm(c_uv1);
+                    float n_puff = map_cloud_fbm(c_uv2 + vec2(n_base * 0.85, -n_base * 0.65));
+                    float cloud_h = clamp(n_base * 0.62 + n_puff * 0.48, 0.0, 1.0);
+
+                    // Organic cloud-shaped boundary around explored terrain
+                    float edge_warp = (cloud_h - 0.46) * 0.42;
+                    float fog_mask = 1.0 - smoothstep(0.12, 0.72, vis + edge_warp);
+
+                    // Soft dark ambient shadow rim cast by the cloud bank onto the edge of explored terrain
+                    float shadow_rim = smoothstep(0.01, 0.32, fog_mask)
+                        * (1.0 - smoothstep(0.32, 0.72, fog_mask)) * 0.46 * hor_fade;
+                    if (shadow_rim > 0.005) {
+                        out_c = blend_over(out_c, vec4(0.04, 0.06, 0.10, shadow_rim));
+                    }
+
+                    // Directional pseudo-3D puff shading (sunlit warm-white tops, cool blue-slate undersides)
+                    float n_lit = map_cloud_fbm(c_uv1 + vec2(0.18, 0.12));
+                    float lit = clamp(0.52 + (cloud_h - n_lit) * 1.55 + cloud_h * 0.32, 0.0, 1.0);
+                    vec3 cloud_col = mix(vec3(0.56, 0.63, 0.74), vec3(0.95, 0.96, 0.99), smoothstep(0.16, 0.88, lit));
+                    cloud_col += vec3(0.05, 0.04, 0.02) * smoothstep(0.70, 0.98, cloud_h);
+                    float cloud_a = smoothstep(0.08, 0.64, fog_mask)
+                        * mix(0.76, 0.95, smoothstep(0.22, 0.78, cloud_h)) * hor_fade;
+                    if (cloud_a > 0.01) {
+                        out_c = blend_over(out_c, vec4(cloud_col, cloud_a));
+                    }
+                }
+            }
+
+            // Rotating 3D Compass Ring (bottom-right, rotates with cur_yaw_rad at row 949 x=176)
+            vec2 comp_c = vec2(sz.x - 74.0, sz.y - 74.0);
+            vec2 cp = p - comp_c;
+            float cr = length(cp);
+            if (cr <= 48.0) {
+                float map_yaw = read_hud_f32(176, 949);
+                // Dark glass dial disk
+                float disk_a = 1.0 - smoothstep(42.0, 44.5, cr);
+                if (disk_a > 0.01) {
+                    out_c = blend_over(out_c, vec4(0.05, 0.07, 0.10, disk_a * 0.82));
+                }
+                // Crisp outer ring border
+                float ring_a = 1.0 - smoothstep(0.8, 2.0, abs(cr - 43.0));
+                out_c = blend_over(out_c, vec4(0.58, 0.68, 0.82, ring_a * 0.88));
+                // Inner subtle ring
+                float iring_a = 1.0 - smoothstep(0.6, 1.6, abs(cr - 30.0));
+                out_c = blend_over(out_c, vec4(0.42, 0.52, 0.66, iring_a * 0.35));
+
+                // Rotate dial coordinates by -map_yaw so North pointer rotates live
+                float sy = sin(-map_yaw);
+                float cy = cos(-map_yaw);
+                vec2 rcp = vec2(cp.x * cy - cp.y * sy, cp.x * sy + cp.y * cy);
+                float ang = atan(rcp.x, -rcp.y); // 0 = North (-Y)
+                float step_ang = 0.5235988; // 30 deg -> 12 ticks
+                float local_a = abs(mod(ang + step_ang * 0.5, step_ang) - step_ang * 0.5);
+                float dist_tick = local_a * cr;
+                bool is_card = abs(mod(ang + 0.785398, 1.570796) - 0.785398) < 0.08;
+                float tick_in = is_card ? 31.0 : 35.5;
+                if (cr >= tick_in && cr <= 41.5 && dist_tick < (is_card ? 1.3 : 0.8)) {
+                    bool is_north = abs(ang) < 0.18;
+                    vec3 tcol = is_north ? vec3(0.96, 0.36, 0.28) : (is_card ? vec3(0.92, 0.94, 0.98) : vec3(0.60, 0.68, 0.78));
+                    out_c = blend_over(out_c, vec4(tcol, 0.95));
+                }
+                // North pointer needle (warm red/gold triangle)
+                if (rcp.y < -4.0 && rcp.y > -28.0 && abs(rcp.x) < (1.0 - (-rcp.y - 4.0) / 24.0) * 5.2) {
+                    out_c = blend_over(out_c, vec4(0.96, 0.36, 0.28, 0.96));
+                }
+                // South pointer needle (cool slate)
+                if (rcp.y > 4.0 && rcp.y < 24.0 && abs(rcp.x) < (1.0 - (rcp.y - 4.0) / 20.0) * 4.4) {
+                    out_c = blend_over(out_c, vec4(0.62, 0.70, 0.80, 0.82));
+                }
+                // Center dot
+                float dot_a = 1.0 - smoothstep(2.2, 3.6, cr);
+                out_c = blend_over(out_c, vec4(0.96, 0.86, 0.48, dot_a));
+            }
+
+            vec3 glass_rgb = vec3(0.07, 0.09, 0.12);
+            vec3 glass_bd = vec3(0.55, 0.64, 0.76);
 
             // 1. Top-left 3-layer tab pill (x=20..332, y=18..52)
             float d_tl = sd_round_box(p - vec2(176.0, 35.0), vec2(156.0, 17.0), 10.0);
             if (d_tl < 1.5) {
                 float a = 1.0 - smoothstep(0.0, 1.5, d_tl);
-                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_tl) * 0.45);
-                out_c = blend_over(out_c, vec4(col, a * 0.78));
-                // Active tab golden-cream highlight
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.0, 0.2, d_tl) * 0.38);
+                out_c = blend_over(out_c, vec4(col, a * 0.86));
+                // Active tab soft warm gold highlight
                 float tab_cx = 20.0 + float(active_layer) * 104.0 + 52.0;
                 float d_act = sd_round_box(p - vec2(tab_cx, 35.0), vec2(49.0, 14.0), 8.0);
                 if (d_act < 1.0) {
-                    out_c = blend_over(out_c, vec4(0.96, 0.90, 0.62, 1.0 - smoothstep(-0.2, 1.0, d_act)));
+                    out_c = blend_over(out_c, vec4(0.94, 0.85, 0.52, 1.0 - smoothstep(-0.2, 1.0, d_act)));
                 }
                 // Slot 1 crisp 1:1 text (rows 0..28)
                 int lx = int(p.x) - 20;
@@ -1402,12 +1533,12 @@ void main() {
 
             // 2. Top-center title pill (center_x, y=35)
             float cx_mid = sz.x * 0.5;
-            float d_tc = sd_round_box(p - vec2(cx_mid, 35.0), vec2(74.0, 16.0), 10.0);
+            float d_tc = sd_round_box(p - vec2(cx_mid, 35.0), vec2(52.0, 15.0), 10.0);
             if (d_tc < 1.5) {
                 float a = 1.0 - smoothstep(0.0, 1.5, d_tc);
-                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_tc) * 0.45);
-                out_c = blend_over(out_c, vec4(col, a * 0.76));
-                int lx = int(p.x - (cx_mid - 58.0));
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.0, 0.2, d_tc) * 0.38);
+                out_c = blend_over(out_c, vec4(col, a * 0.86));
+                int lx = int(p.x - (cx_mid - 28.0));
                 int ly = 32 + (int(p.y) - 21);
                 if (lx >= 0 && lx < 140 && ly >= 32 && ly < 60) {
                     uint code = read_hud_byte(lx, ly);
@@ -1422,8 +1553,8 @@ void main() {
             float d_tr = sd_round_box(p - vec2(tr_cx, 35.0), vec2(80.0, 16.0), 10.0);
             if (d_tr < 1.5) {
                 float a = 1.0 - smoothstep(0.0, 1.5, d_tr);
-                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_tr) * 0.45);
-                out_c = blend_over(out_c, vec4(col, a * 0.76));
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.0, 0.2, d_tr) * 0.38);
+                out_c = blend_over(out_c, vec4(col, a * 0.86));
                 int lx = int(p.x - (tr_cx - 66.0));
                 int ly = 64 + (int(p.y) - 21);
                 if (lx >= 0 && lx < 160 && ly >= 64 && ly < 92) {
@@ -1435,12 +1566,12 @@ void main() {
             }
 
             // 4. Bottom-center controls hint pill
-            float d_bc = sd_round_box(p - vec2(cx_mid, sz.y - 32.0), vec2(245.0, 15.0), 10.0);
+            float d_bc = sd_round_box(p - vec2(cx_mid, sz.y - 32.0), vec2(205.0, 15.0), 10.0);
             if (d_bc < 1.5) {
                 float a = 1.0 - smoothstep(0.0, 1.5, d_bc);
-                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bc) * 0.45);
-                out_c = blend_over(out_c, vec4(col, a * 0.76));
-                int lx = int(p.x - (cx_mid - 236.0));
+                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.0, 0.2, d_bc) * 0.38);
+                out_c = blend_over(out_c, vec4(col, a * 0.86));
+                int lx = int(p.x - (cx_mid - 190.0));
                 int ly = 96 + (int(p.y) - int(sz.y - 46.0));
                 if (lx >= 0 && lx < 480 && ly >= 96 && ly < 124) {
                     uint code = read_hud_byte(lx, ly);
