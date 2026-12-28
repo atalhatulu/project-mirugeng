@@ -231,10 +231,44 @@ impl MirugengApp {
             return;
         }
         if self.world_map.open {
+            if self.world_map.biome_search_focused {
+                match code {
+                    KeyCode::Escape | KeyCode::Enter => {
+                        self.world_map.biome_search_focused = false;
+                        self.menu_dirty = true;
+                    }
+                    KeyCode::Backspace => {
+                        self.world_map.biome_search_query.pop();
+                        self.world_map.biome_scroll = 0;
+                        self.menu_dirty = true;
+                    }
+                    _ => {
+                        if let Some(text) = event.text.as_ref() {
+                            for ch in text.chars() {
+                                if (ch.is_ascii_alphanumeric() || ch == ' ' || ch == '+')
+                                    && self.world_map.biome_search_query.len() < 16
+                                {
+                                    self.world_map
+                                        .biome_search_query
+                                        .push(ch.to_ascii_uppercase());
+                                    self.world_map.biome_scroll = 0;
+                                }
+                            }
+                            self.menu_dirty = true;
+                        }
+                    }
+                }
+                return;
+            }
             match code {
                 KeyCode::KeyM | KeyCode::Escape => {
                     self.world_map.close();
                     self.set_cursor_lock(true);
+                    self.audio.play(crate::audio::SoundId::UiClick);
+                    self.menu_dirty = true;
+                }
+                KeyCode::KeyL => {
+                    self.world_map.layers_panel_open = !self.world_map.layers_panel_open;
                     self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                 }
@@ -254,17 +288,8 @@ impl MirugengApp {
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyQ => {
-                    if self.world_map.layer == crate::world_map::MapLayer::Underground {
-                        self.world_map.step_cave_layer(-1);
-                        let (l_name, l_y) = crate::world_map::WorldMapState::CAVE_LAYERS[self.world_map.cave_layer_idx];
-                        self.toasts.push(
-                            &format!("KATMAN {}/4: {} ({:.0}M)", self.world_map.cave_layer_idx + 1, l_name, l_y),
-                            mirugeng_render::hud::HUD_CYAN,
-                        );
-                        self.audio.play(crate::audio::SoundId::UiClick);
-                    } else {
-                        self.world_map.set_layer(self.world_map.layer.prev());
-                    }
+                    self.world_map.step_layer_row(-1);
+                    self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyG => {
@@ -279,17 +304,8 @@ impl MirugengApp {
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyE => {
-                    if self.world_map.layer == crate::world_map::MapLayer::Underground {
-                        self.world_map.step_cave_layer(1);
-                        let (l_name, l_y) = crate::world_map::WorldMapState::CAVE_LAYERS[self.world_map.cave_layer_idx];
-                        self.toasts.push(
-                            &format!("KATMAN {}/4: {} ({:.0}M)", self.world_map.cave_layer_idx + 1, l_name, l_y),
-                            mirugeng_render::hud::HUD_CYAN,
-                        );
-                        self.audio.play(crate::audio::SoundId::UiClick);
-                    } else {
-                        self.world_map.set_layer(self.world_map.layer.next());
-                    }
+                    self.world_map.step_layer_row(1);
+                    self.audio.play(crate::audio::SoundId::UiClick);
                     self.menu_dirty = true;
                 }
                 KeyCode::KeyC => {
@@ -404,7 +420,12 @@ impl MirugengApp {
                 pos.x, pos.z, self.seed,
             );
             self.world_map.open_auto(pos, pos.y < ground_y - 3.0);
+            self.world_map
+                .mark_seen_cone(pos, (self.player.yaw.cos(), self.player.yaw.sin()));
             self.set_cursor_lock(false);
+            if let Some(st) = self.render.as_ref() {
+                st.window.set_cursor_visible(false);
+            }
             self.audio.play(crate::audio::SoundId::UiClick);
             self.menu_dirty = true;
             return;
@@ -827,21 +848,28 @@ impl MirugengApp {
                             KeyCode::KeyP => self.toggle_path_tracing(),
                             KeyCode::KeyT => {
                                 self.auto_sun = true;
-                                self.time_scale = if self.time_scale < 1.5 {
-                                    2.0
-                                } else if self.time_scale < 4.5 {
+                                self.time_scale = if self.time_scale < 4.5 {
                                     5.0
-                                } else if self.time_scale < 9.5 {
-                                    10.0
-                                } else if self.time_scale < 49.5 {
-                                    50.0
+                                } else if self.time_scale < 19.5 {
+                                    20.0
                                 } else if self.time_scale < 99.5 {
                                     100.0
+                                } else if self.time_scale < 499.5 {
+                                    500.0
+                                } else if self.time_scale < 1499.5 {
+                                    1500.0
+                                } else if self.time_scale < 2999.5 {
+                                    3000.0
                                 } else {
                                     1.0
                                 };
                                 self.menu_dirty = true;
-                                println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = 48 dk)", self.time_scale);
+                                let day_sec = 2880.0 / self.time_scale;
+                                if day_sec >= 60.0 {
+                                    println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = {:.1} dk)", self.time_scale, day_sec / 60.0);
+                                } else {
+                                    println!("[Mirugeng] Zaman hizi: {:.0}x (1 gun = {:.2} sn)", self.time_scale, day_sec);
+                                }
                             }
                             KeyCode::Digit1
                             | KeyCode::Digit2

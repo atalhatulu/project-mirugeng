@@ -1035,7 +1035,7 @@ impl VoxelMeshPipeline {
                         self.debug_cfg.dof_focus_dist
                     },
                     if self.debug_cfg.sky_map_ground_blur {
-                        1.5
+                        self.debug_cfg.sky_map_pitch_rad
                     } else {
                         0.06
                     },

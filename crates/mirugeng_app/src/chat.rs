@@ -115,6 +115,7 @@ impl ChatState {
             ("give", &["ver"]),
             ("clear", &["temizle"]),
             ("time", &["zaman"]),
+            ("day", &["gun"]),
             ("weather", &["hava"]),
             ("tp", &["teleport", "isinla"]),
             ("wp", &["konum"]),
@@ -164,6 +165,11 @@ impl ChatState {
                 "time" | "zaman" => ["DAY", "NOON", "SUNSET", "NIGHT"]
                     .into_iter()
                     .filter(|s| s.to_ascii_lowercase().starts_with(&prefix))
+                    .map(str::to_string)
+                    .collect(),
+                "day" | "gun" => ["0", "10", "15", "25", "30", "+1"]
+                    .into_iter()
+                    .filter(|s| s.starts_with(&prefix))
                     .map(str::to_string)
                     .collect(),
                 "weather" | "hava" => ["CLEAR", "RAIN", "SNOW", "STORM", "AUTO"]
@@ -571,6 +577,31 @@ impl crate::MirugengApp {
                 } else {
                     self.chat.push_line(
                         "KULLANIM: /TIME DAY|NOON|SUNSET|NIGHT",
+                        ChatLineKind::Error,
+                    );
+                }
+            }
+            "day" | "gun" => {
+                let arg = rest.split_whitespace().last().unwrap_or("").trim();
+                let new_day = if let Some(add_s) = arg.strip_prefix('+') {
+                    add_s
+                        .parse::<u32>()
+                        .ok()
+                        .map(|n| self.vitals.day_count.saturating_add(n))
+                } else {
+                    arg.parse::<u32>().ok()
+                };
+                if let Some(d) = new_day {
+                    self.vitals.day_count = d;
+                    let pct = self.vitals.incursion_progress(self.sun_angle) * 100.0;
+                    self.chat.push_line(
+                        &format!("GUN: {} (INCURSION %{:.0})", d, pct),
+                        ChatLineKind::Success,
+                    );
+                    self.menu_dirty = true;
+                } else {
+                    self.chat.push_line(
+                        "KULLANIM: /DAY <SAYI|+N> (ORNEK: /DAY 15)",
                         ChatLineKind::Error,
                     );
                 }

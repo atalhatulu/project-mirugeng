@@ -126,6 +126,7 @@ pub struct HudViewState<'a> {
     pub ram_mb: f32,
     pub hw_vram_mb: Option<f32>,
     pub sun_angle: f32,
+    pub day_count: u32,
     pub time_scale: f32,
     pub yaw_deg: f32,
     pub pitch_deg: f32,
@@ -895,10 +896,12 @@ pub fn draw_debug_hud(canvas: &mut DebugHudCanvas, h: &HudViewState<'_>) {
         ],
         Some(HUD_GREEN),
     );
+    let day_s = format!("{}. GUN", h.day_count);
     canvas.draw_hud_bar_left_segments(
         50,
         &[
-            ("SAAT ", HUD_MUTED),
+            (&day_s, HUD_GOLD),
+            (" | SAAT ", HUD_MUTED),
             (&time_s, HUD_GOLD),
             (" | ", HUD_MUTED),
             (h.mode_label, HUD_CYAN),
@@ -1763,7 +1766,7 @@ pub fn draw_worlds_panel(
             }
 
             let mode_s = if w.is_creative { "CREATIVE" } else { "SURVIVAL" };
-            let meta = format!("SEED:{} | GUN {} | {}", w.seed, w.day_count.max(1), mode_s);
+            let meta = format!("SEED:{} | GUN {} | {}", w.seed, w.day_count, mode_s);
             canvas.draw_text_at(x + 10, y + 17, &meta, HUD_MUTED, 1);
         }
     }

@@ -62,6 +62,8 @@ pub struct InfiniteChunkStreamer {
     last_player_below_ground: bool,
     true_covered_parents: HashSet<ChunkKey>,
     cached_hidden: Arc<HashSet<ChunkKey>>,
+    recompute_candidates: [HashSet<ChunkKey>; LOD_COUNT],
+    recompute_scratch: Vec<ChunkKey>,
     col_bounds: HashMap<(u8, i32, i32), (i32, i32)>,
     /// Dikey penceresi kırpılmış alt LOD sütun maskesi: bit 0 = alt kırpıldı, bit 1 = üst kırpıldı.
     col_clip_mask: HashMap<(u8, i32, i32), u8>,
@@ -87,6 +89,35 @@ pub struct InfiniteChunkStreamer {
 fn mesh_bytes(mesh: &GreedyChunkMesh) -> usize {
     (mesh.vertices.len() + mesh.water_vertices.len()) * std::mem::size_of::<VoxelVertex>()
         + (mesh.indices.len() + mesh.water_indices.len()) * std::mem::size_of::<u32>()
+}
+
+fn unhide_uncovered_descendants(
+    root: ChunkKey,
+    loaded: &HashSet<ChunkKey>,
+    true_covered_parents: &HashSet<ChunkKey>,
+    cached_hidden: &mut HashSet<ChunkKey>,
+) -> bool {
+    let mut changed = false;
+    let mut stack = vec![root];
+    while let Some((lod, cx, cy, cz)) = stack.pop() {
+        if lod == 0 {
+            continue;
+        }
+        let child_lod = lod - 1;
+        for dz in 0..2 {
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let ch = (child_lod, cx * 2 + dx, cy * 2 + dy, cz * 2 + dz);
+                    if true_covered_parents.contains(&ch) {
+                        stack.push(ch);
+                    } else if loaded.contains(&ch) {
+                        changed |= cached_hidden.remove(&ch);
+                    }
+                }
+            }
+        }
+    }
+    changed
 }
 
 /// Bekleyen LOD 0 sayısı arttıkça kare başına sonuç toplama bütçesini katlar.
@@ -226,6 +257,8 @@ impl InfiniteChunkStreamer {
             last_player_below_ground: false,
             true_covered_parents,
             cached_hidden: Arc::new(HashSet::new()),
+            recompute_candidates: std::array::from_fn(|_| HashSet::new()),
+            recompute_scratch: Vec::with_capacity(256),
             col_bounds: HashMap::with_capacity(2048),
             col_clip_mask: HashMap::with_capacity(2048),
             sky_col_bounds: HashMap::with_capacity(256),
@@ -338,6 +371,15 @@ impl InfiniteChunkStreamer {
             self.underground_map_mode = active;
             self.quality_dirty = true;
             self.enq_resume = None;
+            self.col_bounds.clear();
+            self.col_clip_mask.clear();
+            self.sky_col_bounds.clear();
+            self.pending.clear();
+            {
+                let (lock, _) = &*self.job_queue;
+                lock.lock().jobs.clear();
+            }
+            while self.res_rx.try_recv().is_ok() {}
         }
     }
 
@@ -792,12 +834,12 @@ impl InfiniteChunkStreamer {
             };
 
         let mut evicted = Vec::new();
-        let mut force_hidden_recompute = false;
         let mut cached_hidden_changed = false;
         let quality_changed =
             !self.initialized || self.quality_dirty || quality != self.last_effective_quality;
         let zoom_changed = zoom_centers_vec != self.last_zoom_centers;
         let edited_dirty = self.edited_dirty;
+        let coarse_center_changed = (2..LOD_COUNT).any(|l| centers[l] != self.last_centers[l]);
         let centers_changed = quality_changed
             || min_lod_changed
             || underground_changed
@@ -868,13 +910,19 @@ impl InfiniteChunkStreamer {
                     for key in to_evict {
                         self.loaded.remove(&key);
                         self.true_covered_parents.remove(&key);
+                        let hidden_mut = Arc::make_mut(&mut self.cached_hidden);
+                        if hidden_mut.remove(&key) {
+                            cached_hidden_changed = true;
+                        }
                         let mut cur = key;
                         while let Some(p) = parent_key(cur) {
                             self.true_covered_parents.remove(&p);
+                            if hidden_mut.remove(&p) {
+                                cached_hidden_changed = true;
+                            }
                             cur = p;
                         }
                         self.hidden_dirty = true;
-                        force_hidden_recompute = true;
                         evicted.push(key);
                     }
 
@@ -901,9 +949,11 @@ impl InfiniteChunkStreamer {
                 let mut empty_restored = false;
                 let edited_col_bounds = &self.edited_col_bounds;
                 let last_centers_ro = self.last_centers;
-                let enq_budget_ms = if self.underground_map_mode {
-                    12.0f32
-                } else if self.initialized && !cfg!(test) {
+                let enq_budget_ms = if cfg!(test) {
+                    f32::MAX
+                } else if self.underground_map_mode || quality_changed || min_lod_changed {
+                    16.0f32
+                } else if self.initialized {
                     2.0f32
                 } else {
                     f32::MAX
@@ -1327,7 +1377,6 @@ impl InfiniteChunkStreamer {
 
                 if empty_restored {
                     self.hidden_dirty = true;
-                    force_hidden_recompute = true;
                 }
                 self.initialized = true;
                 if !enq_budget_hit {
@@ -1424,7 +1473,6 @@ impl InfiniteChunkStreamer {
                         self.pending.remove(&k);
                         self.loaded.insert(k);
                         self.hidden_dirty = true;
-                        force_hidden_recompute = true;
                         added.push(StreamedChunkResult {
                             key: k,
                             origin: *origin,
@@ -1457,10 +1505,17 @@ impl InfiniteChunkStreamer {
                 })
                 .collect();
 
-            // Dilimli enqueue devam ederken (`enq_budget_hit`) tüm kuyruğu boşaltıp yeniden sıralama:
-            // yalnızca yeni aday işleri kuyruğa ekle. Kamera dönüşünde (`!centers_changed`) ise
-            // bekleyen işleri yeni bakış yönüne (`fwd_xz`) göre yeniden önceliklendir.
-            if enq_budget_hit {
+            // Dilimli enqueue devam ederken (`enq_budget_hit`) veya yalnızca ince LOD merkezleri (0/1)
+            // küçük bir adım kaydığında tüm kuyruğu boşaltıp yeniden sıralama: sadece yeni aday işleri ekle.
+            let need_full_reprioritize = !enq_budget_hit
+                && (quality_changed
+                    || min_lod_changed
+                    || underground_changed
+                    || zoom_changed
+                    || turned
+                    || coarse_center_changed
+                    || (self.update_tick & 15) == 0);
+            if !need_full_reprioritize {
                 if !new_jobs.is_empty() {
                     let (lock, cvar) = &*self.job_queue;
                     let mut guard = lock.lock();
@@ -1561,32 +1616,10 @@ impl InfiniteChunkStreamer {
                                 )
                             {
                                 self.true_covered_parents.insert(k);
-                                if !self.cached_hidden.contains(&k) {
-                                    force_hidden_recompute = true;
+                                if Arc::make_mut(&mut self.cached_hidden).insert(k) {
                                     cached_hidden_changed = true;
                                 }
                             } else {
-                                // Parent daha erken gelip hali hazırda görünür çocukları/torunları varsa anında yeniden hesapla
-                                if k.0 >= 1 {
-                                    {
-                                        let child_lod = k.0 - 1;
-                                        'chk_child: for dz in 0..2 {
-                                            for dy in 0..2 {
-                                                for dx in 0..2 {
-                                                    if self.loaded.contains(&(
-                                                        child_lod,
-                                                        k.1 * 2 + dx,
-                                                        k.2 * 2 + dy,
-                                                        k.3 * 2 + dz,
-                                                    )) {
-                                                        force_hidden_recompute = true;
-                                                        break 'chk_child;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
                                 let max_anc = if player_underground && k.0 <= 3 {
                                     3
                                 } else {
@@ -1598,14 +1631,17 @@ impl InfiniteChunkStreamer {
                                     &self.empty_cache,
                                     max_anc,
                                     k,
-                                )
-                                    && !self.cached_hidden.contains(&k)
+                                ) && Arc::make_mut(&mut self.cached_hidden).insert(k)
                                 {
-                                    force_hidden_recompute = true;
                                     cached_hidden_changed = true;
                                 }
                             }
                             // Aşağıdan yukarıya O(1) (en fazla 8 çocuk/seviye) ata zinciri kontrolü:
+                            let max_anc = if player_underground && k.0 <= 3 {
+                                3
+                            } else {
+                                (LOD_COUNT - 1) as u8
+                            };
                             let mut anc_opt = parent_key(k);
                             while let Some(p) = anc_opt {
                                 if is_parent_covered_fast(
@@ -1617,8 +1653,27 @@ impl InfiniteChunkStreamer {
                                     p,
                                 ) {
                                     let inserted = self.true_covered_parents.insert(p);
-                                    if self.loaded.contains(&p) && inserted {
-                                        force_hidden_recompute = true;
+                                    if inserted {
+                                        if self.loaded.contains(&p) {
+                                            if Arc::make_mut(&mut self.cached_hidden).insert(p) {
+                                                cached_hidden_changed = true;
+                                            }
+                                        }
+                                        if !has_visible_ancestor(
+                                            &self.loaded,
+                                            &self.true_covered_parents,
+                                            &self.empty_cache,
+                                            max_anc,
+                                            p,
+                                        ) && unhide_uncovered_descendants(
+                                            p,
+                                            &self.loaded,
+                                            &self.true_covered_parents,
+                                            Arc::make_mut(&mut self.cached_hidden),
+                                        ) {
+                                            cached_hidden_changed = true;
+                                        }
+                                        self.hidden_dirty = true;
                                     }
                                     anc_opt = parent_key(p);
                                 } else {
@@ -1674,19 +1729,22 @@ impl InfiniteChunkStreamer {
 
         let t_hid = std::time::Instant::now();
         let need_full_recompute = self.hidden_dirty
-            && (force_hidden_recompute
-                || edited_dirty
+            && (edited_dirty
                 || self.pending.is_empty()
-                || (self.update_tick & 15) == 0);
+                || (self.update_tick & 63) == 0
+                || cfg!(test));
 
         let out_covered_parents = if need_full_recompute {
             // Aşağıdan yukarıya (LOD 1 -> LOD 7) tek geçişli O(N) kapsama hesabı (0 özyineleme!):
             // Ara LOD'lar yüklü olmasa bile (ör. sadece LOD 0 yüklüyse) aday ebeveynleri yukarı taşır.
             let mut covered_all: HashSet<ChunkKey> =
                 HashSet::with_capacity(self.true_covered_parents.len().max(64));
-            let mut candidates: [HashSet<ChunkKey>; LOD_COUNT] =
-                std::array::from_fn(|_| HashSet::with_capacity(self.loaded.len() / 8 + 16));
-            let mut scratch: Vec<ChunkKey> = Vec::with_capacity(256);
+            let candidates = &mut self.recompute_candidates;
+            for set in candidates.iter_mut() {
+                set.clear();
+            }
+            let scratch = &mut self.recompute_scratch;
+            scratch.clear();
             for &key in &self.loaded {
                 if let Some(p) = parent_key(key) {
                     candidates[p.0 as usize].insert(p);
@@ -1702,7 +1760,7 @@ impl InfiniteChunkStreamer {
                 scratch.clear();
                 scratch.extend(candidates[lod].iter().copied());
                 let child_lod = (lod - 1) as u8;
-                for &(_, cx, cy, cz) in &scratch {
+                for &(_, cx, cy, cz) in scratch.iter() {
                     for dz in 0..2 {
                         let chz = cz * 2 + dz;
                         for dx in 0..2 {
@@ -1736,7 +1794,7 @@ impl InfiniteChunkStreamer {
             for lod in 1..LOD_COUNT {
                 scratch.clear();
                 scratch.extend(candidates[lod].iter().copied());
-                for &p in &scratch {
+                for &p in scratch.iter() {
                     if is_parent_covered_fast(
                         &self.loaded,
                         &covered_all,
@@ -1763,6 +1821,9 @@ impl InfiniteChunkStreamer {
 
             // Eksik kalan yarım çocuk gruplarını herhangi bir atası (LOD+1..7) hâlâ görünürken gizle (0 Z-fighting!)
             for &k in &self.loaded {
+                if hidden_chunks.contains(&k) {
+                    continue;
+                }
                 let max_anc = if player_underground && k.0 <= 3 {
                     3
                 } else {

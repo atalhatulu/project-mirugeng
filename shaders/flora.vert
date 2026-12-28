@@ -158,9 +158,10 @@ void main() {
     if (is_placed_obj) {
         // Oyuncunun yerleştirdiği atomik nesneler asla seyreltilmez
     } else if (is_atomic_tree || is_billboard) {
-        // 3-kademeli GPU ağaç LOD seçimi + zoom-uyumlu 160 m billboard geçişi
+        // 3-kademeli GPU ağaç LOD seçimi + zoom-uyumlu 105 m billboard geçişi (harita modunda tüm ağaçlar BB)
         vec4 p_zc = scene.inv_view_proj * vec4(0.0, 0.0, 0.5, 1.0);
         vec3 z_cam_fwd = normalize(p_zc.xyz / p_zc.w);
+        bool map_bb_only = (scene.tree_zoom_flash.x < 0.0);
         float z_scale_l1 = max(scene.tree_zoom_flash.x, 1.0);
         float z_scale_l0 = max(scene.tree_zoom_flash.w, 1.0);
         float view_dot = (dist > 0.001) ? dot(base_rel / dist, z_cam_fwd) : 1.0;
@@ -168,9 +169,9 @@ void main() {
         float cone_t = smoothstep(0.76, 0.88, view_dot);
         float eff_zoom_l0 = mix(1.0, z_scale_l0, cone_t);
         float eff_zoom_l1 = mix(1.0, z_scale_l1, cone_t);
-        float l0_lim = min(16.0 * eff_zoom_l0, 112.0);
-        float l1_lim = min(64.0 * eff_zoom_l1, 224.0);
-        float bb_lim = min(160.0 * eff_zoom_l1, 350.0);
+        float l0_lim = min(16.0 * eff_zoom_l0, 96.0);
+        float l1_lim = min(48.0 * eff_zoom_l1, 180.0);
+        float bb_lim = map_bb_only ? 0.0 : min(105.0 * eff_zoom_l1, 280.0);
         if (is_atomic_tree) {
             uint t_lod = pc.cascade_pad.z;
             if (dist >= bb_lim) {
@@ -225,12 +226,32 @@ void main() {
     float glide_ang = time * (0.32 + 0.16 * inst_rnd) + inst_rnd * 6.28318;
     float swim_ang = time * (0.65 + 0.35 * inst_rnd) + inst_rnd * 6.28318;
     float bb_var = 0.0;
+    float bb_pitch_f = 0.0;
+    float bb_yaw_sec = 0.0;
+    float bb_tcy = 1.0;
+    float bb_tsy = 0.0;
     float raw_yaw = inst_rot_color.x;
     if (is_billboard) {
         bb_var = floor(raw_yaw / 100.0 + 0.001);
+        float tree_yaw = raw_yaw - bb_var * 100.0;
+        bb_tcy = cos(tree_yaw);
+        bb_tsy = sin(tree_yaw);
         vec2 to_cam = -base_rel.xz;
         float tc_len = length(to_cam);
+        float loc_cx = to_cam.x * bb_tcy + to_cam.y * bb_tsy;
+        float loc_cz = -to_cam.x * bb_tsy + to_cam.y * bb_tcy;
+        float cam_az = atan(loc_cx, loc_cz);
+        bb_yaw_sec = mod(floor(cam_az / 1.04719755 + 0.5), 6.0);
         raw_yaw = (tc_len > 0.001) ? atan(-to_cam.x, to_cam.y) : 0.0;
+        float bb_elev_ang = atan(-base_rel.y, max(tc_len, 1.0));
+        bb_pitch_f = clamp(bb_elev_ang / 0.6108652, 0.0, 2.0);
+        float tilt_a = clamp(bb_elev_ang * 0.55, 0.0, 0.62);
+        if (tilt_a > 0.005) {
+            float ct = cos(tilt_a);
+            float st = sin(tilt_a);
+            local.z = -local.y * st;
+            local.y = local.y * ct;
+        }
     }
     float yaw = is_bird ? glide_ang : (is_fish ? swim_ang : raw_yaw);
     float cy = cos(yaw);
@@ -587,8 +608,8 @@ void main() {
         : vec4(in_pos_wind.xyz / tree_vox_m, float(pc.cascade_pad.z));
     v_local_norm = in_norm_ao.xyz;
     float bb_frost = is_billboard ? clamp((inst_rot_color.w - 1.15) * 2.2, 0.0, 0.88) : 0.0;
-    v_local_axis_x = is_billboard ? vec3(bb_var, bb_frost, 0.0) : local_axis_x;
-    v_local_axis_z = local_axis_z;
+    v_local_axis_x = is_billboard ? vec3(bb_var, bb_frost, bb_pitch_f) : local_axis_x;
+    v_local_axis_z = is_billboard ? vec3(bb_tcy, bb_tsy, bb_yaw_sec) : local_axis_z;
     v_ao = is_billboard ? 0.88 : (is_firefly ? firefly_pulse : ((is_creature || is_item_drop) ? 0.96 : in_norm_ao.w));
     v_translucency = (is_placed_obj || is_solid_prop || is_item_drop) ? 0.0 : (is_billboard ? 0.25 : min(in_color_tint.a, 1.0));
     if (is_placed_obj) {

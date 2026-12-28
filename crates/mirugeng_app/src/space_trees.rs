@@ -33,7 +33,7 @@ pub(crate) fn tree_crown_start_y(variant_idx: usize, scale: f32) -> f32 {
         8 => 4.2,
         9 => 3.6,
         10 => 9.5,  // Çöl Vahası Palmiyesi
-        11 => 6.5,  // Bambu Korusu
+        11 => 2.2,  // Tekil Bambu
         12 => 1.8,  // Akdeniz Selvisi
         13 => 13.5, // Dev Yağmur Ormanı Ağacı (sarmaşıklı)
         _ => 3.2,   // Japon Kızıl Akçaağacı
@@ -56,7 +56,7 @@ pub(crate) fn tree_collider_dims(variant_idx: usize, scale: f32) -> (f32, f32) {
         8 => (20.4, 0.46),
         9 => (12.8, 0.52),
         10 => (11.5, 0.26), // Palmiye
-        11 => (14.0, 0.28), // Bambu
+        11 => (11.8, 0.16), // Tekil Bambu
         12 => (15.2, 0.28), // Selvi
         13 => (18.5, 0.52), // Dev Yağmur Ormanı
         _ => (9.5, 0.34),   // Kızıl Akçaağaç
@@ -254,48 +254,62 @@ fn grow_bespoke_biome_tree(variant_idx: usize) -> SpaceTreeSkeleton {
                 }
             }
         }
-        // 11: Bambu Korusu (tek kök taban -> 5 uzun ince yeşil bambu sapı + üstte hafif yapraklar)
+        // 11: Tekil Bambu (boğumlu tek uzun yeşil gövde + ince yan sürgünler ve tüy gibi yaprak yelpazeleri)
         11 => {
-            nodes.push(BranchNode { pos: Vec3::ZERO, parent: None, radius: 0.28, depth: 0 });
-            let offsets = [
-                (0.0f32, 0.0f32, 14.5f32),
-                (1.05, 0.38, 12.6),
-                (-0.92, 0.66, 13.4),
-                (0.56, -0.98, 11.4),
-                (-0.84, -0.74, 12.0),
-            ];
-            for (si, &(ox, oz, sh)) in offsets.iter().enumerate() {
-                let base_idx = nodes.len();
-                let bpos = Vec3::new(ox * 0.95, 0.25, oz * 0.95);
-                nodes.push(BranchNode { pos: bpos, parent: Some(0), radius: 0.08, depth: 1 });
-                let segs = (sh / 0.85).ceil() as usize;
-                let mut cur = bpos;
-                let mut prev = base_idx;
-                for s in 1..=segs {
-                    let t = s as f32 / segs as f32;
-                    let sway_x = ox * 0.02 + ((t * 2.2 + si as f32).sin() * 0.025);
-                    let sway_z = oz * 0.02 + ((t * 1.9 + si as f32).cos() * 0.025);
-                    cur += Vec3::new(sway_x, 0.85, sway_z);
-                    let idx = nodes.len();
-                    nodes.push(BranchNode {
-                        pos: cur,
-                        parent: Some(prev),
-                        radius: (0.08 * (1.0 - t * 0.20)).max(0.065),
-                        depth: (s + 1) as u16,
-                    });
-                    prev = idx;
-                    if cur.y >= 7.0 && s % 2 == 0 {
-                        let a = (si as f32 * 1.7 + s as f32 * 2.1).rem_euclid(std::f32::consts::TAU);
-                        let off = Vec3::new(a.cos() * 0.38, 0.12, a.sin() * 0.38);
+            nodes.push(BranchNode {
+                pos: Vec3::ZERO,
+                parent: None,
+                radius: 0.15,
+                depth: 0,
+            });
+            let segs = 18usize;
+            let step_y = 0.65f32;
+            let mut cur = Vec3::ZERO;
+            let mut prev = 0usize;
+            for s in 1..=segs {
+                let t = s as f32 / segs as f32;
+                let sway_x = (t * 2.1).sin() * 0.028;
+                let sway_z = (t * 1.7).cos() * 0.022;
+                cur += Vec3::new(sway_x, step_y, sway_z);
+                let base_r = (0.13 * (1.0 - t * 0.35)).max(0.08);
+                let is_node = s % 2 == 0;
+                let r = if is_node { base_r * 1.32 } else { base_r };
+                let idx = nodes.len();
+                nodes.push(BranchNode {
+                    pos: cur,
+                    parent: Some(prev),
+                    radius: r,
+                    depth: s as u16,
+                });
+                prev = idx;
+                if cur.y >= 3.8 && is_node {
+                    let shoot_count = if cur.y >= 7.5 { 2 } else { 1 };
+                    for k in 0..shoot_count {
+                        let a = (s as f32 * 2.3 + k as f32 * 2.9).rem_euclid(std::f32::consts::TAU);
+                        let out_len = 0.55 + (t * 0.60);
+                        let tip = cur + Vec3::new(a.cos() * out_len, 0.28 + t * 0.15, a.sin() * out_len);
+                        nodes.push(BranchNode {
+                            pos: tip,
+                            parent: Some(idx),
+                            radius: 0.06,
+                            depth: (s + 1) as u16,
+                        });
                         clusters.push(LeafCluster {
-                            center: cur + off,
-                            rad: Vec3::new(0.42, 0.24, 0.42),
-                            alt_tone: s % 4 == 0,
+                            center: tip,
+                            rad: Vec3::new(0.75, 0.22, 0.55),
+                            alt_tone: (s + k) % 2 == 0,
                             hang_len: 0.0,
                         });
                     }
                 }
             }
+            // Tepe tüy taç demeti
+            clusters.push(LeafCluster {
+                center: cur + Vec3::new(0.0, 0.35, 0.0),
+                rad: Vec3::new(0.95, 0.42, 0.95),
+                alt_tone: true,
+                hang_len: 0.0,
+            });
         }
         // 12: Akdeniz Selvisi (ince uzun alev/sütun formlu koyu yeşil ağaç)
         12 => {

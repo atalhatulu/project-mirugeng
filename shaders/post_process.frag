@@ -215,9 +215,10 @@ vec3 sample_ldr(vec2 uv, vec3 bloom_and_rays, float exposure) {
         if (sky_ground_blur) {
             float sky_lin = (1.5 * 18000.0) / max(18000.0 - raw_z * (18000.0 - 1.5), 1e-4);
             float ndc_y = 1.0 - 2.0 * uv.y;
-            float ray_y = -0.717356 + ndc_y * 0.362683;
+            float pitch = pc.dof.z;
+            float ray_y = sin(pitch) + ndc_y * cos(pitch) * 0.520567;
             float world_y = pc.dof.y + sky_lin * ray_y;
-            sky_ground_t = (raw_z < 0.999995) ? (1.0 - smoothstep(185.0, 225.0, world_y)) : 1.0;
+            sky_ground_t = (raw_z < 0.999995) ? (1.0 - smoothstep(236.0, 252.0, world_y)) : 1.0;
             blend_w = clamp(max(sky_ground_t * 0.80, ts_blur * 0.58), 0.0, 0.88);
         } else if (map_tilt_shift) {
             blend_w = clamp(ts_blur * 0.76, 0.0, 0.76);

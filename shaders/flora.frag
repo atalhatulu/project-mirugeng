@@ -63,6 +63,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
 layout(set = 0, binding = 2) uniform sampler2DArrayShadow shadow_map;
 layout(set = 0, binding = 12) uniform samplerCube env_cube_tex;
 layout(set = 0, binding = 17) uniform sampler2DArray tree_sprites_tex;
+layout(set = 0, binding = 18) uniform sampler2DArray tree_normals_tex;
 
 layout(location = 0) out vec4 out_color;
 
@@ -211,24 +212,57 @@ void main() {
     bool is_solid_prop_f = (v_uv_kind.z > 6.5 && v_uv_kind.z < 7.5);
     bool is_item_drop_f = (v_uv_kind.z > 7.5 && v_uv_kind.z < 8.5);
     float trunk_bevel = 0.0;
-    if (v_uv_kind.z >= 9.5) {
+    bool is_billboard_f = (v_uv_kind.z >= 9.5);
+    bool bb_is_bark = false;
+    vec3 bb_world_n = vec3(0.0, 1.0, 0.0);
+    float bb_ao = 0.88;
+    if (is_billboard_f) {
         vec2 uv = v_uv_kind.xy;
-        float bb_layer = clamp(v_local_axis_x.x, 0.0, 14.0);
+        float bb_var = clamp(v_local_axis_x.x, 0.0, 14.0);
         float bb_frost = clamp(v_local_axis_x.y, 0.0, 0.88);
-        vec4 sp = texture(tree_sprites_tex, vec3(uv.x, 1.0 - uv.y, bb_layer));
+        float bb_pitch_f = clamp(v_local_axis_x.z, 0.0, 2.0);
+        float bb_yaw_sec = clamp(floor(v_local_axis_z.z + 0.5), 0.0, 5.0);
+        int p0 = int(floor(bb_pitch_f));
+        int p1 = min(p0 + 1, 2);
+        float pt = fract(bb_pitch_f);
+        float l0 = (bb_var * 3.0 + float(p0)) * 6.0 + bb_yaw_sec;
+        float l1 = (bb_var * 3.0 + float(p1)) * 6.0 + bb_yaw_sec;
+        vec4 sp = texture(tree_sprites_tex, vec3(uv.x, 1.0 - uv.y, l0));
+        vec4 nrm_ao = texture(tree_normals_tex, vec3(uv.x, 1.0 - uv.y, l0));
+        if (pt > 0.02 && p0 != p1) {
+            vec4 sp1 = texture(tree_sprites_tex, vec3(uv.x, 1.0 - uv.y, l1));
+            vec4 nrm1 = texture(tree_normals_tex, vec3(uv.x, 1.0 - uv.y, l1));
+            float w0 = sp.a * (1.0 - pt);
+            float w1 = sp1.a * pt;
+            float wsum = max(w0 + w1, 1e-4);
+            sp = vec4((sp.rgb * w0 + sp1.rgb * w1) / wsum, mix(sp.a, sp1.a, pt));
+            nrm_ao = vec4((nrm_ao.rgb * w0 + nrm1.rgb * w1) / wsum, (nrm_ao.a * w0 + nrm1.a * w1) / wsum);
+        }
         if (sp.a < 0.25) {
             discard;
         }
-        // Preserve dark brown bark; use luminance base for colorful trees so red/orange/gold tints don't turn muddy brown
-        float is_bark = smoothstep(0.06, 0.0, sp.g - sp.r);
+        vec3 loc_n = normalize(nrm_ao.rgb * 2.0 - 1.0);
+        float tcy = v_local_axis_z.x;
+        float tsy = v_local_axis_z.y;
+        bb_world_n = normalize(vec3(
+            loc_n.x * tcy - loc_n.z * tsy,
+            loc_n.y,
+            loc_n.x * tsy + loc_n.z * tcy
+        ));
+        bb_is_bark = (nrm_ao.a < 0.50);
+        bb_ao = bb_is_bark
+            ? clamp(nrm_ao.a / 0.44, 0.45, 1.0)
+            : clamp((nrm_ao.a - 0.56) / 0.44, 0.45, 1.0);
+        float bark_m = bb_is_bark ? 1.0 : 0.0;
+        // Preserve bark pixels; use luminance base for colorful trees (red/orange/gold)
+        float sp_lum = dot(sp.rgb, vec3(0.299, 0.587, 0.114));
         float c_max = max(base_col.r, max(base_col.g, base_col.b));
         float c_min = min(base_col.r, min(base_col.g, base_col.b));
-        float is_colorful = smoothstep(0.14, 0.34, c_max - c_min)
-            * smoothstep(0.95, 1.15, base_col.r / max(base_col.g, 0.05));
-        float sp_lum = dot(sp.rgb, vec3(0.299, 0.587, 0.114));
-        vec3 leaf_base = mix(sp.rgb, vec3(sp_lum * 1.48), is_colorful);
-        vec3 tinted = mix(leaf_base * base_col, sp.rgb, is_bark);
-        tinted = mix(tinted, vec3(0.84, 0.90, 0.96), bb_frost * (1.0 - is_bark));
+        float is_colorful = smoothstep(0.16, 0.34, c_max - c_min)
+            * smoothstep(0.82, 1.02, base_col.r / max(base_col.g, 0.05));
+        vec3 leaf_base = mix(sp.rgb, vec3(sp_lum * 1.65), is_colorful);
+        vec3 tinted = mix(leaf_base * base_col, sp.rgb, bark_m);
+        tinted = mix(tinted, vec3(0.84, 0.90, 0.96), bb_frost * (1.0 - bark_m));
         base_col = clamp(tinted, 0.01, 1.0);
     }
     if (is_item_drop_f) {
@@ -334,7 +368,7 @@ void main() {
     }
     bool is_ground_foliage = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 0.5 && v_uv_kind.z < 1.5);
     bool is_ground_stem = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= -0.05 && v_uv_kind.z < 0.5);
-    bool is_atomic_tree_leaf = is_atomic_tree_f && v_translucency > 0.20;
+    bool is_atomic_tree_leaf = (is_atomic_tree_f && v_translucency > 0.20) || (is_billboard_f && !bb_is_bark);
     bool is_petal_surface = (!is_atomic_tree_f && !is_solid_prop_f && v_uv_kind.z >= 1.5 && v_uv_kind.z < 2.5);
     bool is_foliage_surface = is_ground_foliage || is_atomic_tree_leaf || (!is_petal_surface && v_uv_kind.z >= -0.05 && v_uv_kind.z < 1.5);
     float fol_soft_mask = fol_soft * (is_foliage_surface ? 1.0 : 0.0);
@@ -353,9 +387,7 @@ void main() {
     // Çimen ve eğrelti aydınlatma normalini zemin normaline (0,1,0) doğru yumuşat:
     // böylece yer örtüsü zeminin ışığı ve gölgesiyle tek parça gibi kaynaşır (yapıştırılmış kutu gibi durmaz!).
     vec3 n_lit = (v_uv_kind.z >= 9.5)
-        ? normalize(vec3(0.0, 0.55 + clamp(v_uv_kind.y, 0.0, 1.0) * 0.45, 0.0)
-            + normalize(vec3(n.z, 0.0, -n.x)) * ((v_uv_kind.x - 0.5) * 1.25)
-            + n * 0.25)
+        ? bb_world_n
         : ((is_ground_foliage || is_ground_stem)
             ? normalize(mix(n, vec3(0.0, 1.0, 0.0), mix(0.58, 0.86, fol_soft)))
             : (is_petal_surface ? normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.38)) : n));
@@ -388,7 +420,10 @@ void main() {
     float back_lit = pow(clamp(dot(rd, light_dir), 0.0, 1.0), mix(2.4, 1.75, fol_soft_mask))
         * v_translucency * mix(0.88, 0.55, fol_soft_mask) * fol_tip_mask;
 
-    float csm = sample_csm_flora(v_rel_pos, n, light_dir, dist);
+    float csm = sample_csm_flora(v_rel_pos, is_billboard_f ? bb_world_n : n, light_dir, dist);
+    if (is_billboard_f) {
+        csm = mix(0.42, 1.0, csm);
+    }
     float cld = (scene.shadow_params.z > 0.5 && dist < 300.0)
         ? compute_cloud_shadow(v_world_pos, light_dir, scene.cam_pos_time.w)
         : 1.0;

@@ -242,7 +242,7 @@ pub fn write_world_metadata_json(
         json_escape(name),
         seed,
         mode_str,
-        day_count.max(1),
+        day_count,
         updated_unix_s
     );
     let meta_path = parent.join("level.json");
@@ -703,7 +703,7 @@ pub fn load_save_file_from(path: &std::path::Path) -> Result<Option<SaveData>, S
         {
             return Err("kayit dosyasi gecersiz hayatta kalma degeri (NaN/Inf)".into());
         }
-        let day_count = read_u32(&mut r)?.max(1);
+        let day_count = read_u32(&mut r)?;
         let weather_mode = read_u8(&mut r)?;
         (
             health.clamp(0.0, 100.0),
@@ -1220,7 +1220,7 @@ pub fn write_save_file_to(path: &std::path::Path, data: &SaveData) -> Result<(),
     write_f32(&mut out, data.energy);
     write_f32(&mut out, data.hunger);
     write_f32(&mut out, data.thirst);
-    write_u32(&mut out, data.day_count.max(1));
+    write_u32(&mut out, data.day_count);
     out.push(data.weather_mode);
     write_u32(&mut out, data.deltas.len() as u32);
     for ((cx, cy, cz), entries) in &data.deltas {
@@ -1476,7 +1476,7 @@ impl MirugengApp {
             energy: self.vitals.energy,
             hunger: self.vitals.hunger,
             thirst: self.vitals.thirst,
-            day_count: self.vitals.day_count.max(1),
+            day_count: self.vitals.day_count,
             weather_mode: weather_mode_to_u8(self.weather.mode),
             deltas: self.world.export_deltas(),
             respawn_pos: self.respawn_pos,
@@ -1632,14 +1632,14 @@ impl MirugengApp {
         self.game_mode = save.game_mode;
         self.sun_angle = save.sun_angle;
         self.auto_sun = save.auto_sun;
-        self.time_scale = save.time_scale.clamp(0.0, 200.0);
+        self.time_scale = save.time_scale.clamp(0.0, 5000.0);
         self.world_time = save.world_time;
         self.vitals.reset(save.sun_angle);
         self.vitals.health = save.health;
         self.vitals.energy = save.energy;
         self.vitals.hunger = save.hunger;
         self.vitals.thirst = save.thirst;
-        self.vitals.day_count = save.day_count.max(1);
+        self.vitals.day_count = save.day_count;
         self.weather.mode = weather_mode_from_u8(save.weather_mode);
         self.respawn_pos = save.respawn_pos;
         self.placed_torches = save.placed_torches;

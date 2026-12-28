@@ -393,6 +393,11 @@ impl VoxelMeshPipeline {
                 .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                 .descriptor_count(1)
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(18)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
         let descriptor_set_layout = unsafe {
@@ -503,6 +508,10 @@ impl VoxelMeshPipeline {
         let tree_sprite_img_info = vk::DescriptorImageInfo::default()
             .sampler(tree_sprites.sampler)
             .image_view(tree_sprites.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+        let tree_normal_img_info = vk::DescriptorImageInfo::default()
+            .sampler(tree_sprites.sampler)
+            .image_view(tree_sprites.norm_view)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
         let cloud_shape_img_info = vk::DescriptorImageInfo::default()
             .sampler(cloud_noise.sampler)
@@ -655,6 +664,11 @@ impl VoxelMeshPipeline {
                     .dst_binding(17)
                     .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                     .image_info(std::slice::from_ref(&tree_sprite_img_info)),
+                vk::WriteDescriptorSet::default()
+                    .dst_set(dst_set)
+                    .dst_binding(18)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .image_info(std::slice::from_ref(&tree_normal_img_info)),
             ];
             unsafe {
                 ctx.device.update_descriptor_sets(&writes, &[]);

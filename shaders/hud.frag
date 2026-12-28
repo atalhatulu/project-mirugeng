@@ -1100,7 +1100,7 @@ vec4 sample_world_map_crisp(vec2 uv) {
     return unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p.y * MW + p.x)]);
 }
 
-float sample_fow_bilinear(vec2 uv) {
+vec2 sample_fow_bilinear(vec2 uv) {
     const uint MAP_BASE_U32 = 121856u;
     const int MW = 960;
     const int MH = 540;
@@ -1108,10 +1108,10 @@ float sample_fow_bilinear(vec2 uv) {
     ivec2 p0 = ivec2(floor(fc));
     ivec2 p1 = min(p0 + ivec2(1), ivec2(MW - 1, MH - 1));
     vec2 f = fract(fc);
-    float c00 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p0.y * MW + p0.x)]).r;
-    float c10 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p0.y * MW + p1.x)]).r;
-    float c01 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p1.y * MW + p0.x)]).r;
-    float c11 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p1.y * MW + p1.x)]).r;
+    vec2 c00 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p0.y * MW + p0.x)]).rg;
+    vec2 c10 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p0.y * MW + p1.x)]).rg;
+    vec2 c01 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p1.y * MW + p0.x)]).rg;
+    vec2 c11 = unpackUnorm4x8(hud_data[MAP_BASE_U32 + uint(p1.y * MW + p1.x)]).rg;
     return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
@@ -1380,22 +1380,9 @@ void main() {
                         }
                     }
                 }
-
-                // 3D-projected vector pins (row 950)
-                uint pin_count = min(read_hud_byte(96, 950), 16u);
-                for (uint i = 0u; i < pin_count; i++) {
-                    int bx = int(i * 6u);
-                    float px = float(read_hud_byte(bx, 950) | (read_hud_byte(bx + 1, 950) << 8u));
-                    float py = float(read_hud_byte(bx + 2, 950) | (read_hud_byte(bx + 3, 950) << 8u));
-                    uint kind = read_hud_byte(bx + 4, 950);
-                    vec4 pc_col = draw_map_pin_sdf(p, vec2(px, py), kind);
-                    if (pc_col.a > 0.001) {
-                        out_c = blend_over(out_c, pc_col);
-                    }
-                }
             }
 
-            // 3D Stylized White Cloud Fog of War (row 949: x=160 enable, 164..176 fow_origin.xz + fow_span)
+            // 3-State Stylized Fog of War: visited (clear) -> camera-seen (white clouds) -> unseen (pitch-black)
             uint fow_on = read_hud_byte(160, 949);
             if (map_mode == 1u && fow_on == 1u) {
                 float raw_d = texture(depth_tex, uv).r;
@@ -1417,43 +1404,75 @@ void main() {
                         has_pos = true;
                     }
                 }
-                if (has_pos) {
+                if (!has_pos) {
+                    out_c = vec4(0.014, 0.017, 0.024, 1.0);
+                } else {
                     vec2 fow_orig = vec2(read_hud_f32(164, 949), read_hud_f32(168, 949));
                     float fow_span = max(read_hud_f32(172, 949), 1.0);
                     vec2 fuv = (w_pos.xz - fow_orig) / fow_span;
-                    float vis = 0.0;
+                    vec2 fow_rg = vec2(0.0);
                     if (all(greaterThanEqual(fuv, vec2(0.0))) && all(lessThanEqual(fuv, vec2(1.0)))) {
-                        vis = sample_fow_bilinear(fuv);
+                        fow_rg = sample_fow_bilinear(fuv);
                     }
+                    float vis = fow_rg.r;
+                    float seen = max(fow_rg.g, vis);
 
-                    // World-anchored 2-layer billowy cloud FBM with slow drift
-                    float t_drift = scene.cam_pos_time.w * 0.015;
-                    vec2 c_uv1 = w_pos.xz * 0.0042 + vec2(t_drift, t_drift * 0.45);
-                    vec2 c_uv2 = w_pos.xz * 0.0095 - vec2(t_drift * 0.7, -t_drift * 0.35);
-                    float n_base = map_cloud_fbm(c_uv1);
-                    float n_puff = map_cloud_fbm(c_uv2 + vec2(n_base * 0.85, -n_base * 0.65));
-                    float cloud_h = clamp(n_base * 0.62 + n_puff * 0.48, 0.0, 1.0);
+                    if (seen < 0.002) {
+                        out_c = vec4(0.014, 0.017, 0.024, 1.0);
+                    } else {
+                        // World-anchored 2-layer billowy cloud FBM with slow drift
+                        float t_drift = scene.cam_pos_time.w * 0.015;
+                        vec2 c_uv1 = w_pos.xz * 0.0042 + vec2(t_drift, t_drift * 0.45);
+                        vec2 c_uv2 = w_pos.xz * 0.0095 - vec2(t_drift * 0.7, -t_drift * 0.35);
+                        float n_base = map_cloud_fbm(c_uv1);
+                        float n_puff = map_cloud_fbm(c_uv2 + vec2(n_base * 0.85, -n_base * 0.65));
+                        float cloud_h = clamp(n_base * 0.62 + n_puff * 0.48, 0.0, 1.0);
 
-                    // Organic cloud-shaped boundary around explored terrain
-                    float edge_warp = (cloud_h - 0.46) * 0.42;
-                    float fog_mask = 1.0 - smoothstep(0.12, 0.72, vis + edge_warp);
+                        // Visited -> white cloud frontier
+                        float vis_edge = vis + (cloud_h - 0.48) * 0.20 * smoothstep(0.002, 0.14, vis);
+                        float cloud_front = 1.0 - smoothstep(0.16, 0.64, vis_edge);
+                        // Seen white clouds -> unseen pitch-black void
+                        float seen_edge = seen + (cloud_h - 0.48) * 0.20 * smoothstep(0.002, 0.14, seen);
+                        float void_black = 1.0 - smoothstep(0.02, 0.24, seen_edge);
 
-                    // Soft dark ambient shadow rim cast by the cloud bank onto the edge of explored terrain
-                    float shadow_rim = smoothstep(0.01, 0.32, fog_mask)
-                        * (1.0 - smoothstep(0.32, 0.72, fog_mask)) * 0.46 * hor_fade;
-                    if (shadow_rim > 0.005) {
-                        out_c = blend_over(out_c, vec4(0.04, 0.06, 0.10, shadow_rim));
+                        // Soft dark ambient shadow rim cast by the cloud bank onto visited terrain
+                        float shadow_rim = smoothstep(0.02, 0.28, cloud_front)
+                            * (1.0 - smoothstep(0.28, 0.68, cloud_front)) * 0.46 * hor_fade;
+                        if (shadow_rim > 0.005) {
+                            out_c = blend_over(out_c, vec4(0.03, 0.04, 0.07, shadow_rim));
+                        }
+
+                        // Directional pseudo-3D puff shading over seen-but-unvisited area
+                        float n_lit = map_cloud_fbm(c_uv1 + vec2(0.18, 0.12));
+                        float lit = clamp(0.52 + (cloud_h - n_lit) * 1.55 + cloud_h * 0.32, 0.0, 1.0);
+                        vec3 cloud_col = mix(vec3(0.56, 0.63, 0.74), vec3(0.95, 0.96, 0.99), smoothstep(0.16, 0.88, lit));
+                        cloud_col += vec3(0.04, 0.03, 0.02) * smoothstep(0.70, 0.98, cloud_h);
+                        float cloud_a = smoothstep(0.06, 0.56, cloud_front)
+                            * mix(0.78, 0.96, smoothstep(0.22, 0.78, cloud_h))
+                            * hor_fade * (1.0 - void_black);
+                        if (cloud_a > 0.01) {
+                            out_c = blend_over(out_c, vec4(cloud_col, cloud_a));
+                        }
+                        // Opaque pitch-black unseen void outside the camera-seen cone
+                        float void_a = max(void_black, 1.0 - hor_fade);
+                        if (void_a > 0.01) {
+                            out_c = blend_over(out_c, vec4(0.014, 0.017, 0.024, void_a));
+                        }
                     }
+                }
+            }
 
-                    // Directional pseudo-3D puff shading (sunlit warm-white tops, cool blue-slate undersides)
-                    float n_lit = map_cloud_fbm(c_uv1 + vec2(0.18, 0.12));
-                    float lit = clamp(0.52 + (cloud_h - n_lit) * 1.55 + cloud_h * 0.32, 0.0, 1.0);
-                    vec3 cloud_col = mix(vec3(0.56, 0.63, 0.74), vec3(0.95, 0.96, 0.99), smoothstep(0.16, 0.88, lit));
-                    cloud_col += vec3(0.05, 0.04, 0.02) * smoothstep(0.70, 0.98, cloud_h);
-                    float cloud_a = smoothstep(0.08, 0.64, fog_mask)
-                        * mix(0.76, 0.95, smoothstep(0.22, 0.78, cloud_h)) * hor_fade;
-                    if (cloud_a > 0.01) {
-                        out_c = blend_over(out_c, vec4(cloud_col, cloud_a));
+            // 3D-projected vector pins (row 950) — ALWAYS drawn ABOVE Fog of War
+            if (map_mode == 1u) {
+                uint pin_count = min(read_hud_byte(96, 950), 16u);
+                for (uint i = 0u; i < pin_count; i++) {
+                    int bx = int(i * 6u);
+                    float px = float(read_hud_byte(bx, 950) | (read_hud_byte(bx + 1, 950) << 8u));
+                    float py = float(read_hud_byte(bx + 2, 950) | (read_hud_byte(bx + 3, 950) << 8u));
+                    uint kind = read_hud_byte(bx + 4, 950);
+                    vec4 pc_col = draw_map_pin_sdf(p, vec2(px, py), kind);
+                    if (pc_col.a > 0.001) {
+                        out_c = blend_over(out_c, pc_col);
                     }
                 }
             }
@@ -1507,31 +1526,7 @@ void main() {
             vec3 glass_rgb = vec3(0.07, 0.09, 0.12);
             vec3 glass_bd = vec3(0.55, 0.64, 0.76);
 
-            // 1. Top-left 3-layer tab pill (x=20..332, y=18..52)
-            float d_tl = sd_round_box(p - vec2(176.0, 35.0), vec2(156.0, 17.0), 10.0);
-            if (d_tl < 1.5) {
-                float a = 1.0 - smoothstep(0.0, 1.5, d_tl);
-                vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.0, 0.2, d_tl) * 0.38);
-                out_c = blend_over(out_c, vec4(col, a * 0.86));
-                // Active tab soft warm gold highlight
-                float tab_cx = 20.0 + float(active_layer) * 104.0 + 52.0;
-                float d_act = sd_round_box(p - vec2(tab_cx, 35.0), vec2(49.0, 14.0), 8.0);
-                if (d_act < 1.0) {
-                    out_c = blend_over(out_c, vec4(0.94, 0.85, 0.52, 1.0 - smoothstep(-0.2, 1.0, d_act)));
-                }
-                // Slot 1 crisp 1:1 text (rows 0..28)
-                int lx = int(p.x) - 20;
-                int ly = int(p.y) - 21;
-                if (lx >= 0 && lx < 312 && ly >= 0 && ly < 28) {
-                    uint code = read_hud_byte(lx, ly);
-                    if (code > 0u) {
-                        vec4 tc = decode_gameplay_hud(code);
-                        out_c = blend_over(out_c, tc);
-                    }
-                }
-            }
-
-            // 2. Top-center title pill (center_x, y=35)
+            // 2. Top-center mode title pill (center_x, y=35)
             float cx_mid = sz.x * 0.5;
             float d_tc = sd_round_box(p - vec2(cx_mid, 35.0), vec2(52.0, 15.0), 10.0);
             if (d_tc < 1.5) {
@@ -1581,36 +1576,157 @@ void main() {
                 }
             }
 
-            // 5. Left Biome Finder panel (hud_canvas y=140..600, x=0..320)
+            // 5. Left BOLGELER panel (ONLY in Surface mode — hud_canvas y=140..600, x=0..320)
             uint biome_panel_open = read_hud_byte(98, 950);
-            if (biome_panel_open == 1u) {
-                float d_bp = sd_round_box(p - vec2(180.0, 296.0), vec2(160.0, 230.0), 12.0);
-                if (d_bp < 1.5) {
-                    float a = 1.0 - smoothstep(0.0, 1.5, d_bp);
-                    vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bp) * 0.42);
-                    out_c = blend_over(out_c, vec4(col, a * 0.80));
-                    int lx = int(p.x) - 20;
-                    int ly = 140 + (int(p.y) - 66);
-                    if (lx >= 0 && lx < 320 && ly >= 140 && ly < 600) {
-                        uint code = read_hud_byte(lx, ly);
+            uint is_surface_layer = read_hud_byte(99, 950);
+            uint search_focused = read_hud_byte(192, 949);
+            if (is_surface_layer == 1u) {
+                if (biome_panel_open == 1u) {
+                    float d_bp = sd_round_box(p - vec2(180.0, 270.0), vec2(160.0, 250.0), 12.0);
+                    if (d_bp < 1.5) {
+                        float a = 1.0 - smoothstep(0.0, 1.5, d_bp);
+                        vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bp) * 0.42);
+                        out_c = blend_over(out_c, vec4(col, a * 0.84));
+                        // Search input inset box (x=30..330, y=56..84)
+                        float d_sb = sd_round_box(p - vec2(180.0, 70.0), vec2(150.0, 14.0), 7.0);
+                        if (d_sb < 1.2) {
+                            vec3 sb_bd = (search_focused == 1u) ? vec3(0.32, 0.82, 0.98) : vec3(0.36, 0.44, 0.56);
+                            vec3 sb_col = mix(vec3(0.04, 0.055, 0.08), sb_bd, smoothstep(-1.0, 0.2, d_sb) * 0.72);
+                            out_c = blend_over(out_c, vec4(sb_col, (1.0 - smoothstep(0.0, 1.2, d_sb)) * 0.88));
+                        }
+                        int lx = int(p.x) - 20;
+                        int ly = 140 + (int(p.y) - 20);
+                        if (lx >= 0 && lx < 320 && ly >= 140 && ly < 600) {
+                            uint code = read_hud_byte(lx, ly);
+                            if (code > 0u) {
+                                out_c = blend_over(out_c, decode_gameplay_hud(code));
+                            }
+                        }
+                    }
+                } else {
+                    float d_bt = sd_round_box(p - vec2(88.0, 34.0), vec2(68.0, 14.0), 9.0);
+                    if (d_bt < 1.5) {
+                        float a = 1.0 - smoothstep(0.0, 1.5, d_bt);
+                        vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bt) * 0.45);
+                        out_c = blend_over(out_c, vec4(col, a * 0.80));
+                        int lx = int(p.x) - 20;
+                        int ly = 140 + (int(p.y) - 20);
+                        if (lx >= 0 && lx < 136 && ly >= 140 && ly < 168) {
+                            uint code = read_hud_byte(lx, ly);
+                            if (code > 0u) {
+                                out_c = blend_over(out_c, decode_gameplay_hud(code));
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Right-center KATMANLAR panel (active in all 3 layers — hud_canvas y=610..910, x=0..248)
+            uint layers_open = read_hud_byte(190, 949);
+            uint active_row = read_hud_byte(191, 949);
+            if (layers_open == 1u) {
+                vec2 lp_orig = vec2(sz.x - 268.0, sz.y * 0.5 - 150.0);
+                vec2 lp_c = lp_orig + vec2(124.0, 150.0);
+                float d_lp = sd_round_box(p - lp_c, vec2(124.0, 150.0), 12.0);
+                if (d_lp < 1.5) {
+                    float a = 1.0 - smoothstep(0.0, 1.5, d_lp);
+                    vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_lp) * 0.42);
+                    out_c = blend_over(out_c, vec4(col, a * 0.86));
+                    float llx = p.x - lp_orig.x;
+                    float lly = p.y - lp_orig.y;
+                    for (uint i = 0u; i < 6u; i++) {
+                        float ry = 36.0 + float(i) * 36.0;
+                        float d_row = sd_round_box(vec2(llx - 124.0, lly - (ry + 16.0)), vec2(114.0, 15.0), 7.0);
+                        if (d_row < 1.2) {
+                            bool is_act = (i == active_row);
+                            vec3 r_bg = is_act ? vec3(0.22, 0.17, 0.08) : vec3(0.10, 0.125, 0.165);
+                            vec3 r_bd = is_act ? vec3(0.95, 0.76, 0.30) : vec3(0.32, 0.38, 0.48);
+                            float bd_t = smoothstep(-1.0, 0.2, d_row);
+                            vec3 rc = mix(r_bg, r_bd, bd_t * (is_act ? 0.90 : 0.48));
+                            out_c = blend_over(out_c, vec4(rc, (1.0 - smoothstep(0.0, 1.2, d_row)) * 0.92));
+                            // Status dot on left of card
+                            float dot_d = length(vec2(llx - 21.0, lly - (ry + 16.0)));
+                            if (dot_d < 4.0) {
+                                vec3 dcol = is_act ? vec3(0.98, 0.80, 0.28) : vec3(0.62, 0.70, 0.80);
+                                out_c = blend_over(out_c, vec4(dcol, 1.0 - smoothstep(2.5, 4.0, dot_d)));
+                            }
+                        }
+                    }
+                    // Bottom-right quick-step buttons (^ and v)
+                    float d_up = sd_round_box(vec2(llx - 188.0, lly - 273.0), vec2(14.0, 14.0), 6.0);
+                    float d_dn = sd_round_box(vec2(llx - 222.0, lly - 273.0), vec2(14.0, 14.0), 6.0);
+                    if (d_up < 1.2) {
+                        vec3 bc = mix(vec3(0.11, 0.14, 0.18), glass_bd, smoothstep(-1.0, 0.2, d_up) * 0.55);
+                        out_c = blend_over(out_c, vec4(bc, (1.0 - smoothstep(0.0, 1.2, d_up)) * 0.90));
+                    }
+                    if (d_dn < 1.2) {
+                        vec3 bc = mix(vec3(0.11, 0.14, 0.18), glass_bd, smoothstep(-1.0, 0.2, d_dn) * 0.55);
+                        out_c = blend_over(out_c, vec4(bc, (1.0 - smoothstep(0.0, 1.2, d_dn)) * 0.90));
+                    }
+                    int tx = int(llx);
+                    int ty = 610 + int(lly);
+                    if (tx >= 0 && tx < 248 && ty >= 610 && ty < 910) {
+                        uint code = read_hud_byte(tx, ty);
                         if (code > 0u) {
                             out_c = blend_over(out_c, decode_gameplay_hud(code));
                         }
                     }
                 }
             } else {
-                float d_bt = sd_round_box(p - vec2(88.0, 80.0), vec2(68.0, 14.0), 9.0);
-                if (d_bt < 1.5) {
-                    float a = 1.0 - smoothstep(0.0, 1.5, d_bt);
-                    vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_bt) * 0.45);
-                    out_c = blend_over(out_c, vec4(col, a * 0.78));
-                    int lx = int(p.x) - 20;
-                    int ly = 140 + (int(p.y) - 66);
-                    if (lx >= 0 && lx < 136 && ly >= 140 && ly < 168) {
-                        uint code = read_hud_byte(lx, ly);
+                vec2 lc_c = vec2(sz.x - 80.0, sz.y * 0.5);
+                float d_lc = sd_round_box(p - lc_c, vec2(60.0, 16.0), 9.0);
+                if (d_lc < 1.5) {
+                    float a = 1.0 - smoothstep(0.0, 1.5, d_lc);
+                    vec3 col = mix(glass_rgb, glass_bd, smoothstep(-1.2, 0.2, d_lc) * 0.45);
+                    out_c = blend_over(out_c, vec4(col, a * 0.84));
+                    int tx = int(p.x - (sz.x - 140.0));
+                    int ty = 610 + int(p.y - (sz.y * 0.5 - 16.0));
+                    if (tx >= 0 && tx < 120 && ty >= 610 && ty < 642) {
+                        uint code = read_hud_byte(tx, ty);
                         if (code > 0u) {
                             out_c = blend_over(out_c, decode_gameplay_hud(code));
                         }
+                    }
+                }
+            }
+
+            // 7. Live Mouse Hover X Y Z Pill + Custom Vector Map Cursor
+            vec2 mpos = vec2(read_hud_f32(180, 949), read_hud_f32(184, 949));
+            uint cur_state = read_hud_byte(188, 949);
+            uint coord_ok = read_hud_byte(189, 949);
+            if (coord_ok == 1u) {
+                vec2 c_orig = clamp(mpos + vec2(18.0, 16.0), vec2(8.0), sz - vec2(190.0, 34.0));
+                float d_cp = sd_round_box(p - (c_orig + vec2(89.0, 12.0)), vec2(89.0, 12.0), 6.0);
+                if (d_cp < 1.2) {
+                    vec3 cc = mix(vec3(0.05, 0.07, 0.10), vec3(0.58, 0.68, 0.82), smoothstep(-1.0, 0.2, d_cp) * 0.55);
+                    out_c = blend_over(out_c, vec4(cc, (1.0 - smoothstep(0.0, 1.2, d_cp)) * 0.88));
+                    int tx = int(p.x - c_orig.x);
+                    int ty = 916 + int(p.y - c_orig.y);
+                    if (tx >= 0 && tx < 178 && ty >= 916 && ty < 944) {
+                        uint code = read_hud_byte(tx, ty);
+                        if (code > 0u) {
+                            out_c = blend_over(out_c, decode_gameplay_hud(code));
+                        }
+                    }
+                }
+            }
+            if (cur_state > 0u) {
+                vec2 cd = p - mpos;
+                if (cur_state == 2u) {
+                    float ring_r = length(cd);
+                    float ra = 1.0 - smoothstep(0.8, 1.8, abs(ring_r - 12.0));
+                    out_c = blend_over(out_c, vec4(0.96, 0.82, 0.38, ra * 0.80));
+                }
+                if (cd.x >= -2.0 && cd.x <= 18.0 && cd.y >= -2.0 && cd.y <= 22.0) {
+                    float s1 = cd.x - cd.y * 0.12;
+                    float s2 = cd.y - cd.x * 1.15;
+                    float inside_arrow = max(max(-s1, -s2), length(cd) - 18.0);
+                    float notch = 13.5 - (cd.x * 0.72 + cd.y * 0.78);
+                    float arrow_d = max(inside_arrow, notch * -0.5);
+                    if (arrow_d < 1.8) {
+                        vec3 c_fill = mix(vec3(0.98, 0.99, 1.00), vec3(0.95, 0.82, 0.42), clamp(length(cd) / 18.0, 0.0, 1.0));
+                        vec3 c_col = (arrow_d > 0.2) ? vec3(0.06, 0.08, 0.12) : c_fill;
+                        out_c = blend_over(out_c, vec4(c_col, 1.0 - smoothstep(1.0, 1.8, arrow_d)));
                     }
                 }
             }

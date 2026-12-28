@@ -1070,3 +1070,45 @@ fn test_shield_siblings_behind_player_outrank_front_lod7() {
         front_lod7.tier
     );
 }
+
+#[test]
+fn test_underground_map_mode_roundtrip_restores_surface_and_sky() {
+    let mut streamer = InfiniteChunkStreamer::new(421337, std::iter::empty());
+    let fwd = Vec3::new(0.0, 0.0, -1.0);
+
+    // 1. Yüzey modu: LOD 0..7 kuyruğa girmeli.
+    let _ = streamer.update_with_zoom_foci(Vec3::new(0.0, 72.0, 0.0), fwd, &[], 8, false);
+    assert!(
+        streamer.pending.iter().any(|k| k.0 == 0),
+        "Yuzey modunda LOD 0 kuyruga girmeli"
+    );
+    assert!(
+        streamer.pending.iter().any(|k| k.0 >= 4),
+        "Yuzey modunda LOD 4+ kuyruga girmeli"
+    );
+
+    // 2. Yeraltı harita modu: yalnızca LOD 4..5 aktif olmalı.
+    streamer.set_underground_map_mode(true);
+    let _ = streamer.update_with_zoom_foci(Vec3::new(0.0, -46.0, 0.0), fwd, &[], 8, true);
+    assert!(
+        streamer.pending.iter().all(|k| k.0 == 4 || k.0 == 5),
+        "Yeralti harita modunda yalnizca LOD 4..5 beklemeli"
+    );
+    assert!(!streamer.pending.is_empty(), "Yeralti harita modunda is uretilmeli");
+
+    // 3. Yeryüzü/gökyüzü dönüşü: eski yeraltı işleri temizlenmeli, LOD 0 ve LOD 4+ tekrar gelmeli.
+    streamer.set_underground_map_mode(false);
+    let _ = streamer.update_with_zoom_foci(Vec3::new(0.0, 72.0, 0.0), fwd, &[], 8, false);
+    assert!(
+        streamer.enq_resume.is_none(),
+        "Mod degisiminde enq_resume sifirlanmali"
+    );
+    assert!(
+        streamer.pending.iter().any(|k| k.0 == 0),
+        "Yeraltindan donuste LOD 0 tekrar kuyruga girmeli"
+    );
+    assert!(
+        streamer.pending.iter().any(|k| k.0 >= 4),
+        "Yeraltindan donuste LOD 4+ tekrar kuyruga girmeli"
+    );
+}

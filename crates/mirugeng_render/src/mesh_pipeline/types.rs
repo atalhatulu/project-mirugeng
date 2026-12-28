@@ -43,6 +43,7 @@ pub struct RenderDebugConfig {
     pub hide_sky_islands: bool,
     /// Harita gökyüzü katmanında yeryüzünü bulanıklaştırıp uçan adaları odakta tutar.
     pub sky_map_ground_blur: bool,
+    pub sky_map_pitch_rad: f32,
     /// Harita yeraltı katmanında gerçek chunk'ları `cave_clip_y` altında ve tavansız çizer.
     pub cave_map_only: bool,
     /// `cave_map_only` açıkken üst dünya kesit düzlemi (metre).
@@ -78,6 +79,7 @@ impl Default for RenderDebugConfig {
             deep_enclosed_cave: false,
             hide_sky_islands: false,
             sky_map_ground_blur: false,
+            sky_map_pitch_rad: -0.80,
             cave_map_only: false,
             cave_clip_y: 1e6,
             map_tilt_shift: false,

@@ -277,10 +277,8 @@ pub(super) fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) 
             } else if matches!(biome, BiomeId::AutumnBamboo) {
                 if variant_idx == 11 {
                     (0.42, 0.88, 0.30)
-                } else if r_kind < 0.84 {
-                    (0.96, 0.24, 0.14)
                 } else {
-                    (0.98, 0.72, 0.18)
+                    (0.48, 0.76, 0.36)
                 }
             } else if matches!(biome, BiomeId::Cappadocia) {
                 (0.50, 0.64, 0.34)
@@ -310,7 +308,7 @@ pub(super) fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) 
                             (0.88, 0.26, 0.16)
                         }
                     }
-                    BiomeId::Plains | BiomeId::TemperateForest if accent_r < 0.06 => {
+                    BiomeId::TemperateForest if accent_r < 0.06 => {
                         if accent_col_r < 0.40 {
                             (0.96, 0.74, 0.22)
                         } else if accent_col_r < 0.74 {
@@ -558,7 +556,7 @@ pub(super) fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) 
                                 if variant_idx == 11 {
                                     (0.42, 0.88, 0.30)
                                 } else {
-                                    (0.96, 0.24, 0.14)
+                                    (0.48, 0.76, 0.36)
                                 }
                             } else if matches!(g_biome, BiomeId::Cappadocia) {
                                 (0.44, 0.78, 0.34)
@@ -566,6 +564,33 @@ pub(super) fn generate_macro_cell(cx: i32, cz: i32, seed: u64, spawn_pos: Vec3) 
                                 (0.82, 0.94, 0.92)
                             } else {
                                 (0.94, 0.97, 0.92)
+                            };
+                            let (gr, gg, gb) = if !matches!(variant_idx, 7 | 9 | 11 | 12) {
+                                let acc_r = (((ht >> 24) & 0xFF) as f32) / 255.0;
+                                let acc_col_r = (((ht >> 32) & 0xFF) as f32) / 255.0;
+                                match g_biome {
+                                    BiomeId::Mediterranean if acc_r < 0.04 => {
+                                        if acc_col_r < 0.45 {
+                                            (0.96, 0.74, 0.22)
+                                        } else if acc_col_r < 0.78 {
+                                            (0.94, 0.44, 0.16)
+                                        } else {
+                                            (0.88, 0.26, 0.16)
+                                        }
+                                    }
+                                    BiomeId::TemperateForest if acc_r < 0.06 => {
+                                        if acc_col_r < 0.40 {
+                                            (0.96, 0.74, 0.22)
+                                        } else if acc_col_r < 0.74 {
+                                            (0.94, 0.44, 0.16)
+                                        } else {
+                                            (0.88, 0.26, 0.16)
+                                        }
+                                    }
+                                    _ => (gr, gg, gb),
+                                }
+                            } else {
+                                (gr, gg, gb)
                             };
                             let inst = FloraInstance {
                                 pos_scale: [wx, th - 0.0625, wz, scale],

@@ -746,7 +746,7 @@ impl MirugengApp {
             app.vitals.energy = s.energy;
             app.vitals.hunger = s.hunger;
             app.vitals.thirst = s.thirst;
-            app.vitals.day_count = s.day_count.max(1);
+            app.vitals.day_count = s.day_count;
             app.weather.mode = save_system::weather_mode_from_u8(s.weather_mode);
             app.respawn_pos = s.respawn_pos;
             app.placed_torches = s.placed_torches;
@@ -772,6 +772,11 @@ impl MirugengApp {
             println!("[Mirugeng] Kayit yuklendi: SEED {} ({} degisiklik).", s.seed, app.world.export_deltas().len());
         } else {
             println!("[Mirugeng] Yeni dunya olusturuldu (henuz kaydedilmedi; Esc > KAYIT).");
+        }
+        if let Ok(day_s) = std::env::var("MIRUGENG_DAY") {
+            if let Ok(d) = day_s.trim().parse::<u32>() {
+                app.vitals.day_count = d;
+            }
         }
         let cfg_apply = settings::load_settings();
         app.audio
@@ -890,7 +895,7 @@ impl MirugengApp {
             }
         } else {
             let _ = state.window.set_cursor_grab(CursorGrabMode::None);
-            state.window.set_cursor_visible(true);
+            state.window.set_cursor_visible(!self.world_map.open);
             self.cursor_locked = false;
         }
     }

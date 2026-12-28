@@ -1356,7 +1356,7 @@ impl MirugengApp {
                 self.sun_angle = (self.sun_angle + dt * SUN_RAD_PER_SEC * self.time_scale)
                     .rem_euclid(std::f32::consts::TAU);
             }
-            self.world_time += dt * self.time_scale;
+            self.world_time += dt * self.time_scale.min(100.0);
         }
         if self.equip_anim_t < 1.0 {
             self.equip_anim_t = (self.equip_anim_t + dt * 4.8).min(1.0);
@@ -1948,13 +1948,19 @@ impl MirugengApp {
 
         // Explore tracking + optional MIRUGENG_START_MAP env hook for testing
         if !self.world_map.open && self.total_frames % 15 == 0 {
-            self.world_map.mark_explored(self.player.feet_position_f32());
+            let fp = self.player.feet_position_f32();
+            self.world_map.mark_explored(fp);
+            self.world_map
+                .mark_seen_cone(fp, (self.player.yaw.cos(), self.player.yaw.sin()));
         }
         let start_map_env = std::env::var("MIRUGENG_START_MAP").ok();
         let should_open_start_map = matches!(start_map_env.as_deref(), Some("1") | Some("r") | Some("u"))
             || (start_map_env.as_deref() != Some("0") && self.screenshot_path.is_none());
         if self.total_frames == 25 && !self.world_map.open && should_open_start_map {
-            self.world_map.open_auto(self.player.feet_position_f32(), false);
+            let fp = self.player.feet_position_f32();
+            self.world_map.open_auto(fp, false);
+            self.world_map
+                .mark_seen_cone(fp, (self.player.yaw.cos(), self.player.yaw.sin()));
             if start_map_env.as_deref() == Some("r") {
                 self.world_map.target_altitude = 900.0;
                 self.world_map.player_view_stream_debug = true;
@@ -2782,7 +2788,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 }
                 self.last_tree_zoom_factor = zoom_f;
                 [
-                    tree_l1_scale,
+                    if self.world_map.open { -1.0 } else { tree_l1_scale },
                     self.tree_zoom_flash,
                     self.flora_stream_flash,
                     tree_l0_scale,
@@ -2896,7 +2902,11 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
                 self.weather.atmo.water_deep[0],
                 self.weather.atmo.water_deep[1],
                 self.weather.atmo.water_deep[2],
-                (self.seed % 65536) as f32,
+                {
+                    let seed_k = (self.seed % 4096) as f32;
+                    let inc_t = self.vitals.incursion_progress(self.sun_angle).clamp(0.0, 0.9995);
+                    seed_k + inc_t
+                },
             ],
         };
         let t_upd_scene = Instant::now();
@@ -3051,6 +3061,7 @@ let mat_code: u32 = (self.build.mat_idx as u32) & 31;
             visual_style: self.visual_style,
             hide_sky_islands: map_surface_layer,
             sky_map_ground_blur: map_sky_layer,
+            sky_map_pitch_rad: self.world_map.cur_pitch_rad(),
             cave_map_only: map_underground_layer,
             cave_clip_y: if map_underground_layer {
                 self.world_map.cur_cave_clip_y()

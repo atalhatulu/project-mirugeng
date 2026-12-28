@@ -619,6 +619,7 @@ impl MirugengApp {
             ram_mb: self.sys_mon.ram_mb,
             hw_vram_mb: self.sys_mon.hw_vram_mb,
             sun_angle: self.sun_angle,
+            day_count: self.vitals.day_count,
             time_scale: self.time_scale,
             yaw_deg: self.player.yaw.to_degrees(),
             pitch_deg: self.player.pitch.to_degrees(),
@@ -902,6 +903,7 @@ impl MirugengApp {
             &campfires,
             &waypoints_f32,
             perf,
+            self.cursor_pos,
             win_w,
             win_h,
         );

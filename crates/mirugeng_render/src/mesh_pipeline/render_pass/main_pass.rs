@@ -405,7 +405,7 @@ impl VoxelMeshPipeline {
                     for ch in &self.chunks {
                         if ch.disabled
                             || ch.index_count == 0
-                            || (self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 195.0)
+                            || (self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 236.0)
                             || (skip_seabed && ch.aabb_max[1] < 61.0)
                             || !shadow_lod_allowed(ch.key.0)
                             || is_covered(ch.key)
@@ -532,7 +532,7 @@ impl VoxelMeshPipeline {
                     stats.culled_chunks += 1;
                     continue;
                 }
-                if self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 195.0 {
+                if self.debug_cfg.hide_sky_islands && ch.aabb_min[1] >= 236.0 {
                     stats.culled_chunks += 1;
                     continue;
                 }
@@ -629,7 +629,7 @@ impl VoxelMeshPipeline {
                 }
                 if self.debug_cfg.hide_sky_islands
                     && dch.key.1 > -900_000
-                    && dch.aabb_min[1] >= 195.0
+                    && dch.aabb_min[1] >= 236.0
                 {
                     stats.culled_chunks += 1;
                     continue;
@@ -826,7 +826,7 @@ impl VoxelMeshPipeline {
                 let start = flora_cmds.len() as u32;
                 flora_sort_buf.clear();
                 for cell in &self.flora_static_cells[sp] {
-                    if self.debug_cfg.hide_sky_islands && cell.aabb_min[1] >= 210.0 {
+                    if self.debug_cfg.hide_sky_islands && cell.aabb_min[1] >= 236.0 {
                         continue;
                     }
                     if flora_cmds.len() + flora_sort_buf.len() >= MAX_MDI_DRAWS
@@ -856,16 +856,19 @@ impl VoxelMeshPipeline {
                     let d_near = (d_center - half_r).max(0.0);
                     let d_far = d_center + half_r;
                     if is_tree_sp {
-                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 16/72 m eşikleriyle tam senkron!)
+                        if self.debug_cfg.map_tilt_shift || self.debug_cfg.sky_map_ground_blur {
+                            continue;
+                        }
+                        // Hücre bazlı 3-kademeli ağaç LOD ön-elemesi (flora.vert 16/48/105 m eşikleriyle tam senkron!)
                         let zs0 = self.last_tree_zoom_l0.clamp(1.0, 3.5);
                         let zs1 = self.last_tree_zoom_scale.clamp(1.0, 6.0);
-                        let l0_max = (16.0 * zs0).min(112.0) + 12.0;
-                        let l1_max = (64.0 * zs1).min(224.0) + 16.0;
-                        let far_tree_max = (160.0 * zs1).min(350.0) + 28.0;
+                        let l0_max = (16.0 * zs0).min(96.0) + 12.0;
+                        let l1_max = (48.0 * zs1).min(180.0) + 16.0;
+                        let far_tree_max = (105.0 * zs1).min(280.0) + 24.0;
                         let keep_lod = match tree_lod_idx {
                             0 => d_near < l0_max,
                             1 => d_far >= 12.0 && d_near < l1_max,
-                            _ => d_far >= 56.0 && d_near < far_tree_max,
+                            _ => d_far >= 40.0 && d_near < far_tree_max,
                         };
                         if !keep_lod {
                             continue;

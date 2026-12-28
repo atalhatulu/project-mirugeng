@@ -205,6 +205,19 @@ impl MirugengApp {
                     winit::event::MouseScrollDelta::PixelDelta(p) => (p.y as f32) * 0.05,
                 };
                 if self.world_map.open {
+                    if self.world_map.layer == crate::world_map::MapLayer::Surface
+                        && self.world_map.biome_panel_open
+                        && !self.world_map.world_settings_tab
+                        && (20.0..=340.0).contains(&self.cursor_pos.0)
+                        && (20.0..=520.0).contains(&self.cursor_pos.1)
+                    {
+                        if dy.abs() > 0.05 {
+                            self.world_map
+                                .scroll_biome_list(if dy < 0.0 { 1 } else { -1 });
+                            self.menu_dirty = true;
+                        }
+                        return;
+                    }
                     if dy > 0.05 {
                         if self.world_map.zoom_in() {
                             self.menu_dirty = true;

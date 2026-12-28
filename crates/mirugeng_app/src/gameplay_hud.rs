@@ -59,7 +59,7 @@ impl SurvivalVitals {
             energy: 100.0,
             hunger: 100.0,
             thirst: 100.0,
-            day_count: 1,
+            day_count: 0,
             damage_flash: 0.0,
             i_frames_t: 0.0,
             hurt_dir_angle: 0.0,
@@ -74,7 +74,7 @@ impl SurvivalVitals {
         self.energy = 100.0;
         self.hunger = 100.0;
         self.thirst = 100.0;
-        self.day_count = 1;
+        self.day_count = 0;
         self.damage_flash = 0.0;
         self.i_frames_t = 0.0;
         self.hurt_dir_angle = 0.0;
@@ -200,7 +200,7 @@ impl SurvivalVitals {
         };
         let cur_hour = sun_angle_to_hour(sun_angle);
         // Gece yarısı geçişinde (23:xx -> 00:xx) gün sayacını 1 artır
-        if self.prev_hour > 20.0 && cur_hour < 4.0 {
+        if self.prev_hour > 18.0 && cur_hour < 6.0 {
             self.day_count = self.day_count.saturating_add(1);
         }
         self.prev_hour = cur_hour;
@@ -254,7 +254,13 @@ impl SurvivalVitals {
     }
 
     pub fn season_index(&self) -> usize {
-        (((self.day_count.saturating_sub(1)) / DAYS_PER_SEASON) % 4) as usize
+        ((self.day_count / DAYS_PER_SEASON) % 4) as usize
+    }
+
+    /// 30 günlük Incursion yaklaşma ilerlemesi [0.0, 1.0] (saat bazlı kesintisiz).
+    pub fn incursion_progress(&self, sun_angle: f32) -> f32 {
+        let day_frac = (sun_angle_to_hour(sun_angle) / 24.0).clamp(0.0, 1.0);
+        ((self.day_count as f32 + day_frac) / 30.0).clamp(0.0, 1.0)
     }
 
     pub fn season_label(&self) -> &'static str {
@@ -2520,10 +2526,17 @@ mod tests {
         assert!((sun_angle_to_hour(std::f32::consts::PI) - 18.0).abs() < 0.01);
 
         let mut v = SurvivalVitals::new(std::f32::consts::PI * 1.45); // ~23:24
-        assert_eq!(v.day_count, 1);
+        assert_eq!(v.day_count, 0);
         v.update(0.05, std::f32::consts::PI * 1.55, false, false, false, false); // ~00:36
-        assert_eq!(v.day_count, 2);
+        assert_eq!(v.day_count, 1);
         assert_eq!(v.season_label(), "YAZ");
+        // Incursion progress checks
+        v.day_count = 0;
+        assert!(v.incursion_progress(std::f32::consts::PI * 1.5) < 0.01); // Gün 0 @ 00:00
+        v.day_count = 15;
+        assert!((v.incursion_progress(std::f32::consts::PI * 1.5) - 0.5).abs() < 0.01); // Gün 15 @ 00:00
+        v.day_count = 30;
+        assert!((v.incursion_progress(std::f32::consts::PI * 1.5) - 1.0).abs() < 0.01); // Gün 30+ = 1.0
     }
 
     #[test]

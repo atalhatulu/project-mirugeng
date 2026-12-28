@@ -2271,14 +2271,14 @@ impl MirugengApp {
         let fwd_xz = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
         let qlen = self.pending_gpu_chunk_uploads.len();
         let mut max_uploads_per_frame = if qlen > 200 {
-            192
+            64
         } else if qlen > 64 {
-            112
+            40
         } else {
-            56
+            24
         };
         if map_3d_active {
-            max_uploads_per_frame = max_uploads_per_frame.max(224);
+            max_uploads_per_frame = max_uploads_per_frame.max(64);
         }
         let mut order: Vec<(u8, u8, i64, ChunkKey)> = Vec::with_capacity(qlen);
         for (&key, &(origin, vox_m, _)) in &self.pending_gpu_chunk_uploads {
@@ -2486,25 +2486,39 @@ impl MirugengApp {
             && self.world_map.layer == crate::world_map::MapLayer::Underground;
         let (stream_focus, stream_fwd, drain_budget) = if map_3d_active {
             let tgt = self.world_map.target_world_pos(feet_p, self.seed);
-            if let Some(gt) = self.world_map.glide_target_world_pos(feet_p, self.seed) {
-                if zoom_foci.iter().all(|&e| e.distance_squared(gt) >= 64.0 * 64.0) {
-                    zoom_foci.push(gt);
+            let fow_blocked = !map_underground
+                && self.world_map.fog_of_war_enabled
+                && !self.world_map.is_world_pos_explored(tgt.x, tgt.z);
+            let (px, pz) = self.world_map.pan_offset;
+            let near_player = !map_underground
+                && (px * px + pz * pz) < 4.0
+                && self.world_map.glide_target_world_pos(feet_p, self.seed).is_none();
+            if fow_blocked || near_player {
+                if fow_blocked {
+                    zoom_foci.clear();
                 }
-            }
-            let focus_y = if map_underground {
-                self.world_map.cave_slice_y
+                (feet_p, forward, self.chunk_drain_per_frame)
             } else {
-                tgt.y + self.world_map.target_altitude.max(60.0)
-            };
-            (
-                Vec3::new(tgt.x, focus_y, tgt.z),
-                Vec3::new(0.0, 0.0, -1.0),
-                if map_underground {
-                    self.chunk_drain_per_frame.max(128)
+                if let Some(gt) = self.world_map.glide_target_world_pos(feet_p, self.seed) {
+                    if zoom_foci.iter().all(|&e| e.distance_squared(gt) >= 64.0 * 64.0) {
+                        zoom_foci.push(gt);
+                    }
+                }
+                let focus_y = if map_underground {
+                    self.world_map.cave_slice_y
                 } else {
-                    self.chunk_drain_per_frame.max(48)
-                },
-            )
+                    tgt.y
+                };
+                (
+                    Vec3::new(tgt.x, focus_y, tgt.z),
+                    forward,
+                    if map_underground {
+                        self.chunk_drain_per_frame.max(128)
+                    } else {
+                        self.chunk_drain_per_frame.max(48)
+                    },
+                )
+            }
         } else {
             (feet_p, forward, self.chunk_drain_per_frame)
         };

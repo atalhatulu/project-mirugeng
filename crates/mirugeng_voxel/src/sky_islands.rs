@@ -106,7 +106,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             (
                 150.0f32,
                 120.0f32,
-                LANDSCAPE_WATER_Y_M + 205.0,
+                LANDSCAPE_WATER_Y_M + 250.0,
                 58.0f32,
                 48.0f32,
                 11.5f32,
@@ -131,7 +131,7 @@ fn push_cell_bodies(cell_x: i32, cell_z: i32, seed: u64, out: &mut Vec<SkyBody>)
             let by = if is_high {
                 LANDSCAPE_WATER_Y_M + 455.0 + ((r_band - 0.72) / 0.28) * 75.0
             } else {
-                LANDSCAPE_WATER_Y_M + 195.0 + (r_band / 0.72) * 90.0
+                LANDSCAPE_WATER_Y_M + 240.0 + (r_band / 0.72) * 90.0
             };
             let rad = 36.0 + r_rad * 48.0;
             let dep = 28.0 + r_dep * 38.0;

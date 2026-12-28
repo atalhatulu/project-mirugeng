@@ -194,6 +194,69 @@ float shared_soft_ridged2(vec2 p, int octaves) {
 }
 
 
+void planet_surface_height(
+    vec3 u_dir, vec3 seed_off, float relief,
+    out float target_r, out float cont, out float is_land, out float land_h
+) {
+    vec3 np = u_dir * 2.1 + seed_off;
+    float n1 = vnoise2(np.xy + np.z * 0.7);
+    float n2 = vnoise2(np.yz * 2.05 - np.x * 0.8 + vec2(3.1, -1.7));
+    float n3 = vnoise2(np.zx * 4.2 + np.y * 0.9 + vec2(-2.4, 5.2));
+    cont = n1 * 0.54 + n2 * 0.30 + n3 * 0.16;
+    is_land = step(0.48, cont);
+    land_h = smoothstep(0.47, 0.80, cont);
+    target_r = 0.985 + land_h * relief;
+}
+
+float planet_cloud_density(vec3 u_dir, vec3 seed_off, float time) {
+    vec3 np = u_dir * 2.1 + seed_off;
+    float cn = vnoise2(np.xy * 1.65 + vec2(time * 0.0004, -np.z * 0.9)) * 0.62
+             + vnoise2(np.zx * 3.1 - vec2(0.0, time * 0.0003)) * 0.38;
+    return smoothstep(0.56, 0.78, cn);
+}
+
+void cube_sphere_voxel(
+    vec3 u_dir, float face_res,
+    out vec3 n_cell, out vec2 v_local, out vec3 tan_u, out vec3 tan_v, out float face_id
+) {
+    vec3 ad = abs(u_dir);
+    vec2 uv;
+    float s;
+    const float INV_PI4 = 1.2732395; // 4.0 / PI
+    const float PI4 = 0.7853982;     // PI / 4.0
+    if (ad.x >= ad.y && ad.x >= ad.z) {
+        s = (u_dir.x >= 0.0) ? 1.0 : -1.0;
+        uv = vec2(atan(u_dir.z * s, ad.x), atan(u_dir.y, ad.x)) * INV_PI4;
+        face_id = (s > 0.0) ? 0.0 : 1.0;
+        tan_u = vec3(0.0, 0.0, s);
+        tan_v = vec3(0.0, 1.0, 0.0);
+    } else if (ad.y >= ad.x && ad.y >= ad.z) {
+        s = (u_dir.y >= 0.0) ? 1.0 : -1.0;
+        uv = vec2(atan(u_dir.x, ad.y), atan(u_dir.z * s, ad.y)) * INV_PI4;
+        face_id = (s > 0.0) ? 2.0 : 3.0;
+        tan_u = vec3(1.0, 0.0, 0.0);
+        tan_v = vec3(0.0, 0.0, s);
+    } else {
+        s = (u_dir.z >= 0.0) ? 1.0 : -1.0;
+        uv = vec2(atan(-u_dir.x * s, ad.z), atan(u_dir.y, ad.z)) * INV_PI4;
+        face_id = (s > 0.0) ? 4.0 : 5.0;
+        tan_u = vec3(-s, 0.0, 0.0);
+        tan_v = vec3(0.0, 1.0, 0.0);
+    }
+    vec2 g = uv * face_res;
+    vec2 cell = floor(g);
+    v_local = fract(g);
+    vec2 cuv = ((cell + 0.5) / face_res) * PI4;
+    vec2 t = tan(cuv);
+    if (ad.x >= ad.y && ad.x >= ad.z) {
+        n_cell = normalize(vec3(s, t.y, t.x * s));
+    } else if (ad.y >= ad.x && ad.y >= ad.z) {
+        n_cell = normalize(vec3(t.x, s, t.y * s));
+    } else {
+        n_cell = normalize(vec3(-t.x * s, t.y, s));
+    }
+}
+
 void main() {
         vec2 ndc = v_uv * 2.0 - 1.0;
         // Kamera-merkezli (RTE) inv_view_proj (ayna kamerasında p_near sanal kamera ofsetini çıkarır)
@@ -373,27 +436,33 @@ void main() {
             }
         }
 
-        // Sabit, seed'e bağlı prosedürel 3B mikro-voksel Dünya gezegeni + arkasında boyutsal Incursion yarığı
+        // Sabit, seed'e bağlı prosedürel 3B mikro-voksel Dünya gezegeni + arkasında sabit boyutlu boyutsal yarık
         vec3 p_dir = normalize(vec3(-0.38, 0.36, -0.85));
-        if (dot(rd, p_dir) > 0.962 && rd.y > 0.01 && cam_y < 42000.0) {
-            float p_seed = scene.biome_water_deep.w;
+        float raw_inc = scene.biome_water_deep.w;
+        float p_seed = floor(raw_inc);
+        float inc_t = clamp(fract(raw_inc), 0.0, 1.0);
+        const float R_RIFT = 0.036; // Yarık daima Gün 0 boyutunda sabit kalır
+        // İvmelenen yaklaşma: Gün 0 ~1.8°, Gün 15 ~13.4°, Gün 30 ~41.3° yarıçap (~82.5° çap, çarpışma mesafesi)
+        float R_ANG = mix(0.032, 0.72, pow(inc_t, 1.85));
+        float max_ang = min(max(R_ANG * 1.18, R_RIFT * 2.85), 1.48);
+        float cone_cos = cos(max_ang);
+        if (dot(rd, p_dir) > cone_cos && rd.y > -0.25 && cam_y < 42000.0) {
             float s0 = hash31(vec3(p_seed * 0.013, 1.7, 3.1));
             float s1 = hash31(vec3(p_seed * 0.029, 7.3, 2.9));
             float s2 = hash31(vec3(p_seed * 0.041, 4.1, 9.7));
 
-            float p_att = mix(1.0, 0.25, precip_overcast);
+            float p_att = mix(1.0, 0.35, precip_overcast) * smoothstep(-0.06, 0.015, rd.y);
             float tilt_z = mix(-0.18, 0.18, s0);
             float tilt_x = mix(0.14, 0.28, s1);
-            float p_spin = time * 0.0008 + s2 * 6.28318; // neredeyse sabit, çok yavaş dönüş
+            float p_spin = time * 0.00008 + s2 * 6.28318; // neredeyse tamamen sabit (10x yavaşlatıldı)
 
             vec3 p_right = normalize(cross(vec3(0.0, 1.0, 0.0), p_dir));
             vec3 p_up = cross(p_dir, p_right);
 
-            const float R_ANG = 0.044;
-            const float DIST_P = 1.0 / R_ANG;
+            float DIST_P = 1.0 / sin(R_ANG);
             vec3 rd_cam = vec3(dot(rd, p_right), dot(rd, p_up), dot(rd, p_dir));
             vec3 ro_cam = vec3(0.0, 0.0, -DIST_P);
-            vec2 sky_p = rd_cam.xy / max(rd_cam.z, 0.05) * DIST_P; // gezegen yarıçapı = 1.0 olan 2B gökyüzü düzlemi
+            vec2 rift_p = rd_cam.xy / max(rd_cam.z, 0.05) * (1.0 / R_RIFT); // sabit boyutlu yarık düzlemi
 
             // 1) Önce 3B Mikro-Voksel Dünya Küresi (Amanatides-Woo 3B DDA, VOX_SCALE = 34.0)
             //    Vurulursa arkadaki yarık hiç çizilmez (gezegen içinden sızıntı = 0).
@@ -411,109 +480,174 @@ void main() {
             vec3 l_cam = vec3(dot(sun_dir, p_right), dot(sun_dir, p_up), dot(sun_dir, p_dir));
             vec3 l_p = normalize(to_local * l_cam);
 
+            float FACE_RES = floor(mix(36.0, 140.0, pow(inc_t, 1.2)) * 0.5) * 2.0;
+            float relief = mix(0.016, 0.036, inc_t);
+            float inner_r = 0.985;
+            float bound_r = inner_r + relief + 0.004;
+            float cloud_r = inner_r + relief + 0.018;
+            vec3 seed_off = vec3(s0 * 9.3, s1 * 7.1, s2 * 11.4);
+
             float b_sph = dot(ro_p, rd_p);
-            float c_sph = dot(ro_p, ro_p) - (1.06 * 1.06);
+            float c_sph = dot(ro_p, ro_p) - (bound_r * bound_r);
             float disc_sph = b_sph * b_sph - c_sph;
+            float t_hit = -1.0;
             if (disc_sph > 0.0) {
-                float t_enter = max(0.0, -b_sph - sqrt(disc_sph));
-                const float VOX_SCALE = 34.0;
-                vec3 p_start = (ro_p + rd_p * (t_enter + 0.0005)) * VOX_SCALE;
-                ivec3 vc = ivec3(floor(p_start));
-                vec3 step_dir = sign(rd_p);
-                ivec3 istep = ivec3(step_dir);
-                vec3 inv_rd = 1.0 / max(abs(rd_p), vec3(1e-5)) * step_dir;
-                vec3 t_delta = abs(inv_rd);
-                vec3 t_max = ((vec3(vc) + max(step_dir, vec3(0.0))) - p_start) * inv_rd;
-                vec3 hit_n = -rd_p;
+                float sq_b = sqrt(disc_sph);
+                float t_enter = max(0.0, -b_sph - sq_b);
+                float t_exit = -b_sph + sq_b;
+                float c_in = dot(ro_p, ro_p) - (inner_r * inner_r);
+                float disc_in = b_sph * b_sph - c_in;
+                float t_end = (disc_in > 0.0) ? max(t_enter, -b_sph - sqrt(disc_in)) : t_exit;
 
-                for (int si = 0; si < 38; ++si) {
-                    if (all(lessThanEqual(abs(vc), ivec3(37)))) {
-                        vec3 cell_p = (vec3(vc) + 0.5) / VOX_SCALE;
-                        float cell_r = length(cell_p);
-                        vec3 np = normalize(cell_p) * 2.1 + vec3(s0 * 9.3, s1 * 7.1, s2 * 11.4);
-                        float n1 = vnoise2(np.xy + np.z * 0.7);
-                        float n2 = vnoise2(np.yz * 2.05 - np.x * 0.8 + vec2(3.1, -1.7));
-                        float n3 = vnoise2(np.zx * 4.2 + np.y * 0.9 + vec2(-2.4, 5.2));
-                        float cont = n1 * 0.54 + n2 * 0.30 + n3 * 0.16;
-                        float is_land = step(0.48, cont);
-                        float land_h = clamp((cont - 0.48) * 3.2, 0.0, 1.0) * is_land;
-                        float target_r = 0.985 + land_h * 0.045;
+                // Aşama 1: %100 kiriş kapsamalı düzgün tarama (12 adım — teğet yırtığı = 0)
+                float dt_sweep = max((t_end - t_enter) / 12.0, 1e-4);
+                float t_prev = t_enter;
+                for (int si = 1; si <= 12; ++si) {
+                    float tc = t_enter + dt_sweep * float(si);
+                    vec3 mp = ro_p + rd_p * tc;
+                    float mr = length(mp);
+                    float tr, mc, ml, mh;
+                    planet_surface_height(mp / max(mr, 1e-4), seed_off, relief, tr, mc, ml, mh);
+                    if (mr <= tr) {
+                        t_hit = tc;
+                        break;
+                    }
+                    t_prev = tc;
+                }
+                if (t_hit < 0.0 && disc_in > 0.0) {
+                    t_hit = t_end;
+                }
 
-                        if (cell_r <= target_r) {
-                            hit_planet = true;
-                            vec3 n_loc = normalize(hit_n);
-                            vec3 n_sphere = normalize(cell_p);
-                            vec3 n_shade = normalize(mix(n_sphere, n_loc, 0.42));
-                            float ndl_p = max(dot(n_shade, l_p), 0.0);
-                            float rim_p = pow(1.0 - max(dot(n_sphere, -rd_p), 0.0), 2.6);
-                            float lat_abs = abs(cell_p.y / max(cell_r, 0.001));
-                            float v_jit = 0.92 + 0.16 * hash31(vec3(vc) * 0.91);
-
-                            vec3 albedo_p;
-                            if (is_land < 0.5) {
-                                float coast = smoothstep(0.32, 0.48, cont);
-                                albedo_p = mix(vec3(0.010, 0.032, 0.095), vec3(0.020, 0.075, 0.165), coast);
-                            } else {
-                                float arid_n = vnoise2(np.xz * 1.4 + vec2(7.2, -4.1));
-                                vec3 forest_c = vec3(0.035, 0.115, 0.055);
-                                vec3 meadow_c = vec3(0.065, 0.145, 0.065);
-                                vec3 desert_c = vec3(0.18, 0.12, 0.08);
-                                albedo_p = mix(forest_c, meadow_c, smoothstep(0.15, 0.65, land_h));
-                                albedo_p = mix(albedo_p, desert_c, smoothstep(0.54, 0.76, arid_n) * (1.0 - smoothstep(0.52, 0.80, lat_abs)));
-                            }
-                            albedo_p *= v_jit;
-
-                            // Koyu dumanlı fırtına bulutları
-                            float cloud_n = vnoise2(np.xy * 1.65 + vec2(time * 0.004, -np.z * 0.9)) * 0.65
-                                          + vnoise2(np.zx * 3.1 - vec2(0.0, time * 0.003)) * 0.35;
-                            float p_cloud = smoothstep(0.64, 0.84, cloud_n);
-                            albedo_p = mix(albedo_p, vec3(0.28, 0.26, 0.34), p_cloud * 0.78);
-
-                            // Koyu yüksek kontrastlı ışıklandırma + tekinsiz kızıl-mor çatlaklar
-                            vec3 sun_col_p = vec3(0.95, 0.86, 0.78);
-                            vec3 lit_p = albedo_p * (vec3(0.008, 0.010, 0.025) * (1.0 - ndl_p) + sun_col_p * (0.04 + 0.85 * pow(ndl_p, 1.15)));
-                            float crack = smoothstep(0.88, 0.97, hash31(vec3(vc) * 0.65 + vec3(3.7, p_seed * 0.03, 1.9))) * is_land;
-                            lit_p += vec3(1.15, 0.16, 0.32) * crack * (0.35 + 0.65 * (1.0 - ndl_p)) * 0.55;
-                            if (is_land < 0.5 && p_cloud < 0.25) {
-                                vec3 h_p = normalize(l_p - rd_p);
-                                lit_p += vec3(0.65, 0.72, 0.92) * pow(max(dot(n_shade, h_p), 0.0), 40.0) * 0.28 * ndl_p;
-                            }
-                            lit_p += vec3(0.55, 0.16, 0.75) * rim_p * 0.72;
-
-                            float day_blend = mix(0.98, 0.94, day_t) * p_att;
-                            col = mix(col, lit_p, day_blend);
-                            break;
+                // Aşama 2: 4 adım ikili daraltma (bisection) + Küp-Küre kare voksel blokları
+                if (t_hit >= 0.0) {
+                    float t_lo = t_prev;
+                    float t_hi = t_hit;
+                    for (int bi = 0; bi < 4; ++bi) {
+                        float tm = 0.5 * (t_lo + t_hi);
+                        vec3 mp = ro_p + rd_p * tm;
+                        float mr = length(mp);
+                        float tr, mc, ml, mh;
+                        planet_surface_height(mp / max(mr, 1e-4), seed_off, relief, tr, mc, ml, mh);
+                        if (mr <= tr) {
+                            t_hi = tm;
+                        } else {
+                            t_lo = tm;
                         }
                     }
-                    if (t_max.x < t_max.y) {
-                        if (t_max.x < t_max.z) {
-                            vc.x += istep.x;
-                            t_max.x += t_delta.x;
-                            hit_n = vec3(-step_dir.x, 0.0, 0.0);
-                        } else {
-                            vc.z += istep.z;
-                            t_max.z += t_delta.z;
-                            hit_n = vec3(0.0, 0.0, -step_dir.z);
-                        }
+
+                    hit_planet = true;
+                    t_hit = t_hi;
+                    vec3 hit_p = ro_p + rd_p * t_hi;
+                    vec3 hit_dir = normalize(hit_p);
+                    vec3 n_cell, tan_u, tan_v;
+                    vec2 v_local;
+                    float face_id;
+                    cube_sphere_voxel(hit_dir, FACE_RES, n_cell, v_local, tan_u, tan_v, face_id);
+
+                    float target_r, cont, is_land, land_h;
+                    planet_surface_height(n_cell, seed_off, relief, target_r, cont, is_land, land_h);
+
+                    // Komşu kare bloklardan 3B basamak eğim normali ve AO
+                    float step_uv = 0.7853982 / FACE_RES;
+                    float h_u, h_v, dc, dl, dh_u, dh_v;
+                    planet_surface_height(normalize(n_cell + tan_u * step_uv), seed_off, relief, h_u, dc, dl, dh_u);
+                    planet_surface_height(normalize(n_cell + tan_v * step_uv), seed_off, relief, h_v, dc, dl, dh_v);
+                    float d_hu = (h_u - target_r) * FACE_RES * 0.45;
+                    float d_hv = (h_v - target_r) * FACE_RES * 0.45;
+                    vec3 n_shade = normalize(n_cell - tan_u * d_hu - tan_v * d_hv);
+                    float step_ao = clamp(1.0 - max(max(h_u - target_r, h_v - target_r), 0.0) * 14.0, 0.72, 1.0);
+
+                    float ndl_p = max(dot(n_shade, l_p), 0.0);
+                    float ndl_sph = max(dot(n_cell, l_p), 0.0);
+                    float lat_abs = abs(n_cell.y);
+                    float cell_hash = hash31(n_cell * FACE_RES + vec3(face_id * 7.3));
+                    float v_jit = 0.94 + 0.12 * cell_hash;
+                    vec3 np = n_cell * 2.1 + seed_off;
+
+                    // Kare blok mikro-pah (bevel): üst/sol kenar hafif aydınlık, alt/sağ hafif koyu
+                    float edge_d = min(min(v_local.x, 1.0 - v_local.x), min(v_local.y, 1.0 - v_local.y));
+                    float bevel_str = mix(0.02, 0.10, inc_t) * mix(0.32, 1.0, is_land);
+                    float bevel_lit = (v_local.x < 0.12 || v_local.y > 0.88) ? 1.0 : ((v_local.x > 0.88 || v_local.y < 0.12) ? -1.0 : 0.0);
+                    float bevel_mul = 1.0 + bevel_lit * (1.0 - smoothstep(0.0, 0.14, edge_d)) * bevel_str;
+
+                    vec3 albedo_p;
+                    if (is_land < 0.5) {
+                        float coast = smoothstep(0.32, 0.48, cont);
+                        albedo_p = mix(vec3(0.022, 0.075, 0.20), vec3(0.048, 0.185, 0.29), coast);
                     } else {
-                        if (t_max.y < t_max.z) {
-                            vc.y += istep.y;
-                            t_max.y += t_delta.y;
-                            hit_n = vec3(0.0, -step_dir.y, 0.0);
-                        } else {
-                            vc.z += istep.z;
-                            t_max.z += t_delta.z;
-                            hit_n = vec3(0.0, 0.0, -step_dir.z);
+                        float arid_n = vnoise2(np.xz * 1.4 + vec2(7.2, -4.1));
+                        vec3 forest_c = vec3(0.055, 0.17, 0.075);
+                        vec3 meadow_c = vec3(0.12, 0.19, 0.09);
+                        vec3 desert_c = vec3(0.32, 0.25, 0.15);
+                        vec3 rock_c = vec3(0.26, 0.25, 0.24);
+                        vec3 peak_c = vec3(0.52, 0.54, 0.56);
+                        albedo_p = mix(forest_c, meadow_c, smoothstep(0.15, 0.65, land_h));
+                        albedo_p = mix(albedo_p, desert_c, smoothstep(0.54, 0.76, arid_n) * (1.0 - smoothstep(0.52, 0.80, lat_abs)));
+                        albedo_p = mix(albedo_p, rock_c, smoothstep(0.62, 0.82, land_h));
+                        albedo_p = mix(albedo_p, peak_c, smoothstep(0.78, 0.95, land_h));
+                    }
+                    albedo_p *= v_jit * bevel_mul * step_ao;
+
+                    // Yükseltilmiş bulut kabuğundan yüzeye düşen bulut gölgesi
+                    float cld_shd = planet_cloud_density(normalize(hit_p + l_p * 0.028), seed_off, time);
+                    float shd_mul = mix(1.0, 0.62, cld_shd * smoothstep(0.0, 0.25, ndl_sph));
+
+                    // Doğal gezegen ışıklandırması
+                    vec3 sun_col_p = vec3(0.95, 0.86, 0.78);
+                    vec3 lit_p = albedo_p * (vec3(0.015, 0.022, 0.038) * (1.0 - ndl_p) + sun_col_p * (0.05 + 0.92 * pow(ndl_p, 1.1)) * shd_mul);
+                    if (is_land < 0.5) {
+                        vec3 h_p = normalize(l_p - rd_p);
+                        lit_p += vec3(0.65, 0.72, 0.92) * pow(max(dot(n_shade, h_p), 0.0), 40.0) * 0.26 * ndl_p * shd_mul;
+                    }
+
+                    // Yükseltilmiş bulut katmanı (yüzeyin üstünde ayrı küre kabuğu)
+                    float c_cld = dot(ro_p, ro_p) - (cloud_r * cloud_r);
+                    float disc_cld = b_sph * b_sph - c_cld;
+                    if (disc_cld > 0.0) {
+                        float t_cld = max(0.0, -b_sph - sqrt(disc_cld));
+                        if (t_cld < t_hit) {
+                            vec3 cld_p = normalize(ro_p + rd_p * t_cld);
+                            vec3 c_cell, ct_u, ct_v;
+                            vec2 cv_loc;
+                            float cf_id;
+                            cube_sphere_voxel(cld_p, FACE_RES * 0.75, c_cell, cv_loc, ct_u, ct_v, cf_id);
+                            float cld_d = planet_cloud_density(c_cell, seed_off, time);
+                            if (cld_d > 0.02) {
+                                float c_ndl = max(dot(cld_p, l_p), 0.0);
+                                vec3 c_col = mix(vec3(0.08, 0.11, 0.18), vec3(0.92, 0.94, 0.98), smoothstep(0.0, 0.55, c_ndl));
+                                lit_p = mix(lit_p, c_col, cld_d * 0.82);
+                            }
                         }
                     }
+
+                    // İnce iç atmosfer parıltısı (yalnızca güneş gören kenarda)
+                    float rim_in = pow(1.0 - max(dot(n_cell, -rd_p), 0.0), 4.2) * smoothstep(0.0, 0.45, ndl_sph);
+                    lit_p += vec3(0.28, 0.56, 0.95) * rim_in * 0.26;
+
+                    float day_blend = mix(1.0, 0.96, day_t) * p_att;
+                    col = mix(col, lit_p, day_blend);
                 }
             }
 
-            // 2) Arkada boyutsal Incursion yarığı (eski geniş boyut, sadece gezegen dışındaki piksellerde)
+            // Dış atmosfer halesi (gezegenin hemen dışında, yalnızca güneş gören tarafta)
+            if (!hit_planet) {
+                float r_closest_sq = max(0.0, dot(ro_p, ro_p) - b_sph * b_sph);
+                float r_closest = sqrt(r_closest_sq);
+                float d_limb = r_closest - inner_r;
+                if (d_limb > -0.01 && d_limb < 0.12) {
+                    vec3 limb_p = ro_p + rd_p * max(0.0, -b_sph);
+                    vec3 limb_dir = normalize(limb_p);
+                    float sun_limb = smoothstep(-0.25, 0.45, dot(limb_dir, l_p));
+                    float atmo_halo = exp(-max(d_limb, 0.0) * 26.0) * sun_limb * mix(0.65, 0.42, day_t) * p_att;
+                    col += vec3(0.24, 0.52, 0.96) * atmo_halo;
+                }
+            }
+
+            // 2) Arkada boyutsal Incursion yarığı (sabit Gün 0 boyutu, sadece gezegen dışındaki piksellerde)
             if (!hit_planet) {
                 float ra = 0.45;
                 float cra = cos(ra), sra = sin(ra);
-                vec2 r_uv = vec2(sky_p.x * cra + sky_p.y * sra, -sky_p.x * sra + sky_p.y * cra);
+                vec2 r_uv = vec2(rift_p.x * cra + rift_p.y * sra, -rift_p.x * sra + rift_p.y * cra);
                 if (abs(r_uv.x) < 2.55 && abs(r_uv.y) < 1.35) {
                     const float Q_STEP = 0.052;
                     vec2 q_uv = (floor(r_uv / Q_STEP) + 0.5) * Q_STEP;
@@ -526,19 +660,26 @@ void main() {
                     float d_edge = abs(q_uv.y) - half_w;
 
                     if (end_t > 0.02 && d_edge < 0.0) {
-                        float star_d = step(0.955, q_rnd);
-                        vec3 void_col = vec3(0.012, 0.006, 0.030) + vec3(0.85, 0.72, 1.0) * star_d * 0.95;
-                        float inner_glow = exp(d_edge * 9.5);
-                        void_col += mix(vec3(1.85, 0.28, 1.45), vec3(2.9, 1.18, 0.24), inner_glow) * inner_glow * 0.95;
-                        float v_alpha = smoothstep(0.0, -0.06, d_edge) * end_t;
-                        col = mix(col, void_col, v_alpha * 0.96 * p_att);
+                        float deep_t = smoothstep(-0.02, -0.22, d_edge);
+                        float neb = fbm_cloud(rd.xy * 18.0 + vec2(rd.z * 12.0, s0 * 5.0));
+                        float star_d = step(0.968, q_rnd);
+                        vec3 deep_stars = star_layer(rd, 130.0, time, 1.8) + star_layer(rd, 240.0, time, 1.1);
+                        vec3 void_col = vec3(0.0008, 0.0005, 0.0025)
+                            + vec3(0.022, 0.006, 0.052) * neb * deep_t
+                            + deep_stars
+                            + vec3(0.85, 0.72, 1.0) * star_d * 0.85;
+                        float inner_glow = exp(d_edge * 26.0);
+                        void_col += mix(vec3(1.85, 0.28, 1.45), vec3(2.9, 1.18, 0.24), inner_glow) * inner_glow * 0.88;
+                        float void_mask = smoothstep(0.0, -0.022, d_edge) * smoothstep(0.01, 0.12, end_t);
+                        col = mix(col, void_col, void_mask * 0.995 * p_att);
                     }
 
-                    if (end_t > 0.01 && d_edge >= -0.06 && d_edge < 0.52) {
+                    if (end_t > 0.01 && d_edge >= -0.015 && d_edge < 0.52) {
+                        float edge_out = smoothstep(-0.02, 0.02, d_edge);
                         float hot_band = exp(-pow((d_edge - 0.01) / 0.050, 2.0));
                         float mag_band = exp(-pow((d_edge - 0.12) / 0.13, 2.0));
                         vec3 edge_glow = vec3(2.9, 1.18, 0.24) * hot_band + vec3(1.95, 0.26, 1.55) * mag_band * 0.85;
-                        col += edge_glow * end_t * mix(0.78, 0.55, day_t) * p_att;
+                        col += edge_glow * end_t * edge_out * mix(0.78, 0.55, day_t) * p_att;
 
                         float shard_mask = smoothstep(0.04, 0.12, d_edge) * (1.0 - smoothstep(0.28, 0.50, d_edge))
                             * step(0.56, q_n2 * 0.65 + q_rnd * 0.35);
@@ -548,7 +689,7 @@ void main() {
                         }
                     }
 
-                    float bolt_env = end_t * exp(-max(d_edge, 0.0) * 5.2);
+                    float bolt_env = end_t * exp(-max(d_edge, 0.0) * 5.2) * smoothstep(-0.03, 0.03, d_edge);
                     if (bolt_env > 0.05) {
                         float bolt_n = vnoise2(vec2(r_uv.x * 5.5 + time * 0.35, r_uv.y * 9.0 - time * 0.2));
                         float bolt_line = smoothstep(0.045, 0.0, abs(bolt_n - 0.5)) * step(0.18, bolt_n);
